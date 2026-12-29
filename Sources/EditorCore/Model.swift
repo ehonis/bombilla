@@ -537,9 +537,11 @@ public struct Project: Codable, Equatable, Sendable {
         func check(_ ok: Bool, _ what: String) throws { if !ok { throw EditorError.invalid("the project is damaged: \(what)") } }
         let states = [versionState] + (all ? versions.map(\.state) : [])
         let longest = Int64(1) << 50   // years, and far from overflowing
-        for id in [id] + media.map(\.id) { try check(id.isName, "bad id \"\(id.raw.prefix(80))\"") }
+        try check(id.isName, "bad id \"\(id.raw.prefix(80))\"")
         for a in media + states.flatMap(\.layers) {
-            try check(a.id.isName, "bad id \"\(a.id.raw.prefix(80))\"")
+            // Compositions could once be named like `scenes/intro`.
+            let parts = a.isHyperFrames ? a.id.raw.split(separator: "/", omittingEmptySubsequences: false).map { EntityID(String($0)) } : [a.id]
+            try check(a.id.raw.count <= 200 && parts.allSatisfy(\.isName), "bad id \"\(a.id.raw.prefix(80))\"")
             try check((0...longest).contains(a.info.duration.ticks), "media \(a.id) has an impossible length")
             if let v = a.info.video {
                 try check((0...100_000).contains(v.width) && (0...100_000).contains(v.height) && v.frameRate >= 0 && v.frameRate <= 100_000, "media \(a.id) has an impossible size or frame rate")

@@ -144,9 +144,11 @@ public actor EditorSession {
             applied.append(try StoredCommand(c))
         }
         try p.checkLimits()
-        for a in p.media where a.layer != nil && !project.media.contains(a) {
-            guard a.id.isName else { throw EditorError.invalid("bad id \(a.id)", parameter: "id") }
-            try a.checkLayer()
+        for a in p.media where a.layer != nil && !project.media.contains(a) { try a.checkLayer() }
+        if p.media.count > project.media.count {
+            // An id becomes a folder name; opening the project refuses others.
+            let known = Set(project.media.map(\.id))
+            for a in p.media where !known.contains(a.id) { try checkNewID(a.id) }
         }
         if dryRun { return ApplyResult(revision: revision, dryRun: true, applied: applied) }
         try commit(.apply, commands: applied, before: project, after: p)

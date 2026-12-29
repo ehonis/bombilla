@@ -331,6 +331,40 @@ struct LayerTests {
         await b.clean()
     }
 
+    /// The background leaves a piece to a capture that is rendering it; when
+    /// that render fails or is stopped, the layer must not wait for it for ever.
+    @Test func aFailedOrStoppedCaptureLeavesNoLayerWaiting() async throws {
+        let b = try await Bench()
+        func make(_ script: String) async throws -> EntityID {
+            let made = try await b.call("layer.create", ["engine": .string("script"), "output": .string("still"), "start": .number(0),
+                                                         "command": .array(["/bin/sh", "-c", script, "{out}"].map { .string($0) })])
+            return EntityID(made["layer"]!["id"]!.stringValue!)
+        }
+        let follow = Task { await b.runtime.media.followLayers(playhead: { .zero }) }
+        defer { follow.cancel() }
+        let layers = await b.runtime.media.layers
+        let second = TimeRange(start: .zero, duration: Time(seconds: 1))
+        func settled(_ id: EntityID) async throws -> LayerHost.State? {
+            for _ in 0..<50 {
+                if case .failed = await layers.state(id) { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            return await layers.state(id)
+        }
+        let first = try await make("sleep 0.6; echo broken; exit 1")
+        #expect(try await b.runtime.media.finished(during: { _ in second }).problems.count == 1)
+        if case .failed = try await settled(first) {} else { Issue.record("not failed: \(String(describing: await layers.state(first)))") }
+        try await b.call("history.undo")
+
+        let stopped = try await make("sleep 0.6; echo broken; exit 2")
+        let capture = Task { _ = try await b.runtime.media.finished(during: { _ in second }) }
+        try await Task.sleep(for: .milliseconds(400))
+        capture.cancel()
+        _ = await capture.result
+        if case .failed = try await settled(stopped) {} else { Issue.record("not failed: \(String(describing: await layers.state(stopped)))") }
+        await b.clean()
+    }
+
     @Test func anExportIsTheSameAfterEveryCacheIsGone() async throws {
         let b = try await Bench()
         try await b.call("layer.create", ["engine": .string("html"), "files": .object(["index.html": .string(Self.counting)]), "duration": .number(1), "start": .number(0),

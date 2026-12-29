@@ -52,13 +52,15 @@ func manyClips(_ n: Int) -> [any EditorCommand] {
             MediaAsset(id: "layer_a", path: "", name: "a", fingerprint: "", info: MediaInfo(duration: Time(seconds: 1), video: VideoInfo(width: 64, height: 64, frameRate: rate, codec: "layer"), audio: nil),
                        kind: .layer, layer: CodeLayer(engine: .html, output: .frames, files: files, entry: "index.html"))
         }
-        var bad: [Project] = Array(repeating: seededProject(), count: 6)
+        var bad: [Project] = Array(repeating: seededProject(), count: 7)
         bad[0].id = "../../../../Movies"
         bad[1].media[0].id = "../cam"
         bad[2].media.append(layer(["index.html": digest, "../home/.zshenv": digest]))
         bad[3].media.append(layer(["index.html": digest], rate: 1e300))
         bad[4].media.append(layer(["index.html": "../../secret"]))
         bad[5].tracks[0].clips = [Clip(id: "c", asset: "cam", start: Time(ticks: .max - 5), duration: Time(seconds: 1), sourceStart: .zero, sourceDuration: Time(seconds: 1))]
+        func composition(_ id: EntityID) -> MediaAsset { MediaAsset(id: id, path: "hyperframes/x", name: "x", fingerprint: "", info: MediaInfo(duration: Time(seconds: 1), video: nil, audio: nil), kind: .hyperframes) }
+        bad[6].media.append(composition("scenes/../../x"))
         for (i, p) in bad.enumerated() {
             let url = tempDir().appendingPathComponent("p\(i)")
             let s = try EditorSession.create(at: url, project: p)
@@ -68,7 +70,13 @@ func manyClips(_ n: Int) -> [any EditorCommand] {
         let good = tempDir().appendingPathComponent("good")
         var p = seededProject()
         p.media.append(layer(["index.html": digest]))
+        // Older projects could name a composition like this; a new one cannot be.
+        p.media.append(composition("scenes/intro"))
         try await EditorSession.create(at: good, project: p).close()
+        let s = try await EditorSession.open(at: good)
+        await #expect(throws: EditorError.self) { try await s.apply([AddMedia(assets: [composition("scenes/end")])]) }
+        try await s.apply([AddMedia(assets: [composition("end")])])
+        try await s.close()
         try await EditorSession.open(at: good).close()
     }
 

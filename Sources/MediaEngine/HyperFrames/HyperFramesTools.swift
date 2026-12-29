@@ -152,6 +152,7 @@ public enum HyperFramesTools {
                 let session = try await editor.requireSession()
                 let p = await session.project
                 let id = try args.string("id").map { EntityID($0) } ?? .random("hf")
+                try checkNewID(id)
                 guard !p.containsID(id) else { throw EditorError(.conflict, "id \(id) is in use") }
                 let duration = try args.double("duration")!
                 guard duration > 0 else { throw EditorError.invalid("duration must be above 0", parameter: "duration") }

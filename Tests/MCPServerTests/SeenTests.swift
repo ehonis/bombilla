@@ -44,6 +44,8 @@ import Testing
         (_, error) = try await call("2", "media_import", ["paths": .array([])])
         (_, error) = try await call("2", "track_add", track)
         #expect(error.contains("another agent"), "\(error)")
+        (_, error) = try await call("2", "hf_create", ["name": .string("Intro"), "duration": .number(1), "id": .string("scenes/intro")])
+        #expect(error.contains("without /"), "\(error)")
         // A refused composition leaves nothing behind, so the retry works.
         let comp: [String: JSONValue] = ["name": .string("Intro"), "duration": .number(1), "id": .string("intro")]
         (_, error) = try await call("2", "hf_create", comp)

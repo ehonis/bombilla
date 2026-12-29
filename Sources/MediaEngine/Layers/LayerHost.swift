@@ -295,8 +295,14 @@ public actor LayerHost {
             if let t = asked[hash] { _ = await t.result; continue }
             let t = Task { try await self.make(job) }
             asked[hash] = t
-            defer { asked[hash] = nil }
-            try await withTaskCancellationHandler { try await t.value } onCancel: { t.cancel() }
+            do { try await withTaskCancellationHandler { try await t.value } onCancel: { t.cancel() } } catch {
+                asked[hash] = nil
+                // `pump` left this piece to us: say what went wrong with it, or hand it back.
+                if !(error is CancellationError || Task.isCancelled) { failures[hash] = (error as? EditorError)?.message ?? "\(error)" }
+                if let f = followed { follow(f.project, package: f.package) }
+                throw error
+            }
+            asked[hash] = nil
         }
         failures[hash] = nil
     }

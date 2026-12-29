@@ -224,6 +224,11 @@ public struct RemoveMarkers: EditorCommand {
 
 /// Fails when a caller-chosen id is already taken.
 func requireUnusedID(_ id: EntityID, in p: Project) throws {
-    guard id.isName else { throw EditorError.invalid("an id is 1 to 200 characters, without / and not starting with a dot", parameter: "id") }
+    try checkNewID(id)
     if p.containsID(id) { throw EditorError(.conflict, "id \(id) is already used", parameter: "id") }
+}
+
+/// Fails for an id that could not name a folder.
+public func checkNewID(_ id: EntityID) throws {
+    guard id.isName else { throw EditorError.invalid("an id is 1 to 200 characters, without / and not starting with a dot", parameter: "id") }
 }
