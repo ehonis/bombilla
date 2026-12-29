@@ -2,6 +2,7 @@ import AVFoundation
 import Accelerate
 import CryptoKit
 import EditorCore
+import EditorKit
 import Foundation
 
 /// Streams sound as 48 kHz interleaved float samples (at most two channels),
@@ -154,8 +155,7 @@ public actor LevelCache {
     private let folder: URL
 
     public init() {
-        folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Bombilla/levels", isDirectory: true)
+        folder = Caches.folder("levels")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 

@@ -52,7 +52,7 @@ public enum MatteTools {
                 Parameter("folder", .string, "Folder of mask PNGs", required: true),
             ] + ToolCatalog.writeOptions) { editor, args in
                 let session = try await editor.requireSession()
-                let p = await session.project
+                let p = await session.local
                 let a = try footage(p, EntityID(try args.requiredString("id")))
                 let src = URL(fileURLWithPath: (try args.requiredString("folder") as NSString).expandingTildeInPath, isDirectory: true)
                 let list = MatteStore.importedMasks(src)
@@ -82,7 +82,7 @@ public enum MatteTools {
                 Parameter("chunks", .array(.integer), "Only these chunk indexes"),
             ]) { editor, args in
                 let session = try await editor.requireSession()
-                let p = await session.project
+                let p = await session.local
                 let assets = try targets(p, args)
                 guard !assets.isEmpty else { throw EditorError.invalid("no footage on the timeline has a matte; turn one on with media.setMatte") }
                 let only = try args.values["chunks"]?.arrayValue.map { Set($0.compactMap { $0.doubleValue.map { Int($0) } }) }
@@ -108,7 +108,7 @@ public enum MatteTools {
                 Parameter("worst", .integer, "How many worst frames to list; default 12"),
             ]) { editor, args in
                 let session = try await editor.requireSession()
-                let p = await session.project
+                let p = await session.local
                 let seconds = editor.settings.current.matte.chunkSeconds
                 var out: [JSONValue] = []
                 for a in try targets(p, args) {
@@ -149,7 +149,7 @@ public enum MatteTools {
                 Parameter("path", .string, "Also save the PNG to this file"),
             ]) { editor, args in
                 let session = try await editor.requireSession()
-                let p = await session.project
+                let p = await session.local
                 guard let a = try targets(p, args).first else { throw EditorError.invalid("no matte", parameter: "id") }
                 let times = (args.values["sourceTimes"]?.arrayValue ?? []).compactMap(\.doubleValue)
                 guard !times.isEmpty, times.count <= 24 else { throw EditorError.invalid("give 1 to 24 source times", parameter: "sourceTimes") }

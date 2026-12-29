@@ -120,7 +120,8 @@ of it. Writes are atomic file replacements; a removed note goes to the Trash.
 `agent.onboard` reads the index, `spec.md` and `progress.md`, and compares
 the newest note revision with the project to list the commands applied since.
 
-Media stays where it is. Caches live outside the package and can be deleted at
+Media stays where it is until `footage.copy` is asked to move it. Previews of
+footage live in the package's `previews` folder. Caches live outside the package and can be deleted at
 any time without losing work.
 
 ## Commands
@@ -181,8 +182,10 @@ convert back to the exact tick; saved files are read with a wider limit
 ### Decoding
 
 VideoToolbox hardware decoding of the original files through AVFoundation.
-No proxy files are generated. A clip that cannot be decoded in real time is
-reported to the caller, and nothing is transcoded silently.
+Small previews are made only when asked for and used where the original is not
+connected (see Footage); an export never reads one unless it is asked for a
+draft. A clip that cannot be decoded in real time is reported to the caller,
+and nothing is transcoded silently.
 
 The compositor offers the decoders a list of pixel formats and each decoder
 hands over one it produces natively: 10-bit HEVC arrives as `x420`, 8-bit as
@@ -924,6 +927,56 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
   8.7 s (1.6x), re-export with nothing changed 0.12 s. Exported frame against
   the editor's own frame: mean difference 1.3 of 255, the encoding loss.
 
+## Footage
+
+`footage.list` reads every clip, sound and picture under a card or folder, six
+files at a time, and orders them by when they were recorded. `footage.import`
+adds the chosen ones where they are and makes a preview of each.
+
+- **A preview is the same clip, smaller.** It has the frame times, sound,
+  colour tags, bit depth and stored rotation of its original, so a cut, a
+  crop, a tracked face or a grade made on it is right for the original. Tests
+  compare both for all four rotations with uneven frame times.
+- It is HEVC, `footage.previewSize` on the longest side (1280), with a
+  keyframe twice a second and no frame that needs a later one, so it scrubs
+  well. A file that is small already, or has transparency, is copied instead.
+- It is found by the original's name, size and date. The project never names
+  it, so previews can be deleted and made again. They are in the package, so a
+  project copied to a laptop can be edited there.
+- `Project.here` puts the file to read on this Mac into a copy of the project:
+  the original, else the preview. Playing, looking, analysing and exporting go
+  through it; commands store only the original's path.
+- **Taking a card out.** macOS asks running programs before it ejects a disk
+  (DiskArbitration). The app then counts the disk as gone, closes its files
+  and goes on from the previews. A lost file without a preview is
+  named, and the rest of the film still plays.
+- `footage.copy` copies the originals that any version of the film or a card
+  of its plan uses, whole, reads each copy back and compares SHA-256, and only
+  then points the project at it. It checks the free space first.
+- Measured on an M-series Mac mini: 40 s of 4K 60 fps 10-bit HEVC at 100 Mbit/s became previews
+  in 3.6 s (11 times real time), 513 MB to 26 MB.
+
+### Exporting on another Mac
+
+`export.start` with `on` exports on a Mac that has the originals. ssh carries
+it: one run of `bombilla remote` there per request, JSON lines on standard
+input and output, and rsync for files. Nothing listens on the network, and no
+password is ever asked for or stored.
+
+1. Originals are found there by path, else by name and size in the Mac's
+   `footage` folders. A file only this Mac has, such as music, is sent.
+2. Everything made by code is rendered here and sent as video, so nothing has
+   to be installed there and no code of the project runs there.
+3. The project, the sender's settings (without its token) and effects go to a
+   folder of their own in that Mac's cache; the export runs with that folder as
+   its settings and cache. Segments stay there, so a second export after an
+   edit renders and sends only what changed.
+4. The finished file comes back and is moved into place.
+
+Splitting one export over several Macs is left out on purpose: on a 20 s clip,
+copying took as long as rendering. `scripts/e2e_two_macs.py` runs the whole
+path with a stand-in for ssh and compares the frames with a local export.
+
 ## Performance targets
 
 Measured and kept as automated tests. The numbers are
@@ -940,7 +993,7 @@ timed many times longer than alone.
 | Applying a 500-command batch | under 250 ms |
 | Opening a 2,000-clip project | under 1 s |
 | Memory while idle with a project open | under 400 MB (measured: 108 MB idle, 123 MB playing 4K) |
-| Disk written on import | none beyond small analysis caches |
+| Disk written on import | none beyond small analysis caches; with previews, about 40 MB a minute |
 | Export of 2K 60 fps HEVC | faster than real time |
 
 ## Build and distribution

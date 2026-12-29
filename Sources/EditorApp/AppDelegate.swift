@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var server: HTTPTransport?
     var window: MainWindowController!
     var serverStatus = "MCP: starting"
+    private var disks: DiskWatch?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let settings: UserSettingsStore
@@ -28,6 +29,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.showWindow(nil)
         NSApp.activate()
         startServer(settings)
+        disks = DiskWatch { [weak self] leaving in
+            guard let self else { return }
+            if leaving { await runtime.player.reopen() } else { await runtime.player.rebuild() }
+            window.mediaPanel.lookAgain()
+            if !leaving { footageWindow?.reload() }
+        }
         Task { await window.followSessions() }
         Task { await window.followLayers() }
         // A project opened from Finder, else the last one.
@@ -126,6 +133,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await window.importAndAppend(urls) }
     }
 
+    private(set) var footageWindow: FootageWindow?
+    @objc func importFromCard(_ sender: Any?) {
+        if footageWindow == nil { footageWindow = FootageWindow(mainWindow: window) }
+        footageWindow?.showWindow(nil)
+        footageWindow?.reload()
+    }
+
+    /// File › Footage › Other Macs: where originals can stay and exports run.
+    @objc func otherMacs(_ sender: Any?) {
+        let macs = runtime.editor.settings.current.macs, names = macs.keys.sorted()
+        let a = NSAlert()
+        a.messageText = "Other Macs"
+        a.informativeText = "A Mac that keeps the footage and can export the film. It needs Bombilla and Remote Login, and ssh to it must work without a password."
+        let which = NSPopUpButton(frame: .zero, pullsDown: false), name = NSTextField(string: ""), ssh = NSTextField(string: ""), folders = NSTextField(string: "")
+        which.addItems(withTitles: ["New Mac"] + names)
+        (name.placeholderString, ssh.placeholderString, folders.placeholderString) = ("Studio", "studio or user@studio.local", "/Volumes/Footage, /Users/me/Movies")
+        let fill = PopupTarget {
+            let m = macs[which.titleOfSelectedItem ?? ""]
+            (name.stringValue, ssh.stringValue, folders.stringValue) = (m == nil ? "" : which.titleOfSelectedItem ?? "", m?.ssh ?? "", m?.footage.joined(separator: ", ") ?? "")
+        }
+        which.selectItem(at: names.isEmpty ? 0 : 1)
+        fill.changed()
+        (which.target, which.action) = (fill, #selector(PopupTarget.changed))
+        let grid = NSGridView(views: [[NSTextField(labelWithString: "Mac"), which], [NSTextField(labelWithString: "Name"), name],
+                                      [NSTextField(labelWithString: "ssh"), ssh], [NSTextField(labelWithString: "Footage in"), folders]])
+        grid.frame = NSRect(x: 0, y: 0, width: 380, height: 120)
+        name.widthAnchor.constraint(greaterThanOrEqualToConstant: 270).isActive = true
+        a.accessoryView = grid
+        a.addButton(withTitle: "Save and Check")
+        a.addButton(withTitle: "Cancel")
+        if !names.isEmpty { a.addButton(withTitle: "Forget") }
+        let answer = withExtendedLifetime(fill) { a.runModal() }
+        let old = which.indexOfSelectedItem > 0 ? which.titleOfSelectedItem : nil
+        if answer == .alertThirdButtonReturn, let old { return run("mac.remove", ["name": .string(old)]) }
+        guard answer == .alertFirstButtonReturn else { return }
+        let new = name.stringValue.trimmingCharacters(in: .whitespaces)
+        let list = folders.stringValue.split(separator: ",").map { JSONValue.string($0.trimmingCharacters(in: .whitespaces)) }
+        Task {
+            var args: [String: JSONValue] = ["name": .string(new), "ssh": .string(ssh.stringValue.trimmingCharacters(in: .whitespaces)), "footage": .array(list)]
+            if let old, let tool = macs[old]?.tool { args["tool"] = .string(tool) }
+            guard await window.callTool("mac.set", .object(args)) != nil else { return }
+            if let old, old != new { await window.runTool("mac.remove", .object(["name": .string(old)])) }
+            window.show("asking \(new)…")
+            if let r = await window.callTool("mac.check", .object(["name": .string(new)])) { window.show("\(new) answers: Bombilla \(r["version"]?.stringValue ?? ""), \(Int(r["freeGB"]?.doubleValue ?? 0)) GB free") }
+        }
+    }
+
+    @objc func makePreviews(_ sender: Any?) { Task { await window.makePreviews() } }
+
+    private func folder(_ message: String, _ prompt: String) -> URL? {
+        let panel = NSOpenPanel()
+        (panel.canChooseDirectories, panel.canChooseFiles, panel.canCreateDirectories) = (true, false, true)
+        (panel.message, panel.prompt) = (message, prompt)
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    @objc func copyFootage(_ sender: Any?) {
+        guard window.project != nil else { window.show("open or create a project first"); return }
+        guard let f = folder("Where to copy the footage the film uses. A folder of its own is best.", "Copy Here") else { return }
+        Task { await window.copyFootage(to: f) }
+    }
+
+    @objc func findFootage(_ sender: Any?) {
+        guard window.project != nil else { window.show("open or create a project first"); return }
+        guard let f = folder("Where to look for files that moved. The folders in it are searched too.", "Look Here") else { return }
+        Task { await window.findFootage(in: f) }
+    }
+
     /// File › Export: a preset and a file, then the same export.start an agent uses.
     @objc func exportFile(_ sender: Any?) {
         let presets = runtime.editor.settings.current.exportPresets
@@ -148,14 +223,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let target = PopupTarget(update)
         popup.target = target
         popup.action = #selector(PopupTarget.changed)
-        let stack = NSStackView(views: [NSTextField(labelWithString: "Preset:"), popup, summary])
+        // Other Macs that were set up can do it, with the originals they have.
+        let macs = runtime.editor.settings.current.macs.keys.sorted(), on = NSPopUpButton(frame: .zero, pullsDown: false)
+        on.addItems(withTitles: ["This Mac"] + macs)
+        let draft = NSButton(checkboxWithTitle: "Draft from previews", target: nil, action: nil)
+        draft.toolTip = "Use the small previews where the originals are not connected"
+        let missing = window.mediaPanel.rows.contains { Previews.fits($0) && $0.original(package: window.window?.representedURL) == nil }
+        let stack = NSStackView(views: [NSTextField(labelWithString: "Preset:"), popup] + (macs.isEmpty ? [] : [NSTextField(labelWithString: "On:"), on]) + (missing ? [draft] : []) + [summary])
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         panel.accessoryView = stack
         let ok = panel.runModal() == .OK
         _ = target
         guard ok, let url = panel.url, let preset = popup.titleOfSelectedItem else { return }
         // The save panel already asked about replacing an existing file.
-        Task { await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path)) }
+        let mac = on.indexOfSelectedItem > 0 ? on.titleOfSelectedItem : nil
+        Task { await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path), on: mac, draft: draft.state == .on) }
     }
 
     @objc func saveFrame(_ sender: Any?) { window.saveStill() }
@@ -431,6 +513,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Project Settings…", #selector(projectSettings(_:)), ";", [.command, .option]),
             .separator(),
             item("Import Media…", #selector(importMedia(_:)), "i"),
+            item("Import from Card…", #selector(importFromCard(_:)), "i", [.command, .shift]),
+            sub("Footage", [
+                item("Make Previews", #selector(makePreviews(_:))),
+                item("Copy Used Footage…", #selector(copyFootage(_:))),
+                item("Find Missing Files…", #selector(findFootage(_:))),
+                .separator(),
+                item("Other Macs…", #selector(otherMacs(_:))),
+            ]),
             .separator(),
             item("Export…", #selector(exportFile(_:)), "e"),
             item("Save Frame…", #selector(saveFrame(_:)), "e", [.command, .shift]),

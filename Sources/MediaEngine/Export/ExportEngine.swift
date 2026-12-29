@@ -33,6 +33,8 @@ public enum ExportEngine {
         public var projectRevision: Int
         /// What to look at before showing the file to anyone.
         public var warnings: [String]?
+        /// The Mac it was rendered on, when not this one.
+        public var on: String?
     }
 
     struct Segment: Sendable {
@@ -50,8 +52,7 @@ public enum ExportEngine {
     }
 
     public static var cacheRoot: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Bombilla/export", isDirectory: true)
+        Caches.folder("export")
     }
 
     /// Changes whenever the way frames are rendered or encoded changes, so
@@ -64,7 +65,8 @@ public enum ExportEngine {
         let t0 = Date()
         let issues = preset.problems()
         guard issues.isEmpty else { throw EditorError.invalid("export settings: " + issues.joined(separator: "; ")) }
-        var p = source
+        // Footage is read where it is on this Mac.
+        var p = source.here(package: await media.editor.session?.url)
         p.settings = preset.settings(for: source.settings)
         guard p.duration.ticks > 0 else { throw EditorError.invalid("the timeline is empty") }
         if !p.luts.isEmpty {
@@ -124,7 +126,12 @@ public enum ExportEngine {
         var hasher = SegmentHasher(project: p, preset: preset, hyperframes: hfDigest)
         if options.speedOverQuality { hasher.encoder = Data("speedOverQuality".utf8) }
         hasher.mattes = matteDigest
-        if !matteDigest.isEmpty || !hfDigest.isEmpty, let d = try? JSONEncoder().encode(matteSettings) { hasher.matteSettings = d }
+        if !matteDigest.isEmpty || !hfDigest.isEmpty {
+            // In one order: a run of the program must name them as the last one did.
+            let enc = JSONEncoder()
+            enc.outputFormatting = .sortedKeys
+            hasher.matteSettings = try enc.encode(matteSettings)
+        }
         var segments: [Segment] = []
         var first = 0
         while first < totalFrames {
@@ -174,6 +181,7 @@ public enum ExportEngine {
         // Audio in one pass, then the join.
         try await progress(segments.count, segments.count, "rendering the sound")
         let audioURL: URL? = try await renderAudio(built, preset, to: folder.appendingPathComponent("tmp/\(UUID().uuidString).\(preset.audioCodec == .pcm ? "caf" : "m4a")"))
+        defer { if let audioURL { try? FileManager.default.removeItem(at: audioURL) } }
         try await progress(segments.count, segments.count, "joining")
         try await join(segments.map(\.url), audio: audioURL, duration: Time(ticks: frame.ticks * Int64(totalFrames)),
                        container: preset.container, to: output)

@@ -1,3 +1,4 @@
+import EditorKit
 import AVFoundation
 import CoreVideo
 import Foundation
@@ -12,8 +13,7 @@ enum Filler {
     private static let lock = NSLock()
 
     static var url: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Bombilla", isDirectory: true).appendingPathComponent("filler-black-1s.mov")
+        Caches.root.appendingPathComponent("filler-black-1s.mov")
     }
 
     /// The filler and its video track, made the first time they are needed.

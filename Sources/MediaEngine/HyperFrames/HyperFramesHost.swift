@@ -52,8 +52,7 @@ public actor HyperFramesHost {
     static let engineVersion = "hf-slices-2"
 
     public static func cacheFolder(project: EntityID, asset: EntityID) -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Bombilla/hyperframes/\(project.raw)/\(asset.raw)", isDirectory: true)
+        Caches.folder("hyperframes/\(project.raw)/\(asset.raw)")
     }
 
     // MARK: reading
@@ -73,6 +72,8 @@ public actor HyperFramesHost {
     /// The HyperFrames version the command runs, asked once.
     func hfVersion() async -> String {
         if let version { return version }
+        // Rendered on another Mac: this one only has to know with what.
+        if let known = ProcessInfo.processInfo.environment["BOMBILLA_HF_VERSION"], !known.isEmpty { return known }
         let r = (try? await Self.run(settings.current.hyperframes.command + ["--version"], timeout: 300))?.output ?? "unknown"
         let v = r.split(separator: "\n").last.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? "unknown"
         version = v
@@ -130,7 +131,7 @@ public actor HyperFramesHost {
             guard v.isRegularFile == true, rel != "index.html", !hosted.contains(rel) else { continue }
             let size = v.fileSize ?? 0
             if size < 2_000_000, let d = try? Data(contentsOf: url) { parts.append("\(rel):\(Self.digest(d))") }
-            else { parts.append("\(rel):\(size):\(v.contentModificationDate?.timeIntervalSince1970 ?? 0)") }
+            else { parts.append("\(rel):\(size):\(Int((v.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000))") }
         }
         return Self.digest(Data(parts.sorted().joined(separator: "\n").utf8))
     }

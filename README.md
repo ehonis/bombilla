@@ -10,8 +10,8 @@ project, at the same time. Built for personal use.
 - **Everything is a tool.** Every capability of the editor is an MCP tool, a
   menu item or key runs the same tool, and all of it shares one undo history.
 - **Nothing is flattened.** Cuts, looks, effects and animated layers stay
-  editable data in the project folder. Source footage is never copied or
-  changed.
+  editable data in the project folder. Source footage is never changed,
+  and copied only when you ask.
 - **Graphics are code you can both change.** Titles, counters, wipes and sounds
   come from HTML or any program, with their source in the project and a slider,
   field or colour well for everything worth changing. Code in a project from
@@ -26,6 +26,10 @@ project, at the same time. Built for personal use.
   footage, take the checklist to the shoot on your phone, and see above the
   timeline what is missing and where the cut drifted. Pin comments to a moment;
   you and the agent answer and resolve them.
+- **The card can go back in the camera.** See every clip on a card, tick what
+  you want, and edit from small previews inside the project. Copy only what
+  the film uses. Or leave the originals on another Mac: edit on the laptop and
+  export there.
 - **Made for real footage.** Metal rendering, and an export that re-renders only
   what changed.
 
@@ -59,6 +63,13 @@ claude mcp add bombilla -- ssh <mac> /Applications/Bombilla.app/Contents/Helpers
 
 [docs/agent-guide.md](docs/agent-guide.md) is the guide agents follow; the
 `agent_onboard` tool gives them the short version.
+
+## Export on another Mac
+
+The Mac with the footage needs Bombilla and Remote Login (System Settings ›
+General › Sharing), and ssh to it must work without a password. Add it with
+File › Footage › Other Macs, or ask your agent to. File › Import from Card then
+lists that Mac's cards and folders too, and the export panel has it under "On".
 
 ## Try it
 

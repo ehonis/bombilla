@@ -91,6 +91,17 @@ extension MainWindowController {
                     return w.value.uiState()
                 }
             },
+            Tool("ui.footage", .manage, "Open the window that shows a card or folder with pictures of its clips, for the person to tick what to import. Without a path it shows the first card.", [
+                Parameter("path", .string, "Card or folder"),
+                Parameter("on", .string, "Another Mac (mac.set) it is on"),
+            ]) { _, args in
+                let path = try args.string("path"), mac = try args.string("on")
+                return await MainActor.run {
+                    (NSApp.delegate as? AppDelegate)?.importFromCard(nil)
+                    if let path { (NSApp.delegate as? AppDelegate)?.footageWindow?.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
+                    return .object(["window": .string("Import from Card")])
+                }
+            },
             Tool("ui.comment", .manage, "Ask the person for a comment on the playhead or the marked range, as ⇧M does. To write one yourself use comment_add.") { _, _ in
                 await MainActor.run { DispatchQueue.main.async { w.value.askForComment() }; return .object(["asked": .bool(true)]) }
             },
@@ -823,10 +834,6 @@ extension MainWindowController {
             let verified = exported ? (try? await call("export.verify", ["path": .string(out.path)])) : nil
             check("export from the window writes a playable file", exported && (verified?["frames"]?.doubleValue ?? 0) > 0,
                   "\(message?.0 ?? "") frames \(verified?["frames"]?.doubleValue ?? 0)")
-            try? FileManager.default.trashItem(at: out, resultingItemURL: nil)
-            // Only now: the picture is on the timeline that was exported.
-            try? FileManager.default.trashItem(at: png, resultingItemURL: nil)
-
             // The Accent panel: pick a colour in the well and save.
             if let well = accentPanel.allSubviews.compactMap({ $0 as? NSColorWell }).first,
                let save = accentPanel.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Save pick" }) {
@@ -841,6 +848,12 @@ extension MainWindowController {
             try await testPicture { check($0, $1, $2) }
             try await testColour { check($0, $1, $2) }
             try await testPlan { check($0, $1, $2) }
+            try await testFootage(out) { check($0, $1, $2) }
+            // Only now: the picture is on the timeline that was exported and played.
+            try? FileManager.default.trashItem(at: png, resultingItemURL: nil)
+            await runtime.player.reopen()
+            check("a lost file is named and the rest still plays", runtime.player.built?.duration == (await currentProject()?.duration) && runtime.player.lastError?.contains(png.lastPathComponent) == true,
+                  runtime.player.lastError ?? "")
 
             // The skill's own picker page, when the setting names it: a colour
             // set in the page and its save button (by id) set the accent, and

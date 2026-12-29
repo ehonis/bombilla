@@ -83,7 +83,7 @@ public actor LayerHost {
     private func drop(_ id: UUID) { watchers[id] = nil }
 
     public static func cacheFolder(project: EntityID) -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Bombilla/layers/\(project.raw)", isDirectory: true)
+        Caches.folder("layers/\(project.raw)")
     }
 
     static func cacheFolder(project: EntityID, asset: EntityID) -> URL {

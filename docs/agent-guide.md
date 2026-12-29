@@ -111,6 +111,22 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 - `frame_captureSource` shows a media file before any editing.
 - `player_seek`, `player_play`, `player_jump` move the playhead the person sees.
 
+## Footage from a card or another Mac
+
+- `footage_cards` lists what is connected; `footage_list` with `path` lists
+  every clip on it. `ui_footage` opens the same list with pictures, for the
+  person to tick.
+- `footage_import` with `paths` adds them and makes small previews, as a job.
+  Then the card can be taken out: editing goes on with the previews.
+  `footage_status` says for every file whether the original is here.
+- `footage_copy` copies only what the film uses to a folder and compares every
+  copy. Show its `dryRun` first. `footage_find` finds files that moved.
+- An export needs the originals. It says which are missing; `draft: true` uses
+  the previews instead, for a look and never for the final file.
+- Originals on another Mac: `mac_set` with a name and how ssh reaches it, then
+  `on` in `footage_list`, `footage_import` and `export_start`. The originals
+  stay there and only previews travel. Bombilla must be installed on both.
+
 ## Sound, cuts and transcripts
 
 - `audio_findSilence` lists the pauses the cut rules would remove;

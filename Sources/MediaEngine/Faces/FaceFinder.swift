@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import EditorCore
+import EditorKit
 import Foundation
 import ImageIO
 import Vision
@@ -36,7 +37,7 @@ public actor FaceFinder {
 
     static func folder(_ a: MediaAsset) -> URL {
         let key = SHA256.hash(data: Data("\(version)|\(a.path)|\(a.fingerprint)".utf8)).prefix(10).map { String(format: "%02x", $0) }.joined()
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Bombilla/faces/\(key)", isDirectory: true)
+        return Caches.folder("faces/\(key)")
     }
 
     /// The faces between two source times (whole chunks around them).

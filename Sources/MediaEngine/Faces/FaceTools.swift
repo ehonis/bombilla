@@ -137,7 +137,7 @@ public enum FaceTools {
             Tool("face.find", .read, "The people whose faces show in a clip's footage: when, where and how large, the one seen most first. Runs on this Mac. The number of a person is what face_track takes.", [
                 Parameter("clip", .id, "Clip id", required: true),
             ]) { editor, args in
-                let p = try await editor.requireSession().project
+                let p = await (try await editor.requireSession()).local
                 let (c, a) = try clip(args, p)
                 return try await run("face.find") { ctx in
                     let s = try await seen(a, in: p, finder: media.faces) { try ctx.checkCancelled(); await ctx.progress($0, "looking for faces") }
@@ -166,7 +166,7 @@ public enum FaceTools {
                 Parameter("name", .string, "Name"),
             ]) { editor, args in
                 let session = try await editor.requireSession()
-                let p = await session.project
+                let p = await session.local
                 let (_, a) = try clip(args, p)
                 let who = try args.int("person"), everyone = try args.bool("everyone") ?? false
                 let again = try args.string("cover").map { EntityID($0) }
@@ -214,7 +214,7 @@ public enum FaceTools {
                     try ctx.checkCancelled()
                     let steps = made
                     _ = try await EditContext.recording { try await session.apply(steps.map { PutCover(cover: $0) }) }
-                    let q = await session.project
+                    let q = await session.local
                     let left = try await uncovered(q, finder: media.faces, only: Set(q.tracks.flatMap(\.clips).filter { $0.asset == a.id }.map(\.id)))
                     return .object(["covers": .array(zip(made, chosen).map { c, who in
                         .object(["id": .string(c.id.raw), "name": .string(c.name), "foundIn": .number(Double(who.found)), "of": .number(Double(who.frames.count))])
@@ -224,7 +224,7 @@ public enum FaceTools {
             Tool("face.check", .read, "Every stretch of the timeline where a face shows and is not covered, with the clip, the time and where the face is. An empty list means none was found; look at the picture too, a face can be missed.", [
                 Parameter("clips", .array(.id), "Only these clips; default all"),
             ]) { editor, args in
-                let p = try await editor.requireSession().project
+                let p = await (try await editor.requireSession()).local
                 let only = try args.strings("clips").map { Set($0.map { EntityID($0) }) }
                 return try await run("face.check") { ctx in
                     let list = try await uncovered(p, finder: media.faces, only: only) { try ctx.checkCancelled(); await ctx.progress($0, $1) }

@@ -10,6 +10,10 @@ import MediaEngine
 //   bombilla mcp                MCP over standard input and output, for the open app;
 //                               opens it when it is closed (--no-launch: does not)
 //   bombilla stdio              the same without the app: this process is the editor
+//   bombilla footage [FOLDER]   what is on a card or in a folder; without one, the cards
+//   bombilla export PROJECT FILE [--preset NAME] [--footage FOLDER]... [--draft] [--overwrite]
+//                               exports a project, for a Mac that has the originals
+//   bombilla remote             the other end of an export from another Mac; ssh starts it
 //   bombilla allow PROJECT      lets the code in a project from elsewhere run on this Mac
 //   bombilla info               where settings live and how to connect a client
 //   bombilla tools              every tool with one line about it
@@ -26,9 +30,9 @@ func option(_ name: String) -> String? {
     return args[i + 1]
 }
 
-let usage = "usage: bombilla mcp [--no-launch] | serve [--port N] | stdio | allow <project> | info | tools | version"
+let usage = "usage: bombilla mcp [--no-launch] | serve [--port N] | stdio | footage [folder] | export <project> <file> [--preset NAME] [--footage FOLDER] [--draft] [--overwrite] | allow <project> | info | tools | version"
 if command == "version" { print(Editor.version); exit(0) }
-if !["mcp", "serve", "stdio", "allow", "info", "tools"].contains(command) {
+if !["mcp", "serve", "stdio", "allow", "footage", "export", "remote", "info", "tools"].contains(command) {
     print(usage)
     exit(command == "help" ? 0 : 2)
 }
@@ -75,6 +79,27 @@ if command == "allow" {
         exit(1)
     } catch {
         log("\((error as? EditorError)?.message ?? "\(error)")")
+        exit(1)
+    }
+}
+if command == "remote" { exit(await MacServer.run(settings: settings)) }
+if command == "footage" || command == "export" {
+    do {
+        if command == "footage" { try await HeadlessCommands.footage(args.dropFirst().first); exit(0) }
+        var names: [String] = [], folders: [String] = [], i = 1
+        while i < args.count {
+            if ["--preset", "--footage"].contains(args[i]) { if args[i] == "--footage", i + 1 < args.count { folders.append(args[i + 1]) }; i += 2; continue }
+            if !args[i].hasPrefix("--") { names.append(args[i]) }
+            i += 1
+        }
+        guard names.count == 2 else { print(usage); exit(2) }
+        let r = try await HeadlessCommands.export(names[0], to: names[1], preset: option("preset") ?? "youtube", footage: folders, draft: args.contains("--draft"),
+                                                  replace: args.contains("--overwrite"), settings: settings) { log($0) }
+        for w in r.warnings ?? [] { log("look at this first: \(w)") }
+        print("\(r.path)  \(r.width)×\(r.height)  \(r.frames) frames in \(Int(r.totalSeconds.rounded())) s")
+        exit(0)
+    } catch {
+        log((error as? EditorError)?.message ?? "\(error)")
         exit(1)
     }
 }

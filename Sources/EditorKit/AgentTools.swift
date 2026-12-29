@@ -12,6 +12,7 @@ public enum AgentTools {
         "If notes are older than the project (changesSinceNotes), history_list since their revision shows what changed.",
         "Look with timeline_get, clip_list, frame_sheet and frame_capture; read speech with transcript_find and transcript_get instead of watching the video.",
         "Edit with the write tools; use batch_apply for many edits (one step, one undo); dryRun checks, ifRevision refuses stale state.",
+        "Footage on a card or another Mac: footage_cards, footage_list, footage_import. Editing goes on from small previews when the original is away; footage_status says where each file is.",
         "Open comments (comment_list) are what the person wants looked at; a plan (plan_get, plan_compare) says what the film needs and what is still missing.",
         "Before you stop: notes_write progress (done, next, open questions) and keep spec current. Next time you start from there.",
     ]
