@@ -12,10 +12,11 @@ public enum MediaTools {
                 Parameter("maxWidth", .integer, "Largest width in pixels; default 720"),
                 Parameter("path", .string, "Also save the PNG to this file"),
             ]) { _, args in
-                let built = try await media.composition()
-                let t = try args.time("time")!.snapped(to: built.frameRate)
+                let at = try args.time("time")!
+                let (built, problems) = try await media.finished { TimeRange(start: at.snapped(to: $0.frameRate), duration: $0.frameRate.frameDuration) }
+                let t = at.snapped(to: built.frameRate)
                 let img = try await FrameCapture.timelineFrame(built, at: t, maxWidth: try args.int("maxWidth") ?? 720)
-                return try imageResult(img, time: t, path: try args.string("path"))
+                return try imageResult(img, time: t, path: try args.string("path"), problems: problems)
             },
             Tool("frame.sheet", .read, "Frames over a time range in one grid image, each labelled with its time.", [
                 Parameter("start", .seconds, "Range start; default 0"),
@@ -25,9 +26,10 @@ public enum MediaTools {
                 Parameter("frameWidth", .integer, "Width of each frame in pixels; default 240"),
                 Parameter("path", .string, "Also save the PNG to this file"),
             ]) { _, args in
-                let built = try await media.composition()
                 let start = try args.time("start") ?? .zero
-                let end = Time.min(try args.time("end") ?? built.duration, built.duration)
+                let until = try args.time("end")
+                let (built, problems) = try await media.finished { TimeRange(start: start, duration: Time.max(.zero, Time.min(until ?? $0.duration, $0.duration) - start)) }
+                let end = Time.min(until ?? built.duration, built.duration)
                 let count = try args.int("count") ?? 12
                 guard (1...48).contains(count) else { throw EditorError.invalid("count must be 1 to 48", parameter: "count") }
                 guard end > start else { throw EditorError.invalid("end must be after start", parameter: "end") }
@@ -41,7 +43,7 @@ public enum MediaTools {
                 guard let sheet = FrameCapture.sheet(frames, columns: try args.int("columns") ?? 4) else {
                     throw EditorError(.io, "cannot draw the sheet")
                 }
-                return try imageResult(sheet, time: nil, path: try args.string("path"))
+                return try imageResult(sheet, time: nil, path: try args.string("path"), problems: problems)
             },
             Tool("frame.captureSource", .read, "A frame of a media file as stored, before cuts, speed, transform or colour.", [
                 Parameter("asset", .id, "Media asset id", required: true),
@@ -58,12 +60,13 @@ public enum MediaTools {
         ]
     }
 
-    public static func imageResult(_ img: CGImage, time: Time?, path: String?) throws -> JSONValue {
+    public static func imageResult(_ img: CGImage, time: Time?, path: String?, problems: [String] = []) throws -> JSONValue {
         let png = try FrameCapture.png(img)
         var o: [String: JSONValue] = [
             "width": .number(Double(img.width)), "height": .number(Double(img.height)),
             "images": .array([.object(["mimeType": .string("image/png"), "data": .string(png.base64EncodedString())])]),
         ]
+        if !problems.isEmpty { o["problems"] = .array(problems.map { .string($0) }) }
         if let time { o["time"] = .number(time.seconds) }
         if let path {
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<style>
+  html, body { margin: 0; height: 100%; }
+  div { position: absolute; left: 7vw; bottom: 9vh; color: #fff; font-family: "Helvetica Neue", sans-serif; text-shadow: 0 .4vw 3vw rgb(0 0 0 / .4); }
+  b { display: block; font-size: 30vw; line-height: .9; letter-spacing: -.05em; font-weight: 700; font-variant-numeric: tabular-nums; }
+  span { font-size: 5vw; font-weight: 500; opacity: .85; }
+</style>
+<div id="d"><b id="n"></b><span id="u"></span></div>
+<script>
+  window.render = (t, l) => {
+    const p = l.params, k = 1 - Math.pow(1 - Math.min(1, t / p.lands), 3)
+    n.textContent = Math.round(p.from + (p.to - p.from) * k)
+    u.textContent = p.unit
+    // It lands with a small push.
+    const after = t - p.lands
+    d.style.transform = `scale(${after > 0 ? 1 + .07 * Math.exp(-after * 9) * Math.cos(after * 26) : 1})`
+    d.style.transformOrigin = 'left bottom'
+    d.style.opacity = Math.min(1, t / .2, Math.max(0, (l.duration - t) / .25))
+  }
+</script>

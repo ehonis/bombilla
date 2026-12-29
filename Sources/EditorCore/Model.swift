@@ -17,6 +17,10 @@ public struct EntityID: Hashable, Comparable, Codable, Sendable, CustomStringCon
     }
 
     public var description: String { raw }
+    /// Whether it can name a file or a folder: it never points elsewhere.
+    public var isName: Bool {
+        !raw.isEmpty && raw.utf8.count <= 200 && !raw.hasPrefix(".") && !raw.unicodeScalars.contains { $0 == "/" || $0.value < 32 }
+    }
     public static func < (a: EntityID, b: EntityID) -> Bool { a.raw < b.raw }
 
     /// A new random identifier with the given prefix.
@@ -122,6 +126,8 @@ public enum MediaKind: String, Codable, Sendable {
     /// A still picture (PNG, JPEG, HEIC...), referenced where it is. Its
     /// clips last as long as they are placed: the source is endless.
     case image
+    /// Made by code kept in the project (`MediaAsset.layer`). `path` is empty.
+    case layer
 }
 
 /// Where the person matte of a footage file comes from.
@@ -132,6 +138,18 @@ public enum MatteSource: String, Codable, Sendable, CaseIterable {
     /// project package under `mattes/<asset id>/`, one PNG per source
     /// millisecond (the file name).
     case imported
+}
+
+extension MediaAsset {
+    /// A layer's code, controls and size, checked whenever it changes.
+    public func checkLayer() throws {
+        guard let layer else { return }
+        try layer.validate()
+        guard let v = info.video else { return }
+        guard (1...16_384).contains(v.width), (1...16_384).contains(v.height), v.frameRate == 0 || (1...240).contains(v.frameRate) else {
+            throw EditorError.invalid("layer \(id) has an impossible size or frame rate")
+        }
+    }
 }
 
 /// A file in the media pool. The file is referenced where it is, never copied.
@@ -145,9 +163,14 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
     public var kind: MediaKind
     /// The person matte of this footage, if one is wanted.
     public var matte: MatteSource?
+    /// The code that makes it, for `kind` layer.
+    public var layer: CodeLayer?
+    public var credit: Credit?
 
     public init(id: EntityID, path: String, name: String, fingerprint: String, info: MediaInfo, kind: MediaKind = .file,
-                matte: MatteSource? = nil) {
+                matte: MatteSource? = nil, layer: CodeLayer? = nil, credit: Credit? = nil) {
+        self.layer = layer
+        self.credit = credit
         self.id = id
         self.path = path
         self.name = name
@@ -166,10 +189,13 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
         info = try c.decode(MediaInfo.self, forKey: .info)
         kind = try c.decodeIfPresent(MediaKind.self, forKey: .kind) ?? .file
         matte = try c.decodeIfPresent(MatteSource.self, forKey: .matte)
+        layer = try c.decodeIfPresent(CodeLayer.self, forKey: .layer)
+        credit = try c.decodeIfPresent(Credit.self, forKey: .credit)
     }
 
     public var isHyperFrames: Bool { kind == .hyperframes }
-    public var isImage: Bool { kind == .image }
+    /// One picture for as long as it is placed: its source is endless.
+    public var isImage: Bool { kind == .image || layer?.output == .still }
 
     /// How long a still picture's source is: long enough for any clip.
     public static let stillDuration = Time(seconds: 86_400)
@@ -258,6 +284,9 @@ public struct Clip: Codable, Equatable, Sendable, Identifiable {
     /// Transform keyframes by property name (`KeyframeProperty`), each list
     /// sorted by source time.
     public var keyframes: [String: [Keyframe]] = [:]
+    public var mask: Mask?
+    /// The marker this clip moves with.
+    public var anchor: EntityID?
 
     public init(id: EntityID, asset: EntityID, start: Time, duration: Time,
                 sourceStart: Time, sourceDuration: Time) {
@@ -287,6 +316,8 @@ public struct Clip: Codable, Equatable, Sendable, Identifiable {
         look = try c.decodeIfPresent(EntityID.self, forKey: .look)
         effects = try c.decodeIfPresent([EffectInstance].self, forKey: .effects) ?? []
         keyframes = try c.decodeIfPresent([String: [Keyframe]].self, forKey: .keyframes) ?? [:]
+        mask = try c.decodeIfPresent(Mask.self, forKey: .mask)
+        anchor = try c.decodeIfPresent(EntityID.self, forKey: .anchor)
     }
 
     public var end: Time { start + duration }
@@ -424,6 +455,10 @@ public struct Project: Codable, Equatable, Sendable {
     public var looks: [Look]
     /// The owner's accent colour for motion graphics, when picked.
     public var accent: Accent?
+    /// Alternatives of this edit, once there is more than one.
+    public var versions: [Version] = []
+    /// The version being edited.
+    public var version: EntityID?
 
     public init(id: EntityID, name: String, settings: ProjectSettings) {
         self.formatVersion = Self.formatVersion
@@ -449,6 +484,8 @@ public struct Project: Codable, Equatable, Sendable {
         transcripts = try c.decodeIfPresent([Transcript].self, forKey: .transcripts) ?? []
         looks = try c.decodeIfPresent([Look].self, forKey: .looks) ?? []
         accent = try c.decodeIfPresent(Accent.self, forKey: .accent)
+        versions = try c.decodeIfPresent([Version].self, forKey: .versions) ?? []
+        version = try c.decodeIfPresent(EntityID.self, forKey: .version)
     }
 
     /// The look that applies to a clip: its own, else its track's.
@@ -493,6 +530,31 @@ public struct Project: Codable, Equatable, Sendable {
         }
     }
 
+    /// Refuses a project that no command could have made: a file from someone
+    /// else can say anything. Ids become folder names, sizes and times are
+    /// turned into whole numbers, so both are checked before anything uses them.
+    public func checkSound(versions all: Bool = true) throws {
+        func check(_ ok: Bool, _ what: String) throws { if !ok { throw EditorError.invalid("the project is damaged: \(what)") } }
+        let states = [versionState] + (all ? versions.map(\.state) : [])
+        let longest = Int64(1) << 50   // years, and far from overflowing
+        for id in [id] + media.map(\.id) { try check(id.isName, "bad id \"\(id.raw.prefix(80))\"") }
+        for a in media + states.flatMap(\.layers) {
+            try check(a.id.isName, "bad id \"\(a.id.raw.prefix(80))\"")
+            try check((0...longest).contains(a.info.duration.ticks), "media \(a.id) has an impossible length")
+            if let v = a.info.video {
+                try check((0...100_000).contains(v.width) && (0...100_000).contains(v.height) && v.frameRate >= 0 && v.frameRate <= 100_000, "media \(a.id) has an impossible size or frame rate")
+            }
+            try a.checkLayer()
+        }
+        for s in states {
+            try check((1...16_384).contains(s.settings.width) && (1...16_384).contains(s.settings.height), "impossible canvas")
+            for c in s.tracks.flatMap(\.clips) {
+                let times = [c.start, c.duration, c.sourceStart, c.sourceDuration, c.fadeIn, c.fadeOut]
+                try check(times.allSatisfy { (0...longest).contains($0.ticks) } && c.duration.ticks > 0, "clip \(c.id.raw.prefix(80)) has impossible times")
+            }
+        }
+    }
+
     public func trackIndex(_ id: EntityID) throws -> Int {
         guard let i = tracks.firstIndex(where: { $0.id == id }) else {
             throw EditorError.notFound("track", id)
@@ -524,6 +586,10 @@ public struct Project: Codable, Equatable, Sendable {
     /// Whether any object in the project has this id. A plain scan, no allocation.
     public func containsID(_ x: EntityID) -> Bool {
         if id == x { return true }
+        if versions.contains(where: { $0.id == x }) { return true }
+        for s in otherStates where s.markers.contains(where: { $0.id == x }) || s.layers.contains(where: { $0.id == x })
+            || s.looks.contains(where: { $0.id == x || $0.picked.contains { $0.id == x } })
+            || s.tracks.contains(where: { $0.id == x || $0.clips.contains { $0.id == x || $0.effects.contains { $0.id == x } } }) { return true }
         if media.contains(where: { $0.id == x }) || markers.contains(where: { $0.id == x }) || transcripts.contains(where: { $0.id == x }) || looks.contains(where: { $0.id == x || $0.picked.contains { $0.id == x } }) { return true }
         for t in tracks where t.id == x || t.clips.contains(where: { $0.id == x || $0.effects.contains { $0.id == x } }) { return true }
         return false
@@ -533,6 +599,7 @@ public struct Project: Codable, Equatable, Sendable {
         var s = Set<EntityID>()
         s.insert(id)
         for m in media { s.insert(m.id) }
+        for v in versions { s.insert(v.id) }
         for t in tracks { s.insert(t.id); for c in t.clips { s.insert(c.id); for e in c.effects { s.insert(e.id) } } }
         for m in markers { s.insert(m.id) }
         for t in transcripts { s.insert(t.id) }

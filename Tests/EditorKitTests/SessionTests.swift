@@ -44,6 +44,45 @@ func manyClips(_ n: Int) -> [any EditorCommand] {
         try await s.close()
     }
 
+    /// A project file can say anything; what no command could have made is
+    /// refused before a path or a size comes out of it.
+    @Test func aProjectNoCommandCouldMakeDoesNotOpen() async throws {
+        let digest = String(repeating: "a", count: 64)
+        func layer(_ files: [String: String], rate: Double = 30) -> MediaAsset {
+            MediaAsset(id: "layer_a", path: "", name: "a", fingerprint: "", info: MediaInfo(duration: Time(seconds: 1), video: VideoInfo(width: 64, height: 64, frameRate: rate, codec: "layer"), audio: nil),
+                       kind: .layer, layer: CodeLayer(engine: .html, output: .frames, files: files, entry: "index.html"))
+        }
+        var bad: [Project] = Array(repeating: seededProject(), count: 6)
+        bad[0].id = "../../../../Movies"
+        bad[1].media[0].id = "../cam"
+        bad[2].media.append(layer(["index.html": digest, "../home/.zshenv": digest]))
+        bad[3].media.append(layer(["index.html": digest], rate: 1e300))
+        bad[4].media.append(layer(["index.html": "../../secret"]))
+        bad[5].tracks[0].clips = [Clip(id: "c", asset: "cam", start: Time(ticks: .max - 5), duration: Time(seconds: 1), sourceStart: .zero, sourceDuration: Time(seconds: 1))]
+        for (i, p) in bad.enumerated() {
+            let url = tempDir().appendingPathComponent("p\(i)")
+            let s = try EditorSession.create(at: url, project: p)
+            await s.abandonForTesting()
+            await #expect(throws: EditorError.self, "project \(i)") { _ = try await EditorSession.open(at: url) }
+        }
+        let good = tempDir().appendingPathComponent("good")
+        var p = seededProject()
+        p.media.append(layer(["index.html": digest]))
+        try await EditorSession.create(at: good, project: p).close()
+        try await EditorSession.open(at: good).close()
+    }
+
+    /// A stored file is trusted by its name only as long as it is what the name says.
+    @Test func aDamagedStoredFileIsReplaced() throws {
+        let files = ProjectFiles(package: tempDir()), data = Data("library".utf8)
+        let name = try files.store(data, as: "lib.js")
+        try Data("other".utf8).write(to: files.url(name))
+        #expect(throws: EditorError.self) { try files.read(name) }
+        #expect(try files.store(data, as: "lib.js") == name)
+        #expect(try files.read(name) == data)
+        #expect(throws: EditorError.self) { try files.write(["../out.js": name], to: tempDir().appendingPathComponent("in")) }
+    }
+
     @Test func staleRevisionAndDryRunChangeNothing() async throws {
         let s = try EditorSession.create(at: tempDir().appendingPathComponent("p"), project: seededProject())
         let r = try await s.apply([AddClip(track: "main", asset: "cam", sourceDuration: Time(seconds: 10))], dryRun: true)

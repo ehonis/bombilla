@@ -75,9 +75,11 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
         table.reloadData()
         table.selectRowIndexes(IndexSet(rows.indices.filter { picked.contains(rows[$0].id) }), byExtendingSelection: false)
-        let missing = rows.filter { !FileManager.default.fileExists(atPath: $0.path) }.count
-        info.stringValue = "\(rows.count) files" + (missing > 0 ? " · \(missing) missing: select and Relink" : "")
+        let missing = rows.filter(Self.missing).count
+        info.stringValue = "\(rows.count) items" + (missing > 0 ? " · \(missing) missing: select and Relink" : "")
     }
+
+    private static func missing(_ a: MediaAsset) -> Bool { a.layer == nil && !FileManager.default.fileExists(atPath: a.path) }
 
     private var used: Set<EntityID> { Set(project?.tracks.flatMap { $0.clips.map(\.asset) } ?? []) }
     var selected: [MediaAsset] { table.selectedRowIndexes.compactMap { $0 < rows.count ? rows[$0] : nil } }
@@ -94,34 +96,38 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let a = rows[row]
         let text: String = switch col?.identifier.rawValue {
         case "name": a.name
-        case "kind": a.isImage ? "picture" : a.info.video != nil ? "video" : "sound"
+        case "kind": a.layer.map { $0.engine == .html ? "page" : $0.engine.rawValue } ?? (a.isImage ? "picture" : a.info.video != nil ? "video" : "sound")
         case "length": a.isImage ? "—" : MainWindowController.format(a.info.duration)
         default: used.contains(a.id) ? "✓" : ""
         }
         let f = NSTextField(labelWithString: text)
         f.lineBreakMode = .byTruncatingMiddle
-        if !FileManager.default.fileExists(atPath: a.path) { f.textColor = .systemRed }
-        f.toolTip = a.path
+        if Self.missing(a) { f.textColor = .systemRed }
+        f.toolTip = a.layer == nil ? a.path + (a.credit?.licence.map { "\nLicence: \($0)" } ?? "") : "Made by code, kept in the project"
         return f
     }
 
-    /// Rows drag out as file URLs, so the timeline places them where dropped.
+    /// Files drag out as file URLs, so they can also go to other programs; layers by their id.
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-        URL(fileURLWithPath: rows[row].path) as NSURL
+        guard rows[row].layer != nil else { return URL(fileURLWithPath: rows[row].path) as NSURL }
+        let i = NSPasteboardItem()
+        i.setString(rows[row].id.raw, forType: Self.layerType)
+        return i
     }
+
+    static let layerType = NSPasteboard.PasteboardType("bombilla.layer")
 
     // MARK: actions
 
     @objc private func importFiles() { (NSApp.delegate as? AppDelegate)?.importMedia(nil) }
 
     @objc func addAtPlayhead() {
-        let urls = selected.map { URL(fileURLWithPath: $0.path) }
-        guard !urls.isEmpty, let owner else { return }
-        Task { await owner.importAndAppend(urls, at: owner.timeline.pendingSeek ?? owner.runtime.player.currentTime) }
+        guard !selected.isEmpty, let owner, let project else { return }
+        Task { await owner.place(selected, in: project, at: owner.timeline.pendingSeek ?? owner.runtime.player.currentTime, track: nil) }
     }
 
     @objc private func relink() {
-        guard let a = selected.first else { owner?.show("select a file in the Media list"); return }
+        guard let a = selected.first(where: { $0.layer == nil }) else { owner?.show("select a file in the Media list"); return }
         let panel = NSOpenPanel()
         panel.message = "Choose the file that replaces \(a.name)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -135,7 +141,7 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     @objc private func reveal() {
-        let urls = selected.map { URL(fileURLWithPath: $0.path) }
+        let urls = selected.filter { $0.layer == nil }.map { URL(fileURLWithPath: $0.path) }
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
     }
 }

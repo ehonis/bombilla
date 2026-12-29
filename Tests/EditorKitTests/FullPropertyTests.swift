@@ -38,13 +38,20 @@ struct FullPropertyTests {
             MediaAsset(id: "still", path: "/x/still.png", name: "still.png", fingerprint: "4",
                        info: MediaInfo(duration: MediaAsset.stillDuration, video: VideoInfo(width: 800, height: 800, frameRate: 0, codec: "png"), audio: nil),
                        kind: .image),
+            MediaAsset(id: "page", path: "", name: "Counter", fingerprint: "", info: MediaInfo(duration: Time(seconds: 8), video: VideoInfo(width: 1080, height: 1920, frameRate: 30, codec: "layer"), audio: nil),
+                       kind: .layer, layer: CodeLayer(engine: .html, output: .frames, files: ["index.html": String(repeating: "a", count: 64) + ".html", "logo.png": String(repeating: "b", count: 64) + ".png"], entry: "index.html", params: [
+                           LayerParam("headline", .text, .text("Hi")), LayerParam("size", .number, .number(10), min: 0, max: 100),
+                           LayerParam("tint", .color, .text("#FF0000")), LayerParam("hit", .time, .number(1), min: 0), LayerParam("logo", .file, .text("logo.png")),
+                           LayerParam("on", .toggle, .flag(true)), LayerParam("side", .choice, .text("left"), choices: ["left", "right"])])),
+            MediaAsset(id: "words", path: "", name: "Title", fingerprint: "", info: MediaInfo(duration: MediaAsset.stillDuration, video: VideoInfo(width: 1080, height: 1920, frameRate: 0, codec: "layer"), audio: nil),
+                       kind: .layer, layer: CodeLayer(engine: .text, output: .still, params: CodeLayer.textParams)),
         ]
         return p
     }
 
     // MARK: the rules
 
-    static func problems(_ p: Project) -> [String] {
+    static func problems(_ p: Project, inVersion: String? = nil) -> [String] {
         var out: [String] = []
         let frame = p.settings.frameRate.frameDuration
         var ids = Set<EntityID>()
@@ -53,7 +60,21 @@ struct FullPropertyTests {
         }
         let media = Dictionary(p.media.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let looks = Set(p.looks.map(\.id))
-        for a in p.media { unique(a.id, "media") }
+        for a in p.media {
+            unique(a.id, "media")
+            do { try a.layer?.validate() } catch { out.append("layer \(a.id): \(error)") }
+            for prm in a.layer?.params ?? [] { if let m = prm.marker, !p.markers.contains(where: { $0.id == m }) { out.append("layer \(a.id) follows missing marker \(m)") } }
+        }
+        if p.versions.count == 1 || (p.version == nil) != p.versions.isEmpty { out.append("\(p.versions.count) versions, \(p.version?.raw ?? "none") being edited") }
+        for v in p.versions {
+            unique(v.id, "version")
+            // Every other version must be as sound as this one the moment it is opened.
+            guard v.id != p.version else { continue }
+            guard inVersion == nil else { continue }
+            var q = p
+            do { try SwitchVersion(id: v.id).apply(to: &q); out += problems(q, inVersion: v.name).map { "in version \(v.name): \($0)" } }
+            catch { out.append("version \(v.name) does not open: \(error)") }
+        }
         for l in p.looks {
             unique(l.id, "look")
             for sl in Look.sliders where !sl.range.contains(l[slider: sl.name]) { out.append("look \(l.id) \(sl.name) \(l[slider: sl.name])") }
@@ -90,6 +111,8 @@ struct FullPropertyTests {
                 if t.kind != .audio, a.info.video == nil, !a.isHyperFrames { out.append("\(c.id) on picture track \(t.id) has no picture (\(a.id))") }
                 if let l = c.look, !looks.contains(l) { out.append("\(c.id) uses missing look \(l)") }
                 if c.start.ticks < 0 { out.append("\(c.id) starts before 0") }
+                if let m = c.anchor, !p.markers.contains(where: { $0.id == m }) { out.append("\(c.id) is anchored to missing marker \(m)") }
+                if let m = c.mask, m.width <= 0 || m.height <= 0 || ![m.x, m.y, m.width, m.height, m.radius, m.feather].allSatisfy(\.isFinite) { out.append("\(c.id) mask \(m)") }
                 if c.duration < frame { out.append("\(c.id) is shorter than a frame (\(c.duration.ticks) ticks)") }
                 if c.start.ticks % frame.ticks != 0 { out.append("\(c.id) starts off the frame grid (\(c.start.ticks))") }
                 if c.duration.ticks % frame.ticks != 0 { out.append("\(c.id) lasts off the frame grid (\(c.duration.ticks))") }
@@ -167,6 +190,7 @@ struct FullPropertyTests {
             switch param {
             case "track", "tracks": pool = p.tracks.map(\.id)
             case "asset": pool = p.media.map(\.id)
+            case "marker": pool = p.markers.map(\.id)
             case "look": pool = p.looks.map(\.id)
             case "clip", "clips": pool = clips.map(\.id)
             case "effect": pool = clips.flatMap(\.effects).map(\.id)
@@ -175,6 +199,8 @@ struct FullPropertyTests {
                 case "track": pool = p.tracks.map(\.id)
                 case "media": pool = p.media.map(\.id)
                 case "marker": pool = p.markers.map(\.id)
+                case "version": pool = p.versions.map(\.id)
+                case "layer": pool = p.media.filter { $0.layer != nil }.map(\.id)
                 case "transcript": pool = p.transcripts.map(\.id)
                 case "look" where command.contains("PickedColor"): pool = p.looks.flatMap(\.picked).map(\.id)
                 case "look": pool = p.looks.map(\.id)
@@ -182,7 +208,7 @@ struct FullPropertyTests {
                 }
             }
             // A new id for a command that creates something.
-            if param == "id", ["clip.add", "track.add", "marker.add", "look.create", "look.addPickedColor"].contains(command) {
+            if param == "id", ["clip.add", "track.add", "marker.add", "look.create", "look.addPickedColor", "version.add"].contains(command) {
                 return chance(0.6) ? "made_\(Int.random(in: 0..<40, using: &g))" : (pick(all)?.raw ?? "made_0")
             }
             return pick(pool)?.raw ?? "nope_x"
@@ -234,6 +260,7 @@ struct FullPropertyTests {
         mutating func string(_ name: String, _ command: String) -> String {
             switch name {
             case "color", "hiColor": return name == "hiColor" && chance(0.3) ? "auto" : hex()
+            case "param": return chance(0.8) ? "hit" : "size"
             case "path": return "/x/\(["a", "b", "c"].randomElement(using: &g)!).mov"
             default: return chance(0.1) ? "" : ["Intro", "B-roll", "Take 2", "名", "a\"b\\c\nd"].randomElement(using: &g)!
             }
@@ -265,7 +292,7 @@ struct FullPropertyTests {
                 return .number((Double.random(in: 0...end, using: &g) * 60).rounded() / 60)
             case "sourceDuration": return .number((Double.random(in: 0.1...20, using: &g) * 60).rounded() / 60)
             case "asset" where command == "clip.add" || command == "clip.replaceMedia":
-                return .string(["cam", "cam", "broll", "song", "still"].randomElement(using: &g)!)
+                return .string(["cam", "cam", "broll", "song", "still", "page", "words"].randomElement(using: &g)!)
             default: return nil
             }
         }
@@ -295,6 +322,14 @@ struct FullPropertyTests {
                         var v: [String: JSONValue] = [:]
                         for k in ["hue", "saturation", "luminance"] where chance(0.5) { v[k] = .number(number(k)) }
                         o[band] = .object(v)
+                    }
+                    return .object(o)
+                }
+                if prm.name == "values" {
+                    var o: [String: JSONValue] = [:]
+                    for _ in 0..<Int.random(in: 0...3, using: &g) {
+                        let k = ["headline", "size", "tint", "hit", "logo", "on", "side", "text", "color", "nope"].randomElement(using: &g)!
+                        o[k] = [.string(hex()), .string("right"), .string("logo.png"), .number(number(k)), .bool(chance(0.5)), .string("Text")].randomElement(using: &g)!
                     }
                     return .object(o)
                 }
@@ -344,6 +379,14 @@ struct FullPropertyTests {
                 return ("media.setPath \(id) \(d.seconds)", SetMediaPath(id: id, path: "/y/\(id).mov", name: "\(id).mov", fingerprint: "g",
                                                                          info: MediaInfo(duration: d, video: VideoInfo(width: 1080, height: 1920, frameRate: 60, codec: "hvc1"),
                                                                                          audio: chance(0.5) ? AudioInfo(sampleRate: 48000, channels: 2, codec: "aac") : nil)))
+            case 4 where p.media.contains { $0.id == "page" }:
+                let page = p.media.first { $0.id == "page" }!
+                var l = page.layer!
+                l.files["index.html"] = "v\(Int.random(in: 0..<9, using: &g)).html"
+                if chance(0.2) { l.entry = "missing.html" }
+                var info = page.info
+                info.duration = Time(seconds: [2, 8, 12].randomElement(using: &g)!)
+                return ("layer.put \(info.duration.seconds) s", PutLayer(id: chance(0.9) ? "page" : "cam", layer: l, info: info))
             case 2:
                 var l = Look(id: EntityID(chance(0.5) ? "look_p\(Int.random(in: 0..<5, using: &g))" : (pick(p.looks)?.id.raw ?? "look_p0")), name: "profile")
                 l.exposure = number("exposure")

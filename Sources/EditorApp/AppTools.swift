@@ -15,10 +15,12 @@ extension MainWindowController {
                 await MainActor.run { w.value.uiState() }
             },
             Tool("ui.screenshot", .read, "A picture of the app window as it is on screen: the player's frame, the panels and the timeline. Works with the window covered or the display asleep.", [
+                Parameter("window", .string, "Title of another open window of the app, or its start"),
                 Parameter("path", .string, "Also save the PNG to this file"),
             ]) { _, args in
                 let path = try args.string("path")
-                return try MediaTools.imageResult(try await w.value.picture(), time: nil, path: path)
+                let title = try args.string("window")
+                return try MediaTools.imageResult(try await w.value.picture(of: title), time: nil, path: path)
             },
             Tool("ui.select", .manage, "Select clips on the timeline, as the owner would by clicking (an empty list clears). The colour and effects panels then act on them.", [
                 Parameter("ids", .array(.id), "Clip ids", required: true),
@@ -67,6 +69,37 @@ extension MainWindowController {
                     return .object(["start": .number(s.seconds), "end": .number(e.seconds)])
                 }
             },
+            Tool("ui.loop", .manage, "Turn repeating on or off, as the loop button does: the marked range, else the selected clips, else the whole timeline. player.loop repeats any stretch.") { _, _ in
+                await MainActor.run {
+                    let p = w.value.runtime.player
+                    if p.loop != nil { p.setLoop(nil) } else { p.setLoop(w.value.loopRange) }
+                    return .object(["loop": p.loop.map { .object(["start": .number($0.start.seconds), "end": .number($0.end.seconds)]) } ?? .null])
+                }
+            },
+            Tool("ui.panel", .manage, "Bring one of the panels on the right to the front. Clip holds the controls of a selected layer.", [
+                Parameter("panel", .oneOf(MainWindowController.tabLabels), "Panel", required: true),
+            ]) { _, args in
+                let name = try args.requiredString("panel")
+                guard MainWindowController.tabLabels.contains(name) else { throw EditorError.invalid("panel is one of \(MainWindowController.tabLabels.joined(separator: ", "))", parameter: "panel") }
+                return await MainActor.run { w.value.showTab(name); return w.value.uiState() }
+            },
+            Tool("ui.editCode", .manage, "Open the window with a layer's source for the person to read and change.", [
+                Parameter("id", .id, "Layer id", required: true),
+            ]) { _, args in
+                let id = EntityID(try args.requiredString("id"))
+                return try await MainActor.run {
+                    guard w.value.project?.media.first(where: { $0.id == id })?.layer?.isNative == false else { throw EditorError(.notFound, "no layer with source \(id); see layer.list") }
+                    w.value.editCode(id)
+                    return .object(["open": .string(id.raw)])
+                }
+            },
+            Tool("ui.guide", .manage, "Show over the player what a crop keeps: 3:4 is what a profile grid shows of a post, 4:5 a feed post, 1:1 a square. Only on screen, never in the export.", [
+                Parameter("aspect", .oneOf(Guide.allCases.map(\.rawValue)), "3:4, 4:5, 1:1 or none", required: true),
+            ]) { _, args in
+                let a = try args.requiredString("aspect")
+                guard let g = Guide(rawValue: a) else { throw EditorError.invalid("aspect is 3:4, 4:5, 1:1 or none", parameter: "aspect") }
+                return await MainActor.run { w.value.setGuide(g); return .object(["guide": .string(g.rawValue)]) }
+            },
             Tool("ui.key", .manage, "Press a shortcut in the app as the owner would (for example cmd+b, q, w, space, home, end, up, down); it acts on the timeline's selection and playhead.", [
                 Parameter("key", .string, "Key with modifiers, for example cmd+shift+z", required: true),
             ]) { _, args in
@@ -112,6 +145,9 @@ extension MainWindowController {
             "visible": project == nil ? .null : span(t.visibleTimes.start, t.visibleTimes.end),
             "markedRange": t.markedRange.map { span($0.start, $0.end) } ?? .null,
             "pixelsPerSecond": .number(Double(t.pixelsPerSecond)),
+            "guide": .string(playerView.guide.rawValue),
+            "loop": runtime.player.loop.map { span($0.start, $0.end) } ?? .null,
+            "version": project?.versions.first { $0.id == project?.version }.map { .object(["id": .string($0.id.raw), "name": .string($0.name)]) } ?? .null,
             "panel": side.map { .string($0) } ?? .null,
             "panelsActOn": .array(lastPanelTarget.map { .string($0.raw) }),
         ])
@@ -121,9 +157,9 @@ extension MainWindowController {
     /// call is no longer in the SDK (its successor needs the screen recording
     /// permission even for a program's own window), so it is looked up; nil
     /// when it is gone or the window is not on a display.
-    private func windowServerPicture() -> CGImage? {
+    private func windowServerPicture(_ w: NSWindow?) -> CGImage? {
         typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-        guard let w = window, w.isVisible, !w.isMiniaturized,
+        guard let w, w.isVisible, !w.isMiniaturized,
               let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
         let only = CGWindowListOption.optionIncludingWindow.rawValue, noShadow = CGWindowImageOption.boundsIgnoreFraming.rawValue
         return unsafeBitCast(f, to: Create.self)(.null, only, UInt32(w.windowNumber), noShadow)?.takeRetainedValue()
@@ -131,12 +167,19 @@ extension MainWindowController {
 
     /// The window drawn into an image. The player's picture comes from another
     /// process and stays black that way, so the frame at the playhead is drawn in.
-    func picture() async throws -> CGImage {
+    func picture(of title: String? = nil) async throws -> CGImage {
+        if let title {
+            let open = NSApp.windows.filter { $0.isVisible && !$0.title.isEmpty }
+            guard let image = windowServerPicture(open.first { $0.title.hasPrefix(title) }) else {
+                throw EditorError(.notFound, "no window \"\(title)\"; open: \(open.map(\.title).joined(separator: ", "))")
+            }
+            return image
+        }
         guard let content = window?.contentView, let frameView = content.superview,
               let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else {
             throw EditorError(.io, "the app has no window to draw")
         }
-        if let image = windowServerPicture() { return image }
+        if let image = windowServerPicture(window) { return image }
         frameView.cacheDisplay(in: frameView.bounds, to: rep)
         if let built = runtime.player.built, project != nil, built.duration > .zero,
            let frame = try? await FrameCapture.timelineFrame(built, at: runtime.player.currentTime, maxWidth: 1920),
@@ -155,15 +198,15 @@ extension MainWindowController {
 
     // MARK: self-test
 
-    private func call(_ name: String, _ args: [String: JSONValue]) async throws -> JSONValue {
+    func call(_ name: String, _ args: [String: JSONValue]) async throws -> JSONValue {
         guard let tool = runtime.tool(name) else { throw EditorError(.notFound, "no tool \(name)") }
         return try await tool.call(runtime.editor, arguments: .object(args))
     }
 
-    private func currentProject() async -> Project? { await runtime.editor.session?.project }
+    func currentProject() async -> Project? { await runtime.editor.session?.project }
 
     /// Waits until `ok` holds (the window follows the session a moment later).
-    private func until(_ seconds: Double = 3, _ ok: () async -> Bool) async -> Bool {
+    func until(_ seconds: Double = 3, _ ok: () async -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         repeat {
             if await ok() { return true }
@@ -172,13 +215,13 @@ extension MainWindowController {
         return await ok()
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    func mouse(_ type: NSEvent.EventType, _ p: NSPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: timeline.convert(p, to: nil), modifierFlags: flags,
                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
-    private func drag(_ a: NSPoint, _ b: NSPoint, _ flags: NSEvent.ModifierFlags = []) {
+    func drag(_ a: NSPoint, _ b: NSPoint, _ flags: NSEvent.ModifierFlags = []) {
         timeline.mouseDown(with: mouse(.leftMouseDown, a, flags))
         for k in 1...6 {
             let f = CGFloat(k) / 6
@@ -187,7 +230,7 @@ extension MainWindowController {
         timeline.mouseUp(with: mouse(.leftMouseUp, b, flags))
     }
 
-    private func clip(_ p: Project?, _ id: EntityID) -> Clip? {
+    func clip(_ p: Project?, _ id: EntityID) -> Clip? {
         p?.tracks.lazy.flatMap(\.clips).first { $0.id == id }
     }
 
@@ -779,6 +822,8 @@ extension MainWindowController {
             }
             ok = await until { await self.currentProject()?.accent?.acc == "#12AB34" }
             check("Accent panel saves the picked colour", ok, await currentProject()?.accent?.css ?? "none")
+
+            try await testLayers { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a colour
             // set in the page and its save button (by id) set the accent, and

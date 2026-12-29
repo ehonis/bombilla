@@ -14,6 +14,7 @@ public actor Editor {
 
     public nonisolated let settings: UserSettingsStore
     public nonisolated let prober: any MediaProber
+    public nonisolated let trust: TrustStore
     public private(set) var session: EditorSession? {
         didSet { for c in sessionWatchers.values { c.yield(session.map { SessionRef($0) }) } }
     }
@@ -34,6 +35,7 @@ public actor Editor {
     public init(settings: UserSettingsStore, prober: any MediaProber) {
         self.settings = settings
         self.prober = prober
+        trust = TrustStore(directory: settings.directory)
     }
 
     /// Makes a session opened elsewhere the editor's own, for tests that

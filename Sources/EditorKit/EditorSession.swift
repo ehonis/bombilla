@@ -99,6 +99,7 @@ public actor EditorSession {
     /// Opens a package, replays its journal and writes a fresh snapshot.
     public static func open(at url: URL, undoDepth: Int = 500, compactEvery: Int = 1000) async throws -> EditorSession {
         let (store, snap, entries) = try ProjectStore.open(at: url)
+        try snap.project.checkSound()
         let s = EditorSession(store: store, project: snap.project, revision: snap.revision,
                               undoDepth: undoDepth, compactEvery: compactEvery)
         try await s.replay(entries)
@@ -143,6 +144,10 @@ public actor EditorSession {
             applied.append(try StoredCommand(c))
         }
         try p.checkLimits()
+        for a in p.media where a.layer != nil && !project.media.contains(a) {
+            guard a.id.isName else { throw EditorError.invalid("bad id \(a.id)", parameter: "id") }
+            try a.checkLayer()
+        }
         if dryRun { return ApplyResult(revision: revision, dryRun: true, applied: applied) }
         try commit(.apply, commands: applied, before: project, after: p)
         return ApplyResult(revision: revision, dryRun: false, applied: applied)
@@ -337,6 +342,8 @@ public actor EditorSession {
     /// Re-applies journal entries after a crash or a normal close.
     private func replay(_ entries: [JournalEntry]) throws {
         for e in entries {
+            // The journal can say anything too, and undo goes back to it.
+            try e.project?.checkSound()
             let author = Author(kind: e.by ?? .person, name: e.agent, id: e.by == .agent ? "before-reopen" : Author.person.id)
             guard e.revision == revision + 1 else {
                 throw EditorError(.io, "journal skips from revision \(revision) to \(e.revision)")
@@ -345,6 +352,7 @@ public actor EditorSession {
             case .apply:
                 var p = project
                 for c in e.commands ?? [] { try c.decoded(stored: true).apply(to: &p) }
+                try p.checkSound(versions: p.versions != project.versions)
                 revision += 1
                 undoStack.append(Step(revision: revision, commands: e.commands ?? [], before: project, after: p,
                                       author: author, group: e.group, title: e.title, at: e.at))

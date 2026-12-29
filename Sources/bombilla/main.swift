@@ -1,3 +1,4 @@
+import EditorCore
 import EditorKit
 import Foundation
 import MCPServer
@@ -9,6 +10,7 @@ import MediaEngine
 //   bombilla mcp                MCP over standard input and output, for the open app;
 //                               opens it when it is closed (--no-launch: does not)
 //   bombilla stdio              the same without the app: this process is the editor
+//   bombilla allow PROJECT      lets the code in a project from elsewhere run on this Mac
 //   bombilla info               where settings live and how to connect a client
 //   bombilla tools              every tool with one line about it
 //   bombilla version
@@ -16,14 +18,17 @@ import MediaEngine
 let args = Array(CommandLine.arguments.dropFirst())
 let command = args.first ?? "help"
 
+/// Text from a project, safe to show at a terminal.
+func printable(_ s: String) -> String { String(String.UnicodeScalarView(s.unicodeScalars.map { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format ? "?" : $0 })) }
+
 func option(_ name: String) -> String? {
     guard let i = args.firstIndex(of: "--\(name)"), i + 1 < args.count else { return nil }
     return args[i + 1]
 }
 
-let usage = "usage: bombilla mcp [--no-launch] | serve [--port N] | stdio | info | tools | version"
+let usage = "usage: bombilla mcp [--no-launch] | serve [--port N] | stdio | allow <project> | info | tools | version"
 if command == "version" { print(Editor.version); exit(0) }
-if !["mcp", "serve", "stdio", "info", "tools"].contains(command) {
+if !["mcp", "serve", "stdio", "allow", "info", "tools"].contains(command) {
     print(usage)
     exit(command == "help" ? 0 : 2)
 }
@@ -39,6 +44,39 @@ do {
 if command == "mcp" {
     await Bridge(settings: settings.directory, launch: !args.contains("--no-launch")).run()
     exit(0)
+}
+// Only a person can allow code, so this asks at a terminal and no tool does it.
+if command == "allow" {
+    guard let path = args.dropFirst().first else { print("usage: bombilla allow <project>"); exit(2) }
+    let package = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+    do {
+        // Held while asking, so what is allowed is what was shown.
+        let session = try await EditorSession.open(at: package), project = await session.project
+        let trust = TrustStore(directory: settings.directory), code = trust.foreign(in: project, package: package)
+        if code.isEmpty { try await session.close(); print("nothing to allow: all code in \(project.name) may already run on this Mac"); exit(0) }
+        print("\(project.name) holds code this Mac has not run before:\n")
+        let files = ProjectFiles(package: package)
+        for c in code {
+            print("  \(printable(c.name))\n    \(printable(c.runs))")
+            for (path, stored) in c.files.sorted(by: { $0.key < $1.key }) {
+                let size = (try? FileManager.default.attributesOfItem(atPath: files.url(stored).path)[.size] as? Int) ?? 0
+                print("    \(printable(path)), \(size) bytes: \(printable(files.url(stored).path))")
+            }
+        }
+        print("\nIt runs as you, with access to your files. Look at it first if you do not know who wrote it.")
+        guard isatty(STDIN_FILENO) != 0 else { log("run this at a terminal to answer"); exit(1) }
+        print("Type yes to let it run: ", terminator: "")
+        guard readLine() == "yes" else { print("nothing changed"); exit(1) }
+        try trust.allow(code.map(\.code))
+        print("allowed")
+        exit(0)
+    } catch let e as EditorError where e.code == .locked {
+        log("the project is open in the app: allow its code there, in the yellow bar")
+        exit(1)
+    } catch {
+        log("\((error as? EditorError)?.message ?? "\(error)")")
+        exit(1)
+    }
 }
 let runtime = await MainActor.run { EditorRuntime(settings: settings) }
 let editor = runtime.editor

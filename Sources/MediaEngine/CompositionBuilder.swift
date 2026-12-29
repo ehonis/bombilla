@@ -125,34 +125,58 @@ public actor CompositionBuilder {
     /// Slice files by path. The asset is kept with its track: a track whose
     /// asset is released cannot be inserted (error -12780, measured).
     private var sliceTracks: [String: (asset: AVURLAsset, track: AVAssetTrack)] = [:]
+    /// The ones the build going on asked for; the others are let go.
+    private var slicesUsed: Set<String> = []
     /// Depth compositions in use and when their outline is lit.
     private var hfDepth: [EntityID: [ClosedRange<Double>]] = [:]
     /// Still pictures in use, decoded once: the frame the compositor draws.
     private var stills: [EntityID: (key: String, buffer: CVPixelBuffer)] = [:]
+    /// Layers made by code: a track's look is for footage and leaves them alone.
+    private var made: Set<EntityID> = []
     /// Person matte chunks of footage in use: source time range and file.
     private var matteChunks: [EntityID: [(start: Double, end: Double, track: AVAssetTrack?)]] = [:]
 
     public init() {}
 
-    /// `package` and `hyperframes` are needed only for projects with
-    /// HyperFrames compositions. `sdrPreview` makes an HLG project come out
+    private var last: Task<Void, Never>?
+
+    /// `package`, `hyperframes` and `layers` are needed only for projects
+    /// with HyperFrames compositions or code layers. `sdrPreview` makes an HLG project come out
     /// in SDR for a display without HDR; it has no effect on an SDR project.
     public func build(_ p: Project, package: URL? = nil, hyperframes: HyperFramesHost? = nil,
-                      mattes: MatteStore? = nil, matteSettings: UserSettings.MatteSettings = .init(),
+                      layers: LayerHost? = nil, mattes: MatteStore? = nil, matteSettings: UserSettings.MatteSettings = .init(),
                       sdrPreview: Bool = false) async throws -> BuiltComposition {
+        // One after another: a build keeps what it loads in this actor, and
+        // an export and a tool may ask at the same time.
+        let before = last
+        let mine = Task {
+            await before?.value
+            return Unchecked(try await self.make(p, package: package, hyperframes: hyperframes, layers: layers, mattes: mattes,
+                                                 matteSettings: matteSettings, sdrPreview: sdrPreview))
+        }
+        last = Task { _ = try? await mine.value }
+        return try await mine.value.value
+    }
+
+    private func make(_ p: Project, package: URL?, hyperframes: HyperFramesHost?, layers: LayerHost?, mattes: MatteStore?,
+                      matteSettings: UserSettings.MatteSettings, sdrPreview: Bool) async throws -> BuiltComposition {
         let t0 = Date()
         let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) })
         hfSlices = [:]
         hfDepth = [:]
         matteChunks = [:]
+        slicesUsed = []
+        made = Set(p.media.filter { $0.layer != nil }.map(\.id))
         for a in p.media where used.contains(a.id) {
             if a.isHyperFrames { try await loadSlices(a, project: p.id, package: package, host: hyperframes) }
+            else if a.layer != nil { try await loadLayer(a, in: p, package: package, host: layers) }
             else if a.isImage { try loadStill(a) }
             else { try await load(a) }
             if a.matte != nil, let mattes { await loadMattes(a, package: package, store: mattes) }
         }
         sources = sources.filter { used.contains($0.key) }
         stills = stills.filter { used.contains($0.key) }
+        sliceTracks = sliceTracks.filter { slicesUsed.contains($0.key) }
 
         let comp = AVMutableComposition()
         let fps = p.settings.frameRate
@@ -224,8 +248,8 @@ public actor CompositionBuilder {
             for t in later.tracks.indices {
                 for c in later.tracks[t].clips.indices { later.tracks[t].clips[c].start = later.tracks[t].clips[c].start + shift }
             }
-            let other = try await build(later, package: package, hyperframes: hyperframes, mattes: mattes,
-                                        matteSettings: matteSettings, sdrPreview: sdrPreview)
+            let other = try await make(later, package: package, hyperframes: hyperframes, layers: layers, mattes: mattes,
+                                       matteSettings: matteSettings, sdrPreview: sdrPreview)
             built.preroll = .init(shift: shift, stretches: unreachable, built: other)
         }
         return built
@@ -260,6 +284,7 @@ public actor CompositionBuilder {
     private func loadStill(_ a: MediaAsset) throws {
         let key = "\(a.fingerprint)|\(a.path)"
         if stills[a.id]?.key == key { return }
+        stills[a.id] = nil
         let url = URL(fileURLWithPath: a.path)
         guard FileManager.default.fileExists(atPath: a.path) else { throw BuildError.missingFile(a.id, a.path) }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -267,26 +292,7 @@ public actor CompositionBuilder {
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: Self.maxStill, kCGImageSourceShouldCacheImmediately: true,
               ] as CFDictionary) else { throw BuildError.unreadable(a.id, "not a picture") }
-        let w = img.width, h = img.height
-        var pb: CVPixelBuffer?
-        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA,
-                            [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary, &pb)
-        guard let pb else { throw BuildError.unreadable(a.id, "out of memory for the picture") }
-        CVPixelBufferLockBaseAddress(pb, [])
-        defer { CVPixelBufferUnlockBaseAddress(pb, []) }
-        guard let base = CVPixelBufferGetBaseAddress(pb),
-              let ctx = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else {
-            throw BuildError.unreadable(a.id, "cannot draw the picture")
-        }
-        ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        var buf = vImage_Buffer(data: base, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: CVPixelBufferGetBytesPerRow(pb))
-        vImageUnpremultiplyData_RGBA8888(&buf, &buf, vImage_Flags(kvImageNoFlags))   // B G R A in memory: alpha last
-        CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
-        CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
-        stills[a.id] = (key, pb)
+        stills[a.id] = (key, try AlphaMovie.still(img))
     }
 
     /// Longest side of a still as decoded: enough for a 4K frame.
@@ -410,14 +416,7 @@ public actor CompositionBuilder {
         guard let chunks = try? await store.chunks(a, package: package) else { return }
         var out: [(start: Double, end: Double, track: AVAssetTrack?)] = []
         for c in chunks {
-            var track: AVAssetTrack?
-            if let url = c.current ?? c.stale {
-                if let t = sliceTracks[url.path] { track = t.track } else {
-                    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-                    track = try? await asset.loadTracks(withMediaType: .video).first
-                    if let track { sliceTracks[url.path] = (asset, track) }
-                }
-            }
+            let track: AVAssetTrack? = if let url = c.current ?? c.stale { try? await sliceTrack(url) } else { nil }
             out.append((c.start, c.end, track))
         }
         matteChunks[a.id] = out
@@ -456,17 +455,53 @@ public actor CompositionBuilder {
         if c.depth { hfDepth[a.id] = c.edges }
         var out: [(start: Double, end: Double, track: AVAssetTrack?)] = []
         for s in try await host.slices(c, project: project) {
-            var track: AVAssetTrack?
-            if let url = s.current ?? s.stale {
-                if let t = sliceTracks[url.path] { track = t.track } else {
-                    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-                    track = try await asset.loadTracks(withMediaType: .video).first
-                    if let track { sliceTracks[url.path] = (asset, track) }
-                }
-            }
+            let track: AVAssetTrack? = if let url = s.current ?? s.stale { try await sliceTrack(url) } else { nil }
             out.append((s.start, s.end, track))
         }
         hfSlices[a.id] = out
+    }
+
+    /// Opens what a code layer shows: its drawing, its current render or an
+    /// older one while that is being made. Nothing yet shows as empty.
+    private func loadLayer(_ a: MediaAsset, in p: Project, package: URL?, host: LayerHost?) async throws {
+        let layer = a.layer!
+        if layer.isNative {
+            let key = LayerHost.digest(a, params: layer.params)
+            sources[a.id] = nil
+            if stills[a.id]?.key == key { return }
+            guard let v = a.info.video, let image = NativeLayer.draw(layer, width: v.width, height: v.height) else { throw BuildError.unreadable(a.id, "cannot draw the layer") }
+            stills[a.id] = (key, try AlphaMovie.still(image))
+            return
+        }
+        let pieces: [LayerHost.Piece] = if let package, let host { await host.pieces(a, in: p, package: package) } else { [] }
+        guard layer.output != .frames else {
+            var out: [(start: Double, end: Double, track: AVAssetTrack?)] = []
+            for q in pieces {
+                let track: AVAssetTrack? = if let url = q.current ?? q.stale { try await sliceTrack(url) } else { nil }
+                out.append((Double(q.from) / LayerHost.fps(a), Double(q.to) / LayerHost.fps(a), track))
+            }
+            hfSlices[a.id] = out
+            (sources[a.id], stills[a.id]) = (nil, nil)
+            return
+        }
+        guard let q = pieces.first, let url = q.current ?? q.stale else {
+            (sources[a.id], stills[a.id]) = (nil, nil)
+            return
+        }
+        var file = a
+        file.path = url.path
+        file.fingerprint = url.lastPathComponent   // named by what it holds
+        // What it was before, when its output was of another kind, goes.
+        if layer.output == .still { sources[a.id] = nil; try loadStill(file) } else { stills[a.id] = nil; try await load(file) }
+    }
+
+    private func sliceTrack(_ url: URL) async throws -> AVAssetTrack? {
+        slicesUsed.insert(url.path)
+        if let t = sliceTracks[url.path] { return t.track }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
+        sliceTracks[url.path] = (asset, track)
+        return track
     }
 
     /// One instruction per stretch of time in which the set of visible clips
@@ -494,12 +529,13 @@ public actor CompositionBuilder {
                 let isHF = hfSlices[c.asset] != nil
                 let still = stills[c.asset]?.buffer
                 guard isHF || still != nil || sources[c.asset]?.video != nil else { continue }
-                // Looks are for footage; graphics pass through untouched.
-                let lookID = isHF ? nil : c.look ?? t.look
+                // A track's look is for footage; graphics take only one of their own.
+                let lookID = hfDepth[c.asset] != nil ? nil : isHF || made.contains(c.asset) ? c.look : c.look ?? t.look
                 var e = LayerInstruction.Entry(trackID: v.placement[c.id] ?? v.main, layer: RenderLayer(transform: c.transform, opacity: c.opacity,
                                                                      sourceRotation: sources[c.asset]?.rotation ?? 0),
                                                animated: c.keyframes.isEmpty && c.effects.isEmpty ? nil : c)
                 e.lookID = lookID
+                e.layer.mask = c.mask
                 // HyperFrames renders are Rec.709; a still's buffer carries its own tags.
                 if still == nil { e.layer.sourceSpace = isHF ? .sdr : sources[c.asset]?.space }
                 e.still = still

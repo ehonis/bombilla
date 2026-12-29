@@ -24,13 +24,15 @@ public final class EditorRuntime {
         let base = ToolCatalog.all + MediaTools.make(media) + MediaTools.playerTools(player)
             + jobs.toolsSync() + AnalysisTools.make(media)
             + ColorTools.make(media) + EffectTools.make(media) + ExportTools.make(media, jobs: jobs) + HyperFramesTools.make(media, jobs: jobs)
-            + MatteTools.make(media, jobs: jobs)
+            + MatteTools.make(media, jobs: jobs) + LayerTools.make(media, jobs: jobs)
             + MediaTools.voiceTools(media, player: player, recorder: voice)
         let names = Set(base.map(\.name))
         // New HyperFrames slices: rebuild the player so it shows them.
         let (m, pl) = (media, Unchecked(player))
         Task { await m.hyperframes.setOnChange { await m.invalidate(); await MainActor.run { Task { await pl.value.rebuild() } } } }
         Task { await m.mattes.setOnChange { await m.invalidate(); await MainActor.run { Task { await pl.value.rebuild() } } } }
+        Task { await m.layers.setOnChange { await m.invalidate(); await MainActor.run { Task { await pl.value.rebuild() } } } }
+        Task { await m.followLayers { await MainActor.run { pl.value.currentTime } } }
         let withKeys = base + keymap.tools(validTools: { names })
         tools = withKeys + AgentTools.make(tools: withKeys)
     }

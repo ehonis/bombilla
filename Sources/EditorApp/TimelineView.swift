@@ -40,6 +40,8 @@ final class TimelineView: NSView {
     /// Sound levels per media file (dB per 10 ms), loaded in the background.
     private var waveforms: [EntityID: [Float]] = [:]
     private var loading = Set<EntityID>()
+    /// The render a layer's sound levels were read from.
+    private var heard: [EntityID: URL] = [:]
     /// Pixels per second.
     private var pps: CGFloat = 40
     /// Zoom limits: 6000 px a second shows a 60 fps frame 100 px wide;
@@ -68,6 +70,12 @@ final class TimelineView: NSView {
     /// from every track (timeline.deleteRange).
     var markedRange: (start: Time, end: Time)? { didSet { needsDisplay = true } }
 
+    /// The stretch playback repeats: a green bar on the ruler.
+    var loop: TimeRange? { didSet { if loop != oldValue { needsDisplay = true } } }
+
+    /// How far the render of each layer is, drawn on its clips.
+    var layerStates: [EntityID: LayerHost.State] = [:] { didSet { if layerStates != oldValue { needsDisplay = true; loadWaveforms() } } }
+
     /// Clips an agent just made or changed: drawn with a ring.
     var highlight = Set<EntityID>() { didSet { if highlight != oldValue { needsDisplay = true } } }
 
@@ -76,6 +84,7 @@ final class TimelineView: NSView {
     private enum Drag {
         case mark(from: Time)
         case scrub
+        case marker(EntityID, grab: CGFloat)
         case move(clip: EntityID, grab: CGFloat)
         case trim(clip: EntityID, edge: TrimClip.Edge, grab: CGFloat)
     }
@@ -151,7 +160,7 @@ final class TimelineView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes([.fileURL, MediaPoolPanel.layerType])
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -176,7 +185,8 @@ final class TimelineView: NSView {
     private func loadWaveforms() {
         guard let p = project else { return }
         let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) })
-        for a in p.media where used.contains(a.id) && a.info.audio != nil && waveforms[a.id] == nil && !loading.contains(a.id) {
+        for a in p.media where used.contains(a.id) && a.layer != nil && a.info.audio != nil { loadLayerSound(a, in: p) }
+        for a in p.media where a.layer == nil && used.contains(a.id) && a.info.audio != nil && waveforms[a.id] == nil && !loading.contains(a.id) {
             loading.insert(a.id)
             Task { [weak self] in
                 let e = try? await AnalysisTools.levels.envelope(for: a)
@@ -185,6 +195,22 @@ final class TimelineView: NSView {
                     if let e { self?.waveforms[a.id] = e.rmsDB; self?.needsDisplay = true }
                 }
             }
+        }
+    }
+
+    /// Sound made by a layer: read again whenever it renders again.
+    private func loadLayerSound(_ a: MediaAsset, in p: Project) {
+        guard layerStates[a.id] == .ready, !loading.contains(a.id), let owner, let package = owner.window?.representedURL else { return }
+        loading.insert(a.id)
+        Task { [weak self] in
+            let url = await owner.runtime.media.layers.pieces(a, in: p, package: package).first?.current
+            var file = a
+            file.path = url?.path ?? ""
+            file.fingerprint = file.path
+            let new = url != nil && url != self?.heard[a.id], e = new ? try? await AnalysisTools.levels.envelope(for: file) : nil
+            guard let self else { return }
+            loading.remove(a.id)
+            if let e { waveforms[a.id] = e.rmsDB; heard[a.id] = url; needsDisplay = true }
         }
     }
 
@@ -367,8 +393,14 @@ final class TimelineView: NSView {
         } else {
             if !e.modifierFlags.contains(.shift) { selection = [] }
             markedRange = nil
-            drag = .scrub
-            scrub(to: marker(at: p).map { x($0.time) } ?? p.x)
+            if let m = marker(at: p) {
+                if e.clickCount == 2 { return rename(m) }
+                drag = .marker(m.id, grab: p.x - x(m.time))
+                scrub(to: x(m.time))
+            } else {
+                drag = .scrub
+                scrub(to: p.x)
+            }
         }
         needsDisplay = true
     }
@@ -403,7 +435,7 @@ final class TimelineView: NSView {
         case .mark(let from):
             let t = snapped(time(atX: dragPoint.x), excluding: [])
             markedRange = t == from ? nil : (Time.min(from, t), Time.max(from, t))
-        case .move, .trim: if dragStarted { updatePlan(); relayoutRows() }
+        case .move, .trim, .marker: if dragStarted { updatePlan(); relayoutRows() }
         case nil: break
         }
         needsDisplay = true
@@ -449,7 +481,10 @@ final class TimelineView: NSView {
             followMouse()
         }
         drag = nil
-        if !dragStarted, case .move(let id, _) = d, !e.modifierFlags.contains(.shift) { selection = [id] }
+        if !dragStarted, case .move(let id, _) = d, !e.modifierFlags.contains(.shift) {
+            selection = [id]
+            if e.clickCount == 2 { owner?.showControls() }
+        }
         guard dragStarted, let command = plan?.command, let owner else { return endDrag() }
         scrollTimer?.invalidate()
         scrollTimer = nil
@@ -471,6 +506,7 @@ final class TimelineView: NSView {
         switch drag {
         case .trim(let id, let edge, let grab): plan = trimPlan(id, edge, grab, p)
         case .move(let id, let grab): plan = movePlan(id, grab, p)
+        case .marker(let id, let grab): plan = markerPlan(id, grab, p)
         case .scrub, .mark, nil: return
         }
         if plan == nil { dropDrag() }   // the clip is gone
@@ -484,6 +520,20 @@ final class TimelineView: NSView {
             try c.apply(to: &q)
         } catch { return nil }
         return (c, q)
+    }
+
+    /// A marker takes the clips anchored to it along.
+    private func markerPlan(_ id: EntityID, _ grab: CGFloat, _ p: Project) -> Plan? {
+        guard let m = p.markers.first(where: { $0.id == id }) else { return nil }
+        let along = Set(p.tracks.flatMap(\.clips).filter { $0.anchor == id }.map(\.id))
+        let wanted = time(atX: dragPoint.x - grab), t = snapped(wanted, excluding: along, marker: id)
+        var out = Plan(command: nil, project: p, clips: along)
+        if t != m.time {
+            if let done = applied(SetMarker(id: id, time: t), to: p) { (out.command, out.project) = (done.command, done.project) } else { out.limited = true }
+        }
+        if t != wanted { out.snappedTo = t }
+        out.label = out.limited ? "no room for the clips that move with it" : MainWindowController.format(t) + (along.isEmpty ? "" : "  with \(along.count) clip\(along.count == 1 ? "" : "s")")
+        return out
     }
 
     private func trimPlan(_ id: EntityID, _ edge: TrimClip.Edge, _ grab: CGFloat, _ p: Project) -> Plan? {
@@ -590,7 +640,7 @@ final class TimelineView: NSView {
     }
 
     /// `t`, pulled to the nearest clip edge, marker or the playhead when it is close on screen.
-    private func snapped(_ t: Time, excluding ids: Set<EntityID>) -> Time {
+    private func snapped(_ t: Time, excluding ids: Set<EntityID>, marker: EntityID? = nil) -> Time {
         guard let p = project else { return t }
         let reach = Time(seconds: Double(snapDistance / pps)).ticks
         var best = t, distance = reach + 1
@@ -600,7 +650,7 @@ final class TimelineView: NSView {
         }
         offer(playhead)
         offer(.zero)
-        for m in p.markers { offer(m.time) }
+        for m in p.markers where m.id != marker { offer(m.time) }
         for track in p.tracks { for c in track.clips where !ids.contains(c.id) { offer(c.start); offer(c.end) } }
         return best
     }
@@ -645,6 +695,10 @@ final class TimelineView: NSView {
         drawFloating(p)
         drawRuler(dirty, project: p)
         drawMarkers(dirty, project: p)
+        if let l = loop {
+            NSColor.systemGreen.setFill()
+            NSRect(x: x(l.start), y: 0, width: x(Time.min(l.end, Time.max(p.duration, l.start))) - x(l.start), height: 3).fill()
+        }
         if let m = markedRange {
             let rect = NSRect(x: x(m.start), y: 0, width: x(m.end) - x(m.start), height: bounds.height)
             NSColor.systemBlue.withAlphaComponent(0.18).setFill()
@@ -683,9 +737,9 @@ final class TimelineView: NSView {
             NSGraphicsContext.current?.cgContext.setAlpha(alpha)
         }
         defer { if alpha < 1 { NSGraphicsContext.restoreGraphicsState() } }
-        let hf = (try? p.asset(c.asset).isHyperFrames) == true
+        let asset = try? p.asset(c.asset), hf = asset?.isHyperFrames == true
         let base: NSColor = switch r.track.kind {
-        case _ where hf: NSColor(calibratedRed: 0.78, green: 0.52, blue: 0.18, alpha: 1)
+        case _ where hf || (asset?.layer != nil && r.track.kind != .audio): NSColor(calibratedRed: 0.72, green: 0.33, blue: 0.48, alpha: 1)
         case .main: NSColor(calibratedRed: 0.25, green: 0.45, blue: 0.75, alpha: 1)
         case .overlay: NSColor(calibratedRed: 0.55, green: 0.38, blue: 0.75, alpha: 1)
         case .audio: NSColor(calibratedRed: 0.25, green: 0.6, blue: 0.45, alpha: 1)
@@ -710,9 +764,10 @@ final class TimelineView: NSView {
             ring.stroke()
         }
         drawWaveform(c, in: rect, sound: r.track.kind == .audio)
+        let trouble = asset.map { drawLayerState(layerStates[$0.id], in: rect) } ?? nil
         guard rect.width > 34 else { return }
         let name = (try? p.asset(c.asset).name) ?? c.asset.raw
-        var text = hf ? "HyperFrames · \(name)" : name
+        var text = trouble.map { "\($0) · \(name)" } ?? (hf ? "HyperFrames · \(name)" : name)
         if abs(c.speed - 1) > 0.001 { text += String(format: "  %.2f×", c.speed) }
         let label = NSAttributedString(string: text, attributes: [
             .foregroundColor: NSColor(white: 1, alpha: 0.9), .font: NSFont.systemFont(ofSize: 10)])
@@ -720,6 +775,37 @@ final class TimelineView: NSView {
         NSBezierPath(rect: rect.insetBy(dx: 4, dy: 2)).addClip()
         label.draw(at: NSPoint(x: rect.minX + 6, y: rect.minY + 4))
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// A layer whose render is not ready: a bar that fills while it renders,
+    /// stripes when it failed or may not run. Returns the word for it.
+    private func drawLayerState(_ s: LayerHost.State?, in rect: NSRect) -> String? {
+        let word: String, color: NSColor
+        switch s {
+        case nil, .ready: return nil
+        case .rendering(let f):
+            NSColor(white: 0, alpha: 0.5).setFill()
+            NSRect(x: rect.minX + 3, y: rect.maxY - 6, width: max(0, rect.width - 6), height: 3).fill()
+            NSColor.white.setFill()
+            NSRect(x: rect.minX + 3, y: rect.maxY - 6, width: max(0, rect.width - 6) * max(0.04, f), height: 3).fill()
+            return "Rendering \(Int(f * 100))%"
+        case .failed: (word, color) = ("Failed", .systemRed)
+        case .notAllowed: (word, color) = ("Not allowed yet", .systemYellow)
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).addClip()
+        color.withAlphaComponent(0.55).setStroke()
+        let stripes = NSBezierPath(), seen = rect.intersection(visibleRect)
+        stripes.lineWidth = 4
+        var x = rect.minX + floor((seen.minX - rect.minX) / 14) * 14 - rect.height
+        while x < seen.maxX {
+            stripes.move(to: NSPoint(x: x, y: rect.maxY))
+            stripes.line(to: NSPoint(x: x + rect.height, y: rect.minY))
+            x += 14
+        }
+        stripes.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        return word
     }
 
     /// Sound level as bars, CapCut-style: 2 px bars with a 1 px gap, each
@@ -842,18 +928,13 @@ final class TimelineView: NSView {
         Task { await owner?.runTool("track.set", .object(["id": .string(t.id.raw), f.rawValue: .bool(value)])) }
     }
 
+    private func rename(_ m: Marker) {
+        guard let name = Ask.text("Name of the marker", m.name) else { return }
+        Task { await owner?.runTool("marker.set", .object(["id": .string(m.id.raw), "name": .string(name)])) }
+    }
+
     private func rename(_ t: Track) {
-        let alert = NSAlert()
-        alert.messageText = "Rename track"
-        let field = NSTextField(string: t.name)
-        field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty, name != t.name else { return }
+        guard let name = Ask.text("Rename track", t.name) else { return }
         Task { await owner?.runTool("track.set", .object(["id": .string(t.id.raw), "name": .string(name)])) }
     }
 
@@ -900,6 +981,8 @@ final class TimelineView: NSView {
         }
         if let mk = marker(at: p) {
             item("Go to Marker", #selector(menuGoToMarker(_:)), mk.id.raw)
+            item("Rename…", #selector(menuRenameMarker(_:)), mk.id.raw)
+            if !selection.isEmpty { item("Move Selected Clips With It", #selector(menuAnchor(_:)), mk.id.raw) }
             item("Remove Marker", #selector(menuRemoveMarker(_:)), mk.id.raw)
             return m
         }
@@ -933,6 +1016,7 @@ final class TimelineView: NSView {
             item("Copy", #selector(menuBinding(_:)), "copy")
             item("Duplicate", #selector(menuBinding(_:)), "duplicate")
             item("Delete", #selector(menuBinding(_:)), "delete")
+            if let a = try? project?.asset(c.asset), a.layer?.isNative == false { item("Edit Code…", #selector(menuEditCode(_:)), a.id.raw) }
             m.addItem(.separator())
             item("Extract Audio", #selector(menuBinding(_:)), "extractAudio")
             item("Freeze Frame at Playhead", #selector(menuBinding(_:)), "freeze")
@@ -952,6 +1036,14 @@ final class TimelineView: NSView {
     @objc private func menuGoToMarker(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String, let mk = project?.markers.first(where: { $0.id.raw == id }) else { return }
         scrub(to: x(mk.time))
+    }
+    @objc private func menuRenameMarker(_ i: NSMenuItem) {
+        guard let id = i.representedObject as? String, let mk = project?.markers.first(where: { $0.id.raw == id }) else { return }
+        rename(mk)
+    }
+    @objc private func menuAnchor(_ i: NSMenuItem) {
+        guard let id = i.representedObject as? String else { return }
+        Task { await owner?.runTool("clip.setAnchor", .object(["ids": .array(selection.sorted().map { .string($0.raw) }), "marker": .string(id)])) }
     }
     @objc private func menuRemoveMarker(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
@@ -1001,6 +1093,9 @@ final class TimelineView: NSView {
         }
         Task { await owner?.runTool("track.remove", .object(["id": .string(id), "force": .bool(force)])) }
     }
+    @objc private func menuEditCode(_ i: NSMenuItem) {
+        if let id = i.representedObject as? String { owner?.editCode(EntityID(id)) }
+    }
     @objc private func menuBinding(_ i: NSMenuItem) {
         guard let what = i.representedObject as? String, let owner else { return }
         switch what {
@@ -1020,16 +1115,21 @@ final class TimelineView: NSView {
     // MARK: dropping files
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ? .copy : []
+        sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || sender.draggingPasteboard.types?.contains(MediaPoolPanel.layerType) == true ? .copy : []
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty, let owner else { return false }
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let layers = (sender.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }.compactMap { try? project?.asset(EntityID($0)) }
+        guard !urls.isEmpty || !layers.isEmpty, let owner, let project else { return false }
         let p = convert(sender.draggingLocation, from: nil)
         let t = time(atX: max(header, p.x))
         let track = row(atY: p.y)?.track.id
-        Task { await owner.importAndAppend(urls, at: t, track: track) }
+        Task {
+            if !layers.isEmpty { await owner.place(layers, in: project, at: t, track: track) }
+            if !urls.isEmpty { await owner.importAndAppend(urls, at: t, track: track) }
+        }
         return true
     }
 

@@ -71,11 +71,24 @@ public enum ExportEngine {
         let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) })
         for a in p.media where a.isHyperFrames && used.contains(a.id) {
             guard let package = await media.editor.session?.url else { break }
+            try media.editor.checkMayRun(a, package: package)
             let c = try HyperFramesHost.composition(a, package: package)
             _ = try await media.hyperframes.render(c, project: p.id) { done, total, _ in
                 try await progress(0, 1, "HyperFrames \(a.name): slice \(done) of \(total) rendered")
             }
             hfDigest[a.id] = try await media.hyperframes.slices(c, project: p.id).map(\.hash).joined(separator: ",")
+        }
+        // Code layers in use, the same way.
+        if p.media.contains(where: { $0.layer != nil && used.contains($0.id) }) {
+            guard let package = await media.editor.session?.url else { throw EditorError(.conflict, "the project was closed") }
+            try await media.layers.finish(p, package: package) { done, total, name in
+                try await progress(0, 1, "layer \(name): piece \(done) of \(total) rendered")
+            }
+            for a in p.media where used.contains(a.id) {
+                guard let layer = a.layer else { continue }
+                hfDigest[a.id] = layer.isNative ? LayerHost.digest(a, params: layer.params)
+                    : await media.layers.pieces(a, in: p, package: package).map(\.hash).joined(separator: ",")
+            }
         }
         // Person mattes of footage in use: make the chunks the timeline shows,
         // and let their hashes stand for them in the segment hashes.

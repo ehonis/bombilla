@@ -25,6 +25,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private(set) var agentRun: AgentRun?
     /// The run whose marks were closed by hand.
     private var closedRun: Int?
+    let versionTabs = VersionTabs()
+    let allowBar = AllowBar()
+    let loopButton = NSButton()
+    let guideButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    /// How far each layer's render is.
+    var layerStates: [EntityID: LayerHost.State] = [:]
+    /// Code of the project this Mac may not run yet.
+    var foreignCode: [ForeignCode] = []
+    var codeWindows: [EntityID: CodeWindow] = [:]
+    var compareWindow: PictureWindow?
     private var projectWatch: Task<Void, Never>?
     private var keyMonitor: Any?
     private(set) var message: (String, Date)?
@@ -95,7 +105,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             playButton,
             transport("chevron.forward", "Forward one frame", "player.step", ["frames": .number(1)]),
             transport("forward.end.fill", "Go to end", "player.jump", ["to": .string("end")]),
-            timeLabel, NSView(), agentPill, statusLabel])
+            loopButton, timeLabel, versionTabs, guideButton, NSView(), agentPill, statusLabel])
+        loopButton.image = NSImage(systemSymbolName: "repeat", accessibilityDescription: "Loop")
+        loopButton.bezelStyle = .texturedRounded
+        loopButton.setButtonType(.pushOnPushOff)
+        loopButton.toolTip = "Repeat the marked range, the selected clips or everything (⌘L)"
+        loopButton.target = self
+        loopButton.action = #selector(loopPressed)
+        versionTabs.owner = self
+        guideButton.controlSize = .small
+        guideButton.bezelStyle = .texturedRounded
+        guideButton.toolTip = "Show what a crop keeps. Only on screen, never in the export"
+        guideButton.addItem(withTitle: "")
+        guideButton.item(at: 0)?.image = NSImage(systemSymbolName: "crop", accessibilityDescription: "Crop guide")
+        guideButton.imagePosition = .imageOnly
+        for g in Guide.allCases { guideButton.addItem(withTitle: g.title) }
+        guideButton.target = self
+        guideButton.action = #selector(guidePicked)
+        allowBar.isHidden = true
+        allowBar.onLook = { [weak self] in self?.askToAllow() }
         agentPill.isHidden = true
         agentPill.onUndo = { [weak self] in Task { await self?.runTool("history.undo", .object(["whole": .bool(true)])) } }
         agentPill.onClose = { [weak self] in
@@ -145,24 +173,53 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         wordsPanel.owner = self
         side.selectTabViewItem(at: 2)
         sideTabs = side
+        top.setHoldingPriority(.init(260), forSubviewAt: 1)
+        topSplit = top
 
         let split = NSSplitView()
         split.isVertical = false
         split.dividerStyle = .thin
         split.addArrangedSubview(top)
         split.addArrangedSubview(scroll)
-        split.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(split)
+        let all = NSStackView(views: [allowBar, split])
+        all.orientation = .vertical
+        all.spacing = 0
+        all.distribution = .fill
+        all.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(all)
         NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            split.topAnchor.constraint(equalTo: content.topAnchor),
-            split.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            all.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            all.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            all.topAnchor.constraint(equalTo: content.topAnchor),
+            all.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            split.widthAnchor.constraint(equalTo: all.widthAnchor), allowBar.widthAnchor.constraint(equalTo: all.widthAnchor),
             bar.heightAnchor.constraint(equalToConstant: 34),
             scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
             playerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
-        split.setPosition(520, ofDividerAt: 0)
+        // The timeline keeps its height; the picture gets what a larger window adds.
+        split.setHoldingPriority(.init(251), forSubviewAt: 1)
+        mainSplit = split
+    }
+
+    private weak var topSplit: NSSplitView?
+    private weak var mainSplit: NSSplitView?
+    private var placed = false
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        // Only a window on screen has its real size.
+        guard !placed, let split = mainSplit else { return }
+        placed = true
+        window?.contentView?.layoutSubtreeIfNeeded()
+        split.setPosition(max(320, split.bounds.height - 330), ofDividerAt: 0)
+        if let top = topSplit { top.setPosition(top.bounds.width - 380, ofDividerAt: 0) }
+    }
+
+    @objc private func loopPressed() { runBinding(tool: "ui.loop", args: nil) }
+    @objc private func guidePicked() {
+        let i = guideButton.indexOfSelectedItem - 1
+        if Guide.allCases.indices.contains(i) { setGuide(Guide.allCases[i]) }
     }
 
     // MARK: following the project
@@ -178,6 +235,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 timeline.setProject(nil)
                 closedRun = nil
                 showAgentRun(nil)
+                checkCode(nil, nil)
+                versionTabs.update(nil)
+                for w in codeWindows.values { w.update() }
+                runtime.player.setLoop(nil)
                 selectionChanged()
                 window?.title = "Bombilla"
                 refreshStatus()
@@ -196,12 +257,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func load(_ session: EditorSession) async {
+    func load(_ session: EditorSession) async {
         let (p, rev, run) = await (session.project, session.revision, session.agentRun())
+        let codeMayDiffer = p.media != project?.media || p.versions != project?.versions || !foreignCode.isEmpty
         project = p
         revision = rev
         window?.title = "\(p.name) — Bombilla"
         window?.representedURL = session.url
+        if codeMayDiffer { checkCode(p, session.url) }
+        versionTabs.update(p)
+        playerView.canvas = CGSize(width: p.settings.width, height: p.settings.height)
+        for w in codeWindows.values { w.update() }
         timeline.setProject(p)
         showAgentRun(run?.id == closedRun ? nil : run)
         selectionChanged()
@@ -240,7 +306,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private(set) var lastPanelTarget: [EntityID] = []
     /// The right-hand tabs, in order.
-    static let tabLabels = ["Media", "Clip", "Colour", "Effects", "Accent", "Words"]
+    nonisolated static let tabLabels = ["Media", "Clip", "Colour", "Effects", "Accent", "Words"]
     private(set) weak var sideTabs: NSTabView?
 
     /// Brings a right-hand tab to the front by its label.
@@ -262,7 +328,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         for t in p.tracks.reversed() where t.kind != .audio && !t.hidden {
             guard let i = t.clipIndex(containing: timeline.playhead) else { continue }
             let c = t.clips[i]
-            if (try? p.asset(c.asset).isHyperFrames) == true { continue }
+            if let a = try? p.asset(c.asset), a.isHyperFrames || a.layer != nil { continue }
             return [c.id]
         }
         return []
@@ -383,7 +449,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let p = await session.project
         var ids = (r["added"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
         ids += (r["alreadyInPool"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
-        let assets = ids.compactMap { try? p.asset(EntityID($0)) }
+        await place(ids.compactMap { try? p.asset(EntityID($0)) }, in: p, at: at, track: dropTrack)
+    }
+
+    /// Puts files and layers of the pool on the timeline.
+    func place(_ assets: [MediaAsset], in p: Project, at: Time?, track dropTrack: EntityID?) async {
         let commands = Self.placement(assets, in: p, at: at, playhead: timeline.pendingSeek ?? runtime.player.currentTime, dropTrack: dropTrack)
         if !commands.isEmpty { await runTool("batch.apply", .object(["commands": .array(commands)])) }
         if at == nil { timeline.zoomToFit() }
@@ -408,8 +478,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         var cursor = at ?? playhead
         for asset in assets where !asset.isHyperFrames {
             let length = asset.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : asset.info.duration
-            let footage = asset.info.video != nil && !asset.isImage
-            let wanted: TrackKind = footage ? .main : asset.isImage ? .overlay : .audio
+            let footage = asset.info.video != nil && !asset.isImage && asset.layer == nil
+            let wanted: TrackKind = footage ? .main : asset.info.video != nil ? .overlay : .audio
             let range = TimeRange(start: cursor, duration: length)
             // Dropped on a track that can hold it.
             if let d = dropTrack, let t = tracks.first(where: { $0.id == d }),
@@ -521,6 +591,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Potential, not current, headroom: macOS raises the current one only once HDR is on screen.
         p.refreshPreviewRange(displayHDR: window?.screen.map { $0.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 })
         let t = p.currentTime
+        if (p.loop != nil) != (loopButton.state == .on) {
+            loopButton.state = p.loop == nil ? .off : .on
+            loopButton.contentTintColor = p.loop == nil ? nil : .systemGreen
+        }
+        timeline.loop = p.loop
         let time = project == nil ? "No project — File › New or Open" : "\(Self.format(t)) / \(Self.format(p.duration))"
         if timeLabel.stringValue != time { timeLabel.stringValue = time }
         if p.isPlaying != playButtonShowsPause {
@@ -713,6 +788,29 @@ final class PlayerView: NSView {
     /// itself cannot show the exact frame (leading frames of open-GOP video;
     /// see DecodeStart in MediaEngine).
     private let still = CALayer()
+    /// Darkens what a crop would cut off.
+    private let shade = CAShapeLayer()
+
+    var guide = Guide.none { didSet { needsLayout = true } }
+    /// The size of the project's picture.
+    var canvas = CGSize(width: 9, height: 16) { didSet { if canvas != oldValue { needsLayout = true } } }
+
+    /// Where the picture is in this view.
+    var pictureRect: CGRect {
+        guard canvas.width > 0, canvas.height > 0, bounds.width > 0 else { return .zero }
+        return AVMakeRect(aspectRatio: canvas, insideRect: bounds)
+    }
+
+    private func drawGuide() {
+        let r = pictureRect
+        shade.isHidden = guide.ratio == nil
+        guard let ratio = guide.ratio else { return }
+        let keep = AVMakeRect(aspectRatio: CGSize(width: ratio, height: 1), insideRect: r)
+        let path = CGMutablePath()
+        path.addRect(r)
+        path.addRect(keep)
+        shade.path = path
+    }
 
     var player: AVPlayer? {
         get { playerLayer.player }
@@ -730,6 +828,12 @@ final class PlayerView: NSView {
         still.contentsGravity = .resizeAspect
         still.isHidden = true
         layer?.addSublayer(still)
+        shade.fillRule = .evenOdd
+        shade.fillColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        shade.strokeColor = NSColor.white.withAlphaComponent(0.6).cgColor
+        shade.lineWidth = 1
+        shade.isHidden = true
+        layer?.addSublayer(shade)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -765,6 +869,8 @@ final class PlayerView: NSView {
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
         still.frame = bounds
+        shade.frame = bounds
+        drawGuide()
         CATransaction.commit()
     }
 }

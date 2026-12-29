@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<style>
+  html, body { margin: 0; background: #0b1020; }
+  canvas { width: 100vw; height: 100vh; display: block; }
+</style>
+<canvas id="c" width="540" height="960"></canvas>
+<script>
+  // Three scenes of soft light, four seconds each, to stand in for footage.
+  const scenes = [
+    { sky: ['#0d1b3e', '#e2734a'], blobs: ['#ffb36b', '#d9486e', '#5a3ea6'] },
+    { sky: ['#06302b', '#2f8f6b'], blobs: ['#9be08a', '#1c6f8c', '#f2e394'] },
+    { sky: ['#1c1030', '#7a3a86'], blobs: ['#ff8fb1', '#5d6cf0', '#ffd08a'] },
+  ]
+  const g = c.getContext('2d'), W = c.width, H = c.height
+  window.render = t => {
+    const s = scenes[Math.min(2, Math.floor(t / 4))], u = t % 4
+    const sky = g.createLinearGradient(0, 0, 0, H)
+    sky.addColorStop(0, s.sky[0]); sky.addColorStop(1, s.sky[1])
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = sky; g.fillRect(0, 0, W, H)
+    g.globalCompositeOperation = 'screen'
+    s.blobs.forEach((colour, i) => {
+      const x = W * (.5 + .38 * Math.sin(u * .5 + i * 2.1)), y = H * (.35 + .2 * i + .05 * Math.cos(u * .7 + i)), r = W * (.55 - .08 * i)
+      const f = g.createRadialGradient(x, y, 0, x, y, r)
+      f.addColorStop(0, colour + 'cc'); f.addColorStop(1, colour + '00')
+      g.fillStyle = f; g.fillRect(0, 0, W, H)
+    })
+    // Hills, so there is something to frame.
+    g.globalCompositeOperation = 'source-over'
+    for (let k = 0; k < 3; k++) {
+      g.fillStyle = `rgba(8, 10, 24, ${.35 + k * .25})`
+      g.beginPath(); g.moveTo(0, H)
+      for (let x = 0; x <= W; x += 6) g.lineTo(x, H * (.7 + k * .09) - 46 * Math.sin(x * .011 + k * 1.7 + u * .12 * (k + 1)) - 18 * Math.sin(x * .029 + k))
+      g.lineTo(W, H); g.fill()
+    }
+  }
+</script>
