@@ -1,0 +1,42 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  # The oldest tools the app must build with. Runs on macOS 26.
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers && xcodebuild -version && swift --version
+      - run: scripts/test.sh
+      - if: failure()
+        run: tail -n 80 .build/test-logs/*.log
+  install:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers && swift --version
+      - name: Install into /Applications, as a person does
+        run: scripts/install.sh
+      - name: Crash recovery through the installed command line
+        run: |
+          swift scripts/make-media.swift "$RUNNER_TEMP/test.mov" 36 540 960
+          python3 scripts/e2e_recovery.py /Applications/Bombilla.app/Contents/Helpers/bombilla "$RUNNER_TEMP/test.mov"
+      - name: The app opens and works
+        run: scripts/check-app.py /Applications/Bombilla.app "$RUNNER_TEMP/test.mov" "$RUNNER_TEMP/app"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-check
+          path: ${{ runner.temp }}/app

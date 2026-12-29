@@ -1,2 +1,60 @@
-# bombilla
-A native Mac video editor you and your AI agent edit together. Built for personal use.
+<img src="docs/images/icon.png" width="96" alt="">
+
+# Bombilla
+
+A native Mac video editor you and your AI agent edit together, in the same
+project, at the same time. Built for personal use.
+
+- **Everything is a tool.** Every capability of the editor is an MCP tool, a
+  menu item or key runs the same tool, and all of it shares one undo history.
+- **Nothing is flattened.** Cuts, looks, effects and animated layers stay
+  editable data in the project folder. Source footage is never copied or
+  changed.
+- **Made for real footage.** 10-bit decode, Metal rendering, export that
+  re-renders only what changed.
+
+## Install
+
+Needs an Apple Silicon Mac with macOS 26 or later, and Xcode 26 or its Command
+Line Tools.
+
+```bash
+git clone https://github.com/ehonis/bombilla.git && cd bombilla && scripts/install.sh
+```
+
+That builds a release and puts `Bombilla.app` in `/Applications`. To update,
+`git pull` and run `scripts/install.sh` again.
+
+## Connect an agent
+
+The app runs an MCP server on `127.0.0.1`, protected by a token.
+This prints the exact commands for your Mac:
+
+```bash
+/Applications/Bombilla.app/Contents/Helpers/bombilla info
+```
+
+[docs/agent-guide.md](docs/agent-guide.md) is the guide agents follow; the
+`agent_onboard` tool gives them the short version.
+
+## Work on it
+
+```bash
+scripts/swift.sh build      # debug build
+scripts/test.sh             # all tests
+scripts/build-app.sh        # build/Bombilla.app
+```
+
+[AGENTS.md](AGENTS.md) has the rules, [docs/product.md](docs/product.md) what
+it is for, [docs/architecture.md](docs/architecture.md) how it works.
+
+## Credits
+
+Bombilla is built on
+[Danial MCP Editor](https://github.com/danialrp/danial-mcp-editor) by Danial
+Panah (MIT). Most of the engine is that project's work: the command model,
+playback, Metal rendering, export and MCP server. Bombilla removes its built-in
+browser, social media downloader and Edits bridge, and goes its own way from
+there. See [NOTICE](NOTICE).
+
+MIT licensed, see [LICENSE](LICENSE).
