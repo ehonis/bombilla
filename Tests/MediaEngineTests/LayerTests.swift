@@ -127,16 +127,18 @@ struct LayerTests {
     /// A page that never answers fails with a reason, and the next one renders.
     @Test func aPageThatWaitsForeverIsLetGo() async throws {
         let b = try await Bench()
-        WebLayer.patience = 1
         defer { WebLayer.patience = 30 }
         for stuck in ["layer.ready = new Promise(r => setTimeout(r, 100))", "window.render = () => { while (true) {} }"] {
             let t0 = Date()
+            WebLayer.patience = 1
             let made = try await b.call("layer.create", ["engine": .string("html"), "output": .string("still"), "start": .number(0),
                                                          "files": .object(["index.html": .string("<!DOCTYPE html><script>\(stuck)</script>")])])
             let id = made["layer"]!["id"]!.stringValue!
             let package = b.dir.appendingPathComponent("p.\(ProjectStore.packageExtension)")
             await #expect { try await b.runtime.media.layers.finish(try await b.project, package: package) } throws: { "\($0)".contains("did not finish") }
             #expect(Date().timeIntervalSince(t0) < 10)
+            // A slow Mac needs more than a second to start the next one.
+            WebLayer.patience = 30
             try await b.call("layer.write", ["id": .string(id), "files": .object(["index.html": .string("<!DOCTYPE html><style>body{background:#0f0}</style>")])])
             #expect(Self.near(try await b.pixels(at: 0).rgb(60, 90), (0, 1, 0)))
         }
