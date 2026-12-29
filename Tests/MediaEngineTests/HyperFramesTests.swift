@@ -199,7 +199,7 @@ struct HyperFramesDepthTests {
         for (t, lit) in [(0.5, false), (1.5, true)] {
             let px = try await pixels(t)
             let mid = rgb(px, 160, 120), far = rgb(px, 300, 220), corner = rgb(px, 10, 10), band = rgb(px, 226, 120)
-            #expect(abs(mid.0 - mid.1) < 25 && abs(mid.1 - mid.2) < 25, "at \(t) s the person (grey footage) shows: \(mid)")
+            #expect(abs(mid.0 - mid.1) < 25 && abs(mid.1 - mid.2) < 25, "at \(t) s the person (gray footage) shows: \(mid)")
             #expect(far.0 > 200 && far.1 < 60 && far.2 < 60, "at \(t) s the back pass shows away from him: \(far)")
             #expect(corner.2 > 200 && corner.0 < 60, "at \(t) s the front pass covers: \(corner)")
             if lit { #expect(band.0 > 220 && band.1 > 220 && band.2 > 220, "in the EDGE window his outline is lit: \(band)") }

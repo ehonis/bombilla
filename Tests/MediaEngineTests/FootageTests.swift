@@ -8,7 +8,7 @@ import VideoToolbox
 @testable import MediaEngine
 
 /// Footage from cards, its small previews, and copies. The clips are drawn
-/// here: a corner of each colour, and a grey middle that says which frame it is.
+/// here: a corner of each color, and a gray middle that says which frame it is.
 @Suite(.serialized) struct FootageTests {
     typealias Bench = LayerTests.Bench
 
@@ -34,9 +34,9 @@ import VideoToolbox
         var coding: [String: Any] = [AVVideoAverageBitRateKey: 20_000_000]
         if deep { coding[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String }
         let codec: AVVideoCodecType = deep ? .hevc : .h264
-        let colour: [String: String] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+        let color: [String: String] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                                         AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
-        let picture: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: sw, AVVideoHeightKey: sh, AVVideoCompressionPropertiesKey: coding, AVVideoColorPropertiesKey: colour]
+        let picture: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: sw, AVVideoHeightKey: sh, AVVideoCompressionPropertiesKey: coding, AVVideoColorPropertiesKey: color]
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: picture)
         // As cameras write it: turned, then moved back into view.
         let (tx, ty): (Double, Double) = switch turn { case 90: (Double(sh), 0); case 180: (Double(sw), Double(sh)); case 270: (0, Double(sw)); default: (0, 0) }
@@ -66,8 +66,8 @@ import VideoToolbox
                 let x: Double = c.x < 0.5 ? 0 : halfW, y: Double = c.y < 0.5 ? halfH : 0
                 ctx.fill(CGRect(x: x, y: y, width: halfW, height: halfH))
             }
-            let part: Double = Double(i) / Double(at.count), grey: Double = 0.1 + 0.8 * part
-            ctx.setFillColor(red: grey, green: grey, blue: grey, alpha: 1)
+            let part: Double = Double(i) / Double(at.count), gray: Double = 0.1 + 0.8 * part
+            ctx.setFillColor(red: gray, green: gray, blue: gray, alpha: 1)
             ctx.fill(CGRect(x: wide * 0.3, y: high * 0.3, width: wide * 0.4, height: high * 0.4))
             CVPixelBufferUnlockBaseAddress(pb, [])
             while !video.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }

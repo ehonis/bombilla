@@ -1,19 +1,19 @@
 import Foundation
 
-/// The owner's accent colour for motion graphics (the hyperframes skill's
-/// colour gate, made native): a solid colour, a two-stop gradient or three
-/// free colours for the cinematic scenes, picked by the owner on their own
+/// The owner's accent color for motion graphics (the hyperframes skill's
+/// color gate, made native): a solid color, a two-stop gradient or three
+/// free colors for the cinematic scenes, picked by the owner on their own
 /// frames. The values derived from it (ink, light variant, contrast) follow
 /// the skill's picker exactly.
 public struct Accent: Codable, Equatable, Sendable {
     public enum Mode: String, Codable, Sendable, CaseIterable { case solid, gradient, three }
 
     public var mode: Mode
-    /// "#RRGGBB"; one for solid, two for a gradient, three for three colours.
+    /// "#RRGGBB"; one for solid, two for a gradient, three for three colors.
     public var stops: [String]
-    /// Angle in degrees of the gradient, and of the three colours' gradient (CSS linear-gradient).
+    /// Angle in degrees of the gradient, and of the three colors' gradient (CSS linear-gradient).
     public var angle: Double
-    /// `--acc-hi` is the first stop mixed this far towards white (30 to 95),
+    /// `--acc-hi` is the first stop mixed this far toward white (30 to 95),
     /// unless the owner picked it by hand.
     public var hiPercent: Double
     /// `--acc-hi` picked by hand; nil mixes it from the first stop.
@@ -32,11 +32,11 @@ public struct Accent: Codable, Equatable, Sendable {
     /// How many stops a mode uses.
     public static func count(_ m: Mode) -> Int { m == .three ? 3 : m == .gradient ? 2 : 1 }
 
-    /// The stops in use: one for solid, two for a gradient, three for three colours.
+    /// The stops in use: one for solid, two for a gradient, three for three colors.
     public var used: [String] { Array(stops.prefix(Self.count(mode))) }
     public var acc: String { used.first ?? "#FF0000" }
     public var acc2: String { used.count > 1 ? used[1] : acc }
-    /// The three colours of the cinematic scenes (--c1 --c2 --c3).
+    /// The three colors of the cinematic scenes (--c1 --c2 --c3).
     public var c1: String { acc }
     public var c2: String { acc2 }
     public var c3: String { used.count > 2 ? used[2] : acc2 }
@@ -48,7 +48,7 @@ public struct Accent: Codable, Equatable, Sendable {
     public var inkContrasts: (dark: Double, white: Double) {
         (used.map { Self.contrast($0, Self.dark) }.min() ?? 1, used.map { Self.contrast($0, Self.white) }.min() ?? 1)
     }
-    /// The colour on the dark glass of the kit.
+    /// The color on the dark glass of the kit.
     public var glassContrast: Double { used.map { Self.contrast($0, Self.glass) }.min() ?? 1 }
 
     /// The CSS variables, as the skill's picker writes them.
@@ -67,7 +67,7 @@ public struct Accent: Codable, Equatable, Sendable {
         return lines.joined(separator: "\n")
     }
 
-    // MARK: colour maths (WCAG 2)
+    // MARK: color math (WCAG 2)
 
     public static func rgb(_ hex: String) -> (Double, Double, Double)? {
         var h = hex.trimmingCharacters(in: .whitespaces)
@@ -101,19 +101,19 @@ public struct Accent: Codable, Equatable, Sendable {
 
     static func number(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(v) }
 
-    /// Checks the values and normalises the hex codes.
+    /// Checks the values and normalizes the hex codes.
     public func validated() throws -> Accent {
         let need = Self.count(mode)
         guard stops.count >= need else {
-            throw EditorError.invalid("a \(mode.rawValue) accent needs \(need) colour\(need > 1 ? "s" : "") in stops", parameter: "stops")
+            throw EditorError.invalid("a \(mode.rawValue) accent needs \(need) color\(need > 1 ? "s" : "") in stops", parameter: "stops")
         }
         var out = self
         out.stops = try stops.prefix(need).map { s in
-            guard let (r, g, b) = Self.rgb(s) else { throw EditorError.invalid("\(s) is not a colour; give #RRGGBB", parameter: "stops") }
+            guard let (r, g, b) = Self.rgb(s) else { throw EditorError.invalid("\(s) is not a color; give #RRGGBB", parameter: "stops") }
             return Self.hex(r, g, b)
         }
         if let h = hiColor {
-            guard let (r, g, b) = Self.rgb(h) else { throw EditorError.invalid("\(h) is not a colour; give #RRGGBB or auto", parameter: "hiColor") }
+            guard let (r, g, b) = Self.rgb(h) else { throw EditorError.invalid("\(h) is not a color; give #RRGGBB or auto", parameter: "hiColor") }
             out.hiColor = Self.hex(r, g, b)
         }
         guard (0...360).contains(angle) else { throw EditorError.invalid("angle is 0 to 360 degrees", parameter: "angle") }
@@ -124,12 +124,12 @@ public struct Accent: Codable, Equatable, Sendable {
 
 public struct SetAccent: EditorCommand {
     public static let name = "project.setAccent"
-    public static let spec = CommandSpec("Set the project's accent colour for motion graphics, as the owner picked it: solid, a two-stop gradient with an angle, or three colours (--c1 --c2 --c3 for cinematic scenes). The light variant --acc-hi is mixed from the first colour, or picked by hand. Agents never choose or propose a colour themselves: this records the owner's pick. mode none clears it.", [
+    public static let spec = CommandSpec("Set the project's accent color for motion graphics, as the owner picked it: solid, a two-stop gradient with an angle, or three colors (--c1 --c2 --c3 for cinematic scenes). The light variant --acc-hi is mixed from the first color, or picked by hand. Agents never choose or propose a color themselves: this records the owner's pick. mode none clears it.", [
         Parameter("mode", .oneOf(["none"] + Accent.Mode.allCases.map(\.rawValue)), "solid, gradient, three or none", required: true),
-        Parameter("stops", .array(.string), "Colours as #RRGGBB: one for solid, two for a gradient, three for three"),
+        Parameter("stops", .array(.string), "Colors as #RRGGBB: one for solid, two for a gradient, three for three"),
         Parameter("angle", .number, "Gradient angle in degrees; default 135"),
-        Parameter("hiPercent", .number, "How far --acc-hi mixes the first colour towards white, 30 to 95; default 72. Giving it alone goes back to the mix"),
-        Parameter("hiColor", .string, "--acc-hi picked by hand as #RRGGBB, or auto to mix it from the first colour"),
+        Parameter("hiPercent", .number, "How far --acc-hi mixes the first color toward white, 30 to 95; default 72. Giving it alone goes back to the mix"),
+        Parameter("hiColor", .string, "--acc-hi picked by hand as #RRGGBB, or auto to mix it from the first color"),
     ])
 
     public var mode: String

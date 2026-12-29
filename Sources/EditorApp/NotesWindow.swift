@@ -14,8 +14,8 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
     let text = NSTextView()
     private let search = NSSearchField()
     private let info = NSTextField(labelWithString: "")
-    private let goButton = NSButton(title: "Go to its time", target: nil, action: nil)
-    private let clipsButton = NSButton(title: "Select its clips", target: nil, action: nil)
+    private let goButton = SoftButton(title: "Go to its time", target: nil, action: nil)
+    private let clipsButton = SoftButton(title: "Select its clips", target: nil, action: nil)
     private(set) var notes: [JSONValue] = []
     private var shown: JSONValue?
 
@@ -24,6 +24,7 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
         w.title = "Agent Notes"
+        Theme.dress(w)
         w.minSize = NSSize(width: 640, height: 400)
         super.init(window: w)
 
@@ -35,17 +36,17 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
         }
         table.dataSource = self
         table.delegate = self
-        table.usesAlternatingRowBackgroundColors = true
         table.rowHeight = 22
         let listScroll = NSScrollView()
         listScroll.documentView = table
+        Theme.dress(table)
         listScroll.hasVerticalScroller = true
         search.placeholderString = "Search every note"
         search.delegate = self
         search.target = self
         search.action = #selector(find)
         search.sendsSearchStringImmediately = false
-        let refresh = NSButton(title: "Refresh", target: self, action: #selector(reload))
+        let refresh = SoftButton(title: "Refresh", target: self, action: #selector(reload))
         let left = NSStackView(views: [search, listScroll, refresh])
         left.orientation = .vertical
         left.alignment = .leading
@@ -65,7 +66,7 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
         textScroll.documentView = text
         textScroll.hasVerticalScroller = true
         textScroll.drawsBackground = false
-        info.textColor = .secondaryLabelColor
+        info.textColor = Theme.quiet
         info.font = .systemFont(ofSize: 11)
         info.lineBreakMode = .byTruncatingTail
         goButton.target = self
@@ -108,7 +109,7 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
         guard let r = await mainWindow.callTool("notes.list", .object([:])) else { return }
         notes = r["notes"]?.arrayValue ?? []
         table.reloadData()
-        if notes.isEmpty { show(nil); text.string = "No notes yet. Agents write them with notes.write (spec, progress, decisions)." }
+        if notes.isEmpty { show(nil); text.string = "No notes yet. What your agent writes down about the plan, its progress and its decisions shows here." }
         else if let name = shown?["name"]?.stringValue, let i = notes.firstIndex(where: { $0["name"]?.stringValue == name }) {
             table.selectRowIndexes([i], byExtendingSelection: false)
         } else {
@@ -159,7 +160,7 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
     /// Markdown to styled text: headings, lists, bold, italic, code and links.
     static func render(_ md: String) -> NSAttributedString {
         let out = NSMutableAttributedString()
-        let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
+        let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.text]
         var inCode = false
         for raw in md.components(separatedBy: "\n") {
             var line = raw
@@ -170,7 +171,7 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
             if line.hasPrefix("```") { inCode.toggle(); continue }
             if inCode {
                 attrs[.font] = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-                attrs[.foregroundColor] = NSColor.secondaryLabelColor
+                attrs[.foregroundColor] = Theme.quiet
             } else if let m = line.firstIndex(where: { $0 != "#" }), line.hasPrefix("#"), line[m] == " " {
                 let level = line.distance(from: line.startIndex, to: m)
                 line = String(line[line.index(after: m)...])

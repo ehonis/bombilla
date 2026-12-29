@@ -9,9 +9,9 @@ extension ClipInspectorView {
     func buildCovers(_ clip: Clip, _ asset: MediaAsset) {
         guard let p = project, asset.layer == nil else { return }
         let covers = p.covers.filter { $0.asset == asset.id }
-        content.addArrangedSubview(title("Cover a face"))
+        section("Cover a face")
         content.addArrangedSubview(NSStackView(views: [
-            press("cover.track", covers.contains(where: \.isTracked) ? "Another face" : "Cover the face", "Finds the face and puts a black box on it that follows it through the whole clip") { [weak self] in self?.track(clip) },
+            press("cover.track", covers.contains(where: \.isTracked) ? "Another face" : "Find and cover", "Finds the face and puts a black box on it that follows it through the whole clip") { [weak self] in self?.track(clip) },
             press("cover.box", "Box by hand", "A box that stays where you put it, for what the tracker cannot see") { [weak self] in
                 self?.run("cover.add", ["clip": .string(clip.id.raw)])
             },
@@ -22,7 +22,7 @@ extension ClipInspectorView {
             let id: JSONValue = .string(c.id.raw), picked = owner?.playerView.overlay.picked == c.id
             let name = label(c.name + (c.pins.isEmpty ? "" : c.pins.count == 1 ? " · moved once" : " · moved \(c.pins.count) times"))
             name.lineBreakMode = .byTruncatingTail
-            name.textColor = picked ? .systemYellow : .labelColor
+            name.textColor = picked ? Theme.you : Theme.text
             let well = NSColorWell(style: .minimal), rgb = Accent.rgb(c.color) ?? (0, 0, 0)
             well.color = NSColor(srgbRed: rgb.0 / 255, green: rgb.1 / 255, blue: rgb.2 / 255, alpha: 1)
             well.widthAnchor.constraint(equalToConstant: 34).isActive = true
@@ -36,7 +36,7 @@ extension ClipInspectorView {
             // When it shows, as this clip's part of the file.
             func shows(_ t: Time?) -> String { t.map { MainWindowController.format(clip.start + Time(ticks: Int64((Double(($0 - clip.sourceStart).ticks) / clip.speed).rounded()))) } ?? "" }
             let when = c.from == nil && c.to == nil ? "Shows all the time" : "Shows " + [c.from.map { _ in "from " + shows(c.from) }, c.to.map { _ in "to " + shows(c.to) }].compactMap { $0 }.joined(separator: " ")
-            let menu = NSPopUpButton(frame: .zero, pullsDown: true)
+            let menu = SoftPopUp(frame: .zero, pullsDown: true)
             menu.addItem(withTitle: when)
             let choices: [(String, (JSONValue) -> [String: JSONValue])] = [("From the playhead on", { ["from": $0] }), ("Up to the playhead", { ["to": $0] }), ("All the time", { _ in ["always": .bool(true)] })]
             for (t, _) in choices { menu.addItem(withTitle: t) }
@@ -55,7 +55,7 @@ extension ClipInspectorView {
             }
             if !row.isEmpty { content.addArrangedSubview(NSStackView(views: row)) }
         }
-        let on = NSButton(checkboxWithTitle: "Show \(covers.count == 1 ? "it" : "them") on this clip", target: nil, action: nil)
+        let on = Toggle(checkboxWithTitle: "Show \(covers.count == 1 ? "it" : "them") on this clip", target: nil, action: nil)
         on.state = clip.uncovered ? .off : .on
         register(on, "cover.shown") { [weak self] b in
             self?.run("cover.show", ["clip": .string(clip.id.raw), "shown": .bool((b as? NSButton)?.state == .on)])
@@ -65,7 +65,7 @@ extension ClipInspectorView {
     }
 
     private func press(_ key: String, _ title: String, _ tip: String, _ act: @escaping () -> Void) -> NSButton {
-        let b = NSButton(title: title, target: nil, action: nil)
+        let b = SoftButton(title: title, target: nil, action: nil)
         b.bezelStyle = .rounded
         b.toolTip = tip
         register(b, key) { _ in act() }

@@ -129,7 +129,7 @@ public struct SetKeyframes: EditorCommand {
     public static let name = "clip.setKeyframes"
     public static let spec = CommandSpec("Replace the keyframes of one transform property of a clip, for zoom and moves. An empty list removes the animation and the clip's fixed transform applies again.", [
         Parameter("clip", .id, "Clip id", required: true),
-        Parameter("property", .oneOf(KeyframeProperty.allCases.map(\.rawValue)), "x and y: centre as a fraction of the canvas; scale: 1 is the fitted size; rotation: degrees clockwise; opacity: 0 to 1", required: true),
+        Parameter("property", .oneOf(KeyframeProperty.allCases.map(\.rawValue)), "x and y: center as a fraction of the canvas; scale: 1 is the fitted size; rotation: degrees clockwise; opacity: 0 to 1", required: true),
         Parameter("keyframes", .array(.object), "[{\"time\", \"value\", \"easing\"}]: time in seconds (timeline time unless timeBase is source), easing linear, ease (default) or hold toward the next keyframe", required: true),
         Parameter("timeBase", .oneOf(["timeline", "source"]), "What the times count: timeline (default) or seconds into the source file. Stored as source, so keyframes stay on the same picture through trims, splits and speed changes"),
     ])

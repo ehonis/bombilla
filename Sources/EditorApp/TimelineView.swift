@@ -45,7 +45,6 @@ final class TimelineView: NSView {
     private var loading = Set<EntityID>()
     /// Open comments where they are now.
     private var comments: [(comment: Comment, range: TimeRange)] = []
-    static let commentColor = NSColor.systemTeal
     /// The render a layer's sound levels were read from.
     private var heard: [EntityID: URL] = [:]
     /// Pixels per second.
@@ -54,8 +53,17 @@ final class TimelineView: NSView {
     /// 0.02 px a second puts about 14 hours on a laptop screen.
     static let maxPPS: CGFloat = 6000
     static let minPPS: CGFloat = 0.02
-    private let header: CGFloat = 96
-    private let rulerHeight: CGFloat = 26
+    /// The track names' column, the plan's too.
+    static let headerWidth: CGFloat = 108
+    private let header = TimelineView.headerWidth
+    private let rulerHeight: CGFloat = 28
+    /// The strip along the top of a clip that holds its name.
+    private let nameHeight: CGFloat = 16
+    private let films = Filmstrips()
+    /// The file each clip's pictures come from; for a layer, its renders.
+    private var filmFiles: [EntityID: [(from: Double, to: Double, url: URL)]] = [:]
+    /// The clip under the mouse shows where it can be taken.
+    private var hoveredClip: EntityID? { didSet { if hoveredClip != oldValue { needsDisplay = true } } }
 
     var playhead: Time = .zero {
         didSet {
@@ -80,7 +88,16 @@ final class TimelineView: NSView {
     var loop: TimeRange? { didSet { if loop != oldValue { needsDisplay = true } } }
 
     /// How far the render of each layer is, drawn on its clips.
-    var layerStates: [EntityID: LayerHost.State] = [:] { didSet { if layerStates != oldValue { needsDisplay = true; loadWaveforms() } } }
+    var layerStates: [EntityID: LayerHost.State] = [:] { didSet { if layerStates != oldValue { needsDisplay = true; loadWaveforms(); findFilms() } } }
+
+    /// The film is running: the playhead glows.
+    var playing = false {
+        didSet {
+            guard playing != oldValue else { return }
+            films.playing = playing
+            setNeedsDisplay(stripRect(for: playhead))
+        }
+    }
 
     /// Clips an agent just made or changed: drawn with a ring.
     var highlight = Set<EntityID>() { didSet { if highlight != oldValue { needsDisplay = true } } }
@@ -186,8 +203,43 @@ final class TimelineView: NSView {
         if drag != nil, dragStarted { updatePlan() }
         relayoutRows()
         loadWaveforms()
+        findFilms()
         needsDisplay = true
     }
+
+    /// Finds the files the clips' pictures are read from, off the main
+    /// thread: a disk may be slow to answer.
+    func findFilms() {
+        guard let p = project, let owner else { filmFiles = [:]; return }
+        if films.onNew == nil { films.onNew = { [weak self] in self?.needsDisplay = true } }
+        let used = Set(p.tracks.filter { $0.kind != .audio }.flatMap { $0.clips.map(\.asset) })
+        let media = p.media.filter { used.contains($0.id) && $0.info.video != nil && !$0.isHyperFrames }
+        let package = owner.window?.representedURL, engine = owner.runtime.media
+        finding?.cancel()
+        finding = Task { [weak self] in
+            let found: [EntityID: [(from: Double, to: Double, url: URL)]] = await Task.detached(priority: .utility) {
+                var out: [EntityID: [(from: Double, to: Double, url: URL)]] = [:]
+                for a in media {
+                    if a.layer != nil {
+                        guard let package else { continue }
+                        let rate = max(1, a.info.video?.frameRate ?? 1)
+                        out[a.id] = await engine.layers.pieces(a, in: p, package: package).compactMap { piece in
+                            (piece.current ?? piece.stale).map { (Double(piece.from) / rate, Double(piece.to) / rate, $0) }
+                        }
+                    } else {
+                        let path = a.here(package: package, small: true).path
+                        if FileManager.default.fileExists(atPath: path) { out[a.id] = [(0, .infinity, URL(fileURLWithPath: path))] }
+                    }
+                }
+                return out
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            filmFiles = found
+            needsDisplay = true
+        }
+    }
+
+    private var finding: Task<Void, Never>?
 
     private func loadWaveforms() {
         guard let p = project else { return }
@@ -226,11 +278,11 @@ final class TimelineView: NSView {
         guard let p = shown else { resize(); return }
         // Top layer first, as pictures stack; sound tracks below.
         let ordered = p.tracks.filter { $0.kind != .audio }.reversed() + p.tracks.filter { $0.kind == .audio }
-        var y = rulerHeight
+        var y = rulerHeight + 4
         for t in ordered {
-            let h: CGFloat = t.kind == .main ? 70 : 46
+            let h: CGFloat = t.kind == .main ? 78 : 46
             rows.append(Row(track: t, y: y, height: h))
-            y += h + 2
+            y += h + 3
         }
         resize()
     }
@@ -259,12 +311,12 @@ final class TimelineView: NSView {
         Time(seconds: Double((x - header) / pps)).snapped(to: project?.settings.frameRate ?? .fps60)
     }
 
-    private func stripRect(for t: Time) -> NSRect { NSRect(x: x(t) - 8, y: 0, width: 16, height: bounds.height) }
+    private func stripRect(for t: Time) -> NSRect { NSRect(x: x(t) - 14, y: 0, width: 28, height: bounds.height) }
 
     private func row(atY y: CGFloat) -> Row? { rows.first { y >= $0.y && y < $0.y + $0.height } }
 
     private func clipRect(_ c: Clip, in r: Row) -> NSRect {
-        NSRect(x: x(c.start), y: r.y + 3, width: max(1, CGFloat(c.duration.seconds) * pps), height: r.height - 6)
+        NSRect(x: x(c.start), y: r.y + 2, width: max(1, CGFloat(c.duration.seconds) * pps), height: r.height - 4)
     }
 
     /// The clip edge the mouse can take hold of at `p`. The zone reaches a
@@ -635,10 +687,15 @@ final class TimelineView: NSView {
 
     override func mouseMoved(with e: NSEvent) {
         guard drag == nil else { return }
-        (edge(at: convert(e.locationInWindow, from: nil)) == nil ? NSCursor.arrow : .resizeLeftRight).set()
+        let p = convert(e.locationInWindow, from: nil)
+        (edge(at: p) == nil ? NSCursor.arrow : .resizeLeftRight).set()
+        hoveredClip = hit(p)?.1.id
     }
 
-    override func mouseExited(with e: NSEvent) { if drag == nil { NSCursor.arrow.set() } }
+    override func mouseExited(with e: NSEvent) {
+        hoveredClip = nil
+        if drag == nil { NSCursor.arrow.set() }
+    }
 
     private var scrubTask: Task<Void, Never>?
     private func scrub(to px: CGFloat) {
@@ -681,19 +738,18 @@ final class TimelineView: NSView {
     // MARK: drawing
 
     override func draw(_ dirty: NSRect) {
-        NSColor(white: 0.12, alpha: 1).setFill()
+        Theme.pane.setFill()
         dirty.fill()
-        guard let p = shown else {
-            let s = NSAttributedString(string: "No project open", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 13)])
-            s.draw(at: NSPoint(x: 20, y: 40))
-            return
-        }
+        guard let p = shown else { return }
         let visible = visibleRect
         let t0 = Time(seconds: max(0, Double((dirty.minX - header) / pps)))
         let t1 = Time(seconds: max(0, Double((dirty.maxX - header) / pps)) + 1)
+        // Only a drawing of everything on screen says which pictures are needed.
+        let whole = dirty.contains(visible)
+        if whole { films.begin() }
 
         for r in rows where NSRect(x: dirty.minX, y: r.y, width: dirty.width, height: r.height).intersects(dirty) {
-            NSColor(white: r.track.kind == .main ? 0.17 : 0.15, alpha: 1).setFill()
+            Theme.raised.withAlphaComponent(r.track.kind == .main ? 0.85 : 0.5).setFill()
             NSRect(x: dirty.minX, y: r.y, width: dirty.width, height: r.height).fill()
             // An edge being trimmed stays under the mouse; what follows it is drawn with it.
             let shift = plan?.shift.flatMap { s in r.track.clips.firstIndex { $0.id == s.from }.map { (from: $0, by: s.by) } }
@@ -701,94 +757,181 @@ final class TimelineView: NSView {
             while i < r.track.clips.count, r.track.clips[i].start < t1 {
                 var c = r.track.clips[i]
                 if let shift, i >= shift.from { c.start = c.start + shift.by }
-                drawClip(c, in: r, project: p, alpha: plan?.floats == true && plan!.clips.contains(c.id) ? 0.3 : 1)
+                drawClip(c, in: r, project: p, dirty: dirty, alpha: plan?.floats == true && plan!.clips.contains(c.id) ? 0.3 : r.track.hidden || (r.track.muted && r.track.kind == .audio) ? 0.4 : 1)
                 i += 1
             }
         }
-        drawFloating(p)
+        if p.tracks.allSatisfy(\.clips.isEmpty) { drawEmpty() }
+        drawFloating(p, dirty)
         drawRuler(dirty, project: p)
         drawMarkers(dirty, project: p)
         drawComments(dirty)
         if let l = loop {
-            NSColor.systemGreen.setFill()
-            NSRect(x: x(l.start), y: 0, width: x(Time.min(l.end, Time.max(p.duration, l.start))) - x(l.start), height: 3).fill()
+            let end = Time.min(l.end, Time.max(p.duration, l.start))
+            Theme.you.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x(l.start), y: rulerHeight - 3, width: x(end) - x(l.start), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
         }
         if let m = markedRange {
             let rect = NSRect(x: x(m.start), y: 0, width: x(m.end) - x(m.start), height: bounds.height)
-            NSColor.systemBlue.withAlphaComponent(0.18).setFill()
+            Theme.you.withAlphaComponent(0.14).setFill()
             rect.fill()
-            NSColor.systemBlue.setFill()
-            NSRect(x: rect.minX, y: 0, width: rect.width, height: 4).fill()
+            Theme.you.setFill()
+            NSRect(x: rect.minX, y: 0, width: rect.width, height: 3).fill()
         }
         // Track names stay at the left edge while scrolling.
+        Theme.pane.setFill()
+        NSRect(x: visible.minX, y: dirty.minY, width: header, height: dirty.height).intersection(dirty).fill()
         for r in rows {
             let h = NSRect(x: visible.minX, y: r.y, width: header, height: r.height)
             guard h.intersects(dirty) else { continue }
-            NSColor(white: 0.1, alpha: 1).setFill()
-            h.fill()
             let label = NSAttributedString(string: r.track.name, attributes: [
-                .foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 11, weight: .medium)])
-            label.draw(with: NSRect(x: h.minX + 8, y: h.minY + 5, width: header - 14, height: 14), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                .foregroundColor: r.track.hidden || r.track.muted ? Theme.faint : Theme.text, .font: Theme.font(12, .medium)])
+            label.draw(with: NSRect(x: h.minX + 14, y: h.minY + 6, width: header - 20, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             for (flag, rect) in headerButtons(r) { drawHeaderButton(flag, on: r.track, in: rect) }
         }
         drawPlan()
-        // Playhead
-        let px = x(playhead)
-        NSColor.white.setFill()
-        NSRect(x: px - 0.5, y: 0, width: 1.5, height: bounds.height).fill()
-        let tri = NSBezierPath()
-        tri.move(to: NSPoint(x: px - 6, y: 0))
-        tri.line(to: NSPoint(x: px + 6, y: 0))
-        tri.line(to: NSPoint(x: px, y: 9))
-        tri.close()
-        tri.fill()
+        drawPlayhead()
+        if whole { films.end() }
     }
 
-    private func drawClip(_ c: Clip, in r: Row, project p: Project, alpha: CGFloat = 1, at place: NSRect? = nil) {
-        let rect = place ?? clipRect(c, in: r)
+    /// The playhead is yours: amber, and lit while the film runs.
+    private func drawPlayhead() {
+        let px = x(playhead).rounded()
+        guard px >= visibleRect.minX + header - 1 else { return }
+        if playing, let glow = NSGradient(colors: [Theme.you.withAlphaComponent(0), Theme.you.withAlphaComponent(0.3), Theme.you.withAlphaComponent(0)]) {
+            glow.draw(in: NSRect(x: px - 11, y: rulerHeight, width: 22, height: bounds.height - rulerHeight), angle: 0)
+        }
+        NSColor.black.withAlphaComponent(0.35).setFill()
+        NSRect(x: px - 2, y: rulerHeight, width: 4, height: bounds.height - rulerHeight).fill()
+        Theme.you.setFill()
+        NSRect(x: px - 1, y: 12, width: 2, height: bounds.height - 12).fill()
+        let top = NSBezierPath()
+        top.appendRoundedRect(NSRect(x: px - 6, y: 3, width: 12, height: 11), xRadius: 3.5, yRadius: 3.5)
+        top.move(to: NSPoint(x: px - 5.5, y: 11))
+        top.line(to: NSPoint(x: px, y: 19))
+        top.line(to: NSPoint(x: px + 5.5, y: 11))
+        top.close()
+        top.fill()
+    }
+
+    /// An empty timeline says what to do with it.
+    private func drawEmpty() {
+        guard let r = rows.first(where: { $0.track.kind == .main }) else { return }
+        let lane = NSRect(x: visibleRect.minX + header + 6, y: r.y + 6, width: visibleRect.width - header - 18, height: r.height - 12)
+        let shape = NSBezierPath(roundedRect: lane, xRadius: 9, yRadius: 9)
+        shape.setLineDash([5, 4], count: 2, phase: 0)
+        shape.lineWidth = 1.5
+        Theme.controlHover.setStroke()
+        shape.stroke()
+        let s = NSAttributedString(string: "Drop footage here, or press ⌘I to choose some", attributes: [.foregroundColor: Theme.quiet, .font: Theme.font(13, .medium)])
+        s.draw(at: NSPoint(x: lane.midX - s.size().width / 2, y: lane.midY - s.size().height / 2))
+    }
+
+    private func drawClip(_ c: Clip, in r: Row, project p: Project, dirty: NSRect, alpha: CGFloat = 1, at place: NSRect? = nil) {
+        let slot = place ?? clipRect(c, in: r)
+        // A hair of the lane between neighbors, so every cut can be seen.
+        let rect = slot.width > 6 ? NSRect(x: slot.minX + 0.5, y: slot.minY, width: slot.width - 1, height: slot.height) : slot
+        guard rect.maxX > dirty.minX - 2, rect.minX < dirty.maxX + 2 else { return }
         if alpha < 1 {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current?.cgContext.setAlpha(alpha)
         }
         defer { if alpha < 1 { NSGraphicsContext.restoreGraphicsState() } }
-        let asset = try? p.asset(c.asset), hf = asset?.isHyperFrames == true
-        let base: NSColor = switch r.track.kind {
-        case _ where hf || (asset?.layer != nil && r.track.kind != .audio): NSColor(calibratedRed: 0.72, green: 0.33, blue: 0.48, alpha: 1)
-        case .main: NSColor(calibratedRed: 0.25, green: 0.45, blue: 0.75, alpha: 1)
-        case .overlay: NSColor(calibratedRed: 0.55, green: 0.38, blue: 0.75, alpha: 1)
-        case .audio: NSColor(calibratedRed: 0.25, green: 0.6, blue: 0.45, alpha: 1)
+        let asset = try? p.asset(c.asset), hf = asset?.isHyperFrames == true, sound = r.track.kind == .audio
+        let made = !sound && (hf || asset?.layer != nil)
+        let (base, light) = sound ? (Theme.sound, Theme.soundLight) : made ? (Theme.layer, Theme.layerLight) : (Theme.footage, Theme.footageLight)
+        let radius = min(7, rect.width / 3), path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let picked = selection.contains(c.id), agent = highlight.contains(c.id)
+
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        base.setFill()
+        rect.fill()
+        if !sound, let asset, rect.width > 8 { drawFilm(c, asset, in: NSRect(x: rect.minX, y: rect.minY + nameHeight, width: rect.width, height: rect.height - nameHeight), dirty: dirty, made: made) }
+        drawWaveform(c, in: rect, sound: sound, light)
+        let trouble = asset.map { drawLayerState(layerStates[$0.id], in: rect) } ?? nil
+        if picked || agent {
+            (picked ? Theme.you : Theme.agent).setFill()
+            NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: nameHeight).fill()
         }
-        let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-        (r.track.locked ? base.withAlphaComponent(0.5) : base).setFill()
-        path.fill()
-        if selection.contains(c.id) {
-            NSColor.white.setStroke()
-            path.lineWidth = 2
-            path.stroke()
-        } else {
-            NSColor(white: 0, alpha: 0.35).setStroke()
-            path.lineWidth = 1
-            path.stroke()
+        if r.track.locked {
+            Theme.pane.withAlphaComponent(0.45).setFill()
+            rect.fill()
         }
-        if highlight.contains(c.id) {
-            // Made by an agent: a ring inside the clip, apart from the selection's.
-            let ring = NSBezierPath(roundedRect: rect.insetBy(dx: min(3, rect.width / 3), dy: 3), xRadius: 3, yRadius: 3)
-            Self.agentColor.setStroke()
+        if rect.width > 26 {
+            let ink = picked || agent ? Theme.onYou : light
+            let file = asset?.name ?? c.asset.raw, name = asset?.layer == nil && !hf ? (file as NSString).deletingPathExtension : file
+            let speed = abs(c.speed - 1) > 0.001 ? "\(EffectsInspectorView.format(c.speed))×  " : ""
+            let text = NSMutableAttributedString(string: speed, attributes: [.foregroundColor: ink, .font: Theme.digits(10, .bold)])
+            text.append(NSAttributedString(string: (trouble.map { "\($0) · " } ?? "") + name, attributes: [.foregroundColor: ink, .font: Theme.font(10.5, .medium)]))
+            // The name stays in sight while a long clip scrolls past the edge.
+            let left = max(rect.minX, min(visibleRect.minX + header, rect.maxX - 60)) + 7
+            text.draw(with: NSRect(x: left, y: rect.minY + 1.5, width: max(0, rect.maxX - left - 5), height: 14), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        if picked || agent {
+            let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: max(0, radius - 1), yRadius: max(0, radius - 1))
+            (picked ? Theme.you : Theme.agent).setStroke()
             ring.lineWidth = 2
             ring.stroke()
         }
-        drawWaveform(c, in: rect, sound: r.track.kind == .audio)
-        let trouble = asset.map { drawLayerState(layerStates[$0.id], in: rect) } ?? nil
-        guard rect.width > 34 else { return }
-        let name = (try? p.asset(c.asset).name) ?? c.asset.raw
-        var text = trouble.map { "\($0) · \(name)" } ?? (hf ? "HyperFrames · \(name)" : name)
-        if abs(c.speed - 1) > 0.001 { text += String(format: "  %.2f×", c.speed) }
-        let label = NSAttributedString(string: text, attributes: [
-            .foregroundColor: NSColor(white: 1, alpha: 0.9), .font: NSFont.systemFont(ofSize: 10)])
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: rect.insetBy(dx: 4, dy: 2)).addClip()
-        label.draw(at: NSPoint(x: rect.minX + 6, y: rect.minY + 4))
-        NSGraphicsContext.restoreGraphicsState()
+        if (picked || hoveredClip == c.id), rect.width > 40, !r.track.locked, place == nil { drawHandles(rect, picked ? Theme.you : .white) }
+    }
+
+    /// The ends of a clip, where it is trimmed.
+    private func drawHandles(_ rect: NSRect, _ color: NSColor) {
+        let h = min(22, (rect.height - nameHeight) * 0.5), y = rect.minY + nameHeight + (rect.height - nameHeight - h) / 2
+        for x in [rect.minX + 4, rect.maxX - 7] {
+            NSColor.black.withAlphaComponent(0.35).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x - 1, y: y - 1, width: 5, height: h + 2), xRadius: 2.5, yRadius: 2.5).fill()
+            color.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: y, width: 3, height: h), xRadius: 1.5, yRadius: 1.5).fill()
+        }
+    }
+
+    /// The clip's own pictures, side by side. Every one stays with its moment
+    /// when an edge moves.
+    private func drawFilm(_ c: Clip, _ a: MediaAsset, in rect: NSRect, dirty: NSRect, made: Bool) {
+        guard let files = filmFiles[a.id], !files.isEmpty, let context = NSGraphicsContext.current?.cgContext, rect.height > 8 else {
+            if made, rect.width > 30, let i = Theme.symbol(Self.symbol(a), 13, Theme.layerLight.withAlphaComponent(0.7)) {
+                i.draw(in: NSRect(x: rect.minX + 8, y: rect.midY - i.size.height / 2, width: i.size.width, height: i.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+            return
+        }
+        let still = a.isImage || a.layer?.output == .still, video = a.info.video
+        let shape = films.aspect(files[0].url) ?? CGFloat(video?.width ?? 16) / CGFloat(max(1, video?.height ?? 9))
+        let w = min(rect.height * 8, max(12, (rect.height * shape).rounded())), seconds = Double(w / pps) * c.speed, level = Filmstrips.level(seconds)
+        let seen = rect.intersection(dirty).intersection(visibleRect)
+        guard seen.width > 0 else { return }
+        // Counted from the start of the file, not of the clip: trimming the
+        // start uncovers or hides pictures and never slides them.
+        let zero = rect.minX - CGFloat(c.sourceStart.seconds / c.speed) * pps
+        var k = ((seen.minX - zero) / w).rounded(.down)
+        context.interpolationQuality = .medium
+        while zero + k * w < seen.maxX {
+            let t = max(c.sourceStart.seconds, (Double(k) + 0.5) * seconds)
+            if let file = files.first(where: { t >= $0.from && t < $0.to }) ?? files.last, let i = films.picture(file.url, at: max(0, t - file.from), level: level, still: still) {
+                let tile = NSRect(x: zero + k * w, y: rect.minY, width: w, height: rect.height)
+                // Cut to fill the tile, upright in a view that counts down.
+                let part = films.part(file.url), own = CGFloat(i.width) * part.width / max(1, CGFloat(i.height) * part.height), wide = own > w / rect.height
+                // Footage fills its tile; a layer is shown whole.
+                let shown = wide != made ? NSSize(width: rect.height * own, height: rect.height) : NSSize(width: w, height: w / own)
+                let fit = NSSize(width: shown.width / part.width, height: shown.height / part.height)
+                context.saveGState()
+                context.clip(to: tile)
+                context.translateBy(x: tile.midX, y: tile.midY)
+                context.scaleBy(x: 1, y: -1)
+                context.draw(i, in: CGRect(x: -fit.width * part.midX, y: -fit.height * (1 - part.midY), width: fit.width, height: fit.height))
+                context.restoreGState()
+            }
+            k += 1
+        }
+    }
+
+    private static func symbol(_ a: MediaAsset) -> String {
+        guard let l = a.layer else { return "sparkles.rectangle.stack" }
+        return l.isNative ? (l.params.contains { $0.name == "font" } ? "textformat" : "square.on.circle") : "curlybraces"
     }
 
     /// A layer whose render is not ready: a bar that fills while it renders,
@@ -798,17 +941,17 @@ final class TimelineView: NSView {
         switch s {
         case nil, .ready: return nil
         case .rendering(let f):
-            NSColor(white: 0, alpha: 0.5).setFill()
-            NSRect(x: rect.minX + 3, y: rect.maxY - 6, width: max(0, rect.width - 6), height: 3).fill()
-            NSColor.white.setFill()
-            NSRect(x: rect.minX + 3, y: rect.maxY - 6, width: max(0, rect.width - 6) * max(0.04, f), height: 3).fill()
+            NSColor(white: 0, alpha: 0.45).setFill()
+            NSBezierPath(roundedRect: NSRect(x: rect.minX + 8, y: rect.maxY - 9, width: max(0, rect.width - 16), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+            Theme.layerLight.setFill()
+            NSBezierPath(roundedRect: NSRect(x: rect.minX + 8, y: rect.maxY - 9, width: max(0, rect.width - 16) * max(0.04, f), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
             return "Rendering \(Int(f * 100))%"
-        case .failed: (word, color) = ("Failed", .systemRed)
-        case .notAllowed: (word, color) = ("Not allowed yet", .systemYellow)
+        case .failed: (word, color) = ("Failed", Theme.wrong)
+        case .notAllowed: (word, color) = ("Not allowed yet", Theme.you)
         }
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).addClip()
-        color.withAlphaComponent(0.55).setStroke()
+        color.withAlphaComponent(0.4).setStroke()
         let stripes = NSBezierPath(), seen = rect.intersection(visibleRect)
         stripes.lineWidth = 4
         var x = rect.minX + floor((seen.minX - rect.minX) / 14) * 14 - rect.height
@@ -826,15 +969,20 @@ final class TimelineView: NSView {
     /// the loudest 10 ms block it covers. Sound clips get them across their
     /// height, mirrored about the middle; picture clips in a strip along the
     /// bottom. -50 dB and below draws nothing.
-    private func drawWaveform(_ c: Clip, in rect: NSRect, sound: Bool) {
+    private func drawWaveform(_ c: Clip, in rect: NSRect, sound: Bool, _ light: NSColor) {
         guard let db = waveforms[c.asset], !db.isEmpty else { return }
         let visible = rect.intersection(visibleRect).insetBy(dx: 0, dy: 0)
         guard visible.width > 1 else { return }
         let bar: CGFloat = 2, gap: CGFloat = 1
-        let area = sound ? rect.insetBy(dx: 0, dy: 14).offsetBy(dx: 0, dy: 6) : NSRect(x: rect.minX, y: rect.maxY - rect.height * 0.38 - 2, width: rect.width, height: rect.height * 0.38)
+        let body = NSRect(x: rect.minX, y: rect.minY + nameHeight, width: rect.width, height: rect.height - nameHeight)
+        let area = sound ? body.insetBy(dx: 0, dy: 3) : NSRect(x: body.minX, y: body.maxY - body.height * 0.36 - 1, width: body.width, height: body.height * 0.36)
         guard area.height > 2 else { return }
         let hop = 0.01
-        NSColor(white: 1, alpha: sound ? 0.55 : 0.4).setFill()
+        if !sound, body.height > 20 {
+            // The pictures go dark behind their sound.
+            NSGradient(starting: .black.withAlphaComponent(0), ending: .black.withAlphaComponent(0.6))?.draw(in: NSRect(x: visible.minX, y: area.minY - 6, width: visible.width, height: body.maxY - area.minY + 6), angle: 90)
+        }
+        light.withAlphaComponent(sound ? 0.85 : 0.9).setFill()
         let path = NSBezierPath()
         var x = rect.minX + floor((visible.minX - rect.minX) / (bar + gap)) * (bar + gap)
         while x < visible.maxX {
@@ -855,11 +1003,8 @@ final class TimelineView: NSView {
         path.fill()
     }
 
-    /// What agents did is marked in this colour.
-    static let agentColor = NSColor(calibratedRed: 1, green: 0.72, blue: 0.3, alpha: 1)
-
     /// The clips being moved in the main track's order, at the mouse.
-    private func drawFloating(_ p: Project) {
+    private func drawFloating(_ p: Project, _ dirty: NSRect) {
         guard let plan, plan.floats, case .move(let id, let grab) = drag,
               let r = rows.first(where: { r in r.track.clips.contains { $0.id == id } }) else { return }
         var at = dragPoint.x - grab
@@ -869,7 +1014,7 @@ final class TimelineView: NSView {
             var rect = clipRect(c, in: r)
             rect.origin.x = at
             at += rect.width
-            drawClip(c, in: r, project: p, alpha: 0.85, at: rect.offsetBy(dx: 0, dy: -3))
+            drawClip(c, in: r, project: p, dirty: dirty, alpha: 0.9, at: rect.offsetBy(dx: 0, dy: -4))
         }
     }
 
@@ -877,20 +1022,20 @@ final class TimelineView: NSView {
     private func drawPlan() {
         guard let plan, drag != nil else { return }
         if let t = plan.snappedTo {
-            NSColor.systemYellow.setFill()
+            Theme.text.setFill()
             NSRect(x: x(t) - 0.5, y: rulerHeight, width: 1, height: bounds.height - rulerHeight).fill()
         }
         guard !plan.label.isEmpty else { return }
         let text = NSAttributedString(string: plan.label, attributes: [
-            .foregroundColor: plan.limited ? NSColor.systemOrange : NSColor.white,
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)])
+            .foregroundColor: plan.limited ? Theme.wrong : Theme.text,
+            .font: Theme.digits(12)])
         let size = text.size()
-        var box = NSRect(x: dragPoint.x + 14, y: dragPoint.y - 26, width: size.width + 14, height: size.height + 6)
+        var box = NSRect(x: dragPoint.x + 14, y: dragPoint.y - 30, width: size.width + 20, height: size.height + 10)
         box.origin.x = max(visibleRect.minX + header + 4, min(box.minX, visibleRect.maxX - box.width - 4))
         box.origin.y = max(visibleRect.minY + 2, box.minY)
-        NSColor(white: 0, alpha: 0.85).setFill()
-        NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
-        text.draw(at: NSPoint(x: box.minX + 7, y: box.minY + 3))
+        Theme.ground.withAlphaComponent(0.95).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
+        text.draw(at: NSPoint(x: box.minX + 10, y: box.minY + 5))
     }
 
     // MARK: track header buttons
@@ -903,8 +1048,8 @@ final class TimelineView: NSView {
         var flags: [TrackFlag] = [.locked]
         if r.track.kind != .overlay { flags.append(.muted) }
         if r.track.kind != .audio { flags.append(.hidden) }
-        let size: CGFloat = 16, y = r.y + r.height - size - 5
-        return flags.enumerated().map { i, f in (f, NSRect(x: visibleRect.minX + 8 + CGFloat(i) * (size + 6), y: y, width: size, height: size)) }
+        let size: CGFloat = 18, y = r.y + r.height - size - 3
+        return flags.enumerated().map { i, f in (f, NSRect(x: visibleRect.minX + 11 + CGFloat(i) * (size + 6), y: y, width: size, height: size)) }
     }
 
     /// Where a track's lock, mute or hide button is (the self-test clicks it).
@@ -923,17 +1068,9 @@ final class TimelineView: NSView {
         case .muted: on ? "speaker.slash.fill" : "speaker.wave.2"
         case .hidden: on ? "eye.slash.fill" : "eye"
         }
-        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: f.rawValue)?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular)) else { return }
-        let tint = on ? NSColor.systemOrange : NSColor(white: 0.55, alpha: 1)
-        let tinted = NSImage(size: img.size, flipped: false) { r in
-            img.draw(in: r)
-            tint.set()
-            r.fill(using: .sourceAtop)
-            return true
-        }
-        let s = tinted.size
-        tinted.draw(in: NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height))
+        guard let i = Theme.symbol(name, 11, on ? Theme.you : Theme.faint) else { return }
+        let s = i.size
+        i.draw(in: NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     /// Flips a track's lock, mute or hide through track.set.
@@ -961,11 +1098,11 @@ final class TimelineView: NSView {
     }
 
     private func drawMarkers(_ dirty: NSRect, project p: Project) {
-        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.systemYellow, .font: NSFont.systemFont(ofSize: 9, weight: .semibold)]
+        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.text, .font: Theme.font(10, .semibold)]
         for m in p.markers {
             let mx = x(m.time)
             guard mx > dirty.minX - 120, mx < dirty.maxX + 6 else { continue }
-            NSColor.systemYellow.setFill()
+            Theme.text.setFill()
             let flag = NSBezierPath()
             flag.move(to: NSPoint(x: mx, y: rulerHeight))
             flag.line(to: NSPoint(x: mx, y: rulerHeight - 12))
@@ -973,7 +1110,7 @@ final class TimelineView: NSView {
             flag.line(to: NSPoint(x: mx, y: rulerHeight - 6))
             flag.close()
             flag.fill()
-            NSColor.systemYellow.withAlphaComponent(0.35).setFill()
+            Theme.text.withAlphaComponent(0.25).setFill()
             NSRect(x: mx, y: rulerHeight, width: 1, height: bounds.height - rulerHeight).fill()
             if !m.name.isEmpty { NSAttributedString(string: m.name, attributes: attrs).draw(at: NSPoint(x: mx + 9, y: rulerHeight - 14)) }
         }
@@ -993,7 +1130,7 @@ final class TimelineView: NSView {
         for (c, range) in comments {
             let a = x(range.start), b = x(range.end)
             guard b > dirty.minX - 10, a < dirty.maxX + 10 else { continue }
-            let color = c.by == nil ? Self.commentColor : Self.agentColor
+            let color = c.by == nil ? Theme.you : Theme.agent
             color.setFill()
             if b > a { NSRect(x: a, y: rulerHeight - 2, width: b - a, height: 2).fill() }
             NSBezierPath(roundedRect: NSRect(x: a - 6, y: 1, width: 12, height: 9), xRadius: 2.5, yRadius: 2.5).fill()
@@ -1003,7 +1140,7 @@ final class TimelineView: NSView {
             tail.line(to: NSPoint(x: a, y: 13))
             tail.close()
             tail.fill()
-            NSColor(white: 0.1, alpha: 1).setFill()
+            Theme.onYou.setFill()
             for k in 0..<3 { NSBezierPath(ovalIn: NSRect(x: a - 4 + CGFloat(k) * 3, y: 4.5, width: 2, height: 2)).fill() }
         }
     }
@@ -1199,23 +1336,29 @@ final class TimelineView: NSView {
         return true
     }
 
+    /// A time on the ruler, no finer than the ruler shows: "0:05", "1:02.5".
+    private static func short(_ t: Double, _ step: Double) -> String {
+        let h = Int(t + 0.0001) / 3600, m = Int(t + 0.0001) / 60 % 60, s = max(0, t - Double(h * 3600 + m * 60))
+        let seconds = step >= 1 ? String(format: "%02.0f", s) : step >= 0.1 ? String(format: "%04.1f", s) : String(format: "%05.2f", s)
+        return h > 0 ? "\(h):" + String(format: "%02d", m) + ":" + seconds : "\(m):" + seconds
+    }
+
     private func drawRuler(_ dirty: NSRect, project p: Project) {
         let r = NSRect(x: dirty.minX, y: 0, width: dirty.width, height: rulerHeight)
-        NSColor(white: 0.08, alpha: 1).setFill()
+        Theme.pane.setFill()
         r.fill()
         // Pick a label step that keeps labels about 80 px apart.
         let steps: [Double] = [1.0 / 60, 1.0 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400]
         let step = steps.first { $0 * Double(pps) >= 80 } ?? 14400
         var t = (Double((dirty.minX - header) / pps) / step).rounded(.down) * step
-        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.tertiaryLabelColor,
-                                                    .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular)]
+        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.faint, .font: Theme.digits(10)]
         while header + CGFloat(t) * pps < dirty.maxX {
             if t >= 0 {
                 let px = header + CGFloat(t) * pps
-                NSColor(white: 0.35, alpha: 1).setFill()
-                NSRect(x: px, y: rulerHeight - 8, width: 1, height: 8).fill()
-                NSAttributedString(string: MainWindowController.format(Time(seconds: t)), attributes: attrs)
-                    .draw(at: NSPoint(x: px + 3, y: 4))
+                Theme.controlHover.setFill()
+                NSRect(x: px, y: rulerHeight - 6, width: 1, height: 6).fill()
+                for k in 1..<4 { NSRect(x: px + CGFloat(step) * pps * CGFloat(k) / 4, y: rulerHeight - 3, width: 1, height: 3).fill() }
+                NSAttributedString(string: Self.short(t, step), attributes: attrs).draw(at: NSPoint(x: px + 4, y: 7))
             }
             t += step
         }

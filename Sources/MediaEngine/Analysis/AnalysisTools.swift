@@ -4,7 +4,7 @@ import EditorKit
 import Foundation
 
 /// Sound analysis tools: levels, loudness, silence finding and automatic
-/// cuts, voice normalisation.
+/// cuts, voice normalization.
 public enum AnalysisTools {
     /// Shared by the tools and the timeline's waveforms.
     public static let levels = LevelCache()

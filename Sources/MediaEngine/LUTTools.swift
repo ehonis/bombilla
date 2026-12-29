@@ -3,7 +3,7 @@ import EditorKit
 import Foundation
 
 /// Bringing `.cube` tables into a project: for a look, or to say how a
-/// camera's flat (log) colours are read. The table is copied into the project
+/// camera's flat (log) colors are read. The table is copied into the project
 /// and checked before anything changes.
 public enum LUTTools {
     static func bring(_ path: String, into session: EditorSession) throws -> LUTFile {
@@ -13,7 +13,7 @@ public enum LUTTools {
         }
         guard size < 64 << 20 else { throw EditorError.invalid("\(url.lastPathComponent) is too large for a .cube file", parameter: "path") }
         let data = try Data(contentsOf: url)
-        _ = try ColourCube(data)
+        _ = try ColorCube(data)
         return LUTFile(name: url.deletingPathExtension().lastPathComponent, file: try ProjectFiles(package: session.url).store(data, as: "lut.cube"))
     }
 
@@ -30,7 +30,7 @@ public enum LUTTools {
                 let r = try await session.apply([PutLookLUT(look: id, lut: lut)], ifRevision: try args.int("ifRevision"), dryRun: try args.bool("dryRun") ?? false)
                 return .object(["look": .string(id.raw), "lut": lut.map { .string($0.name) } ?? .null, "revision": .number(Double(r.revision))])
             },
-            Tool("media.setInput", .write, "Say how the colours of flat (log) footage are read, before any look: every clip of the file changes, and no cut is made again. dlogm is DJI's D-Log M by an approximate curve (DJI publishes none, and it is not checked against real footage); for the exact picture give the maker's own .cube with lut.", [
+            Tool("media.setInput", .write, "Say how the colors of flat (log) footage are read, before any look: every clip of the file changes, and no cut is made again. dlogm is DJI's D-Log M by an approximate curve (DJI publishes none, and it is not checked against real footage); for the exact picture give the maker's own .cube with lut.", [
                 Parameter("media", .array(.id), "Media asset ids", required: true),
                 Parameter("input", .oneOf(["normal", "dlogm", "lut"]), "normal: as the file says; dlogm: DJI D-Log M; lut: through a .cube file", required: true),
                 Parameter("path", .string, "The .cube file, for lut"),
@@ -40,18 +40,18 @@ public enum LUTTools {
                 guard !ids.isEmpty else { throw EditorError.invalid("give at least one media id", parameter: "media") }
                 let kind = try args.requiredString("input"), path = try args.string("path")
                 guard kind == "lut" || path == nil else { throw EditorError.invalid("path goes with input lut", parameter: "path") }
-                let input: InputColour?
+                let input: InputColor?
                 switch kind {
                 case "normal": input = nil
-                case "dlogm": input = InputColour(kind: .dlogm)
+                case "dlogm": input = InputColor(kind: .dlogm)
                 case "lut":
                     guard let path else { throw EditorError.invalid("input lut needs path, a .cube file", parameter: "path") }
                     let p = await session.project
                     for id in ids { _ = try p.asset(id) }
-                    input = InputColour(kind: .lut, lut: try bring(path, into: session))
+                    input = InputColor(kind: .lut, lut: try bring(path, into: session))
                 default: throw EditorError.invalid("input is normal, dlogm or lut", parameter: "input")
                 }
-                let r = try await session.apply([PutInputColour(media: ids, input: input)], ifRevision: try args.int("ifRevision"), dryRun: try args.bool("dryRun") ?? false)
+                let r = try await session.apply([PutInputColor(media: ids, input: input)], ifRevision: try args.int("ifRevision"), dryRun: try args.bool("dryRun") ?? false)
                 return .object(["media": .array(ids.map { .string($0.raw) }), "input": .string(input?.lut?.name ?? kind), "revision": .number(Double(r.revision))])
             },
         ]

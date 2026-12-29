@@ -4,15 +4,15 @@ import Foundation
 @testable import MediaEngine
 import Testing
 
-/// Every colour slider moved one step at a time over its whole range and
+/// Every color slider moved one step at a time over its whole range and
 /// rendered through the real shader, as a person dragging it would see it.
-/// The picture is a fine grey ramp (256 tones) and rows of strong and soft
-/// colours. At every step the properties a real editor keeps are checked:
+/// The picture is a fine gray ramp (256 tones) and rows of strong and soft
+/// colors. At every step the properties a real editor keeps are checked:
 /// nothing changes at 0, the tone order is never reversed, one step never
 /// jumps, the picture moves in the slider's direction and only by its job.
 enum Sweep {
     static let width = 256, rowH = 4
-    /// Row 0 grey ramp; rows 1-8 the band hues strong; 9-16 soft; 17 skin.
+    /// Row 0 gray ramp; rows 1-8 the band hues strong; 9-16 soft; 17 skin.
     static let rows = 18
     static let height = rows * rowH
 
@@ -30,11 +30,11 @@ enum Sweep {
         try await LookRender.render(look, width: width, height: height, pixel: pixel)
     }
 
-    /// The grey ramp, read from the middle line of its row.
+    /// The gray ramp, read from the middle line of its row.
     static func ramp(_ p: Picture) -> [Double] { (0..<width).map { Chart.luma(p.at($0, rowH / 2)) } }
     static func row(_ p: Picture, _ r: Int) -> [RGB] { (0..<width).map { p.at($0, r * rowH + rowH / 2) } }
 
-    /// The first grey that comes out darker than a darker grey before it
+    /// The first gray that comes out darker than a darker gray before it
     /// (beyond half-float rounding), or nil when the order is kept.
     static func reversal(_ g: [Double]) -> Int? {
         var top = -1.0
@@ -46,12 +46,12 @@ enum Sweep {
     }
 }
 
-@Suite("Colour sliders swept step by step")
+@Suite("Color sliders swept step by step")
 struct LookSweepTests {
     static let tone = ["exposure", "highlights", "shadows", "contrast", "brightness", "whites", "blacks"]
 
     /// The most one whole step of a slider may move any pixel: 4 levels of
-    /// 255, at a hard edge or a fully saturated colour. Four steps from 0
+    /// 255, at a hard edge or a fully saturated color. Four steps from 0
     /// may move it at most 5 levels: a fine touch, never a new picture.
     static let maxStep = 4.0 / 255
     static let maxFirstSteps = 5.0 / 255
@@ -83,9 +83,9 @@ struct LookSweepTests {
         for v in Self.steps(name) {
             let p = try await Sweep.render(LookRender.slider(name, v))
             for c in p.px where !(c.x.isFinite && c.y.isFinite && c.z.isFinite) { problems.append("\(name) \(v): not a number"); break }
-            // Tone order: a brighter grey never comes out darker.
+            // Tone order: a brighter gray never comes out darker.
             if Self.tone.contains(name) || ["saturation", "vibrance", "fade", "temperature", "tint"].contains(name) {
-                if let x = Sweep.reversal(Sweep.ramp(p)) { problems.append("\(name) \(Int(v)): tone order reversed at grey \(x)") }
+                if let x = Sweep.reversal(Sweep.ramp(p)) { problems.append("\(name) \(Int(v)): tone order reversed at gray \(x)") }
             }
             // One step of the slider is a small change, never a jump.
             if let q = previous, !random {
@@ -99,7 +99,7 @@ struct LookSweepTests {
     }
 
     /// Each value against the neutral picture: the move goes the slider's way
-    /// and grows with it (monotonic in the slider), grey stays grey.
+    /// and grows with it (monotonic in the slider), gray stays gray.
     @Test(arguments: tone + ["temperature", "tint", "saturation", "vibrance", "fade"])
     func direction(_ name: String) async throws {
         let base = Sweep.ramp(try await Sweep.render(nil))
@@ -110,17 +110,17 @@ struct LookSweepTests {
         for v in half {
             let p = try await Sweep.render(LookRender.slider(name, v))
             let g = Sweep.ramp(p)
-            // Grey stays neutral for every slider except white balance.
+            // Gray stays neutral for every slider except white balance.
             if !["temperature", "tint"].contains(name) {
                 for x in stride(from: 8, to: 256, by: 8) {
                     let c = p.at(x, 2)
-                    if c.max() - c.min() > 0.01 { problems.append("\(name) \(Int(v)): grey \(x) gets a colour \(c)"); break }
+                    if c.max() - c.min() > 0.01 { problems.append("\(name) \(Int(v)): gray \(x) gets a color \(c)"); break }
                 }
             }
             if let last, Self.tone.contains(name) {
                 // As the slider goes up, no tone goes the other way.
                 for x in 0..<256 where abs(g[x] - base[x]) + 0.003 < abs(last[x] - base[x]) {
-                    problems.append("\(name) \(Int(v)): grey \(x) moves back (\(last[x]) to \(g[x]))"); break
+                    problems.append("\(name) \(Int(v)): gray \(x) moves back (\(last[x]) to \(g[x]))"); break
                 }
             }
             last = g
@@ -129,7 +129,7 @@ struct LookSweepTests {
         #expect(problems.isEmpty, "\(problems.prefix(12).joined(separator: "\n"))")
     }
 
-    /// Exposure: a gain in light. Black stays black, colours keep their hue
+    /// Exposure: a gain in light. Black stays black, colors keep their hue
     /// while they are not clipped, and the ramp stays in order.
     @Test(arguments: [-100.0, -50.0, -10.0, 10.0, 50.0, 100.0])
     func exposureKeepsHue(_ v: Double) async throws {
@@ -155,16 +155,16 @@ struct LookSweepTests {
         for a in [-100.0, 100.0] {
             for b in [-100.0, 100.0] {
                 let p = try await Sweep.render(LookRender.look { $0[slider: pair.0] = a; $0[slider: pair.1] = b })
-                if let x = Sweep.reversal(Sweep.ramp(p)) { problems.append("\(pair.0) \(Int(a)) + \(pair.1) \(Int(b)): reversed at grey \(x)") }
+                if let x = Sweep.reversal(Sweep.ramp(p)) { problems.append("\(pair.0) \(Int(a)) + \(pair.1) \(Int(b)): reversed at gray \(x)") }
             }
         }
         #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
     }
 
-    /// The tone controls change light, not colour: on every colour row the
-    /// hue stays, and a colour keeps most of its strength (no grey veil).
+    /// The tone controls change light, not color: on every color row the
+    /// hue stays, and a color keeps most of its strength (no gray veil).
     @Test(arguments: ["highlights", "shadows", "whites", "blacks", "brightness", "contrast", "exposure", "clarity"])
-    func toneKeepsColour(_ name: String) async throws {
+    func toneKeepsColor(_ name: String) async throws {
         let n = try await Sweep.render(nil)
         var problems: [String] = []
         for v in [-100.0, -50.0, 50.0, 100.0] {
@@ -176,7 +176,7 @@ struct LookSweepTests {
                     let dh = abs(Chart.hue(a[x]) - Chart.hue(b[x])), d = min(dh, 360 - dh)
                     if d > 5 { problems.append("\(name) \(Int(v)) row \(r) x \(x): hue \(Int(Chart.hue(a[x]))) to \(Int(Chart.hue(b[x])))"); break }
                     if Chart.saturation(b[x]) < Chart.saturation(a[x]) * 0.7 {
-                        problems.append("\(name) \(Int(v)) row \(r) x \(x): colour fades \(Chart.saturation(a[x])) to \(Chart.saturation(b[x]))"); break
+                        problems.append("\(name) \(Int(v)) row \(r) x \(x): color fades \(Chart.saturation(a[x])) to \(Chart.saturation(b[x]))"); break
                     }
                 }
             }
@@ -185,7 +185,7 @@ struct LookSweepTests {
     }
 
     /// At its ends every control is plainly visible where it works: the
-    /// mean change over its own tones, colours or area.
+    /// mean change over its own tones, colors or area.
     @Test(arguments: [("exposure", 0.05, 0.95, 0.12), ("highlights", 0.55, 0.95, 0.04), ("shadows", 0.05, 0.45, 0.04),
                       ("whites", 0.75, 1.0, 0.025), ("blacks", 0.0, 0.2, 0.03), ("brightness", 0.2, 0.8, 0.06),
                       ("contrast", 0.05, 0.35, 0.04), ("contrast", 0.65, 0.95, 0.04)])
@@ -201,12 +201,12 @@ struct LookSweepTests {
 
     @Test func whiteBalanceAndVibranceVisible() async throws {
         let n = try await Sweep.render(nil)
-        let grey = n.at(160, 2)
+        let gray = n.at(160, 2)
         for v in [-100.0, 100.0] {
             let t = try await Sweep.render(LookRender.slider("temperature", v)).at(160, 2)
-            #expect(abs((t.x - t.z) - (grey.x - grey.z)) > 0.15, "temperature \(Int(v)) turns mid grey: \(t)")
+            #expect(abs((t.x - t.z) - (gray.x - gray.z)) > 0.15, "temperature \(Int(v)) turns mid gray: \(t)")
             let i = try await Sweep.render(LookRender.slider("tint", v)).at(160, 2)
-            #expect(abs(i.y - grey.y) > 0.06, "tint \(Int(v)) moves green: \(i)")
+            #expect(abs(i.y - gray.y) > 0.06, "tint \(Int(v)) moves green: \(i)")
         }
         let p = try await Sweep.render(LookRender.slider("vibrance", 100))
         var soft = 0.0, strong = 0.0
@@ -214,10 +214,10 @@ struct LookSweepTests {
             strong += Chart.saturation(Sweep.row(p, r)[160]) - Chart.saturation(Sweep.row(n, r)[160])
             soft += Chart.saturation(Sweep.row(p, r + 8)[160]) - Chart.saturation(Sweep.row(n, r + 8)[160])
         }
-        #expect(soft / 8 > 0.15, "vibrance lifts soft colours: \(soft / 8)")
+        #expect(soft / 8 > 0.15, "vibrance lifts soft colors: \(soft / 8)")
         #expect(strong < soft / 3, "and leaves strong ones mostly alone")
         let m = try await Sweep.render(LookRender.slider("vibrance", -100))
-        #expect(Chart.saturation(Sweep.row(m, 9)[160]) < Chart.saturation(Sweep.row(n, 9)[160]) * 0.3, "vibrance -100 takes colour out")
+        #expect(Chart.saturation(Sweep.row(m, 9)[160]) < Chart.saturation(Sweep.row(n, 9)[160]) * 0.3, "vibrance -100 takes color out")
     }
 
     /// Clarity is a local contrast in the picture's own scale: the same
@@ -258,7 +258,7 @@ struct LookSweepTests {
         let n = 30, t0 = Date()
         for _ in 0..<n { try await once() }
         let ms = Date().timeIntervalSince(t0) / Double(n) * 1000
-        print(String(format: "[perf] 4K frame with every colour control: %.2f ms", ms))
+        print(String(format: "[perf] 4K frame with every color control: %.2f ms", ms))
         #expect(ms < 16.6)
     }
 }

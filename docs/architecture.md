@@ -60,9 +60,9 @@ Swift packages inside one repository. Lower rows never import higher rows.
 | `ExportEngine` | Segment renderer, encoder, muxer, presets | `MediaEngine` |
 | `PlaybackEngine` | Composition builder, player, frame capture | `MediaEngine` |
 | `Analysis` | Audio levels, silence finder, loudness, frame statistics | `MediaEngine` |
-| `MediaEngine` | Decoding, render graph, colour engine, effects, audio graph | `EditorCore` |
+| `MediaEngine` | Decoding, render graph, color engine, effects, audio graph | `EditorCore` |
 | `EditorKit` | Command bus, project store, journal, undo, user settings, tool catalog, jobs | `EditorCore` |
-| `EditorCore` | Data model, commands, time maths. Pure Swift, no Apple media frameworks | none |
+| `EditorCore` | Data model, commands, time math. Pure Swift, no Apple media frameworks | none |
 
 `EditorCore` has no dependency on AVFoundation or Metal. It is tested without
 media and is the only place where editing logic lives.
@@ -80,15 +80,15 @@ All types are value types and `Codable`.
 - **Project.** Canvas size, frame rate, dynamic range (SDR Rec.709 or HDR
   Rec.2100 HLG), tracks, media pool, looks, transcripts, markers.
 - **Media asset.** A reference to a file (path plus bookmark and a content
-  fingerprint), with probed properties: codec, size, frame rate, colour tags,
+  fingerprint), with probed properties: codec, size, frame rate, color tags,
   audio layout.
-- **Track.** Kinds: `main` (the camera footage, ripple behaviour), `overlay`
+- **Track.** Kinds: `main` (the camera footage, ripple behavior), `overlay`
   (layers above it), `audio` (voice, music, sound effects).
 - **Clip.** Asset, source range, timeline start, speed, transform keyframes,
   opacity, effect instances, look reference, audio gain, fades.
 - **HyperFrames layer.** A composition folder and the timeline range it
   covers. Renders into slice clips.
-- **Look.** A set of colour parameters, stored once and referenced
+- **Look.** A set of color parameters, stored once and referenced
   by clips or by a whole track.
 - **Cover.** A solid box over part of a media file's picture, such as a face:
   a path (one box a frame, or a single one), changes made by hand, and when it
@@ -226,18 +226,18 @@ for each visible layer, bottom to top:
   stretched: BT.2408, SDR white at 203 cd/m², with the HLG system gamma
   (1.2) undone on luminance, so it looks on an HLG display as it does in SDR
   (a test checks this against the BT.2100 reference display).
-- The shader is the only SDR/HLG converter. A layer's colour space comes
+- The shader is the only SDR/HLG converter. A layer's color space comes
   from its file's format description. The compositor declares that it
-  conforms source colour itself (`canConformColorOfSourceFrames`), so
+  conforms source color itself (`canConformColorOfSourceFrames`), so
   AVFoundation hands every frame over as stored. Without it AVFoundation
   converts frames to a space of its choosing (with SDR and HLG in one
   composition, to HLG), skips the first frame of every decode session, and
   tags converted and unconverted frames alike; retagging the tracks no
-  longer prevented that (measured: SDR grey 502 arrived as 454). Tracks
+  longer prevented that (measured: SDR gray 502 arrived as 454). Tracks
   keep the file's tags; only the Dolby Vision box of HLG files is dropped,
   as it triggers tone mapping by itself. Spaces
   the shader does not convert (PQ, Display P3) are left to AVFoundation.
-  Colour tests go through encoded files and a built composition and check
+  Color tests go through encoded files and a built composition and check
   every frame, not the first.
 - Preview range (setting `preview.dynamicRange`: `auto`, `project`, `sdr`).
   Raw footage must look as the same file does in a plain player. SDR
@@ -248,13 +248,13 @@ for each visible layer, bottom to top:
   with looks, effects and blending as exported, converted last: exact up to
   white for SDR material, rolled off as in an SDR project with HLG material.
   One opaque SDR picture with no effect or depth skips HLG: the result is the
-  same, and pure colours stay pure (through half-float HLG and back their
+  same, and pure colors stay pure (through half-float HLG and back their
   empty channels rose by up to 12 levels).
   Only the player and what is drawn over it use it. Export, `frame.capture`
-  and the colour tools keep the project's range.
-- The colour space (gamma 1.961, as plain players and CapCut show a Rec.709
+  and the color tools keep the project's range.
+- The color space (gamma 1.961, as plain players and CapCut show a Rec.709
   file) is always attached to SDR frames: from the tags alone the player reads
-  the camera curve of BT.709 instead, and shows grey 8 as 20.
+  the camera curve of BT.709 instead, and shows gray 8 as 20.
 - Caches tell open projects apart by the session's `instanceID`, never by
   the object's address, which the next session can reuse, and keep the
   preview modes apart. An HDR source in an SDR project is tone mapped.
@@ -270,7 +270,7 @@ for each visible layer, bottom to top:
 Cameras and screen recorders often write open-GOP HEVC: the 2 or 3 frames
 shown just before a keyframe are decoded after it and refer to the group
 before. AVFoundation starts decoding at that keyframe when a segment begins
-on such a frame, so those frames never come out (found on a test recording: 2 to 3 frames lost at about one cut in ten). Measured behaviour
+on such a frame, so those frames never come out (found on a test recording: 2 to 3 frames lost at about one cut in ten). Measured behavior
 and the design that follows from it:
 
 - `DecodeStart` reads the file's sample table (decode and display order,
@@ -308,7 +308,7 @@ and the design that follows from it:
 - The only rendered media the editor writes are HyperFrames slices and export
   segments, both in the bounded cache.
 
-## Colour engine
+## Color engine
 
 A look holds the parameters below:
 
@@ -316,30 +316,30 @@ A look holds the parameters below:
 |---|---|
 | Adjust | exposure, clarity, highlights, shadows, contrast, brightness, whites, blacks, saturation, vibrance |
 | White balance | temperature, tint |
-| HSL | hue, saturation, luminance for eight fixed bands and for any number of picked colours |
+| HSL | hue, saturation, luminance for eight fixed bands and for any number of picked colors |
 | Style | sharpen, noise reduction, fade, vignette |
-| Film | grain, its size and colour; glow, its threshold, size and tint |
+| Film | grain, its size and color; glow, its threshold, size and tint |
 | Curves | tone curves for red, green, blue and all; a `.cube` LUT and its amount |
 
 - The look runs in the layer shader, in the same pass that decodes the
-  picture, before it is converted to the project's colour space, so preview,
+  picture, before it is converted to the project's color space, so preview,
   frame capture and export give the same result. A layer without a look
   skips all of it.
 - Order: noise reduction and sharpen (from the luma of the four
-  neighbouring pixels), clarity (two rings of samples at 0.8% of the
+  neighboring pixels), clarity (two rings of samples at 0.8% of the
   picture's longer side and half of it, so preview and a 4K export look the
   same), exposure (in linear light, ±1.5 stops at ±100, with a shoulder that
-  rolls bright colours toward white with their hue instead of clipping one
+  rolls bright colors toward white with their hue instead of clipping one
   channel), white balance, then one tone curve on luma (highlights, shadows,
   whites, blacks, brightness, contrast as an S-curve about 50%), saturation
-  and vibrance, HSL bands and picked colours (hue shift up to ±30°,
+  and vibrance, HSL bands and picked colors (hue shift up to ±30°,
   saturation and value scaled), LUT, curves, then what belongs to the whole
   picture: glow, fade, grain (new every frame), vignette. The
   formulas are in `Sources/MediaEngine/Render/Shaders.swift`.
-- The tone controls change light, not colour: the curve gives each pixel a
-  new luma and its channels are scaled together, so hue and colourfulness
-  stay (next to black the change is added as grey, so noise is not
-  multiplied; a colour pushed past white moves toward grey of the same luma
+- The tone controls change light, not color: the curve gives each pixel a
+  new luma and its channels are scaled together, so hue and colorfulness
+  stay (next to black the change is added as gray, so noise is not
+  multiplied; a color pushed past white moves toward gray of the same luma
   until it fits). Each part of the curve is monotone on its own range and
   they are applied one after another, so no combination of sliders can swap
   two tones.
@@ -348,17 +348,17 @@ A look holds the parameters below:
   no pixel by more than 4 levels of 255, and four steps from 0 by no more
   than 5: a few steps are a fine touch, never a different picture.
 - The scale is this editor's own: values are not meant to equal another editor's or
-  CapCut's. What is fixed is behaviour. Each control is rendered through the
-  shader on a test chart (grey steps, the eight band colours strong and weak,
-  skin, fine and coarse detail, flat grey) and must do its job and leave the
+  CapCut's. What is fixed is behavior. Each control is rendered through the
+  shader on a test chart (gray steps, the eight band colors strong and weak,
+  skin, fine and coarse detail, flat gray) and must do its job and leave the
   rest alone: highlights leave tones below 40% untouched, shadows those
   above 50%, whites below 55%, blacks above 30%; brightness and contrast keep
-  black, white and the order of tones; saturation and vibrance keep greys and
+  black, white and the order of tones; saturation and vibrance keep grays and
   brightness; temperature leaves green and tint moves red and blue together;
   sharpen, noise reduction and clarity leave flat areas untouched; a zero or
   disabled look changes nothing (`Tests/MediaEngineTests/LookRenderTests.swift`).
   Every slider is also swept one step at a time over its whole range on a
-  256-tone ramp and colour rows, checking the step limits, tone order, hue,
+  256-tone ramp and color rows, checking the step limits, tone order, hue,
   direction and a visible effect at the ends, alone and in pairs at their
   ends (`LookSweepTests.swift`). `LookSheetTests.swift` writes a contact
   sheet from any frame for judging by eye.
@@ -366,15 +366,15 @@ A look holds the parameters below:
   built composition and read at every frame. A change that only moves look
   values (a drag, or `look.update`) updates that table: no composition is
   built, playback picks the values up at the next frame and a paused frame
-  is drawn again. A colour slider follows the mouse through ordinary events
+  is drawn again. A color slider follows the mouse through ordinary events
   rather than NSSlider's tracking loop, in which the player would not draw;
   a double click puts it back to where it started.
-- Saturation and vibrance stop at the edge of the colour range, so a boost
+- Saturation and vibrance stop at the edge of the color range, so a boost
   never clips a channel and changes brightness.
 - An HSL band reaches from its own hue to the hues of the bands on either
   side, falling to zero there. All weights add up to one, so changing a band
-  touches its own colour and the hues between it and its neighbours, never a
-  neighbour's own colour.
+  touches its own color and the hues between it and its neighbors, never a
+  neighbor's own color.
 - Evaluated per pixel rather than baked into a lookup table: simpler, and
   fast enough for 4K playback: 3.0 ms a frame on an M6 for a 10-bit 4K picture with
   a log input, a LUT, curves, glow, grain and every slider set.
@@ -382,7 +382,7 @@ A look holds the parameters below:
   0 to 1, like ffmpeg's `curves`. They reach the shader as 256 steps, read
   with interpolation.
 - **LUTs** are `.cube` files, 1D or 3D up to 129 points, read between the four
-  nearest points (tetrahedral), as colour programs do. The file is
+  nearest points (tetrahedral), as color programs do. The file is
   copied into the project's `files/`, so a look renders the same on another
   Mac, and beside a saved profile that uses it. An export stops when one
   cannot be read instead of leaving it out.
@@ -400,16 +400,16 @@ A look holds the parameters below:
   [fit of DJI's own LUT](https://luttie.app/blog/what-is-dji-d-log-m) for the
   dark and middle tones, with this editor's own highlight roll-off, and no gamut
   conversion. It has not been checked against real D-Log M footage. DJI's LUT is not
-  included: its licence does not say it may be passed on.
+  included: its license does not say it may be passed on.
 - **Ten bits** all the way: decode, half-float shading, HEVC Main 10 out. A
-  test exports a ramp with curves on it and counts 789 shades of grey, where 8 bits
-  hold 220 (`ColourTests.swift`).
+  test exports a ramp with curves on it and counts 789 shades of gray, where 8 bits
+  hold 220 (`ColorTests.swift`).
 - **"Last light"** (`Looks/`) comes with the app. It was designed as an ffmpeg
   filter chain; a test compares it with ffmpeg's own output: within 3 levels
   of 255, 1.1 on average.
-- A picked colour is a hue with a reach in degrees and a soft edge,
+- A picked color is a hue with a reach in degrees and a soft edge,
   weighted by how close a pixel's saturation is to it. At most four per look.
-  The colour comes from `color.sample` or the system colour sampler.
+  The color comes from `color.sample` or the system color sampler.
 - A look is a small JSON file. Saving a profile writes it to `looks/` next to
   the settings file; loading one copies it into the project as a new look
  .
@@ -457,7 +457,7 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
   into an offscreen half-float texture, each pass then runs into a second
   texture (ping-pong), and the result is placed with the clip's transform.
   All of it is one GPU command buffer per frame; textures come from a pool,
-  so playback allocates nothing. Effects run in the output colour space with
+  so playback allocates nothing. Effects run in the output color space with
   premultiplied alpha.
 - `"mipmaps": true` makes the GPU build mipmaps of each pass input. The
   Gaussian helper then reads a coarser level for wide radii, so it takes at
@@ -517,7 +517,7 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
 - **Voice level.** `audio.normalize` measures the track alone and sets one
   gain on its clips to reach the loudness target, stopping earlier if the peak
   would pass the ceiling, in 0.5 dB steps.
-- **Frame statistics** for the colour tools.
+- **Frame statistics** for the color tools.
 
 Default cut rules, stored in settings:
 
@@ -550,7 +550,7 @@ trimmed, split, masked, faded and given effects by hand.
   content (`ProjectFiles`). Nothing refers to the folder they came from, and
   every earlier state of a layer can be undone to, because its files are
   still there.
-- **Controls** (`LayerParam`: text, number, colour, time, choice, file,
+- **Controls** (`LayerParam`: text, number, color, time, choice, file,
   toggle) are declared by the code's author and shown in the Clip panel. A
   time can follow a marker: its value is then worked out from the marker's
   place in the clip (`Project.resolvedParams`). Clips can be anchored to the
@@ -689,7 +689,7 @@ window, or when the person allowed it.
   behind the person: the alpha of the casting passes at a quarter of the
   size, Gaussian-blurred in two passes, offset, and cut by the person like
   the back pass, so it never falls on the person (`matte.shadow`: on or off,
-  colour, opacity, offset, blur, which passes cast it). The back pass is cut by
+  color, opacity, offset, blur, which passes cast it). The back pass is cut by
   phi((d - cutInset) / cutSoftness) of the tight matte (or the wide one
   with `matte.cutWith = wide`), the outline fills the band between the
   tight matte and the wide matte grown by the edge radius, the front pass
@@ -712,7 +712,7 @@ window, or when the person allowed it.
   10 s (measured: a 12 s 1080x1920 clip in 6 s, then at once).
 - `FaceTracker` is pure and turns that into people and boxes. A face joins the
   person nearest to it; one that would have to jump is someone else. The box is
-  a square 1.6 times the face, its centre raised by 12 % of the face. The place
+  a square 1.6 times the face, its center raised by 12 % of the face. The place
   is averaged over 7 frames; the size is the largest of 15 frames, then averaged
   over 15, so the box is large before the face is. Frames without a face take
   the nearest one, also after the person left: a box that disappears a moment
@@ -793,24 +793,44 @@ window, or when the person allowed it.
   Playback, View, Window, Help. Help › Keyboard Shortcuts (⌘/) lists every
   key from the current keymap and the menus.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
-  centre for position), blue towards higher values and red towards lower.
-- Colour presets (look profiles) are saved, updated, renamed, deleted and
-  applied from the Colour panel; the last one used stays selected across
+  center for position), blue toward higher values and red toward lower.
+- Color presets (look profiles) are saved, updated, renamed, deleted and
+  applied from the Color panel; the last one used stays selected across
   launches (a per-viewer UI preference in user defaults).
 - Window › Agent Notes shows the notes agents write, as formatted Markdown,
   with search and a way to the clips and time a note is about.
-- The window opens centred on the screen. The timeline zooms from 6000 px a
+- The window opens centered on the screen. The timeline zooms from 6000 px a
   second (a 60 fps frame 100 px wide) to 0.02 px a second (hours on one
   screen); times show hours from an hour on. Sound shows as CapCut-style
   bars: across sound clips, along the bottom of picture clips.
 - Every menu item and key runs a tool from the same catalog agents use. A
   menu item runs its tool directly (not through a key), and its title shows
   the key bound to that tool and those arguments in the current keymap.
-- Layout: player and transport (start, frame back, play, frame forward, end)
-  on the left, tabs on the right (Media, Clip, Colour, Effects, Accent,
-  Words, Plan), timeline below, with the plan above it when there is one.
-- Panels: Media lists the pool (drag a row onto the timeline, relink,
-  remove unused); Clip holds speed, sound (gain, mute, fades),
+- Layout: the picture with its transport on the left, one panel beside it, an
+  icon rail that picks the panel (Media, Clip, Color, Effects, Accent, Words,
+  Plan), and the timeline below with the plan above it when there is one. With
+  no project open the window asks what to cut.
+- **Two colors, for the two who edit** (`Theme.swift`). Amber is the person:
+  the playhead, play, what is selected, a value that was moved, their comments,
+  a shot still to film. Sky is the agent: its clips while it works, its comments,
+  its Undo. Everything else is a warm dark gray, so the footage is the brightest
+  thing on screen. Numbers and times are set in the rounded system font with
+  digits of equal width; nothing else is.
+- Controls are the app's own drawing on AppKit's classes (`Controls.swift`,
+  `CommitSlider`), so keys, VoiceOver and the self-test work as with stock ones.
+  A slider's value can be typed: click it.
+- The Export button fills while a film is made, whoever started the export, and
+  stops it. Nothing shows a status that is as it should be: no server address, no
+  "rendered", no revision number.
+- Clips show their pictures (`Filmstrips.swift`). They are read in the background
+  at a few sizes, wait while the film plays, and a clip draws what is there: the
+  timeline never waits for one. A see-through layer is shown close up, cropped
+  to what is drawn on it.
+- Looks are chosen by eye (`LookGallery.swift`): each is a small picture of the
+  current frame with that look on it. Pointing at one tries it on the picture
+  without an edit; a click applies it.
+- Panels: Media lists the pool with pictures (drag a row onto the timeline,
+  relink, remove unused); Clip holds speed, sound (gain, mute, fades),
   fit and crop, slip, replace, the footage's person matte, a HyperFrames
   layer's render, status and lint, and the track-wide sound tools (pauses,
   loudness, gaps, join fades); Words shows a transcript at its timeline
@@ -915,7 +935,7 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
   parked for the life of the process, one per such stall. Time spent waiting
   for the encoder does not count as a stall.
 - Encoders: HEVC Main 10 or H.264 High through VideoToolbox, ProRes 422 HQ or
-  4444. Colour tags are written for Rec.709 or BT.2020 HLG.
+  4444. Color tags are written for Rec.709 or BT.2020 HLG.
 - The composition renders every output frame (`containsTweening`), so a
   60 fps export of 30 fps footage has 60 distinct frame times, and fades and
   keyframes move every frame.
@@ -934,7 +954,7 @@ files at a time, and orders them by when they were recorded. `footage.import`
 adds the chosen ones where they are and makes a preview of each.
 
 - **A preview is the same clip, smaller.** It has the frame times, sound,
-  colour tags, bit depth and stored rotation of its original, so a cut, a
+  color tags, bit depth and stored rotation of its original, so a cut, a
   crop, a tracked face or a grade made on it is right for the original. Tests
   compare both for all four rotations with uneven frame times.
 - It is HEVC, `footage.previewSize` on the longest side (1280), with a
@@ -1025,7 +1045,7 @@ straight alpha, and the instruction hands that buffer to the compositor in
 place of a track frame; the clip's track carries empty time there. Looks,
 effects, keyframes and transforms apply as to video.
 
-## Accent colour
+## Accent color
 
 The person's accent for motion graphics is project data (`project.setAccent`).
 When `hyperframes.pickerPage` names the hyperframes skill's
@@ -1038,11 +1058,11 @@ saved pick in the skill's format and this session's saves. A script added
 before the page's own clears its local storage (the project's accent wins)
 and sends its `fetch("/save")` to the editor, which runs `project.setAccent`
 and compares the page's CSS with `Accent.css`; a difference means the
-picker's maths changed and `Accent` must follow (`ui.selfTest` checks it).
+picker's math changed and `Accent` must follow (`ui.selfTest` checks it).
 With the setting empty the built-in panel below is shown instead. The
 built-in panel picks on the video's own frame: solid, a two-stop
-gradient, or three colours for cinematic scenes. Its derived values (ink by
-WCAG contrast on every stop, `--acc-hi` as the first stop mixed towards white
+gradient, or three colors for cinematic scenes. Its derived values (ink by
+WCAG contrast on every stop, `--acc-hi` as the first stop mixed toward white
 unless the person picks it by hand) follow the hyperframes skill's picker
 exactly (tested against its JavaScript). The panel's preview is a web view
 with the kit's own CSS on three 1080 × 1920 stages (on the frame, a

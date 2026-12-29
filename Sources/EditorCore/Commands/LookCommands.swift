@@ -1,4 +1,4 @@
-// Commands for colour looks.
+// Commands for color looks.
 
 private func sliderParameters() -> [Parameter] {
     Look.sliders.map { s in
@@ -11,7 +11,7 @@ private func sliderParameters() -> [Parameter] {
 /// Sliders that shape another control, and change nothing without it.
 private let sliderNotes = [
     "grainSize": "How coarse the grain is, from one pixel of a 1080 frame to five",
-    "grainColor": "How much the grain's colours differ; 0 is grey grain",
+    "grainColor": "How much the grain's colors differ; 0 is gray grain",
     "glow": "Light spilling from the bright parts",
     "glowThreshold": "The brightness the glow starts at, in percent",
     "glowSize": "How far the glow spreads, in thousandths of the picture's shorter side",
@@ -22,7 +22,7 @@ private let shapeParameters = [
     hslParameter,
     Parameter("curves", .object,
         "Tone curves, for example {\"all\": [[0, 0.05], [0.5, 0.5], [1, 0.95]], \"blue\": [[0, 0.04], [1, 0.8]]}. Curves: red, green, blue, then all; points [in, out] from 0 to 1, joined smoothly. An empty list removes a curve; curves left out stay as they are"),
-    Parameter("glowTint", .string, "Colour of the glow as #RRGGBB; white keeps the light's own colour"),
+    Parameter("glowTint", .string, "Color of the glow as #RRGGBB; white keeps the light's own color"),
 ]
 
 private let hslParameter = Parameter("hsl", .object,
@@ -115,7 +115,7 @@ extension Project {
 
 public struct CreateLook: EditorCommand, LookValues {
     public static let name = "look.create"
-    public static let spec = CommandSpec("Create a colour look with any starting values. It changes nothing until assigned to clips or tracks.", [
+    public static let spec = CommandSpec("Create a color look with any starting values. It changes nothing until assigned to clips or tracks.", [
         Parameter("name", .string, "Look name"),
         Parameter("id", .id, "Id for the new look; one is made if omitted"),
     ] + sliderParameters() + shapeParameters)
@@ -189,13 +189,13 @@ public struct PutLook: EditorCommand {
         if p.looks.contains(where: { $0.id == look.id }) { throw EditorError(.conflict, "look id \(look.id) already exists") }
         try requireUnusedID(look.id, in: p)
         // A profile is a file that may have been edited by hand: the same
-        // rules as for the sliders and colours set one by one.
+        // rules as for the sliders and colors set one by one.
         try look.validate()
-        guard look.picked.count <= 4 else { throw EditorError.invalid("a look holds at most 4 picked colours") }
+        guard look.picked.count <= 4 else { throw EditorError.invalid("a look holds at most 4 picked colors") }
         var seen = Set<EntityID>()
         for c in look.picked {
             try validate(c)
-            guard seen.insert(c.id).inserted else { throw EditorError(.conflict, "picked colour id \(c.id) appears twice", parameter: "id") }
+            guard seen.insert(c.id).inserted else { throw EditorError(.conflict, "picked color id \(c.id) appears twice", parameter: "id") }
             try requireUnusedID(c.id, in: p)
         }
         p.looks.append(look)
@@ -223,15 +223,15 @@ public struct PutLookLUT: EditorCommand {
     }
 }
 
-/// Says what a file's colours are. Created by `media.setInput`.
-public struct PutInputColour: EditorCommand {
+/// Says what a file's colors are. Created by `media.setInput`.
+public struct PutInputColor: EditorCommand {
     public static let name = "media.putInput"
-    public static let spec = CommandSpec("Set or clear how a file's colours are read.", exposedAsTool: false)
+    public static let spec = CommandSpec("Set or clear how a file's colors are read.", exposedAsTool: false)
 
     public var media: [EntityID]
-    public var input: InputColour?
+    public var input: InputColor?
 
-    public init(media: [EntityID], input: InputColour?) {
+    public init(media: [EntityID], input: InputColor?) {
         self.media = media
         self.input = input
     }
@@ -304,14 +304,14 @@ public struct RemoveLook: EditorCommand {
 
 public struct AddPickedColor: EditorCommand {
     public static let name = "look.addPickedColor"
-    public static let spec = CommandSpec("Add a custom HSL colour to a look (for example skin or eyes) and change only that colour.", [
+    public static let spec = CommandSpec("Add a custom HSL color to a look (for example skin or eyes) and change only that color.", [
         Parameter("look", .id, "Look id", required: true),
-        Parameter("color", .string, "The colour as #RRGGBB, for example from color.sample", required: true),
+        Parameter("color", .string, "The color as #RRGGBB, for example from color.sample", required: true),
         Parameter("range", .number, "How far in hue the change reaches, 5 to 90 degrees; default 25"),
         Parameter("hue", .number, "-100 to 100"),
         Parameter("saturation", .number, "-100 to 100"),
         Parameter("luminance", .number, "-100 to 100"),
-        Parameter("id", .id, "Id for the colour; one is made if omitted"),
+        Parameter("id", .id, "Id for the color; one is made if omitted"),
     ])
 
     public var look: EntityID
@@ -334,16 +334,16 @@ public struct AddPickedColor: EditorCommand {
         let c = PickedColor(id: id!, color: color, range: range ?? 25,
                             adjust: HSLAdjust(hue: hue ?? 0, saturation: saturation ?? 0, luminance: luminance ?? 0))
         try validate(c)
-        guard p.looks[i].picked.count < 4 else { throw EditorError.invalid("a look holds at most 4 picked colours") }
+        guard p.looks[i].picked.count < 4 else { throw EditorError.invalid("a look holds at most 4 picked colors") }
         p.looks[i].picked.append(c)
     }
 }
 
 public struct UpdatePickedColor: EditorCommand {
     public static let name = "look.updatePickedColor"
-    public static let spec = CommandSpec("Change a picked colour or how it is adjusted.", [
+    public static let spec = CommandSpec("Change a picked color or how it is adjusted.", [
         Parameter("look", .id, "Look id", required: true),
-        Parameter("id", .id, "Picked colour id", required: true),
+        Parameter("id", .id, "Picked color id", required: true),
         Parameter("color", .string, "#RRGGBB"),
         Parameter("range", .number, "5 to 90 degrees"),
         Parameter("hue", .number, "-100 to 100"),
@@ -363,7 +363,7 @@ public struct UpdatePickedColor: EditorCommand {
 
     public func apply(to p: inout Project) throws {
         let i = try p.lookIndex(look)
-        guard let k = p.looks[i].picked.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("picked colour", id) }
+        guard let k = p.looks[i].picked.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("picked color", id) }
         var c = p.looks[i].picked[k]
         if let color { c.color = color }
         if let range { c.range = range }
@@ -377,9 +377,9 @@ public struct UpdatePickedColor: EditorCommand {
 
 public struct RemovePickedColor: EditorCommand {
     public static let name = "look.removePickedColor"
-    public static let spec = CommandSpec("Remove a picked colour from a look.", [
+    public static let spec = CommandSpec("Remove a picked color from a look.", [
         Parameter("look", .id, "Look id", required: true),
-        Parameter("id", .id, "Picked colour id", required: true),
+        Parameter("id", .id, "Picked color id", required: true),
     ])
 
     public var look: EntityID
@@ -392,7 +392,7 @@ public struct RemovePickedColor: EditorCommand {
 
     public func apply(to p: inout Project) throws {
         let i = try p.lookIndex(look)
-        guard p.looks[i].picked.contains(where: { $0.id == id }) else { throw EditorError.notFound("picked colour", id) }
+        guard p.looks[i].picked.contains(where: { $0.id == id }) else { throw EditorError.notFound("picked color", id) }
         p.looks[i].picked.removeAll { $0.id == id }
     }
 }

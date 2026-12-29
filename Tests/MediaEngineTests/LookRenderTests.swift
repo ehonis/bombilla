@@ -6,7 +6,7 @@ import Testing
 
 /// Each look control is rendered through the real shader on test patterns and
 /// checked twice: it does its own job, and it leaves alone what it must not
-/// touch. Values are this editor's own scale; only the behaviour is tested.
+/// touch. Values are this editor's own scale; only the behavior is tested.
 
 typealias RGB = SIMD3<Double>
 
@@ -15,7 +15,7 @@ struct Chart {
     static let patch = 32, cols = 16, rows = 4
     static let width = patch * cols, height = patch * rows
 
-    /// Row 0: grey steps 0 to 1. Row 1: the eight band hues, strong then
+    /// Row 0: gray steps 0 to 1. Row 1: the eight band hues, strong then
     /// weak. Row 2: skin, fine checker, coarse checker, flat 0.5.
     static func pixel(_ x: Int, _ y: Int) -> RGB {
         let c = x / patch, r = y / patch
@@ -67,7 +67,7 @@ struct Picture {
 
     func at(_ x: Int, _ y: Int) -> RGB { px[y * width + x] }
 
-    /// Mean of the inside of a chart patch (edges left out, so neighbour
+    /// Mean of the inside of a chart patch (edges left out, so neighbor
     /// sampling at patch borders does not count).
     func patch(_ c: Int, _ r: Int, inset: Int = 8) -> RGB {
         var sum = RGB.zero, n = 0.0
@@ -100,7 +100,7 @@ enum LookRender {
     static func render(_ look: Look?, width: Int = Chart.width, height: Int = Chart.height, seed: Float = 0,
                        effects: [ActiveEffect] = [], transform: Transform = .identity,
                        pixel: (Int, Int) -> RGB = Chart.pixel, hdr: Bool = false, sourceHLG: Bool = false,
-                       lut: ColourCube? = nil, layer change: (inout RenderLayer) -> Void = { _ in }) async throws -> Picture {
+                       lut: ColorCube? = nil, layer change: (inout RenderLayer) -> Void = { _ in }) async throws -> Picture {
         let src = buffer(width, height, kCVPixelFormatType_32BGRA)
         if sourceHLG {
             CVBufferSetAttachment(src, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG, .shouldPropagate)
@@ -155,7 +155,7 @@ enum LookRender {
 let same = 0.006   // two renders count as equal within this (8-bit source, half float output)
 
 func close(_ a: RGB, _ b: RGB, _ tol: Double = same) -> Bool { let d = a - b; return max(abs(d.x), abs(d.y), abs(d.z)) <= tol }
-func greys(_ p: Picture) -> [Double] { (0..<16).map { p.patch($0, 0).x } }
+func grays(_ p: Picture) -> [Double] { (0..<16).map { p.patch($0, 0).x } }
 
 @Suite("Look controls, rendered", .serialized)
 struct LookRenderTests {
@@ -177,19 +177,19 @@ struct LookRenderTests {
 
     @Test(arguments: [40.0, -40.0]) func exposure(_ v: Double) async throws {
         let p = try await LookRender.render(LookRender.slider("exposure", v))
-        let a = greys(neutral), b = greys(p)
+        let a = grays(neutral), b = grays(p)
         #expect(abs(b[0]) < same, "black stays black")
-        for i in 1..<16 { #expect(v > 0 ? b[i] > a[i] + 0.005 || (a[i] > 0.98 && b[i] > 0.99) : b[i] < a[i] - 0.005, "grey step \(i)") }
+        for i in 1..<16 { #expect(v > 0 ? b[i] > a[i] + 0.005 || (a[i] > 0.98 && b[i] > 0.99) : b[i] < a[i] - 0.005, "gray step \(i)") }
         for i in 1..<16 { #expect(b[i] >= b[i - 1], "order of tones kept") }
         for c in 0..<8 where Chart.saturation(p.patch(c, 1)) > 0.1 {
             #expect(abs(Chart.hue(p.patch(c, 1)) - Chart.hue(neutral.patch(c, 1))) < 2, "hue of band \(c) kept")
         }
-        #expect(Chart.saturation(p.patch(3, 0)) < 0.01, "grey stays grey")
+        #expect(Chart.saturation(p.patch(3, 0)) < 0.01, "gray stays gray")
     }
 
     @Test(arguments: [50.0, -50.0]) func brightness(_ v: Double) async throws {
         let p = try await LookRender.render(LookRender.slider("brightness", v))
-        let a = greys(neutral), b = greys(p)
+        let a = grays(neutral), b = grays(p)
         #expect(abs(b[0] - a[0]) < same && abs(b[15] - a[15]) < same, "black and white stay put")
         #expect(v > 0 ? b[7] > a[7] + 0.03 : b[7] < a[7] - 0.03, "mid tones move")
         for i in 1..<16 { #expect(b[i] >= b[i - 1]) }
@@ -197,30 +197,30 @@ struct LookRenderTests {
 
     @Test(arguments: [50.0, -50.0]) func contrast(_ v: Double) async throws {
         let p = try await LookRender.render(LookRender.slider("contrast", v))
-        let a = greys(neutral), b = greys(p)
+        let a = grays(neutral), b = grays(p)
         let mid = p.patch(3, 2).x   // flat 0.5
-        #expect(abs(mid - 0.5) < same, "middle grey is the pivot")
+        #expect(abs(mid - 0.5) < same, "middle gray is the pivot")
         #expect(v > 0 ? b[3] < a[3] - 0.02 && b[12] > a[12] + 0.02 : b[3] > a[3] + 0.02 && b[12] < a[12] - 0.02)
         for i in 1..<16 { #expect(b[i] >= b[i - 1]) }
     }
 
     @Test(arguments: [50.0, -50.0]) func highlights(_ v: Double) async throws {
         let p = try await LookRender.render(LookRender.slider("highlights", v))
-        let a = greys(neutral), b = greys(p)
+        let a = grays(neutral), b = grays(p)
         for i in 0...6 { #expect(abs(b[i] - a[i]) < same, "dark step \(i) untouched") }
         #expect(v > 0 ? b[12] > a[12] + 0.02 : b[12] < a[12] - 0.02, "bright tones move")
     }
 
     @Test(arguments: [50.0, -50.0]) func shadows(_ v: Double) async throws {
         let p = try await LookRender.render(LookRender.slider("shadows", v))
-        let a = greys(neutral), b = greys(p)
+        let a = grays(neutral), b = grays(p)
         for i in 8...15 { #expect(abs(b[i] - a[i]) < same, "bright step \(i) untouched") }
         #expect(v > 0 ? b[3] > a[3] + 0.015 : b[3] < a[3] - 0.015, "dark tones move")
     }
 
     @Test(arguments: [60.0, -60.0]) func whites(_ v: Double) async throws {
         let p = try await LookRender.render(LookRender.slider("whites", v))
-        let a = greys(neutral), b = greys(p)
+        let a = grays(neutral), b = grays(p)
         // Whites works on the bright end (from about 55 %), so footage with
         // no clipped highlights still answers to it.
         for i in 0...8 { #expect(abs(b[i] - a[i]) < same, "step \(i) untouched") }
@@ -230,7 +230,7 @@ struct LookRenderTests {
 
     @Test(arguments: [60.0, -60.0]) func blacks(_ v: Double) async throws {
         let p = try await LookRender.render(LookRender.slider("blacks", v))
-        let a = greys(neutral), b = greys(p)
+        let a = grays(neutral), b = grays(p)
         for i in 4...15 { #expect(abs(b[i] - a[i]) < same, "step \(i) untouched") }
         if v > 0 { #expect(b[0] > a[0] + 0.03, "black lifts") } else { #expect(b[2] < a[2] - 0.02, "darkest tones sink") }
     }
@@ -239,10 +239,10 @@ struct LookRenderTests {
         let p = try await LookRender.render(LookRender.slider("saturation", v))
         for c in 0..<16 {
             let s0 = Chart.saturation(neutral.patch(c, 1)), s1 = Chart.saturation(p.patch(c, 1))
-            if v == -100 { #expect(s1 < 0.02, "colour \(c) turns grey") } else { #expect(s1 > s0 + 0.02 || s1 > 0.97, "colour \(c) gets stronger") }
-            #expect(abs(Chart.luma(p.patch(c, 1)) - Chart.luma(neutral.patch(c, 1))) < 0.03, "brightness of colour \(c) kept")
+            if v == -100 { #expect(s1 < 0.02, "color \(c) turns gray") } else { #expect(s1 > s0 + 0.02 || s1 > 0.97, "color \(c) gets stronger") }
+            #expect(abs(Chart.luma(p.patch(c, 1)) - Chart.luma(neutral.patch(c, 1))) < 0.03, "brightness of color \(c) kept")
         }
-        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "grey step \(i) untouched") }
+        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "gray step \(i) untouched") }
     }
 
     @Test func vibrance() async throws {
@@ -252,9 +252,9 @@ struct LookRenderTests {
             strongGain += Chart.saturation(p.patch(c, 1)) - Chart.saturation(neutral.patch(c, 1))
             weakGain += Chart.saturation(p.patch(c + 8, 1)) - Chart.saturation(neutral.patch(c + 8, 1))
         }
-        #expect(weakGain > 8 * 0.05, "weak colours get stronger")
-        #expect(strongGain < weakGain / 4, "strong colours change much less")
-        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "grey step \(i) untouched") }
+        #expect(weakGain > 8 * 0.05, "weak colors get stronger")
+        #expect(strongGain < weakGain / 4, "strong colors change much less")
+        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "gray step \(i) untouched") }
     }
 
     @Test(arguments: [60.0, -60.0]) func temperature(_ v: Double) async throws {
@@ -272,15 +272,15 @@ struct LookRenderTests {
         #expect(abs(g.x - g.z) < 0.01, "red and blue move together")
     }
 
-    /// Every band changed alone: its own colour moves, the other seven band
-    /// colours and all greys stay exactly as they were.
-    @Test(arguments: HSLBand.allCases) func hslBandTouchesOnlyItsColour(_ band: HSLBand) async throws {
+    /// Every band changed alone: its own color moves, the other seven band
+    /// colors and all grays stay exactly as they were.
+    @Test(arguments: HSLBand.allCases) func hslBandTouchesOnlyItsColor(_ band: HSLBand) async throws {
         for adjust in [HSLAdjust(saturation: -100), HSLAdjust(luminance: -60), HSLAdjust(hue: 60)] {
             let p = try await LookRender.render(LookRender.look { $0.hsl[band.rawValue] = adjust })
             for (c, other) in HSLBand.allCases.enumerated() {
                 let a = neutral.patch(c, 1), b = p.patch(c, 1)
                 if other == band {
-                    if adjust.saturation < 0 { #expect(Chart.saturation(b) < 0.05, "\(band) loses its colour") }
+                    if adjust.saturation < 0 { #expect(Chart.saturation(b) < 0.05, "\(band) loses its color") }
                     if adjust.luminance < 0 { #expect(b.max() < a.max() - 0.1, "\(band) gets darker") }
                     if adjust.hue > 0 {
                         let shift = (Chart.hue(b) - Chart.hue(a) + 360).truncatingRemainder(dividingBy: 360)
@@ -290,39 +290,39 @@ struct LookRenderTests {
                     #expect(close(a, b), "\(adjust) on \(band) leaves \(other) alone")
                 }
             }
-            for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "grey step \(i) untouched") }
+            for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "gray step \(i) untouched") }
         }
     }
 
-    @Test func pickedColourTouchesOnlyThatColour() async throws {
+    @Test func pickedColorTouchesOnlyThatColor() async throws {
         let hex = String(format: "#%02X%02X%02X", 0xC6, 0x8E, 0x6E)
         let p = try await LookRender.render(LookRender.look {
             $0.picked = [PickedColor(id: EntityID("pc_1"), color: hex, range: 20, adjust: HSLAdjust(saturation: -80, luminance: 40))]
         })
         let a = neutral.patch(0, 2), b = p.patch(0, 2)
-        #expect(Chart.saturation(b) < Chart.saturation(a) - 0.15, "skin loses colour")
+        #expect(Chart.saturation(b) < Chart.saturation(a) - 0.15, "skin loses color")
         #expect(b.max() > a.max() + 0.03, "skin gets brighter")
-        for c in 2..<8 { #expect(close(neutral.patch(c, 1), p.patch(c, 1)), "band colour \(c) untouched") }
-        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "grey step \(i) untouched") }
+        for c in 2..<8 { #expect(close(neutral.patch(c, 1), p.patch(c, 1)), "band color \(c) untouched") }
+        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "gray step \(i) untouched") }
     }
 
     @Test func fade() async throws {
         let p = try await LookRender.render(LookRender.slider("fade", 100))
-        let a = greys(neutral), b = greys(p)
+        let a = grays(neutral), b = grays(p)
         #expect(b[0] > a[0] + 0.05, "black lifts")
         #expect(b[15] < a[15] - 0.05, "white drops")
         for i in 1..<16 { #expect(b[i] > b[i - 1], "order of tones kept") }
-        #expect(Chart.saturation(p.patch(5, 0)) < 0.01, "grey stays grey")
+        #expect(Chart.saturation(p.patch(5, 0)) < 0.01, "gray stays gray")
     }
 
     @Test func vignette() async throws {
-        let grey = { (_: Int, _: Int) in RGB(repeating: 0.5) }
-        let p = try await LookRender.render(LookRender.slider("vignette", 100), pixel: grey)
-        let n = try await LookRender.render(nil, pixel: grey)
+        let gray = { (_: Int, _: Int) in RGB(repeating: 0.5) }
+        let p = try await LookRender.render(LookRender.slider("vignette", 100), pixel: gray)
+        let n = try await LookRender.render(nil, pixel: gray)
         let mid = p.at(Chart.width / 2, Chart.height / 2), corner = p.at(1, 1)
-        #expect(close(mid, n.at(Chart.width / 2, Chart.height / 2)), "centre untouched")
+        #expect(close(mid, n.at(Chart.width / 2, Chart.height / 2)), "center untouched")
         #expect(corner.x < 0.3, "corners darker")
-        #expect(Chart.saturation(corner) < 0.01, "no colour cast")
+        #expect(Chart.saturation(corner) < 0.01, "no color cast")
     }
 
     @Test func grain() async throws {
@@ -339,14 +339,14 @@ struct LookRenderTests {
         let p = try await LookRender.render(LookRender.slider("sharpen", 60))
         #expect(p.spread(1, 2) > neutral.spread(1, 2) * 1.3, "fine detail gets stronger")
         #expect(close(p.patch(3, 2), neutral.patch(3, 2)) && p.spread(3, 2) < 0.002, "flat area untouched")
-        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "flat grey step \(i) untouched") }
+        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "flat gray step \(i) untouched") }
     }
 
     @Test func noiseReduction() async throws {
         let p = try await LookRender.render(LookRender.slider("noiseReduction", 80))
         #expect(p.spread(1, 2) < neutral.spread(1, 2) * 0.6, "pixel-level noise is smoothed")
         #expect(close(p.patch(3, 2), neutral.patch(3, 2)) && p.spread(3, 2) < 0.002, "flat area untouched")
-        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "flat grey step \(i) untouched") }
+        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "flat gray step \(i) untouched") }
     }
 
     @Test(arguments: [60.0, -60.0]) func clarity(_ v: Double) async throws {
@@ -354,6 +354,6 @@ struct LookRenderTests {
         let s0 = neutral.spread(2, 2), s1 = p.spread(2, 2)
         #expect(v > 0 ? s1 > s0 * 1.15 : s1 < s0 * 0.85, "broad local contrast moves")
         #expect(close(p.patch(3, 2), neutral.patch(3, 2)) && p.spread(3, 2) < 0.002, "flat area untouched")
-        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "flat grey step \(i) untouched") }
+        for i in 0..<16 { #expect(close(p.patch(i, 0), neutral.patch(i, 0)), "flat gray step \(i) untouched") }
     }
 }

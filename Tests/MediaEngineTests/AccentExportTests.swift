@@ -5,7 +5,7 @@ import Foundation
 import Testing
 
 /// accent.export writes the pick in the shape the hyperframes skill's
-/// picker saves it: its mode names, an angle for a gradient and three colours,
+/// picker saves it: its mode names, an angle for a gradient and three colors,
 /// hi_pct only for the mix, and c1 to c3. A save from the picker reads back
 /// as the same accent.
 @Suite struct AccentExportTests {
@@ -14,7 +14,7 @@ import Testing
         return o
     }
 
-    @Test func threeColoursWithAHandPickedLight() {
+    @Test func threeColorsWithAHandPickedLight() {
         let o = pick(Accent(mode: .three, stops: ["#FFD23F", "#7A3CFF", "#2E6BF0"], angle: 120, hiColor: "#EEEEEE"))
         #expect(o["mode"] == .string("tri"))
         #expect(o["angle"] == .number(120) && o["hi_pct"] == .null)
@@ -27,7 +27,7 @@ import Testing
         let o = pick(Accent(mode: .gradient, stops: ["#FF0000", "#0000FF", "#00FF00"], angle: 120))
         #expect(o["mode"] == .string("grad") && o["angle"] == .number(120))
         #expect(o["hi_pct"] == .number(72) && o["hi_mode"] == .string("auto") && o["acc_hi"] == .string("#FFB8B8"))
-        #expect(o["c3"] == .string("#0000FF"), "c3 falls back to the second colour")
+        #expect(o["c3"] == .string("#0000FF"), "c3 falls back to the second color")
         #expect(o["stops"] == .array([.string("#FF0000"), .string("#0000FF")]))
     }
 

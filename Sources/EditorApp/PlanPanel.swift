@@ -14,7 +14,7 @@ final class PlanPanel: ControlPanel {
     private var comment: EntityID?
     private var resolvedToo = false
     private(set) var plan = PlanComparison()
-    private let width: CGFloat = 340
+    private let width = Theme.row
     /// A card just made: its text is ready to be typed over.
     private var fresh: EntityID?
 
@@ -22,7 +22,7 @@ final class PlanPanel: ControlPanel {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        content.spacing = 8
+        content.spacing = 10
         rebuild()
     }
 
@@ -56,8 +56,9 @@ final class PlanPanel: ControlPanel {
     override func build() {
         guard let p = project else { return content.addArrangedSubview(note("Open or create a project.")) }
         let waiting = p.comments.filter { !$0.resolved }.count
-        let tabs = NSSegmentedControl(labels: ["Cards", waiting > 0 ? "Comments (\(waiting))" : "Comments"], trackingMode: .selectOne, target: nil, action: nil)
+        let tabs = SoftTabs(labels: ["Cards", waiting > 0 ? "Comments (\(waiting))" : "Comments"], trackingMode: .selectOne, target: nil, action: nil)
         tabs.selectedSegment = side.rawValue
+        tabs.widthAnchor.constraint(equalToConstant: width).isActive = true
         register(tabs, "plan.side") { [weak self] c in
             self?.side = Side(rawValue: (c as? NSSegmentedControl)?.selectedSegment ?? 0) ?? .cards
             self?.refresh()
@@ -86,13 +87,13 @@ final class PlanPanel: ControlPanel {
 
     private func cardView(_ i: Int, _ r: PlanComparison.Row, _ p: Project) -> NSView {
         let c = r.card, isOpen = c.id == open
-        let color = r.state == .missing ? PlanStrip.missing : r.state == .suggested ? TimelineView.agentColor : PlanStrip.color(i)
+        let color = r.state == .suggested ? Theme.agent : Theme.you
         let head = NSButton(title: "", target: nil, action: nil)
         head.isBordered = false
         head.alignment = .left
         head.lineBreakMode = .byTruncatingTail
         head.attributedTitle = NSAttributedString(string: (r.state == .suggested ? "✦  " : "\(i + 1)  ") + (c.what.isEmpty ? "Untitled" : c.what), attributes: [
-            .foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
+            .foregroundColor: Theme.text, .font: Theme.heading])
         register(head, "card.\(c.id)") { [weak self] _ in
             guard let self else { return }
             open = open == c.id ? nil : c.id
@@ -100,17 +101,17 @@ final class PlanPanel: ControlPanel {
             refresh()
         }
         let state = label(Self.state(r))
-        state.font = .systemFont(ofSize: 11, weight: r.state == .missing ? .semibold : .regular)
-        state.textColor = r.state == .missing || r.state == .suggested ? color : .secondaryLabelColor
+        state.font = Theme.font(11, .medium)
+        state.textColor = r.state == .missing || r.state == .suggested ? color : Theme.quiet
         state.setContentCompressionResistancePriority(.required, for: .horizontal)
         head.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let top = NSStackView(views: [head, NSView(), state])
         var rows: [NSView] = [top]
         if !isOpen {
-            let how = [c.mustHave ? "★ must have" : "", c.shot, c.camera, c.length.map { Self.number(($0.seconds * 10).rounded() / 10) + " s" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            let how = [c.mustHave ? "★ must have" : "", c.shot, c.camera, r.state == .inCut ? "" : c.length.map { Self.number(($0.seconds * 10).rounded() / 10) + " s" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
             if !how.isEmpty {
                 let l = label(how)
-                l.font = .systemFont(ofSize: 11)
+                l.font = Theme.small
                 l.lineBreakMode = .byTruncatingTail
                 l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 rows.append(l)
@@ -134,21 +135,21 @@ final class PlanPanel: ControlPanel {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
         let box = CardBox(color: color, dashed: r.state == .missing || r.state == .suggested, open: isOpen)
         stack.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: box.leadingAnchor), stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             stack.topAnchor.constraint(equalTo: box.topAnchor), stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            box.widthAnchor.constraint(equalToConstant: width), top.widthAnchor.constraint(equalToConstant: width - 24),
+            box.widthAnchor.constraint(equalToConstant: width), top.widthAnchor.constraint(equalToConstant: width - 26),
         ])
         return box
     }
 
     static func state(_ r: PlanComparison.Row) -> String {
         switch r.state {
-        case .missing: "No footage"
+        case .missing: "To shoot"
         case .footage: "Not in the cut"
         case .suggested: "Suggested"
         case .inCut: Self.number((r.length.seconds * 10).rounded() / 10) + (r.card.length.map { " of \(Self.number(($0.seconds * 10).rounded() / 10)) s" } ?? " s") + (r.moved ? ", moved" : "")
@@ -158,16 +159,16 @@ final class PlanPanel: ControlPanel {
     private func fields(_ c: PlanCard) -> [NSView] {
         let id: JSONValue = .string(c.id.raw)
         func text(_ key: String, _ name: String, _ value: String, lines: Int = 1) -> NSView {
-            let f = field("card.\(key)", value, width: 226) { [weak self] s in if s != value { self?.run("plan.update", ["id": id, key: .string(s)]) } }
+            let f = field("card.\(key)", value, width: 218) { [weak self] s in if s != value { self?.run("plan.update", ["id": id, key: .string(s)]) } }
             if lines > 1 {
                 f.usesSingleLineMode = false
                 f.cell?.wraps = true
                 f.cell?.isScrollable = false
                 f.lineBreakMode = .byWordWrapping
-                f.preferredMaxLayoutWidth = 226
+                f.preferredMaxLayoutWidth = 218
                 f.maximumNumberOfLines = lines
             }
-            let row = NSStackView(views: [fixed(label(name), 78), f])
+            let row = NSStackView(views: [fixed(label(name), 76), f])
             row.alignment = .firstBaseline
             return row
         }
@@ -176,7 +177,7 @@ final class PlanPanel: ControlPanel {
         shot.stringValue = c.shot
         shot.completes = true
         shot.cell?.sendsActionOnEndEditing = true
-        register(shot, "card.shot", width: 226) { [weak self] s in if s.stringValue != c.shot { self?.run("plan.update", ["id": id, "shot": .string(s.stringValue)]) } }
+        register(shot, "card.shot", width: 218) { [weak self] s in if s.stringValue != c.shot { self?.run("plan.update", ["id": id, "shot": .string(s.stringValue)]) } }
         let length = c.length.map { Self.number($0.seconds) } ?? ""
         let seconds = field("card.length", length, width: 60) { [weak self] s in
             guard s != length else { return }
@@ -184,7 +185,7 @@ final class PlanPanel: ControlPanel {
             self?.run("plan.update", ["id": id, "length": .number(n)])
         }
         seconds.placeholderString = "open"
-        let must = NSButton(checkboxWithTitle: "Must have", target: nil, action: nil)
+        let must = Toggle(checkboxWithTitle: "Must have", target: nil, action: nil)
         must.state = c.mustHave ? .on : .off
         register(must, "card.mustHave") { [weak self] b in self?.run("plan.update", ["id": id, "mustHave": .bool((b as? NSButton)?.state == .on)]) }
         defer {
@@ -193,8 +194,8 @@ final class PlanPanel: ControlPanel {
                 DispatchQueue.main.async { [weak self] in if let f = self?.controls["card.what"] as? NSTextField { self?.window?.makeFirstResponder(f) } }
             }
         }
-        return [text("what", "What", c.what, lines: 6), NSStackView(views: [fixed(label("Shot"), 78), shot]), text("camera", "Camera", c.camera),
-                NSStackView(views: [fixed(label("Length"), 78), seconds, label("s"), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 12)]
+        return [text("what", "What", c.what, lines: 6), NSStackView(views: [fixed(label("Shot"), 76), shot]), text("camera", "Camera", c.camera),
+                NSStackView(views: [fixed(label("Length"), 76), seconds, label("s"), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 12)]
     }
 
     private func name(_ t: PlanCard.Take, _ p: Project) -> String {
@@ -212,7 +213,7 @@ final class PlanPanel: ControlPanel {
                 self?.run("plan.detach", ["card": card, "takes": .array([.string(t.id.raw)])])
             }]))
         }
-        let files = NSPopUpButton(frame: .zero, pullsDown: true)
+        let files = SoftPopUp(frame: .zero, pullsDown: true)
         files.addItem(withTitle: "Attach a file")
         let media = p.media.filter { !$0.isHyperFrames }
         for a in media { files.menu?.addItem(NSMenuItem(title: a.name, action: nil, keyEquivalent: "")) }
@@ -266,7 +267,7 @@ final class PlanPanel: ControlPanel {
             run("comment.add", args)
         }
         new.placeholderString = "Comment at the playhead, then ↩"
-        let done = NSButton(checkboxWithTitle: "Resolved", target: nil, action: nil)
+        let done = Toggle(checkboxWithTitle: "Resolved", target: nil, action: nil)
         done.state = resolvedToo ? .on : .off
         register(done, "comment.resolvedToo") { [weak self] b in
             self?.resolvedToo = (b as? NSButton)?.state == .on
@@ -279,7 +280,7 @@ final class PlanPanel: ControlPanel {
     }
 
     private func commentView(_ c: Comment, _ at: TimeRange, _ there: Bool) -> NSView {
-        let id: JSONValue = .string(c.id.raw), color = c.by == nil ? TimelineView.commentColor : TimelineView.agentColor
+        let id: JSONValue = .string(c.id.raw), color = c.by == nil ? Theme.you : Theme.agent
         let when = action("comment.go.\(c.id)", there ? MainWindowController.format(at.start) + (at.isEmpty ? "" : "–" + MainWindowController.format(at.end)) : "cut out") { [weak self] _ in
             self?.run("player.seek", ["time": .number(at.start.seconds)])
         }
@@ -289,8 +290,8 @@ final class PlanPanel: ControlPanel {
         let remove = action("comment.remove.\(c.id)", "Delete") { [weak self] _ in self?.run("comment.remove", ["ids": .array([id])]) }
         func says(_ s: String) -> NSTextField {
             let l = note(s)
-            l.font = .systemFont(ofSize: 12)
-            l.textColor = c.resolved ? .tertiaryLabelColor : .labelColor
+            l.font = Theme.body
+            l.textColor = c.resolved ? Theme.faint : Theme.text
             l.isSelectable = true
             return l
         }
@@ -308,20 +309,20 @@ final class PlanPanel: ControlPanel {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let box = CardBox(color: color, dashed: !there, open: comment == c.id)
         box.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: box.leadingAnchor), stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             stack.topAnchor.constraint(equalTo: box.topAnchor), stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            box.widthAnchor.constraint(equalToConstant: width), top.widthAnchor.constraint(equalToConstant: width - 24),
+            box.widthAnchor.constraint(equalToConstant: width), top.widthAnchor.constraint(equalToConstant: width - 26),
         ])
         return box
     }
 }
 
-/// The frame of a card: its colour down the left side, dashed while it is empty.
+/// A card: filled when there is footage, dashed while there is none.
 private final class CardBox: NSView {
     let color: NSColor, dashed: Bool, open: Bool
 
@@ -333,14 +334,13 @@ private final class CardBox: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirty: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), xRadius: 6, yRadius: 6)
-        NSColor(white: open ? 0.17 : 0.14, alpha: 1).setFill()
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
+        (dashed && !open ? Theme.pane : Theme.raised).setFill()
         shape.fill()
-        shape.lineWidth = 1
+        guard dashed || open else { return }
+        shape.lineWidth = 1.25
         if dashed { shape.setLineDash([4, 3], count: 2, phase: 0) }
-        color.withAlphaComponent(dashed ? 0.9 : 0.35).setStroke()
+        color.withAlphaComponent(0.6).setStroke()
         shape.stroke()
-        color.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 4, y: 7, width: 3, height: bounds.height - 14), xRadius: 1.5, yRadius: 1.5).fill()
     }
 }

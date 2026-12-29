@@ -224,7 +224,7 @@ public actor MatteStore {
         if let imported {
             raw = try importedMasks(imported, at: times, geo)
         } else {
-            // Over every decoded frame, so each kept frame has both neighbours.
+            // Over every decoded frame, so each kept frame has both neighbors.
             let masks = fill ? MatteMath.motionFill(decoded.masks, decoded.luma, threshold: Int(m.motionThreshold), reach: m.motionReach)
                 : decoded.masks
             raw = Array(masks[lo..<hi])

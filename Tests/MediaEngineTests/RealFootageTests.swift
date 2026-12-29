@@ -5,10 +5,10 @@ import Foundation
 @testable import MediaEngine
 import Testing
 
-/// Colour on a real camera file, end to end: what the compositor draws (the
+/// Color on a real camera file, end to end: what the compositor draws (the
 /// picture the preview shows) and what an export writes, against the file
 /// decoded independently (raw Y'CbCr through the file's own matrix and
-/// range, no AVFoundation colour handling). Runs only when
+/// range, no AVFoundation color handling). Runs only when
 /// `BOMBILLA_REAL_FOOTAGE` names a video file; `BOMBILLA_REAL_LOOKS` sets how many
 /// random looks are tried (default 8).
 @Suite("Real footage", .serialized, .enabled(if: ProcessInfo.processInfo.environment["BOMBILLA_REAL_FOOTAGE"] != nil))
@@ -43,7 +43,7 @@ struct RealFootageTests {
         let pb = try await rawFrame(a, track, at: t)
         let inverse = transform.inverted()
         return Grid(values: points(width: abs(shown.width), height: abs(shown.height)).map { p in
-            // The block's centre, mapped back: a block runs the other way
+            // The block's center, mapped back: a block runs the other way
             // once rotated, so its corner would not land on the same pixels.
             let s = CGPoint(x: p.x + 2 + shown.minX, y: p.y + 2 + shown.minY).applying(inverse)
             return Self.block(pb, x: Int(s.x.rounded()) - 2 + shift.0, y: Int(s.y.rounded()) - 2 + shift.1)

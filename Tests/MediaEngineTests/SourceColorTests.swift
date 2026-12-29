@@ -6,16 +6,16 @@ import Foundation
 import Testing
 import VideoToolbox
 
-/// Colour through real files and the built composition, on every frame.
+/// Color through real files and the built composition, on every frame.
 /// Left alone, AVFoundation converts source frames to the composition's
-/// colour space, except the first frame of each decode session, under the
+/// color space, except the first frame of each decode session, under the
 /// same tags (measured): a test that reads one frame, or gives the render
 /// graph a buffer of its own, cannot see that.
-@Suite("Colour of real files", .serialized)
-struct SourceColourTests {
+@Suite("Color of real files", .serialized)
+struct SourceColorTests {
     /// A one-second flat HEVC 10-bit file holding `rgb` as stored R'G'B'.
     static func file(_ rgb: RGB, hlg: Bool) async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-colour-\(UUID().uuidString).mov")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-color-\(UUID().uuidString).mov")
         let w = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: 320, AVVideoHeightKey: 240,
@@ -57,7 +57,7 @@ struct SourceColourTests {
 
     /// A project showing `files` one after another, half a second each.
     static func project(_ files: [URL], in range: DynamicRange, effects: [EffectInstance] = []) async throws -> Project {
-        var p = Project(id: "p", name: "colour", settings: ProjectSettings(width: 320, height: 240, frameRate: .fps30, dynamicRange: range))
+        var p = Project(id: "p", name: "color", settings: ProjectSettings(width: 320, height: 240, frameRate: .fps30, dynamicRange: range))
         var main = Track(id: "main", kind: .main, name: "Main")
         let each = Time(seconds: 0.5)
         for (i, url) in files.enumerated() {
@@ -114,9 +114,9 @@ struct SourceColourTests {
 
     static func off(_ a: RGB, _ b: RGB) -> Double { max(abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z)) * 255 }
 
-    static let colours = [RGB(0.78, 0.55, 0.43), RGB(0.5, 0.4, 0.3), RGB(0.45, 0.2, 0.7), RGB(0.5, 0.5, 0.5)]
+    static let colors = [RGB(0.78, 0.55, 0.43), RGB(0.5, 0.4, 0.3), RGB(0.45, 0.2, 0.7), RGB(0.5, 0.5, 0.5)]
 
-    @Test(arguments: colours) func sdrFileInHLGProject(_ c: RGB) async throws {
+    @Test(arguments: colors) func sdrFileInHLGProject(_ c: RGB) async throws {
         let w = try await Self.worst(try await Self.file(c, hlg: false), in: .hlg, want: c, view: HLGConversionTests.referenceDisplay)
         #expect(w.off < 4, "\(w.note)")
     }

@@ -166,8 +166,8 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
     /// The code that makes it, for `kind` layer.
     public var layer: CodeLayer?
     public var credit: Credit?
-    /// How its colours are read, when they were recorded flat (log).
-    public var input: InputColour?
+    /// How its colors are read, when they were recorded flat (log).
+    public var input: InputColor?
 
     public init(id: EntityID, path: String, name: String, fingerprint: String, info: MediaInfo, kind: MediaKind = .file,
                 matte: MatteSource? = nil, layer: CodeLayer? = nil, credit: Credit? = nil) {
@@ -193,7 +193,7 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
         matte = try c.decodeIfPresent(MatteSource.self, forKey: .matte)
         layer = try c.decodeIfPresent(CodeLayer.self, forKey: .layer)
         credit = try c.decodeIfPresent(Credit.self, forKey: .credit)
-        input = try c.decodeIfPresent(InputColour.self, forKey: .input)
+        input = try c.decodeIfPresent(InputColor.self, forKey: .input)
     }
 
     public var isHyperFrames: Bool { kind == .hyperframes }
@@ -224,7 +224,7 @@ public struct Transform: Codable, Equatable, Sendable {
         case fill
     }
 
-    /// Centre of the picture, as a fraction of the canvas (0.5, 0.5 is the middle).
+    /// Center of the picture, as a fraction of the canvas (0.5, 0.5 is the middle).
     public var x: Double = 0.5
     public var y: Double = 0.5
     /// 1 is the size given by `fit`.
@@ -280,7 +280,7 @@ public struct Clip: Codable, Equatable, Sendable, Identifiable {
     // Picture
     public var transform: Transform = .identity
     public var opacity: Double = 1
-    /// Colour look for this clip; nil uses the track's look, if any.
+    /// Color look for this clip; nil uses the track's look, if any.
     public var look: EntityID?
     /// Effects in the order they run (architecture section 7).
     public var effects: [EffectInstance] = []
@@ -366,7 +366,7 @@ public struct Track: Codable, Equatable, Sendable, Identifiable {
     /// Length of the short sound fade on each side of every cut between two
     /// touching clips. Zero turns it off.
     public var joinFade: Time
-    /// Colour look for every clip on the track that has none of its own.
+    /// Color look for every clip on the track that has none of its own.
     public var look: EntityID?
     /// Sorted by start time and never overlapping.
     public var clips: [Clip]
@@ -469,7 +469,7 @@ public struct Project: Codable, Equatable, Sendable {
     public var plan: [PlanCard] = []
     /// Remarks pinned to moments of this version.
     public var comments: [Comment] = []
-    /// The owner's accent colour for motion graphics, when picked.
+    /// The owner's accent color for motion graphics, when picked.
     public var accent: Accent?
     /// Alternatives of this edit, once there is more than one.
     public var versions: [Version] = []
@@ -613,7 +613,7 @@ public struct Project: Codable, Equatable, Sendable {
     }
 
     /// Whether all that differs is what a frame reads as it is drawn: looks,
-    /// covers, how files' colours are read, and what is only written down (the
+    /// covers, how files' colors are read, and what is only written down (the
     /// plan and comments).
     public func differsOnlyLive(from p: Project) -> Bool {
         guard media.count == p.media.count else { return false }

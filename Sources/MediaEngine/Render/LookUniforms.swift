@@ -8,7 +8,7 @@ public struct LookUniforms: Sendable, Equatable {
     var values: [SIMD4<Float>]
     /// The tone curves at 256 even steps, or none.
     var curves: [SIMD4<Float>]?
-    var lut: ColourCube?
+    var lut: ColorCube?
 
     public static let none = LookUniforms(values: Array(repeating: .zero, count: 25))
 
@@ -19,7 +19,7 @@ public struct LookUniforms: Sendable, Equatable {
     /// The blur of the glow, in parts of the picture's shorter side; nil when it has none.
     var glowSigma: Float? { values[4].y > 0.5 && values[23].x > 0 ? values[23].z : nil }
 
-    public init(_ l: Look, lut: ColourCube? = nil) {
+    public init(_ l: Look, lut: ColorCube? = nil) {
         func v(_ x: Double) -> Float { Float(x / 100) }
         // Adjust, white balance, fade and vignette answer softly near 0 and more toward the
         // ends (half the slope at 0, one and a half at 100), so a few steps
@@ -74,13 +74,13 @@ public struct LookUniforms: Sendable, Equatable {
     }
 }
 
-/// How a file's own colours are read, for the shader.
+/// How a file's own colors are read, for the shader.
 struct InputUniforms: Sendable {
     var kind: Int32 = 0   // 0 as they are, 1 D-Log M, 2 a table
-    var lut: ColourCube?
+    var lut: ColorCube?
 }
 
-/// The looks, covers and input colours of one built composition, read by the
+/// The looks, covers and input colors of one built composition, read by the
 /// compositor for every frame. A change to these alone updates
 /// this table in place: the picture follows at once, with no new composition.
 public final class LiveTable: @unchecked Sendable {

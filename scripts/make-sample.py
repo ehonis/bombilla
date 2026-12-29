@@ -128,7 +128,7 @@ if __name__ == "__main__":
         {"name": "color", "value": "#FFFFFF"}, {"name": "accent", "value": "#FFB36B"}])
     counter = edit("layer_create", engine="html", name="Counter", files={"index.html": source("counter.html")}, duration=2.6, start=3.2, track=graphics, params=[
         {"name": "from", "value": 0, "min": 0, "max": 5000}, {"name": "to", "value": 1840, "min": 0, "max": 5000},
-        {"name": "unit", "value": "metres up"}, {"name": "lands", "kind": "time", "value": 1.2, "min": 0.1}])["layer"]
+        {"name": "unit", "value": "meters up"}, {"name": "lands", "kind": "time", "value": 1.2, "min": 0.1}])["layer"]
     wipe = edit("track_add", kind="overlay", name="Wipes")["applied"][0]["args"]["id"]
     edit("layer_create", engine="html", name="Wipe", files={"index.html": source("wipe.html")}, duration=0.9, start=5.6, track=wipe, params=[
         {"name": "color", "value": "#FFB36B"}, {"name": "covers", "kind": "time", "value": 0.4, "min": 0.1, "max": 0.8}])

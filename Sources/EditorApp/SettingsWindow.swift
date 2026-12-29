@@ -22,6 +22,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520), styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Settings"
+        Theme.dress(w)
         super.init(window: w)
 
         let tabs = NSTabView()
@@ -34,22 +35,22 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
         settingsTable.dataSource = self
         settingsTable.delegate = self
-        settingsTable.usesAlternatingRowBackgroundColors = true
         settingsTable.target = self
         settingsTable.doubleAction = #selector(editSetting)
         filter.placeholderString = "Filter, for example cutRules or export"
         filter.delegate = self
         let sScroll = NSScrollView()
         sScroll.documentView = settingsTable
+        Theme.dress(settingsTable)
         sScroll.hasVerticalScroller = true
         let sNote = NSTextField(labelWithString: "Double-click a value to change it. The MCP token is not shown.")
-        sNote.textColor = .secondaryLabelColor
+        sNote.textColor = Theme.quiet
         let sStack = NSStackView(views: [filter, sScroll, sNote])
         sStack.orientation = .vertical
         sStack.alignment = .leading
-        sStack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        sScroll.widthAnchor.constraint(equalTo: sStack.widthAnchor, constant: -16).isActive = true
-        filter.widthAnchor.constraint(equalTo: sStack.widthAnchor, constant: -16).isActive = true
+        sStack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 14, right: 14)
+        sScroll.widthAnchor.constraint(equalTo: sStack.widthAnchor, constant: -28).isActive = true
+        filter.widthAnchor.constraint(equalTo: sStack.widthAnchor, constant: -28).isActive = true
         let sItem = NSTabViewItem(identifier: "settings")
         sItem.label = "Settings"
         sItem.view = sStack
@@ -64,18 +65,18 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
         keysTable.dataSource = self
         keysTable.delegate = self
-        keysTable.usesAlternatingRowBackgroundColors = true
         keysTable.target = self
         keysTable.doubleAction = #selector(changeKey)
         let kScroll = NSScrollView()
         kScroll.documentView = keysTable
+        Theme.dress(keysTable)
         kScroll.hasVerticalScroller = true
-        func b(_ t: String, _ a: Selector) -> NSButton { NSButton(title: t, target: self, action: a) }
+        func b(_ t: String, _ a: Selector) -> NSButton { SoftButton(title: t, target: self, action: a) }
         let kBar = NSStackView(views: [b("Change key…", #selector(changeKey)), b("Add…", #selector(addBinding)),
                                        b("Remove", #selector(removeBinding)), b("Back to CapCut's keys", #selector(resetKeys))])
         let kStack = NSStackView(views: [kScroll, kBar])
         kStack.orientation = .vertical
-        kStack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        kStack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 14, right: 14)
         let kItem = NSTabViewItem(identifier: "keys")
         kItem.label = "Keys"
         kItem.view = kStack

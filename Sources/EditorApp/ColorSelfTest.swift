@@ -5,9 +5,9 @@ import MediaEngine
 
 /// The self-test's part on curves, LUTs, glow and how footage is read.
 extension MainWindowController {
-    func testColour(_ check: (String, Bool, String) -> Void) async throws {
-        guard let main = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first else { return check("a clip to colour", false, "") }
-        showTab("Colour")
+    func testColor(_ check: (String, Bool, String) -> Void) async throws {
+        guard let main = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first else { return check("a clip to color", false, "") }
+        showTab("Color")
         timeline.select([main.id])
         _ = await until { self.lastPanelTarget == [main.id] }
         func look() async -> Look? {
@@ -63,7 +63,7 @@ extension MainWindowController {
         inspector.inputPopup.sendAction(inspector.inputPopup.action, to: inspector.inputPopup.target)
         ok = await until { await self.currentProject()?.media.first { $0.id == main.asset }?.input == nil }
         check("and as normal again", ok, "")
-        check("the looks that come with the app are in the preset list", inspector.presetPopup.itemTitles.contains("Last light"), inspector.presetPopup.itemTitles.joined(separator: ","))
+        check("the looks that come with the app are in the preset list", inspector.gallery.names.contains("Last light"), inspector.gallery.names.joined(separator: ","))
         _ = try await call("look.remove", ["id": .string("look_selftest")])
         inspector.showTab("Adjust")
     }

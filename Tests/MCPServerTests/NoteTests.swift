@@ -52,8 +52,8 @@ import Testing
         #expect(full["headings"]?.arrayValue?.map(\.stringValue) == ["# Reel", "## Goal", "## Style", "## Music"])
 
         try await call("notes_write", ["name": .string("progress"), "content": .string("- cut pauses")])
-        try await call("notes_write", ["name": .string("progress"), "mode": .string("append"), "content": .string("- colour next")])
-        #expect(try await call("notes_read", ["name": .string("progress")])["content"]?.stringValue == "- cut pauses\n- colour next\n")
+        try await call("notes_write", ["name": .string("progress"), "mode": .string("append"), "content": .string("- color next")])
+        #expect(try await call("notes_read", ["name": .string("progress")])["content"]?.stringValue == "- cut pauses\n- color next\n")
 
         try await call("notes_write", ["name": .string("Intro.md"), "content": .string("Hook is weak."),
                                        "clips": .array([.string("clip_x")]), "from": .number(0), "to": .number(3)])
@@ -64,7 +64,7 @@ import Testing
         #expect(intro?["clipsNoLongerInProject"]?.arrayValue == [.string("clip_x")], "stale clip anchors are flagged")
         #expect(intro?["summary"]?.stringValue == "Hook is weak.")
         #expect(try await call("notes_list", ["clip": .string("clip_x")])["notes"]?.arrayValue?.count == 1)
-        #expect(try await call("notes_find", ["query": .string("COLOUR")])["matches"]?.arrayValue?.count == 1)
+        #expect(try await call("notes_find", ["query": .string("COLOR")])["matches"]?.arrayValue?.count == 1)
 
         await #expect(throws: EditorError.self) { try await call("notes_write", ["name": .string("../x"), "content": .string("x")]) }
         await #expect(throws: EditorError.self) { try await call("notes_read", ["name": .string("spec"), "section": .string("Nope")]) }
@@ -87,7 +87,7 @@ import Testing
 
     @Test func guideIsServed() async throws {
         let r = try await call("agent_guide")
-        #expect(r["content"]?.stringValue?.contains("## Colour and light") == true)
+        #expect(r["content"]?.stringValue?.contains("## Color and light") == true)
         let part = try await call("agent_guide", ["section": .string("Effects and zoom")])
         #expect(part["content"]?.stringValue?.hasPrefix("## Effects and zoom") == true)
     }

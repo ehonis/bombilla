@@ -3,7 +3,7 @@ import EditorCore
 import EditorKit
 import MediaEngine
 
-/// The yellow bar over the window while the open project holds code this Mac
+/// The bar over the window while the open project holds code this Mac
 /// has not been allowed to run. Only a click here (or `bombilla allow` typed
 /// at a terminal) allows it; no tool can.
 @MainActor
@@ -14,20 +14,21 @@ final class AllowBar: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.9).cgColor
-        text.textColor = .black
-        text.font = .systemFont(ofSize: 12, weight: .medium)
+        layer?.backgroundColor = Theme.you.withAlphaComponent(0.16).cgColor
+        layer?.cornerRadius = Theme.paneRadius
+        layer?.cornerCurve = .continuous
+        text.textColor = Theme.text
+        text.font = Theme.font(12, .medium)
         text.lineBreakMode = .byTruncatingTail
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let look = NSButton(title: "Look and allow…", target: self, action: #selector(pressed))
-        look.controlSize = .small
-        look.appearance = NSAppearance(named: .aqua)
+        let look = SoftButton(title: "Look and allow…", target: self, action: #selector(pressed))
+        look.look = .main
         let row = NSStackView(views: [text, NSView(), look])
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor), heightAnchor.constraint(equalToConstant: 30),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor), heightAnchor.constraint(equalToConstant: 42),
         ])
     }
 
@@ -46,22 +47,22 @@ final class AllowBar: NSView {
 @MainActor
 final class VersionTabs: NSStackView {
     weak var owner: MainWindowController?
-    let tabs = NSSegmentedControl()
-    let add = NSButton()
+    let tabs = SoftTabs()
+    let add = SoftButton()
     private var versions: [(id: EntityID, name: String)] = []
     private var current: EntityID?
 
     init() {
         super.init(frame: .zero)
         spacing = 4
-        tabs.controlSize = .small
         tabs.trackingMode = .selectOne
         tabs.target = self
         tabs.action = #selector(picked)
         tabs.toolTip = "Versions of the edit. Right-click to rename, remove or compare"
         tabs.isHidden = true
-        add.image = NSImage(systemSymbolName: "plus.square.on.square", accessibilityDescription: "New version")
-        add.bezelStyle = .texturedRounded
+        add.image = Theme.symbol("plus.square.on.square", 13, .medium, "New version")
+        add.look = .bare
+        add.side = 28
         add.target = self
         add.action = #selector(added)
         add.toolTip = "Try something else: a new version of this edit, keeping this one"
@@ -83,6 +84,8 @@ final class VersionTabs: NSStackView {
             tabs.setLabel(v.name.count > 14 ? v.name.prefix(13) + "…" : v.name, forSegment: i)
             tabs.setToolTip(v.name, forSegment: i)
         }
+        tabs.invalidateIntrinsicContentSize()
+        tabs.needsDisplay = true
         tabs.selectedSegment = now.firstIndex { $0.id == current } ?? -1
     }
 

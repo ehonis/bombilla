@@ -12,9 +12,9 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
     let layer: EntityID
     let list = NSTableView()
     let text = NSTextView()
-    let save = NSButton(title: "Save", target: nil, action: nil)
+    let save = SoftButton(title: "Save", target: nil, action: nil)
     private let info = NSTextField(wrappingLabelWithString: "")
-    private let removeButton = NSButton(title: "Remove", target: nil, action: nil)
+    private let removeButton = SoftButton(title: "Remove", target: nil, action: nil)
 
     /// The layer as it was when what is shown was read.
     private var asset: MediaAsset?
@@ -41,7 +41,7 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
                          backing: .buffered, defer: false)
         w.minSize = NSSize(width: 600, height: 360)
         w.isReleasedWhenClosed = false
-        w.appearance = NSAppearance(named: .darkAqua)
+        Theme.dress(w)
         super.init(window: w)
         w.delegate = self
         let c = NSTableColumn(identifier: .init("name"))
@@ -89,11 +89,11 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
             return x
         }
         info.font = .systemFont(ofSize: 11)
-        info.textColor = .secondaryLabelColor
+        info.textColor = Theme.quiet
         info.maximumNumberOfLines = 4
         info.isSelectable = true
         info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let bar = NSStackView(views: [b(NSButton(title: "Add file…", target: nil, action: nil), #selector(addFile)), b(removeButton, #selector(removeFile)),
+        let bar = NSStackView(views: [b(SoftButton(title: "Add file…", target: nil, action: nil), #selector(addFile)), b(removeButton, #selector(removeFile)),
                                       info, NSView(), b(save, #selector(saveAll), "s")])
         save.keyEquivalentModifierMask = .command
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
@@ -122,7 +122,7 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
     func update() {
         guard let a = main?.project?.media.first(where: { $0.id == layer }), a.layer != nil else {
             // Unsaved text stays until the layer is back or the window is closed.
-            if edited.isEmpty { close() } else { info.stringValue = Self.gone; info.textColor = .systemRed }
+            if edited.isEmpty { close() } else { info.stringValue = Self.gone; info.textColor = Theme.wrong }
             return
         }
         window?.title = "Code of \(a.name)"
@@ -139,11 +139,11 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
 
     func showState() {
         let changed = edited.isEmpty ? "" : "Not saved yet. "
-        info.textColor = .secondaryLabelColor
+        info.textColor = Theme.quiet
         switch main?.layerStates[layer] {
-        case .failed(let why): info.stringValue = changed + why; info.textColor = .systemRed
+        case .failed(let why): info.stringValue = changed + why; info.textColor = Theme.wrong
         case .rendering(let f): info.stringValue = changed + "Rendering \(Int(f * 100))%"
-        case .ready: info.stringValue = changed + "Rendered"
+        case .ready: info.stringValue = changed
         case .notAllowed: info.stringValue = changed + "Its code came with the project and has not run on this Mac."
         case nil: info.stringValue = changed
         }
@@ -254,7 +254,7 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
 
     private func complain(_ error: Error) {
         info.stringValue = (error as? EditorError)?.message ?? "\(error)"
-        info.textColor = .systemRed
+        info.textColor = Theme.wrong
     }
 
     @objc private func addFile() {

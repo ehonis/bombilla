@@ -12,7 +12,7 @@ makes is a dead end for you.**
 - Anything an agent can produce with a script (HTML, canvas, ffmpeg, Python)
   is possible inside a project, stays editable, and can be rendered again from
   source saved in the project.
-- You edit the simple parts by hand: text, timing, position, size, colour,
+- You edit the simple parts by hand: text, timing, position, size, color,
   volume, on or off. For the hard parts you ask the agent.
 - A small request is one drag, one typed word or one tool call. It never
   means patching over a flattened video.
@@ -31,7 +31,7 @@ makes is a dead end for you.**
 2. Hand editing that feels right, and the live agent connection.
 3. Code layers: HTML and scripts that render to pictures or sound.
 4. Face box: tracked, editable, checked.
-5. Colour: LUTs, curves, grain, glow, vignette, log input.
+5. Color: LUTs, curves, grain, glow, vignette, log input.
 6. Story planner.
 7. Footage in, and rendering on another Mac.
 

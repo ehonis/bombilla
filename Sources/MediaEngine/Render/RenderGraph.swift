@@ -22,13 +22,13 @@ public struct RenderLayer: Sendable {
     public var depth: DepthLayer?
     /// The part of the canvas the layer shows on.
     public var mask: Mask?
-    /// The colour space of the file the frame comes from, when the shader
+    /// The color space of the file the frame comes from, when the shader
     /// converts it (see `FrameSpace`). nil reads the frame's tags: buffers
     /// made here (stills) and spaces left to AVFoundation.
     var sourceSpace: FrameSpace?
     /// Solid boxes over the picture, drawn after its look and before its effects.
     var boxes: [CoveredBox] = []
-    /// How the file's own colours are read, before the look.
+    /// How the file's own colors are read, before the look.
     var input = InputUniforms()
 
     public init(transform: Transform, opacity: Double, sourceRotation: Int, look: LookUniforms = .none,
@@ -72,10 +72,10 @@ public struct DepthLayer: Sendable, Equatable {
     public init() {}
 }
 
-/// The colour space of a layer's picture: one the shader converts itself.
+/// The color space of a layer's picture: one the shader converts itself.
 ///
 /// For a composition track it comes from the file's format description.
-/// The compositor declares that it conforms source colour itself
+/// The compositor declares that it conforms source color itself
 /// (`canConformColorOfSourceFrames`), so AVFoundation hands every frame over
 /// as stored and the shader converts it. Tracks keep the file's own tags;
 /// only a Dolby Vision box is dropped (`stripDolbyVision`). Other spaces
@@ -158,7 +158,7 @@ public final class RenderGraph: @unchecked Sendable {
     private let noMatte: MTLTexture
     /// Shadow of a composition that casts none: one clear pixel.
     private let noShadow: MTLTexture
-    /// Stand-in for a colour table a layer does not use.
+    /// Stand-in for a color table a layer does not use.
     private let noTable: MTLTexture
     private let glowBlurPipeline: MTLRenderPipelineState
     private let pool = TexturePool()
@@ -263,7 +263,7 @@ public final class RenderGraph: @unchecked Sendable {
         // Looks, effects and blending happen in the project's space either way.
         var canvas = outputTexture
         // Raw or graded SDR footage alone needs no way through HLG and back,
-        // which in half float lifts the empty channels of pure colours.
+        // which in half float lifts the empty channels of pure colors.
         let alone = hdr && sdrPreview && Self.needsNoHLG(layers)
         let hdr = hdr && !alone
         let toSDR = hdr && sdrPreview
@@ -464,7 +464,7 @@ public final class RenderGraph: @unchecked Sendable {
 
     /// Draws a layer alone at its own size, from the part of its frame that
     /// `quad` reads, and runs its effects on it. The result is premultiplied
-    /// RGBA in the output's colour space, at full opacity.
+    /// RGBA in the output's color space, at full opacity.
     private func drawAlone(_ cmd: MTLCommandBuffer, _ pb: CVPixelBuffer, _ layer: RenderLayer, quad: [QuadVertex],
                            width w: Int, height h: Int, hdr: Bool, seed: Float, glow: MTLTexture?,
                            keep: inout [CVMetalTexture], pooled: inout [MTLTexture]) -> MTLTexture? {
@@ -735,7 +735,7 @@ public final class RenderGraph: @unchecked Sendable {
         return base * t.scale
     }
 
-    // MARK: colour
+    // MARK: color
 
     /// Y'CbCr to R'G'B' matrix for the frame's tagged matrix.
     static func matrix(_ pb: CVPixelBuffer) -> simd_float3x3 {

@@ -7,14 +7,14 @@ import UniformTypeIdentifiers
 /// One frame of the timeline as a finished picture.
 public enum Still {
     /// The part of a canvas with a shape like "4:5": as large as fits, its
-    /// centre at `x`, `y` as far as the edges allow. Whole pixels.
+    /// center at `x`, `y` as far as the edges allow. Whole pixels.
     public static func crop(width w: Int, height h: Int, aspect: String, x: Double = 0.5, y: Double = 0.5) throws -> CGRect {
         let parts = aspect.split(whereSeparator: { ":x/".contains($0) }).compactMap { Double($0) }
         guard parts.count == 2, parts[0] > 0, parts[1] > 0, case let ratio = parts[0] / parts[1], (0.05...20).contains(ratio) else {
             throw EditorError.invalid("aspect is width:height, for example 4:5", parameter: "aspect")
         }
         let cw = max(1, Int(min(Double(w), Double(h) * ratio).rounded())), ch = max(1, Int(min(Double(h), Double(w) / ratio).rounded()))
-        func edge(_ centre: Double, _ size: Int, _ whole: Int) -> Int { min(max(0, Int((centre * Double(whole) - Double(size) / 2).rounded())), whole - size) }
+        func edge(_ center: Double, _ size: Int, _ whole: Int) -> Int { min(max(0, Int((center * Double(whole) - Double(size) / 2).rounded())), whole - size) }
         guard x.isFinite, y.isFinite, abs(x) < 100, abs(y) < 100 else { throw EditorError.invalid("x and y are 0 to 1", parameter: "x") }
         return CGRect(x: edge(x, cw, w), y: edge(y, ch, h), width: cw, height: ch)
     }

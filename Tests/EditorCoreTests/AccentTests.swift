@@ -38,7 +38,7 @@ import Testing
         #expect(p.accent == nil)
     }
 
-    @Test func threeColoursTakeTheWorstOfAllThreeAndWriteThem() throws {
+    @Test func threeColorsTakeTheWorstOfAllThreeAndWriteThem() throws {
         let a = try Accent(mode: .three, stops: ["#ffd23f", "#7A3CFF", "#2E6BF0"]).validated()
         #expect(a.c1 == "#FFD23F" && a.c2 == "#7A3CFF" && a.c3 == "#2E6BF0")
         #expect(a.acc == "#FFD23F" && a.acc2 == "#7A3CFF")
@@ -47,19 +47,19 @@ import Testing
         #expect(abs(a.glassContrast - 3.6166) < 0.0005)
         #expect(a.css.hasSuffix("--c1: #FFD23F; --c2: #7A3CFF; --c3: #2E6BF0;\n--ang: 135deg;\n--c-grad: linear-gradient(135deg, var(--c1), var(--c2), var(--c3));"))
         #expect(!a.css.contains("--acc-grad"))
-        // Fewer colours: c3 falls back to the second, then the first.
+        // Fewer colors: c3 falls back to the second, then the first.
         #expect(Accent(mode: .gradient, stops: ["#FF0000", "#0000FF"]).c3 == "#0000FF")
         #expect(Accent(mode: .solid, stops: ["#FF0000"]).c3 == "#FF0000")
         #expect(Accent(mode: .solid, stops: ["#FF0000"]).css.hasSuffix("/* solid: --acc2 = --acc */"))
         #expect(throws: EditorError.self) { try Accent(mode: .three, stops: ["#FF0000", "#00FF00"]).validated() }
     }
 
-    @Test func theLightColourCanBePickedByHand() throws {
+    @Test func theLightColorCanBePickedByHand() throws {
         var p = Project(id: "p", name: "p", settings: ProjectSettings(width: 1080, height: 1920, frameRate: .fps60, dynamicRange: .sdr))
         try SetAccent(mode: "solid", stops: ["#FF0000"], hiColor: "#00ff88").apply(to: &p)
         #expect(p.accent?.accHi == "#00FF88" && p.accent?.hiManual == true)
         #expect(p.accent?.css.contains("--acc-hi: #00FF88;") == true)
-        // Kept when only the colour changes.
+        // Kept when only the color changes.
         try SetAccent(mode: "solid", stops: ["#2E6BF0"]).apply(to: &p)
         #expect(p.accent?.accHi == "#00FF88")
         // hiPercent alone, or auto, goes back to the mix.

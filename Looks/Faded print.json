@@ -1,0 +1,40 @@
+{
+  "id": "look_faded_print",
+  "name": "Faded print",
+  "fade": 34,
+  "saturation": -18,
+  "temperature": 10,
+  "contrast": -6,
+  "grain": 20,
+  "grainSize": 24,
+  "curves": {
+    "blue": [
+      [
+        0,
+        0.09
+      ],
+      [
+        0.5,
+        0.5
+      ],
+      [
+        1,
+        0.9
+      ]
+    ],
+    "red": [
+      [
+        0,
+        0.03
+      ],
+      [
+        0.5,
+        0.52
+      ],
+      [
+        1,
+        0.99
+      ]
+    ]
+  }
+}

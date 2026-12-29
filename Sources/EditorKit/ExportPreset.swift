@@ -106,7 +106,7 @@ public struct ExportOptions: Codable, Equatable, Sendable {
     /// Segments rendered at once. The hardware encoder is the limit, so more
     /// than two barely helps.
     public var parallelSegments: Int = 2
-    /// Lets the hardware encoder favour speed (H.264 and HEVC). Measured,
+    /// Lets the hardware encoder favor speed (H.264 and HEVC). Measured,
     /// 4K 60 HEVC: 1.6 times faster, the frames against the
     /// careful mode at SSIM 0.996 and PSNR 52 dB, so on by default.
     public var speedOverQuality = true

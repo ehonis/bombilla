@@ -1,0 +1,16 @@
+{
+  "id": "look_golden_hour",
+  "name": "Golden hour",
+  "temperature": 26,
+  "tint": 4,
+  "contrast": 12,
+  "highlights": -18,
+  "shadows": 16,
+  "saturation": 8,
+  "vibrance": 14,
+  "glow": 22,
+  "glowThreshold": 70,
+  "glowSize": 30,
+  "glowTint": "#FFC27A",
+  "vignette": 14
+}

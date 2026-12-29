@@ -6,10 +6,10 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-/// A contact sheet for looking at the colour controls by eye: one row per
+/// A contact sheet for looking at the color controls by eye: one row per
 /// slider, its values left to right, rendered from a real frame. Runs only
 /// when BOMBILLA_SHEET_FRAME names a picture and BOMBILLA_SHEET_OUT a PNG to write.
-@Suite("Colour contact sheet")
+@Suite("Color contact sheet")
 struct LookSheetTests {
     static let frame = ProcessInfo.processInfo.environment["BOMBILLA_SHEET_FRAME"]
     static let out = ProcessInfo.processInfo.environment["BOMBILLA_SHEET_OUT"]

@@ -1,7 +1,7 @@
 /// Metal source for the render graph, compiled at run time (no Xcode needed).
 ///
 /// Each layer is a textured quad. The fragment shader turns the decoded
-/// picture into RGB, converts it to the project's colour space when the two
+/// picture into RGB, converts it to the project's color space when the two
 /// differ, applies opacity and returns premultiplied alpha, so layers stack
 /// with plain "over" blending.
 let renderShaderSource = """
@@ -17,7 +17,7 @@ struct LayerParams {
     float opacity;
     int mode;            // 0 same space, 1 SDR to HLG, 2 HLG to SDR
     int alpha;           // 1 when the source carries alpha
-    int input;           // how the file's colours are read: 0 as they are, 1 D-Log M, 2 a table
+    int input;           // how the file's colors are read: 0 as they are, 1 D-Log M, 2 a table
     int glow;            // 1 while drawing only the light a glow spreads
     int pad[3];
 };
@@ -29,7 +29,7 @@ vertex VertexOut layerVertex(uint vid [[vertex_id]], constant VertexIn *v [[buff
     return o;
 }
 
-// The part of a layer that shows, in output pixels: a shape's centre and half
+// The part of a layer that shows, in output pixels: a shape's center and half
 // size; its corner radius, soft edge, kind (0 none, 1 rectangle, 2 ellipse)
 // and whether it hides the inside.
 struct MaskParams { float4 rect; float4 edge; };
@@ -60,7 +60,7 @@ float hlgInverse(float s) { return s <= 0.5 ? s * s / 3.0 : (exp((s - hlgC) / hl
 // 1000 cd/m² reference display (0.203), and the HLG system gamma (1.2 there)
 // is undone on the way in and applied on the way out, on luminance only, so
 // a picture shown on an HLG display looks as it did in SDR: same brightness,
-// contrast and colour, not darker and harsher.
+// contrast and color, not darker and harsher.
 constant float sdrWhite = 0.203;
 constant float hlgGamma = 1.2;
 constant float3 lum2020 = float3(0.2627, 0.6780, 0.0593);
@@ -108,19 +108,19 @@ float3 sdrView(float3 rgb, bool rollOff) {
     return pow(saturate(lin), 1.0 / 2.4);
 }
 
-// MARK: colour look (Adjust, White Balance, HSL, Style)
+// MARK: color look (Adjust, White Balance, HSL, Style)
 
 struct LookParams {
     float4 a0;        // exposure, brightness, contrast, saturation (each -1..1)
     float4 a1;        // highlights, shadows, whites, blacks
     float4 a2;        // vibrance, clarity, temperature, tint
     float4 s0;        // sharpen, noise reduction, fade, vignette (each 0..1)
-    float4 s1;        // grain (its spread), enabled, frame seed, whether bands or picked colours do something
+    float4 s1;        // grain (its spread), enabled, frame seed, whether bands or picked colors do something
     float4 texel;     // one source pixel in texture units (x, y), clarity radius in pixels (z)
     float4 bands[8];  // hue, saturation, luminance per HSL band (-1..1)
-    float4 pick[4];   // picked colour: hue 0..1, saturation, value, reach (0..1 of the hue circle)
+    float4 pick[4];   // picked color: hue 0..1, saturation, value, reach (0..1 of the hue circle)
     float4 pickAdj[4];// hue, saturation, luminance (-1..1), active
-    float4 film;      // LUT amount, curves on, grain size (1 = one pixel of a 1080 frame), how much its colours differ
+    float4 film;      // LUT amount, curves on, grain size (1 = one pixel of a 1080 frame), how much its colors differ
     float4 glow;      // strength, threshold, blur (parts of the shorter side), unused
     float4 glowTint;
 };
@@ -142,12 +142,12 @@ float3 hsv2rgb(float3 c) {
 
 float hueDist(float a, float b) { float d = abs(a - b); return min(d, 1.0 - d); }
 
-/// Weights of bands `4 * j` to `4 * j + 3` at hue `h`: 1 at a band's centre,
-/// falling linearly to 0 at the centres of the bands on either side, so the
-/// weights of all bands add up to 1 and a band's own colour is touched by that
+/// Weights of bands `4 * j` to `4 * j + 3` at hue `h`: 1 at a band's center,
+/// falling linearly to 0 at the centers of the bands on either side, so the
+/// weights of all bands add up to 1 and a band's own color is touched by that
 /// band alone.
 constant float4 bandHue[2] = {float4(0, 0.08333333, 0.1666667, 0.3333333), float4(0.5, 0.6666667, 0.75, 0.8333333)};
-constant float4 bandUp[2] = {float4(12, 12, 6, 6), float4(6, 12, 12, 6)};      // one over the way to the next centre
+constant float4 bandUp[2] = {float4(12, 12, 6, 6), float4(6, 12, 12, 6)};      // one over the way to the next center
 constant float4 bandDown[2] = {float4(6, 12, 12, 6), float4(6, 6, 12, 12)};    // and to the one before
 float4 bandWeights(float h, int j) {
     float4 d = fract(h - bandHue[j] + 0.5) - 0.5;             // signed offset, -0.5..0.5
@@ -183,8 +183,8 @@ float3 grainAt(float2 at, float size, uint seed) {
             + grainCell(c + int2(0, 1), seed) * w.z + grainCell(c + int2(1, 1), seed) * w.w) / length(w);
 }
 
-/// A colour through a table, between the four nearest points of a
-/// tetrahedron, as colour programs do; a 1D table is one row.
+/// A color through a table, between the four nearest points of a
+/// tetrahedron, as color programs do; a 1D table is one row.
 float3 throughTable(float3 c, texture3d<float> t) {
     int n = int(t.get_width());
     float3 p = saturate(c) * float(n - 1), a = min(floor(p), float(max(n - 2, 0))), f = p - a;
@@ -212,7 +212,7 @@ float3 throughTable(float3 c, texture3d<float> t) {
 
 /// D-Log M to a normal picture. DJI publishes no formula; this is a log
 /// curve fitted by others to DJI's own table (light = 10^((code - 0.652) /
-/// 0.35) - 0.0193, 18 % grey at code 0.41), then a plain picture: mid grey
+/// 0.35) - 0.0193, 18 % gray at code 0.41), then a plain picture: mid gray
 /// stays, and the highlights roll off to white at the top of the curve.
 float3 fromDLogM(float3 c) {
     float3 light = max(pow(10.0, (c - 0.652) / 0.35) - 0.0193, 0.0);
@@ -227,10 +227,10 @@ float3 fromCamera(float3 c, int input, texture3d<float> table) {
 
 float max3(float3 c) { return max(c.r, max(c.g, c.b)); }
 
-/// Gives a colour the luma `y2` (it has `y`), keeping its hue and how
-/// colourful it is: the channels are scaled together. Next to black, where
-/// scaling would only multiply noise, the change is added as grey instead.
-/// A colour pushed past white moves toward grey of the same luma until it
+/// Gives a color the luma `y2` (it has `y`), keeping its hue and how
+/// colorful it is: the channels are scaled together. Next to black, where
+/// scaling would only multiply noise, the change is added as gray instead.
+/// A color pushed past white moves toward gray of the same luma until it
 /// fits, so no channel clips on its own and the hue never turns.
 float3 withLuma(float3 rgb, float y, float y2) {
     float3 scaled = rgb * (y2 / max(y, 1e-4));
@@ -284,7 +284,7 @@ float3 applyLook(float3 rgb, float l0, float blurSmall, float blurBig, constant 
         float m = max3(lin);
         if (g > 1.0) {
             // A shoulder instead of a hard clip, the same for all three
-            // channels, so bright colours roll toward white with their hue.
+            // channels, so bright colors roll toward white with their hue.
             float knee = 1.0 - 0.25 * saturate(g - 1.0);
             if (m > knee) {
                 float m2 = knee + (1.0 - knee) * (1.0 - exp(-(m - knee) / max(1.0 - knee, 1e-3)));
@@ -312,8 +312,8 @@ float3 applyLook(float3 rgb, float l0, float blurSmall, float blurBig, constant 
     if (k.a0.w != 0.0 || k.a2.x != 0.0) {
         float L = lum(rgb);
         float3 hsv0 = rgb2hsv(max(rgb, 0.0));
-        // Saturation and vibrance scale colour away from grey. Vibrance works
-        // mostly on weak colours. A boost stops at the edge of the colour range,
+        // Saturation and vibrance scale color away from gray. Vibrance works
+        // mostly on weak colors. A boost stops at the edge of the color range,
         // so no channel clips and brightness stays.
         float s0 = clamp(hsv0.y, 0.0, 1.0);
         float vib = k.a2.x > 0.0 ? 1.0 + 1.2 * k.a2.x * (1.0 - s0) : 1.0 + k.a2.x * (1.0 - 0.5 * s0);
@@ -330,13 +330,13 @@ float3 applyLook(float3 rgb, float l0, float blurSmall, float blurBig, constant 
         rgb = L + chroma * f;
     }
 
-    // HSL: each band and each picked colour shifts hue, scales saturation and value.
+    // HSL: each band and each picked color shifts hue, scales saturation and value.
     if (k.s1.w == 0.0) return rgb;
     float3 hsv = rgb2hsv(max(rgb, 0.0));
-    float colourful = smoothstep(0.04, 0.2, hsv.y);
+    float colorful = smoothstep(0.04, 0.2, hsv.y);
     float dh = 0.0, ds = 0.0, dv = 0.0;
     for (int j = 0; j < 2; j++) {
-        float4 w = bandWeights(hsv.x, j) * colourful;
+        float4 w = bandWeights(hsv.x, j) * colorful;
         constant float4 *b = k.bands + 4 * j;
         float3 sum = w.x * b[0].xyz + w.y * b[1].xyz + w.z * b[2].xyz + w.w * b[3].xyz;
         dh += sum.x; ds += sum.y; dv += sum.z;
@@ -344,7 +344,7 @@ float3 applyLook(float3 rgb, float l0, float blurSmall, float blurBig, constant 
     for (int i = 0; i < 4; i++) {
         if (k.pickAdj[i].w < 0.5) continue;
         float w = max(0.0, 1.0 - hueDist(hsv.x, k.pick[i].x) / max(k.pick[i].w, 0.01));
-        w *= max(0.0, 1.0 - abs(hsv.y - k.pick[i].y) / 0.6) * colourful;
+        w *= max(0.0, 1.0 - abs(hsv.y - k.pick[i].y) / 0.6) * colorful;
         dh += w * k.pickAdj[i].x; ds += w * k.pickAdj[i].y; dv += w * k.pickAdj[i].z;
     }
     if (dh != 0.0 || ds != 0.0 || dv != 0.0) {
@@ -374,7 +374,7 @@ float3 applyFilm(float3 rgb, float2 uv, float3 light, constant LookParams &k) {
     return rgb;
 }
 
-/// The light a glow takes from one colour: nothing up to the threshold, then
+/// The light a glow takes from one color: nothing up to the threshold, then
 /// a curve that sets in softly and reaches the full strength at white.
 float3 glowLight(float3 c, constant LookParams &k) {
     float room = 1.0 - k.glow.y;
@@ -389,7 +389,7 @@ float4 finish(float3 rgbIn, float a, constant LayerParams &p) {
 }
 
 // Solid boxes over the picture: how many, whether the canvas is HLG, then
-// each box's edges in the stored frame and its colour. They replace the
+// each box's edges in the stored frame and its color. They replace the
 // picture outright: no pixel of what is under them takes part in anything.
 struct BoxParams { float4 head; float4 box[32]; };
 
@@ -411,7 +411,7 @@ float3 yuv(float3 ycc, constant LayerParams &p) {
     return p.yuvToRGB * float3(y, c.x, c.y);
 }
 
-// The kinds of decoded picture, each read at a place as colour with alpha.
+// The kinds of decoded picture, each read at a place as color with alpha.
 struct Biplanar {     // 4:2:0 two-plane, 8 or 10 bit (420v, 420f, x420, xf20)
     texture2d<float> y, c; sampler s;
     float luma(float2 uv, constant LayerParams &p) const { return (y.sample(s, uv).r - p.range.x) * p.range.y; }
@@ -454,7 +454,7 @@ float lumaAround(Source src, float2 uv, constant LayerParams &p, constant LookPa
     return lumaIn(big * 0.125, p, tables);
 }
 
-/// The graded colour at a place, before what belongs to the whole picture.
+/// The graded color at a place, before what belongs to the whole picture.
 /// `big` is `lumaAround` it; without `fine`, sharpen and noise reduction are
 /// left out.
 template <typename Source>
@@ -466,7 +466,7 @@ float4 graded(Source src, float2 uv, float big, bool fine, constant LayerParams 
         if (look.s0.x != 0.0 || look.s0.y != 0.0 || look.a2.y != 0.0) {
             float2 t = look.texel.xy;
             here = small = lumaIn(src.luma(uv, p), p, tables);
-            if (fine && (look.s0.x != 0.0 || look.s0.y != 0.0)) {     // the 4 neighbours one pixel away
+            if (fine && (look.s0.x != 0.0 || look.s0.y != 0.0)) {     // the 4 neighbors one pixel away
                 float sum = src.luma(uv + float2(t.x, 0), p) + src.luma(uv - float2(t.x, 0), p)
                           + src.luma(uv + float2(0, t.y), p) + src.luma(uv - float2(0, t.y), p);
                 small = lumaIn(sum * 0.25, p, tables);
@@ -575,11 +575,11 @@ fragment float4 matteFragment(VertexOut in [[stage_in]],
 }
 
 struct DepthParams {
-    float4 edge;     // edge colour (SDR RGB), strength 0..1
+    float4 edge;     // edge color (SDR RGB), strength 0..1
     float4 a;        // edge radius (output px), softness, cut inset, cut softness
     float4 b;        // profile full to, profile zero at (fractions of the height), output width, height
     float4 c;        // output is HLG (1), cut by the wide matte (1) or the tight one (0), opacity, unused
-    float4 shadow;   // shadow colour (SDR RGB), opacity (0 off)
+    float4 shadow;   // shadow color (SDR RGB), opacity (0 off)
     float4 shadowAt; // shadow offset in layer texture units (x, y)
 };
 
@@ -660,7 +660,7 @@ fragment float4 shadowBlurFragment(VertexOut in [[stage_in]],
     return float4(sum / total);
 }
 
-// The same blur for the colours of a glow.
+// The same blur for the colors of a glow.
 fragment float4 glowBlurFragment(VertexOut in [[stage_in]],
                                  texture2d<float> tex [[texture(0)]],
                                  sampler s [[sampler(0)]],

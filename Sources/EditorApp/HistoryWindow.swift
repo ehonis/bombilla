@@ -14,9 +14,10 @@ final class HistoryWindow: NSWindowController, NSTableViewDataSource, NSTableVie
 
     init(mainWindow: MainWindowController) {
         self.mainWindow = mainWindow
-        let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled, .closable, .resizable, .utilityWindow],
+        let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled, .closable, .resizable],
                         backing: .buffered, defer: false)
         w.title = "History"
+        Theme.dress(w)
         w.isFloatingPanel = false
         w.hidesOnDeactivate = false
         super.init(window: w)
@@ -28,20 +29,20 @@ final class HistoryWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         }
         table.dataSource = self
         table.delegate = self
-        table.usesAlternatingRowBackgroundColors = true
         table.target = self
         table.doubleAction = #selector(revert)
         let scroll = NSScrollView()
         scroll.documentView = table
+        Theme.dress(table)
         scroll.hasVerticalScroller = true
-        let revertButton = NSButton(title: "Go back to here", target: self, action: #selector(revert))
-        let refresh = NSButton(title: "Refresh", target: self, action: #selector(reload))
+        let revertButton = SoftButton(title: "Go back to here", target: self, action: #selector(revert))
+        let refresh = SoftButton(title: "Refresh", target: self, action: #selector(reload))
         let note = NSTextField(labelWithString: "Redo (⇧⌘Z) brings undone changes back.")
-        note.textColor = .secondaryLabelColor
+        note.textColor = Theme.quiet
         let bar = NSStackView(views: [revertButton, refresh, note])
         let stack = NSStackView(views: [scroll, bar])
         stack.orientation = .vertical
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 14, right: 14)
         w.contentView = stack
     }
 
@@ -58,7 +59,7 @@ final class HistoryWindow: NSWindowController, NSTableViewDataSource, NSTableVie
             let iso = ISO8601DateFormatter()
             rows = (r["changes"]?.arrayValue ?? []).reversed().map { c in
                 let at = c["at"]?.stringValue.flatMap { iso.date(from: $0) }.map { out.string(from: $0) } ?? ""
-                let commands = (c["commands"]?.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", ")
+                let commands = Self.words((c["commands"]?.arrayValue ?? []).compactMap(\.stringValue)) { mainWindow.runtime.tool($0)?.summary }
                 return (Int(c["revision"]?.doubleValue ?? 0), c["op"]?.stringValue ?? "", at,
                         c["by"]?.stringValue == "agent" ? "✦ " + (c["agent"]?.stringValue ?? "Agent") : "You",
                         c["title"]?.stringValue.map { "\($0): \(commands)" } ?? commands)
@@ -67,13 +68,23 @@ final class HistoryWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         }
     }
 
+    /// What was done, as the start of each command's own description: "Add a card to the plan (5)".
+    static func words(_ commands: [String], _ summary: (String) -> String?) -> String {
+        var said: [(text: String, count: Int)] = []
+        for c in commands {
+            let text = (summary(c) ?? c).prefix { !".:;,(".contains($0) }.trimmingCharacters(in: .whitespaces)
+            if let i = said.firstIndex(where: { $0.text == text }) { said[i].count += 1 } else { said.append((text, 1)) }
+        }
+        return said.map { $0.count > 1 ? "\($0.text) (\($0.count))" : $0.text }.joined(separator: ", ")
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
         let r = rows[row]
         let s: String = switch col?.identifier.rawValue {
         case "rev": String(r.revision)
-        case "op": r.op
+        case "op": r.op == "apply" ? "Edit" : r.op.capitalized
         case "at": r.at
         case "who": r.who
         default: r.commands

@@ -11,7 +11,7 @@ let package = Package(
         .executable(name: "bombilla", targets: ["bombilla"]),
     ],
     targets: [
-        // Data model, commands and time maths. Pure Swift: no media frameworks.
+        // Data model, commands and time math. Pure Swift: no media frameworks.
         .target(name: "EditorCore"),
         .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore"]),
 

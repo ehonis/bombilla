@@ -23,6 +23,9 @@ extension ToolCatalog {
         }
     }
 
+    /// A saved look, or one that comes with the app, without bringing it into a project.
+    public static func profile(_ editor: Editor, _ name: String) throws -> Look { try readProfile(try findProfile(editor, name), name) }
+
     public static var builtInLooks: [String] {
         guard let f = AppResources.url("Looks", inSourceTree: "Looks") else { return [] }
         return ((try? FileManager.default.contentsOfDirectory(atPath: f.path)) ?? []).filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.sorted()
@@ -139,7 +142,7 @@ extension ToolCatalog {
                 _ = try ProjectFiles(package: session.url).store(try ProjectFiles(package: profileFolder(editor)).read(f), as: f)
             }
             // Every id in a project is unique, so a profile loaded twice
-            // needs new ids for its picked colours too.
+            // needs new ids for its picked colors too.
             for i in l.picked.indices { l.picked[i].id = .random("color") }
             var commands: [any EditorCommand] = [PutLook(look: l)]
             let clips = try args.strings("clips")?.map { EntityID($0) }

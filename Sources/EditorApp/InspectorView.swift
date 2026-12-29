@@ -3,34 +3,36 @@ import EditorCore
 import EditorKit
 import UniformTypeIdentifiers
 
-/// The colour panel: the Adjust, White Balance, HSL and Style tabs of the
+/// The color panel: the Adjust, White Balance, HSL and Style tabs of the
 /// owner's Edits panel, acting on the selected clips. Every change is a tool
 /// call, the same an agent makes, so hand and agent edits are identical.
 @MainActor
 final class InspectorView: NSView {
     weak var owner: MainWindowController?
 
-    private let title = NSTextField(labelWithString: "Colour")
-    private let lookPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    /// Saved presets (look profiles); the last one used is remembered.
-    let presetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let lookPopup = SoftPopUp(frame: .zero, pullsDown: false)
+    /// Saved looks as pictures of the frame; the last one used is remembered.
+    let gallery = LookGallery()
     private var presetsLoaded = false
-    static let lastPresetKey = "colour.lastPreset"
-    private let enabled = NSButton(checkboxWithTitle: "On", target: nil, action: nil)
-    private let tabs = NSTabView()
+    static let lastPresetKey = "color.lastPreset"
+    private let enabled = Toggle(checkboxWithTitle: "", target: nil, action: nil)
+    /// The groups of sliders, one at a time.
+    private let tabs = SoftTabs(labels: InspectorView.tabLabels, trackingMode: .selectOne, target: nil, action: nil)
+    private var pages: [String: NSView] = [:]
     private var sliders: [String: (NSSlider, NSTextField)] = [:]
-    private let bandPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let bandPopup = SoftPopUp(frame: .zero, pullsDown: false)
     private var hslSliders: [String: (NSSlider, NSTextField)] = [:]
     private let rangeSlider = CommitSlider(value: 25, minValue: 5, maxValue: 90, target: nil, action: nil)
-    private let rangeLabel = NSTextField(labelWithString: "")
+    private let rangeLabel = ValueField(string: "")
     private let hint = NSTextField(wrappingLabelWithString: "")
-    /// How the clip's file records colour, for flat (log) footage.
-    let inputPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let content = NSStackView()
+    /// How the clip's file records color, for flat (log) footage.
+    let inputPopup = SoftPopUp(frame: .zero, pullsDown: false)
     let curveEditor = CurveEditor()
-    let curveChannel = NSSegmentedControl(labels: ["All", "Red", "Green", "Blue"], trackingMode: .selectOne, target: nil, action: nil)
+    let curveChannel = SoftTabs(labels: ["All", "Red", "Green", "Blue"], trackingMode: .selectOne, target: nil, action: nil)
     private static let channels: [ToneCurve] = [.all, .red, .green, .blue]
     private let lutName = NSTextField(labelWithString: "")
-    private let lutRemove = NSButton(title: "Remove", target: nil, action: nil)
+    private let lutRemove = SoftButton(title: "Remove", target: nil, action: nil)
     let glowTint = NSColorWell(style: .minimal)
 
     private var project: Project?
@@ -48,166 +50,155 @@ final class InspectorView: NSView {
 
     private func build() {
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.11, alpha: 1).cgColor
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        layer?.backgroundColor = Theme.pane.cgColor
+        let title = NSTextField(labelWithString: "Looks")
+        title.font = Theme.heading
+        title.textColor = Theme.text
         lookPopup.target = self
         lookPopup.action = #selector(lookChosen)
         enabled.target = self
         enabled.action = #selector(enabledChanged)
-        presetPopup.controlSize = .regular
-        presetPopup.toolTip = "Saved presets, for any project"
+        enabled.toolTip = "Show the clip with or without its color"
+        gallery.onPick = { [weak self] in self?.pick($0) }
+        gallery.onHover = { [weak self] in self?.tryOn($0) }
+        gallery.onRename = { [weak self] in self?.renameProfile($0) }
+        gallery.onReplace = { [weak self] in self?.updateProfile($0) }
+        gallery.onDelete = { [weak self] in self?.deleteProfile($0) }
         let header = NSStackView(views: [title, NSView(), enabled])
-        let lookLabel = NSTextField(labelWithString: "Look"), presetLabel = NSTextField(labelWithString: "Preset")
-        for l in [lookLabel, presetLabel] { l.textColor = .secondaryLabelColor; l.widthAnchor.constraint(equalToConstant: 52).isActive = true }
-        lookPopup.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        presetPopup.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        let lookRow = NSStackView(views: [lookLabel, lookPopup, button("Reset all", #selector(resetLook))])
-        let presetRow = NSStackView(views: [presetLabel, presetPopup, button("Apply", #selector(loadProfile))])
-        let presetButtons = NSStackView(views: [button("Save as New…", #selector(saveProfile)), button("Update", #selector(updateProfile)),
-                                                button("Rename…", #selector(renameProfile)), button("Delete", #selector(deleteProfile))])
-        let inputLabel = NSTextField(labelWithString: "Footage")
-        inputLabel.textColor = .secondaryLabelColor
-        inputLabel.widthAnchor.constraint(equalToConstant: 52).isActive = true
-        inputPopup.toolTip = "How the clip's file records colour. It holds for every clip of that file and comes before the look"
+        let save = button("Save as a look…", #selector(saveProfile)), reset = button("Reset", #selector(resetLook))
+        inputPopup.toolTip = "How the camera recorded color. It holds for every clip of that file and comes before the look"
         inputPopup.target = self
         inputPopup.action = #selector(inputChosen)
-        inputPopup.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        let inputRow = NSStackView(views: [inputLabel, inputPopup])
-        for v in [lookRow, presetRow, presetButtons, inputRow] { v.spacing = 8 }
-        let row = NSStackView(views: [inputRow, lookRow, presetRow, presetButtons])
-        row.orientation = .vertical
-        row.alignment = .leading
-        row.spacing = 10
 
-        for tab in ["Adjust", "White Balance", "Style", "Film", "Curves"] {
-            let stack = NSStackView()
+        func page(_ views: [NSView]) -> NSStackView {
+            let stack = NSStackView(views: views)
             stack.orientation = .vertical
             stack.alignment = .leading
-            stack.spacing = 12
-            stack.edgeInsets = NSEdgeInsets(top: 10, left: 4, bottom: 10, right: 4)
+            stack.spacing = 8
+            return stack
+        }
+        for (tab, name) in [("Adjust", "Adjust"), ("White Balance", "White"), ("Style", "Style"), ("Film", "Film"), ("Curves", "Curves")] {
+            let stack = page([])
             if tab == "Curves" { buildCurves(stack) }
             for s in Look.sliders where s.tab == tab {
                 stack.addArrangedSubview(sliderRow(s.name, s.range, store: &sliders))
                 if Look.start(s.name) != 0 { (sliders[s.name]!.0 as? CommitSlider)?.origin = Look.start(s.name) }
             }
             if tab == "Film" {
-                let l = NSTextField(labelWithString: "Glow colour")
-                l.textColor = .secondaryLabelColor
-                l.widthAnchor.constraint(equalToConstant: 92).isActive = true
                 glowTint.widthAnchor.constraint(equalToConstant: 34).isActive = true
                 glowTint.target = self
                 glowTint.action = #selector(tintChanged)
-                stack.addArrangedSubview(NSStackView(views: [l, glowTint]))
+                stack.addArrangedSubview(row("Glow color", glowTint))
             }
-            addTab(tab == "White Balance" ? "White" : tab, stack)
+            pages[name] = stack
         }
-        // HSL: a band or picked colour, then hue, saturation, luminance.
+        // One color at a time: a band or a picked one, then its hue, saturation and luminance.
         bandPopup.target = self
         bandPopup.action = #selector(bandChosen)
-        let hsl = NSStackView()
-        hsl.orientation = .vertical
-        hsl.alignment = .leading
-        hsl.spacing = 12
-        hsl.edgeInsets = NSEdgeInsets(top: 10, left: 4, bottom: 10, right: 4)
-        hsl.addArrangedSubview(bandPopup)
+        let hsl = page([row("Color", bandPopup)])
         for n in ["hue", "saturation", "luminance"] { hsl.addArrangedSubview(sliderRow(n, -100...100, hsl: true, store: &hslSliders)) }
         rangeSlider.target = self
         rangeSlider.action = #selector(hslChanged(_:))
-        rangeSlider.isContinuous = false
-        let rangeName = NSTextField(labelWithString: "reach")
-        rangeName.textColor = .secondaryLabelColor
-        rangeName.widthAnchor.constraint(equalToConstant: 92).isActive = true
-        rangeSlider.widthAnchor.constraint(equalToConstant: 150).isActive = true
-        hsl.addArrangedSubview(NSStackView(views: [rangeName, rangeSlider, rangeLabel]))
-        hsl.addArrangedSubview(NSStackView(views: [button("Pick colour…", #selector(pickColour)), button("Remove", #selector(removePicked))]))
-        tabs.insertTabViewItem(item("HSL", hsl), at: 2)
+        rangeSlider.widthAnchor.constraint(equalToConstant: Theme.rowSlider).isActive = true
+        rangeLabel.follow(rangeSlider)
+        hsl.addArrangedSubview(row("Reach", rangeSlider, rangeLabel))
+        hsl.addArrangedSubview(NSStackView(views: [button("Pick from the picture…", #selector(pickColor)), button("Remove", #selector(removePicked))]))
+        pages["HSL"] = hsl
+        tabs.target = self
+        tabs.action = #selector(tabChosen)
 
-        hint.textColor = .secondaryLabelColor
-        hint.font = .systemFont(ofSize: 11)
-        let all = NSStackView(views: [header, row, tabs, hint])
-        all.orientation = .vertical
-        all.alignment = .leading
-        all.spacing = 14
-        all.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        all.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(all)
+        hint.textColor = Theme.quiet
+        hint.font = Theme.small
+        hint.preferredMaxLayoutWidth = Theme.row
+        let keep = NSStackView(views: [save, reset])
+        let parts: [NSView] = [header, gallery, keep, tabs] + Self.tabLabels.compactMap { pages[$0] } + [row("Shared look", lookPopup), row("Camera", inputPopup), hint]
+        parts.forEach(content.addArrangedSubview)
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 10
+        content.setCustomSpacing(22, after: keep)
+        content.setCustomSpacing(16, after: tabs)
+        for p in pages.values { content.setCustomSpacing(18, after: p) }
+        content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        let doc = TopDownView(), scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.documentView = doc
+        doc.addSubview(content)
+        addSubview(scroll)
+        for v in [doc, content, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
-            all.leadingAnchor.constraint(equalTo: leadingAnchor),
-            all.trailingAnchor.constraint(equalTo: trailingAnchor),
-            all.topAnchor.constraint(equalTo: topAnchor),
-            header.widthAnchor.constraint(equalTo: all.widthAnchor, constant: -20),
-            tabs.widthAnchor.constraint(equalTo: all.widthAnchor, constant: -20),
-            tabs.heightAnchor.constraint(equalToConstant: 330),
-            hint.widthAnchor.constraint(equalTo: all.widthAnchor, constant: -20),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            content.leadingAnchor.constraint(equalTo: doc.leadingAnchor), content.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+            content.topAnchor.constraint(equalTo: doc.topAnchor), content.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+            header.widthAnchor.constraint(equalToConstant: Theme.row), tabs.widthAnchor.constraint(equalToConstant: Theme.row),
         ])
+        showTab("Adjust")
         refresh()
     }
 
+    private func row(_ name: String, _ views: NSView...) -> NSStackView {
+        let l = NSTextField(labelWithString: name)
+        l.font = Theme.body
+        l.textColor = Theme.quiet
+        l.widthAnchor.constraint(equalToConstant: Theme.rowName).isActive = true
+        let r = NSStackView(views: [l] + views)
+        r.spacing = 8
+        return r
+    }
+
+    @objc private func tabChosen() { showTab(Self.tabLabels[max(0, tabs.selectedSegment)]) }
+
     private func buildCurves(_ stack: NSStackView) {
         curveChannel.selectedSegment = 0
-        curveChannel.controlSize = .small
         curveChannel.target = self
         curveChannel.action = #selector(channelChosen)
         curveEditor.toolTip = "Click the curve to add a point and drag it; double-click a point, or drag it out, to remove it"
         curveEditor.changed = { [weak self] points, final in self?.curveChanged(points, final) }
         stack.addArrangedSubview(NSStackView(views: [curveChannel, button("Reset", #selector(resetCurve))]))
         stack.addArrangedSubview(curveEditor)
-        lutName.textColor = .secondaryLabelColor
+        lutName.font = Theme.body
+        lutName.textColor = Theme.quiet
         lutName.lineBreakMode = .byTruncatingMiddle
         lutName.widthAnchor.constraint(equalToConstant: 130).isActive = true
         lutRemove.target = self
         lutRemove.action = #selector(removeLUT)
-        lutRemove.bezelStyle = .rounded
-        lutRemove.controlSize = .small
         stack.addArrangedSubview(NSStackView(views: [lutName, button("Import LUT…", #selector(importLUT)), lutRemove]))
     }
 
     private func button(_ t: String, _ a: Selector) -> NSButton {
-        let b = NSButton(title: t, target: self, action: a)
-        b.bezelStyle = .rounded
-        b.controlSize = .small
+        let b = SoftButton(title: t, target: self, action: a)
         return b
     }
 
-    private func item(_ label: String, _ v: NSView) -> NSTabViewItem {
-        let i = NSTabViewItem(identifier: label)
-        i.label = label
-        let holder = NSView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        holder.addSubview(v)
-        NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 8),
-                                     v.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8)])
-        i.view = holder
-        return i
-    }
-
-    private func addTab(_ label: String, _ v: NSView) { tabs.addTabViewItem(item(label, v)) }
-
     private func sliderRow(_ name: String, _ range: ClosedRange<Double>, hsl: Bool = false,
                            store: inout [String: (NSSlider, NSTextField)]) -> NSView {
-        let label = NSTextField(labelWithString: Self.display(name))
-        label.textColor = .secondaryLabelColor
-        label.widthAnchor.constraint(equalToConstant: 92).isActive = true
         let s = CommitSlider(value: 0, minValue: range.lowerBound, maxValue: range.upperBound, target: self,
                          action: hsl ? #selector(hslChanged(_:)) : #selector(sliderChanged(_:)))
         s.identifier = NSUserInterfaceItemIdentifier(name)
         s.isContinuous = true
-        s.widthAnchor.constraint(equalToConstant: 150).isActive = true
-        let v = NSTextField(labelWithString: "0")
-        v.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        v.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        s.widthAnchor.constraint(equalToConstant: Theme.rowSlider).isActive = true
+        let v = ValueField(string: "0")
+        v.follow(s)
         store[name] = (s, v)
-        return NSStackView(views: [label, s, v])
+        return row(Self.display(name), s, v)
     }
 
     static func display(_ name: String) -> String {
-        ["noiseReduction": "Noise reduction", "grainSize": "Grain size", "grainColor": "Grain colour", "glowThreshold": "Glow from",
+        ["noiseReduction": "Noise reduction", "grainSize": "Grain size", "grainColor": "Grain color", "glowThreshold": "Glow from",
          "glowSize": "Glow size", "lutAmount": "LUT amount"][name] ?? name.prefix(1).uppercased() + name.dropFirst()
     }
 
     var shownLook: Look? { look }
     nonisolated static let tabLabels = ["Adjust", "White", "HSL", "Style", "Film", "Curves"]
-    func showTab(_ label: String) { if let i = tabs.tabViewItems.firstIndex(where: { $0.label == label }) { tabs.selectTabViewItem(at: i) } }
+    func showTab(_ label: String) {
+        guard let i = Self.tabLabels.firstIndex(of: label) else { return }
+        tabs.selectedSegment = i
+        for (name, page) in pages { page.isHidden = name != label }
+    }
 
     // MARK: state
 
@@ -228,9 +219,10 @@ final class InspectorView: NSView {
 
     private func refresh() {
         look = currentLook()
+        let sharers = project?.tracks.reduce(0) { n, t in n + t.clips.filter { look != nil && ($0.look ?? t.look) == look?.id }.count } ?? 0
         let hasClip = !selection.isEmpty && project != nil
         lookPopup.removeAllItems()
-        lookPopup.addItem(withTitle: "No look")
+        lookPopup.addItem(withTitle: "None")
         for l in project?.looks ?? [] {
             lookPopup.addItem(withTitle: l.name)
             lookPopup.lastItem?.representedObject = l.id.raw
@@ -253,7 +245,7 @@ final class InspectorView: NSView {
         if !glowTint.isActive { glowTint.color = NSColor(srgbRed: tint.0, green: tint.1, blue: tint.2, alpha: 1) }
         let input = clipFile?.input
         inputPopup.removeAllItems()
-        inputPopup.addItems(withTitles: ["Normal colour", "DJI D-Log M (approximate)", "Log, through a LUT…"])
+        inputPopup.addItems(withTitles: ["Standard color", "DJI D-Log M", "Log, with a LUT…"])
         if input?.kind == .lut { inputPopup.addItem(withTitle: "LUT: \(input?.lut?.name ?? "")") }
         inputPopup.selectItem(at: input == nil ? 0 : input?.kind == .dlogm ? 1 : 3)
         inputPopup.isEnabled = clipFile != nil
@@ -266,12 +258,14 @@ final class InspectorView: NSView {
         }
         if let chosen, bandPopup.item(withTitle: chosen) != nil { bandPopup.selectItem(withTitle: chosen) }
         refreshHSL()
-        for v in [lookPopup, enabled, tabs, bandPopup] as [NSView] { (v as? NSControl)?.isEnabled = hasClip }
+        for c in [lookPopup, enabled, bandPopup] as [NSControl] { c.isEnabled = hasClip }
         sliders.values.forEach { $0.0.isEnabled = hasClip }
         hslSliders.values.forEach { $0.0.isEnabled = hasClip }
         hint.stringValue = hasClip
-            ? "Changes apply to the look of the selected clip\(selection.count > 1 ? "s" : ""); every clip and track using that look changes with it."
-            : "Put the playhead over a clip or select one to set its colour and light."
+            ? (sharers > 1 ? "\(sharers) clips share this look and change together." : "")
+            : "Select a clip to set its color and light."
+        hint.isHidden = hint.stringValue.isEmpty
+        gallery.show(on: hasClip ? frameForLooks : nil, chosen: look?.name)
     }
 
     private func refreshHSL() {
@@ -430,7 +424,7 @@ final class InspectorView: NSView {
         }
     }
 
-    /// The colour panel sends every shade passed over: shown live, kept once it rests.
+    /// The color panel sends every shade passed over: shown live, kept once it rests.
     @objc private func tintChanged() {
         guard let hex = glowTint.color.hex else { return }
         startLookOnce()
@@ -507,8 +501,8 @@ final class InspectorView: NSView {
         }
     }
 
-    @objc private func pickColour() {
-        // The system colour sampler: click anywhere on screen, for example on
+    @objc private func pickColor() {
+        // The system color sampler: click anywhere on screen, for example on
         // skin in the player.
         NSColorSampler().show { [weak self] color in
             guard let self, let c = color?.usingColorSpace(.sRGB) else { return }
@@ -527,27 +521,62 @@ final class InspectorView: NSView {
 
     // MARK: presets
 
-    /// Reads the saved presets into the popup, keeping the last one used selected.
+    /// Reads the saved looks into the gallery, keeping the last one used marked.
     func refreshPresets(select wanted: String? = nil) {
         guard let owner else { return }
         presetsLoaded = true
         Task {
             let list = await owner.callTool("look.listProfiles", .object([:]))
-            let names = ["profiles", "builtIn"].flatMap { list?[$0]?.arrayValue?.compactMap(\.stringValue) ?? [] }
-            presetPopup.removeAllItems()
-            if names.isEmpty {
-                presetPopup.addItem(withTitle: "No saved presets")
-                presetPopup.isEnabled = false
-                return
-            }
-            presetPopup.isEnabled = true
-            presetPopup.addItems(withTitles: names)
+            func names(_ k: String) -> [String] { list?[k]?.arrayValue?.compactMap(\.stringValue) ?? [] }
+            let editor = owner.runtime.editor
+            gallery.set(own: names("profiles"), builtIn: names("builtIn")) { try? ToolCatalog.profile(editor, $0) }
             let keep = wanted ?? UserDefaults.standard.string(forKey: Self.lastPresetKey)
-            if let keep, names.contains(keep) { presetPopup.selectItem(withTitle: keep) }
+            if let keep, gallery.names.contains(keep) { gallery.selected = keep }
         }
     }
 
-    var selectedPreset: String? { presetPopup.isEnabled ? presetPopup.titleOfSelectedItem : nil }
+    var selectedPreset: String? { gallery.selected }
+
+    /// What the gallery's pictures are made from: the clip by itself, at the playhead.
+    private var frameForLooks: LookGallery.Frame? {
+        guard let owner, let p = project, let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
+        let clip = p.tracks[t].clips[c]
+        guard let a = try? p.asset(clip.asset), a.info.video != nil, p.tracks[t].kind != .audio else { return nil }
+        let head = owner.timeline.playhead, at = head >= clip.start && head < clip.end ? head - clip.start : Time(ticks: clip.duration.ticks / 2)
+        return LookGallery.Frame(project: p, clip: clip, track: t, at: at, media: owner.runtime.media)
+    }
+
+    /// Shows a look on the picture while the mouse is on its tile.
+    private func tryOn(_ name: String?) {
+        guard let owner, !owner.runtime.player.isPlaying else { return }
+        guard let name, let l = gallery.look(name), l.lut == nil, var p = project, !selection.isEmpty else { owner.endPreview(); return }
+        var shown = l
+        shown.id = "look_tried"
+        p.looks.append(shown)
+        for id in selection { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = shown.id } }
+        owner.preview(p)
+    }
+
+    /// A click on a tile: the clips take that look, or go back to none.
+    private func pick(_ name: String?) {
+        guard let owner, !selection.isEmpty else { return }
+        owner.endPreview()
+        let ids = JSONValue.array(selection.map { .string($0.raw) })
+        guard let name else { Task { await owner.runTool("look.assign", .object(["clips": ids])) }; return }
+        // A look already in the project just as it was saved is used again.
+        if let saved = gallery.look(name), saved.lut == nil, let same = project?.looks.first(where: { l in
+            var l = l
+            l.id = saved.id
+            return l == saved
+        }) {
+            remember(name)
+            gallery.selected = name
+            Task { await owner.runTool("look.assign", .object(["look": .string(same.id.raw), "clips": ids])) }
+            return
+        }
+        gallery.selected = name
+        loadProfile()
+    }
 
     private func remember(_ name: String?) {
         UserDefaults.standard.set(name, forKey: Self.lastPresetKey)
@@ -569,8 +598,8 @@ final class InspectorView: NSView {
 
     /// Saves the current look as a new preset.
     @objc func saveProfile() {
-        guard let look else { owner?.show("select a clip with a look first"); return }
-        guard let name = ask("Save the look as a new preset", look.name) else { return }
+        guard let look else { owner?.show("Change the clip's color first, then save it as a look"); return }
+        guard let name = ask("Name this look", look.name) else { return }
         Task { await savePreset(name, replace: false) }
     }
 
@@ -579,23 +608,22 @@ final class InspectorView: NSView {
         guard await owner.callTool("look.saveProfile", .object(["look": .string(look.id.raw), "name": .string(name), "replace": .bool(replace)])) != nil else { return }
         remember(name)
         refreshPresets(select: name)
-        owner.show("Preset \(name) saved")
+        owner.show("Saved the look \(name)")
     }
 
-    /// Overwrites the selected preset with the current look.
-    @objc private func updateProfile() {
-        guard let name = selectedPreset else { owner?.show("no preset to update; Save as New first"); return }
-        guard look != nil else { owner?.show("select a clip with a look first"); return }
+    /// Overwrites a saved look with the current look.
+    private func updateProfile(_ name: String) {
+        guard look != nil else { owner?.show("Select a clip whose color you changed first"); return }
         let a = NSAlert()
-        a.messageText = "Update the preset \"\(name)\" with the current look?"
-        a.addButton(withTitle: "Update")
+        a.messageText = "Replace \"\(name)\" with the color of this clip?"
+        a.addButton(withTitle: "Replace")
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
         Task { await savePreset(name, replace: true) }
     }
 
-    @objc private func renameProfile() {
-        guard let name = selectedPreset, let owner, let new = ask("Rename the preset", name), new != name else { return }
+    private func renameProfile(_ name: String) {
+        guard let owner, let new = ask("Rename the look", name), new != name else { return }
         Task {
             guard await owner.callTool("look.renameProfile", .object(["name": .string(name), "newName": .string(new)])) != nil else { return }
             remember(new)
@@ -603,11 +631,10 @@ final class InspectorView: NSView {
         }
     }
 
-    @objc private func deleteProfile() {
-        guard let name = selectedPreset, let owner else { return }
+    private func deleteProfile(_ name: String) {
         let a = NSAlert()
-        a.messageText = "Move the preset \"\(name)\" to the Trash?"
-        a.informativeText = "Looks already used in projects stay as they are."
+        a.messageText = "Move the look \"\(name)\" to the Trash?"
+        a.informativeText = "Clips that use it keep their color."
         a.addButton(withTitle: "Move to Trash")
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
@@ -622,8 +649,8 @@ final class InspectorView: NSView {
 
     /// Applies the selected preset to the selected clips (or the clip under the playhead).
     @objc func loadProfile() {
-        guard let owner, let name = selectedPreset else { owner?.show("no saved presets yet"); return }
-        guard !selection.isEmpty else { owner.show("put the playhead over a clip or select one"); return }
+        guard let owner, let name = selectedPreset else { owner?.show("no saved looks yet"); return }
+        guard !selection.isEmpty else { owner.show("select a clip first"); return }
         let ids = JSONValue.array(selection.map { .string($0.raw) })
         remember(name)
         Task { await owner.runTool("look.loadProfile", .object(["name": .string(name), "clips": ids])) }

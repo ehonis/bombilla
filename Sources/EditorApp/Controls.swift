@@ -1,0 +1,353 @@
+import AppKit
+
+/// Follows the mouse over a control, so it can answer before it is pressed.
+@MainActor
+protocol Hovering: NSView {
+    var hovered: Bool { get set }
+}
+
+extension Hovering {
+    func trackHover() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+}
+
+/// A button. Its look says how much it matters: `.main` for the one thing a
+/// place is for, `.plain` for the rest, `.bare` for icons in a bar.
+final class SoftButton: NSButton, Hovering {
+    enum Look { case main, plain, bare }
+    var look = Look.plain { didSet { restyle() } }
+    /// 0…1 while the thing it started runs: the button fills.
+    var progress: Double? { didSet { if progress != oldValue { needsDisplay = true } } }
+    var hovered = false { didSet { needsDisplay = true } }
+    /// The size of an icon button; nil fits the title.
+    var side: CGFloat? { didSet { invalidateIntrinsicContentSize() } }
+
+    private func restyle() { invalidateIntrinsicContentSize(); needsDisplay = true }
+
+    override var isHighlighted: Bool { didSet { needsDisplay = true } }
+    override var wantsUpdateLayer: Bool { false }
+    override var isFlipped: Bool { true }
+    override var alignmentRectInsets: NSEdgeInsets { .init() }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill() }
+
+    override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
+    override func mouseEntered(with e: NSEvent) { hovered = true }
+    override func mouseExited(with e: NSEvent) { hovered = false }
+
+    private var color: NSColor {
+        let c: NSColor = look == .main ? Theme.onYou : contentTintColor ?? (state == .on && look == .bare ? Theme.you : look == .bare ? (hovered ? Theme.text : Theme.quiet) : Theme.text)
+        return isEnabled ? c : c.withAlphaComponent(0.35)
+    }
+
+    private var written: NSAttributedString {
+        NSAttributedString(string: words, attributes: [.font: Theme.font(12, look == .main ? .semibold : .medium), .foregroundColor: color])
+    }
+
+    private var hasImage: Bool { image != nil && imagePosition != .noImage }
+    /// A button made from an image alone keeps the system's stock title.
+    private var words: String { side != nil || imagePosition == .imageOnly ? "" : title }
+
+    override var intrinsicContentSize: NSSize {
+        if let side { return NSSize(width: side, height: side) }
+        let w = ceil(written.size().width), i = hasImage ? (image?.size.width ?? 0) + (words.isEmpty ? 0 : 6) : 0
+        return NSSize(width: w + i + (words.isEmpty ? 14 : look == .main ? 28 : 22), height: look == .main ? 28 : 26)
+    }
+
+    override func draw(_ dirty: NSRect) {
+        let radius = side.map { min($0 / 2, Theme.controlRadius) } ?? Theme.controlRadius
+        let shape = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        let back: NSColor = switch look {
+        case .main: isHighlighted ? Theme.you.blended(withFraction: 0.25, of: .black)! : hovered ? Theme.you.blended(withFraction: 0.18, of: .white)! : Theme.you
+        case .plain: isHighlighted ? Theme.raised : hovered ? Theme.controlHover : Theme.control
+        case .bare: isHighlighted ? Theme.controlHover : hovered ? Theme.control : .clear
+        }
+        (isEnabled ? back : back.withAlphaComponent(look == .bare ? 0 : 0.5)).setFill()
+        shape.fill()
+        if let progress {
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            Theme.onYou.withAlphaComponent(0.3).setFill()
+            NSRect(x: bounds.width * progress, y: 0, width: bounds.width * (1 - progress), height: bounds.height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let s = written, size = s.size(), icon = hasImage ? image : nil
+        let iw = icon?.size.width ?? 0, space: CGFloat = icon != nil && !words.isEmpty ? 6 : 0
+        // A title too long for its place is cut, never drawn over the edge.
+        let room = max(0, bounds.width - iw - space - 8), tw = min(ceil(size.width), room)
+        var x = ((bounds.width - iw - space - tw) / 2).rounded()
+        if let icon {
+            let r = NSRect(x: x, y: ((bounds.height - icon.size.height) / 2).rounded(), width: iw, height: icon.size.height)
+            let c = color
+            NSImage(size: icon.size, flipped: false) { b in icon.draw(in: b); c.set(); b.fill(using: .sourceAtop); return true }
+                .draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            x += iw + space
+        }
+        s.draw(with: NSRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: tw, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+
+/// A switch with its words after it.
+final class Toggle: NSButton, Hovering {
+    var hovered = false { didSet { needsDisplay = true } }
+    private let track = NSSize(width: 28, height: 16)
+
+    override var isHighlighted: Bool { didSet { needsDisplay = true } }
+    override var state: NSControl.StateValue { didSet { needsDisplay = true } }
+    override var wantsUpdateLayer: Bool { false }
+    override var isFlipped: Bool { true }
+    override var alignmentRectInsets: NSEdgeInsets { .init() }
+    override var focusRingMaskBounds: NSRect { NSRect(x: 0, y: (bounds.height - track.height) / 2, width: track.width, height: track.height) }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 8, yRadius: 8).fill() }
+    override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
+    override func mouseEntered(with e: NSEvent) { hovered = true }
+    override func mouseExited(with e: NSEvent) { hovered = false }
+
+    private var written: NSAttributedString {
+        NSAttributedString(string: title, attributes: [.font: Theme.body, .foregroundColor: isEnabled ? Theme.text : Theme.faint])
+    }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: track.width + (title.isEmpty ? 0 : 8 + ceil(written.size().width)), height: 22) }
+
+    override func draw(_ dirty: NSRect) {
+        let on = state == .on, r = focusRingMaskBounds
+        var back = on ? Theme.you : hovered ? Theme.controlHover : Theme.control
+        if !isEnabled { back = back.withAlphaComponent(0.4) }
+        back.setFill()
+        NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
+        let d = r.height - 4
+        (on ? Theme.onYou : isEnabled ? Theme.text : Theme.faint).setFill()
+        NSBezierPath(ovalIn: NSRect(x: on ? r.maxX - d - 2 : r.minX + 2, y: r.minY + 2, width: d, height: d)).fill()
+        let s = written, h = s.size().height
+        s.draw(with: NSRect(x: r.maxX + 8, y: ((bounds.height - h) / 2).rounded(), width: max(0, bounds.width - r.maxX - 8), height: h), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+
+/// A menu of choices, or (pulled down) of things to do.
+final class SoftPopUp: NSPopUpButton, Hovering {
+    var hovered = false { didSet { needsDisplay = true } }
+
+    override var wantsUpdateLayer: Bool { false }
+    override var isFlipped: Bool { true }
+    override var alignmentRectInsets: NSEdgeInsets { .init() }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill() }
+    override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
+    override func mouseEntered(with e: NSEvent) { hovered = true }
+    override func mouseExited(with e: NSEvent) { hovered = false }
+
+    /// Pulled down, the first item is its title and never a choice.
+    private var shown: (String, NSImage?) {
+        let i = pullsDown ? itemArray.first : selectedItem
+        return (i?.title ?? "", i?.image)
+    }
+
+    private func written(_ s: String) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [.font: Theme.font(12, .medium), .foregroundColor: contentTintColor ?? (isEnabled ? Theme.text : Theme.faint)])
+    }
+
+    override var intrinsicContentSize: NSSize {
+        // Room for the longest choice, so the control does not jump when one is picked.
+        let titles = pullsDown ? [shown.0] : itemTitles
+        let w = titles.map { ceil(written($0).size().width) }.max() ?? 0
+        return NSSize(width: min(300, w + (shown.1.map { $0.size.width } ?? 0) + 32), height: 26)
+    }
+
+    override func draw(_ dirty: NSRect) {
+        (!isEnabled ? Theme.control.withAlphaComponent(0.5) : hovered ? Theme.controlHover : Theme.control).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill()
+        let (title, image) = shown
+        var x: CGFloat = 10
+        if let image {
+            let tint = contentTintColor ?? Theme.quiet
+            NSImage(size: image.size, flipped: false) { b in image.draw(in: b); tint.set(); b.fill(using: .sourceAtop); return true }
+                .draw(in: NSRect(x: x, y: ((bounds.height - image.size.height) / 2).rounded(), width: image.size.width, height: image.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            x += image.size.width + (title.isEmpty ? 0 : 6)
+        }
+        let s = written(title), h = s.size().height
+        s.draw(with: NSRect(x: x, y: ((bounds.height - h) / 2).rounded(), width: max(0, bounds.width - x - 20), height: h), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        if let c = Theme.symbol(pullsDown ? "chevron.down" : "chevron.up.chevron.down", 8, isEnabled ? Theme.quiet : Theme.faint, .semibold) {
+            c.draw(in: NSRect(x: bounds.width - 10 - c.size.width / 2 - 3, y: ((bounds.height - c.size.height) / 2).rounded(), width: c.size.width, height: c.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+}
+
+/// A few choices side by side.
+final class SoftTabs: NSSegmentedControl {
+    override var wantsUpdateLayer: Bool { false }
+    override var isFlipped: Bool { true }
+    override var alignmentRectInsets: NSEdgeInsets { .init() }
+    override var selectedSegment: Int { didSet { needsDisplay = true } }
+
+    private func written(_ i: Int) -> NSAttributedString {
+        NSAttributedString(string: label(forSegment: i) ?? "", attributes: [
+            .font: Theme.font(12, .medium), .foregroundColor: !isEnabled ? Theme.faint : i == selectedSegment ? Theme.text : Theme.quiet])
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: (0..<segmentCount).reduce(4) { $0 + ceil(written($1).size().width) + 20 }, height: 28)
+    }
+
+    /// Each as wide as its words need; what is left over is shared.
+    private var places: [NSRect] {
+        let need = (0..<segmentCount).map { ceil(written($0).size().width) + 20 }
+        let extra = segmentCount == 0 ? 0 : (bounds.width - 4 - need.reduce(0, +)) / CGFloat(segmentCount)
+        var x: CGFloat = 2
+        return need.map { w in
+            defer { x += w + extra }
+            return NSRect(x: x, y: 2, width: w + extra, height: bounds.height - 4)
+        }
+    }
+
+    override func mouseDown(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        guard isEnabled, let i = places.firstIndex(where: { p.x < $0.maxX }), i != selectedSegment else { return }
+        selectedSegment = i
+        sendAction(action, to: target)
+    }
+
+    override func draw(_ dirty: NSRect) {
+        Theme.ground.withAlphaComponent(0.7).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius + 1, yRadius: Theme.controlRadius + 1).fill()
+        for (i, r) in places.enumerated() {
+            if i == selectedSegment {
+                (isEnabled ? Theme.controlHover : Theme.control).setFill()
+                NSBezierPath(roundedRect: r, xRadius: Theme.controlRadius - 1, yRadius: Theme.controlRadius - 1).fill()
+            }
+            let s = written(i), size = s.size()
+            s.draw(with: NSRect(x: r.minX + max(2, (r.width - size.width) / 2), y: ((bounds.height - size.height) / 2).rounded(), width: r.width - 4, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+    }
+}
+
+/// The room around the text of a field.
+private final class FieldCell: NSTextFieldCell {
+    private func inner(_ r: NSRect) -> NSRect {
+        let h = wraps ? r.height - 8 : min(r.height, ceil((font ?? Theme.body).boundingRectForFont.height) + 1)
+        return NSRect(x: r.minX + 6, y: wraps ? r.minY + 4 : r.minY + ((r.height - h) / 2).rounded(.up) + 0.5, width: r.width - 12, height: h)
+    }
+
+    override func drawingRect(forBounds r: NSRect) -> NSRect { super.drawingRect(forBounds: inner(r)) }
+    override func edit(withFrame r: NSRect, in v: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
+        super.edit(withFrame: inner(r), in: v, editor: editor, delegate: delegate, event: event)
+    }
+    override func select(withFrame r: NSRect, in v: NSView, editor: NSText, delegate: Any?, start: Int, length: Int) {
+        super.select(withFrame: inner(r), in: v, editor: editor, delegate: delegate, start: start, length: length)
+    }
+    override func cellSize(forBounds r: NSRect) -> NSSize {
+        let s = super.cellSize(forBounds: NSRect(x: 0, y: 0, width: max(0, r.width - 12), height: 10_000))
+        return NSSize(width: s.width + 12, height: wraps ? s.height + 8 : 26)
+    }
+}
+
+/// A text field: dark, round, amber while it is typed in.
+class SoftField: NSTextField, Hovering {
+    var hovered = false { didSet { restyle() } }
+    /// Looks like plain text until the mouse is over it.
+    var shy = false { didSet { restyle() } }
+    private var editing = false { didSet { restyle() } }
+
+    override class var cellClass: AnyClass? {
+        get { FieldCell.self }
+        set {}
+    }
+
+    override init(frame: NSRect) { super.init(frame: frame); setUp() }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func setUp() {
+        wantsLayer = true
+        isBezeled = false
+        isBordered = false
+        isEditable = true
+        isSelectable = true
+        drawsBackground = false
+        focusRingType = .none
+        font = Theme.body
+        textColor = Theme.text
+        cell?.isScrollable = true
+        cell?.usesSingleLineMode = true
+        layer?.cornerRadius = Theme.controlRadius - 1
+        layer?.cornerCurve = .continuous
+        restyle()
+    }
+
+    private func restyle() {
+        layer?.backgroundColor = (editing ? Theme.ground : hovered && isEnabled ? Theme.controlHover : shy ? .clear : Theme.control).cgColor
+        layer?.borderWidth = editing ? 1.5 : 0
+        layer?.borderColor = Theme.you.cgColor
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let s = super.intrinsicContentSize
+        return NSSize(width: s.width, height: max(26, s.height))
+    }
+
+    /// So a label beside it sits on the same line as the first line of its text.
+    override var firstBaselineOffsetFromTop: CGFloat { (cell?.wraps == true ? 4 : 5) + (font ?? Theme.body).ascender }
+
+    /// `NSTextField(string:)` puts the system's box back after it is made.
+    override func viewWillMove(toSuperview v: NSView?) {
+        super.viewWillMove(toSuperview: v)
+        (isBezeled, isBordered, drawsBackground) = (false, false, false)
+        cell?.font = font
+    }
+
+    override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
+    override func mouseEntered(with e: NSEvent) { hovered = true }
+    override func mouseExited(with e: NSEvent) { hovered = false }
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok {
+            editing = true
+            (currentEditor() as? NSTextView)?.insertionPointColor = Theme.you
+        }
+        return ok
+    }
+    override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); editing = false }
+}
+
+/// The value beside a slider. Click it to type one.
+final class ValueField: SoftField {
+    /// The slider it belongs to.
+    private weak var slider: NSSlider?
+    /// What typed text means as the slider's value.
+    private var read: (String) -> Double? = { _ in nil }
+
+    /// Ties it to `slider`: a typed value moves the slider and is set at once.
+    func follow(_ slider: NSSlider, _ read: @escaping (String) -> Double? = ValueField.number) {
+        self.slider = slider
+        self.read = read
+        shy = true
+        alignment = .right
+        font = Theme.digits(12)
+        textColor = Theme.quiet
+        toolTip = "Click to type a value"
+        target = self
+        action = #selector(typed)
+        cell?.sendsActionOnEndEditing = true
+        widthAnchor.constraint(equalToConstant: Theme.rowValue).isActive = true
+    }
+
+    /// The number at the start of what was typed, whatever unit follows it.
+    nonisolated static func number(_ s: String) -> Double? {
+        let t = s.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-").trimmingCharacters(in: .whitespaces)
+        return Double(t.prefix { "+-.0123456789".contains($0) })
+    }
+
+    private var before = ""
+    override func becomeFirstResponder() -> Bool {
+        before = stringValue
+        return super.becomeFirstResponder()
+    }
+
+    @objc private func typed() {
+        guard let slider, stringValue != before else { return }
+        guard let v = read(stringValue) else { stringValue = before; return }
+        before = stringValue
+        slider.doubleValue = min(slider.maxValue, max(slider.minValue, v))
+        slider.sendAction(slider.action, to: slider.target)
+    }
+}

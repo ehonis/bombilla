@@ -109,8 +109,8 @@ public struct SetClipTransform: EditorCommand {
     public static let name = "clip.setTransform"
     public static let spec = CommandSpec("Place clips' pictures on the canvas: position, scale, rotation, fit, crop and opacity. Omitted values stay as they are.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
-        Parameter("x", .number, "Centre across the canvas, 0 left edge to 1 right edge; 0.5 is centred"),
-        Parameter("y", .number, "Centre down the canvas, 0 top to 1 bottom; 0.5 is centred"),
+        Parameter("x", .number, "Center across the canvas, 0 left edge to 1 right edge; 0.5 is centered"),
+        Parameter("y", .number, "Center down the canvas, 0 top to 1 bottom; 0.5 is centered"),
         Parameter("scale", .number, "1 is the size given by fit"),
         Parameter("rotation", .number, "Degrees clockwise"),
         Parameter("fit", .oneOf(Transform.Fit.allCases.map(\.rawValue)), "fit (whole picture visible) or fill (canvas covered)"),

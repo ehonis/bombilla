@@ -79,11 +79,11 @@ struct FullPropertyTests {
             unique(l.id, "look")
             for sl in Look.sliders where !sl.range.contains(l[slider: sl.name]) { out.append("look \(l.id) \(sl.name) \(l[slider: sl.name])") }
             do { try l.validate() } catch { out.append("look \(l.id): \(error)") }
-            if l.picked.count > 4 { out.append("look \(l.id) holds \(l.picked.count) picked colours") }
-            for c in l.picked where !(5...90).contains(c.range) { out.append("picked colour \(c.id) range \(c.range)") }
+            if l.picked.count > 4 { out.append("look \(l.id) holds \(l.picked.count) picked colors") }
+            for c in l.picked where !(5...90).contains(c.range) { out.append("picked color \(c.id) range \(c.range)") }
             for c in l.picked {
-                unique(c.id, "picked colour")
-                if Accent.rgb(c.color) == nil { out.append("picked colour \(c.id) is not a colour: \(c.color)") }
+                unique(c.id, "picked color")
+                if Accent.rgb(c.color) == nil { out.append("picked color \(c.id) is not a color: \(c.color)") }
             }
         }
         for a in p.media { do { try a.input?.validate() } catch { out.append("media \(a.id) input: \(error)") } }
@@ -450,9 +450,9 @@ struct FullPropertyTests {
                 return ("look.putLUT \(l) \(t?.file.prefix(6) ?? "none")", PutLookLUT(look: l, lut: t))
             case 7:
                 let ids = Array(p.media.map(\.id).shuffled(using: &g).prefix(Int.random(in: 1...2, using: &g)))
-                let kind = InputColour.Kind.allCases.randomElement(using: &g)!
-                let i = chance(0.2) ? nil : InputColour(kind: kind, lut: (kind == .lut) == chance(0.9) ? table() : nil)
-                return ("media.putInput \(ids) \(i.map { $0.kind.rawValue } ?? "normal")", PutInputColour(media: ids, input: i))
+                let kind = InputColor.Kind.allCases.randomElement(using: &g)!
+                let i = chance(0.2) ? nil : InputColor(kind: kind, lut: (kind == .lut) == chance(0.9) ? table() : nil)
+                return ("media.putInput \(ids) \(i.map { $0.kind.rawValue } ?? "normal")", PutInputColor(media: ids, input: i))
             case 5:
                 let path = (0..<Int.random(in: 1...40, using: &g)).map { _ in
                     Box(x: Double.random(in: 0...1, using: &g), y: Double.random(in: 0...1, using: &g), width: Double.random(in: 0.05...0.5, using: &g), height: Double.random(in: 0.05...0.5, using: &g))

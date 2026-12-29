@@ -8,7 +8,7 @@ import Testing
 /// The player of the open project, driven as the app and agents drive it:
 /// seeks to random frames land exactly on them and show that frame's
 /// picture (cuts, leading frames of open-GOP video, double speed); an edit
-/// keeps the playhead; colour-only edits do not rebuild; the length is the
+/// keeps the playhead; color-only edits do not rebuild; the length is the
 /// timeline's. Uses the numbered fixture, so every picture can be named.
 @Suite("Player", .serialized)
 @MainActor
@@ -75,7 +75,7 @@ struct PlayerTests {
                 let row = CVPixelBufferGetBytesPerRow(pb)
                 let p = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt8.self)
                 let x = CVPixelBufferGetWidth(pb) / 2, y = CVPixelBufferGetHeight(pb) / 2
-                let g = Double(p[y * row + x * 4 + 1]) / 255   // green ≈ luma for a grey picture
+                let g = Double(p[y * row + x * 4 + 1]) / 255   // green ≈ luma for a gray picture
                 return OpenGOPTests.frameNumber(g)
             }
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -93,7 +93,7 @@ struct PlayerTests {
     @Test(.timeLimit(.minutes(2))) func randomSeeksLandOnTheirFrame() async throws {
         let r = try await rig()
         var g = SplitMix64Player(42)
-        // Every cut and its neighbours, then random frames.
+        // Every cut and its neighbors, then random frames.
         var frames = [0, 1, 14, 15, 16, 17, 29, 30, 31, 37, 38, 39, 40, 52]
         for _ in 0..<40 { frames.append(Int.random(in: 0..<53, using: &g)) }
         var wrong: [String] = []
@@ -160,7 +160,7 @@ struct PlayerTests {
         try await r.editor.closeProject()
     }
 
-    @Test func anEditKeepsThePlayheadAndColourDoesNotRebuild() async throws {
+    @Test func anEditKeepsThePlayheadAndColorDoesNotRebuild() async throws {
         let r = try await rig()
         await r.player.seek(f(20))
         let before = r.player.built?.composition

@@ -19,7 +19,7 @@ public struct BuiltComposition: @unchecked Sendable {
     public let sdrPreview: Bool
     /// How its SDR frames are read on screen; only the preview differs from `video`.
     public let buildSeconds: Double
-    /// The looks, covers and input colours the compositor reads at every frame (see `LiveTable`).
+    /// The looks, covers and input colors the compositor reads at every frame (see `LiveTable`).
     public let live: LiveTable
     /// Stretches whose frames come out right only when decoded in order from
     /// `from` (the first frames of clips with a lead-in; see `DecodeStart`).
@@ -43,7 +43,7 @@ public struct BuiltComposition: @unchecked Sendable {
         }
     }
 
-    /// Puts new colours and covers into this composition (and its
+    /// Puts new colors and covers into this composition (and its
     /// pre-roll twin), for the frames drawn from now on.
     public func setLive(_ p: Project) {
         live.set(p)

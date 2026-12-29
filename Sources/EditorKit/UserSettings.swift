@@ -51,7 +51,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         public var sliceQuality: Double = 0.9
         /// A slice whose render fails is tried again this many times.
         public var retries = 2
-        /// The hyperframes skill's colour picker page (its colour_picker.html).
+        /// The hyperframes skill's color picker page (its colour_picker.html).
         /// The Accent tab opens this file itself every time it loads, so the
         /// editor always shows the skill's current picker; empty shows the
         /// built-in panel instead.
@@ -126,7 +126,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         public var cutWith = "tight"
         /// Vision masks only: what moves fast right next to the body (a
         /// blurred hand, fingertips) is added back. A pixel moves when its
-        /// brightness (0-255) differs from both neighbouring frames by more
+        /// brightness (0-255) differs from both neighboring frames by more
         /// than `motionThreshold`; it is added when connected to the body and
         /// at most `motionReach` matte pixels from it.
         public var motionFill = true

@@ -1,0 +1,12 @@
+{
+  "id": "look_silver",
+  "name": "Silver",
+  "saturation": -100,
+  "contrast": 26,
+  "clarity": 18,
+  "blacks": -12,
+  "whites": 10,
+  "grain": 26,
+  "grainSize": 30,
+  "vignette": 22
+}

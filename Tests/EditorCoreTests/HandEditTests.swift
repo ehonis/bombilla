@@ -60,7 +60,7 @@ import Testing
         // Shorter: a gap. Longer into a clip that touches: that one gives way.
         #expect(try drag(&p, "x", .end, to: 3).mode == .place)
         #expect(starts(p, 2) == [2, 4])
-        // Not touching any more: stops at the neighbour.
+        // Not touching any more: stops at the neighbor.
         #expect(try drag(&p, "x", .end, to: 5).limited)
         #expect(p.tracks[2].clips[0].end == s(4))
         #expect(try drag(&p, "x", .end, to: 5) == .init(by: s(1), mode: .roll, limited: false))

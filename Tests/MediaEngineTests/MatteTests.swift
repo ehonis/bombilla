@@ -7,7 +7,7 @@ import Testing
 import CoreGraphics
 import ImageIO
 
-/// The matte maths: time repair and signed distances.
+/// The matte math: time repair and signed distances.
 @Suite struct MatteMathTests {
     func disc(_ w: Int, _ h: Int, cx: Double, cy: Double, r: Double) -> BitMask {
         var m = BitMask(width: w, height: h)
@@ -162,7 +162,7 @@ struct VisionMatteTests {
         return pb
     }
 
-    /// A stored matte: discs of radius `tight` and `wide` round the centre.
+    /// A stored matte: discs of radius `tight` and `wide` round the center.
     static func matte(tight: Double, wide: Double) -> CVPixelBuffer {
         func disc(_ r: Double) -> BitMask {
             var m = BitMask(width: w, height: h)
@@ -227,7 +227,7 @@ struct VisionMatteTests {
     @Test func noEdgeOutsideItsWindowAndNoCutWithoutAMatte() async throws {
         let off = try await render(edge: 0, radius: 8)
         #expect(abs(off(Self.w / 2 + 70, Self.h / 2).x - 1) < 0.03 && off(Self.w / 2 + 70, Self.h / 2).y < 0.03, "edge off: back pass in the band")
-        // The cut sits 1 px inside his outline (radius 60): pixel centres 0.5 and
+        // The cut sits 1 px inside his outline (radius 60): pixel centers 0.5 and
         // 1.5 px inside are cut by phi(-0.5) and phi(0.5), so red shows 69% and 31%.
         let c = Self.w / 2
         #expect(abs(off(c + 59, c).x - 0.69) < 0.06 && abs(off(c + 58, c).x - 0.31) < 0.06,
@@ -248,7 +248,7 @@ struct VisionMatteTests {
     }
 
     @Test func elementsCastAShadowOnTheWallNotOnThePerson() async throws {
-        // One element behind the person, left of him (x 20-50); the person is the disc of radius 60 round the centre (x 60-180).
+        // One element behind the person, left of him (x 20-50); the person is the disc of radius 60 round the center (x 60-180).
         let element: (Int, Int) -> (UInt8, UInt8, UInt8, UInt8) = { x, y in
             y < Self.h && (20..<50).contains(x) && (100..<140).contains(y) ? (255, 0, 0, 255) : (0, 0, 0, 0)
         }

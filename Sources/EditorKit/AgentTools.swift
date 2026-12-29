@@ -119,7 +119,7 @@ public enum AgentTools {
                 }
                 return .object(o)
             },
-            Tool("agent.guide", .read, "The full agent guide (markdown): workflows, cutting rules, colour, effects, notes.", [
+            Tool("agent.guide", .read, "The full agent guide (markdown): workflows, cutting rules, color, effects, notes.", [
                 Parameter("section", .string, "Only the part under this heading"),
             ]) { _, args in
                 guard let url = guideURL, let text = try? String(contentsOf: url, encoding: .utf8) else {

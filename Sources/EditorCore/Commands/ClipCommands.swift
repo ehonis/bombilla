@@ -143,7 +143,7 @@ public struct MoveClip: EditorCommand {
 
 /// How a trim treats the other clips on the track.
 public enum TrimMode: String, Codable, Sendable, CaseIterable {
-    /// Nothing else moves; the trim fails when it would run into a neighbour.
+    /// Nothing else moves; the trim fails when it would run into a neighbor.
     case place
     /// The rest of the track follows, so a clip grows or shrinks with no gap
     /// and no overlap. The clip keeps its start on the timeline.

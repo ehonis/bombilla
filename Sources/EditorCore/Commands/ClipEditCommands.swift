@@ -211,7 +211,7 @@ public struct DetachAudio: EditorCommand {
 /// there and a copy that shows one source frame, stretched over `duration`,
 /// is inserted (later clips move). Being the same footage, it keeps the
 /// clip's look, its transform as shown at that moment, its person matte and
-/// exact colour; it is silent.
+/// exact color; it is silent.
 public struct FreezeFrame: EditorCommand {
     public static let name = "clip.freezeFrame"
     public static let spec = CommandSpec("Freeze frame: hold the clip's picture at a time for a while. The clip is split there and one source frame is inserted, stretched over duration (later clips move); it keeps the look, the transform as shown at that moment and the person matte, and is silent. One undo step.", [

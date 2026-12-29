@@ -9,8 +9,8 @@ import AppKit
 /// release cannot be read from the current event.
 ///
 /// Its bar fills from the neutral value (`origin`: 0 when the range holds
-/// 0, else its minimum, or 1 for a speed or scale), not from the left end:
-/// blue towards higher values, red towards lower ones.
+/// 0, else its minimum, or 1 for a speed or scale), not from the left end,
+/// so a glance says what was set and which way.
 final class CommitSlider: NSSlider {
     private var tracking = false
 
@@ -24,6 +24,21 @@ final class CommitSlider: NSSlider {
         if let origin { return origin }
         return minValue < 0 && maxValue > 0 ? 0 : minValue
     }
+
+    private var hovered = false { didSet { needsDisplay = true } }
+    /// Under the mouse or held: the knob answers.
+    var lively: Bool { hovered || tracking }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 22) }
+    override var alignmentRectInsets: NSEdgeInsets { .init() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with e: NSEvent) { hovered = true }
+    override func mouseExited(with e: NSEvent) { hovered = false }
 
     override class var cellClass: AnyClass? {
         get { FromZeroSliderCell.self }
@@ -59,7 +74,7 @@ final class CommitSlider: NSSlider {
         let before = doubleValue
         set(from: e)
         tracking = false
-        if doubleValue != before { needsDisplay = true }
+        needsDisplay = true
         sendAction(action, to: target)
     }
 
@@ -110,19 +125,43 @@ final class CommitSlider: NSSlider {
     }
 }
 
-/// Draws the bar of a CommitSlider: a dim track, a mark at the neutral
-/// value, and the part between the neutral value and the knob in colour.
+/// Draws a CommitSlider: a dim track, a mark at the neutral value, the part
+/// between it and the knob in amber, and a small round knob.
 final class FromZeroSliderCell: NSSliderCell {
-    static let positive = NSColor.controlAccentColor
-    static let negative = NSColor.systemRed
+    private static let knob: CGFloat = 14
+
+    override func barRect(flipped: Bool) -> NSRect {
+        guard let v = controlView else { return super.barRect(flipped: flipped) }
+        return NSRect(x: 0, y: v.bounds.midY - 2, width: v.bounds.width, height: 4)
+    }
+
+    override func knobRect(flipped: Bool) -> NSRect {
+        guard let v = controlView, maxValue > minValue else { return super.knobRect(flipped: flipped) }
+        let f = (min(max(doubleValue, minValue), maxValue) - minValue) / (maxValue - minValue)
+        return NSRect(x: CGFloat(f) * (v.bounds.width - Self.knob), y: v.bounds.midY - Self.knob / 2, width: Self.knob, height: Self.knob)
+    }
+
+    override func drawKnob(_ r: NSRect) {
+        let v = controlView as? CommitSlider, on = v?.isEnabled ?? true, d: CGFloat = v?.lively == true && on ? 14 : 12
+        NSColor.black.withAlphaComponent(0.35).setFill()
+        NSBezierPath(ovalIn: NSRect(x: r.midX - d / 2 - 1.5, y: r.midY - d / 2 - 1.5, width: d + 3, height: d + 3)).fill()
+        (on ? Theme.text : Theme.faint).setFill()
+        NSBezierPath(ovalIn: NSRect(x: r.midX - d / 2, y: r.midY - d / 2, width: d, height: d)).fill()
+    }
+
+    // The bar and the knob, and nothing of the system's around them.
+    override func draw(withFrame f: NSRect, in v: NSView) {
+        drawBar(inside: barRect(flipped: v.isFlipped), flipped: v.isFlipped)
+        drawKnob(knobRect(flipped: v.isFlipped))
+    }
 
     override func drawBar(inside rect: NSRect, flipped: Bool) {
         let bar = NSRect(x: rect.minX, y: rect.midY - 2, width: rect.width, height: 4)
-        NSColor(white: 1, alpha: 0.14).setFill()
+        Theme.controlHover.withAlphaComponent((controlView as? NSSlider)?.isEnabled == false ? 0.5 : 1).setFill()
         NSBezierPath(roundedRect: bar, xRadius: 2, yRadius: 2).fill()
         guard maxValue > minValue else { return }
         let neutral = (controlView as? CommitSlider)?.neutral ?? minValue
-        // Where a value sits along the bar: the knob's centre travels between
+        // Where a value sits along the bar: the knob's center travels between
         // half a knob in from each end.
         let knob = knobRect(flipped: flipped)
         let inset = knob.width / 2
@@ -133,11 +172,11 @@ final class FromZeroSliderCell: NSSliderCell {
         let x0 = x(neutral), x1 = knob.midX
         if neutral > minValue {
             // A mark at the neutral value, so zero is visible when nothing is set.
-            NSColor(white: 1, alpha: 0.35).setFill()
-            NSRect(x: x0 - 0.75, y: rect.midY - 5, width: 1.5, height: 10).fill()
+            Theme.faint.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x0 - 1, y: rect.midY - 5, width: 2, height: 10), xRadius: 1, yRadius: 1).fill()
         }
         guard abs(x1 - x0) > 0.5 else { return }
-        (doubleValue >= neutral ? Self.positive : Self.negative).setFill()
+        Theme.you.setFill()
         NSBezierPath(roundedRect: NSRect(x: min(x0, x1), y: bar.minY, width: abs(x1 - x0), height: bar.height), xRadius: 2, yRadius: 2).fill()
     }
 }

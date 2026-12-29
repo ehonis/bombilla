@@ -110,7 +110,7 @@ final class PictureOverlay: NSView {
             NSColor.black.withAlphaComponent(0.6).setStroke()
             path.lineWidth = 3
             path.stroke()
-            (o.part == .clip ? NSColor.controlAccentColor : isPicked ? .systemYellow : NSColor.white.withAlphaComponent(0.85)).setStroke()
+            (o.part == .clip || isPicked ? Theme.you : NSColor.white.withAlphaComponent(0.85)).setStroke()
             path.lineWidth = isPicked ? 1.5 : 1
             path.stroke()
             for c in o.corners {

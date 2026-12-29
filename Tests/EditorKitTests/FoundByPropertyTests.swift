@@ -56,9 +56,9 @@ import Testing
         var bad = Look(id: "look_p", name: "p")
         bad.exposure = 300
         await #expect(throws: EditorError.self) { try await s.apply([PutLook(look: bad)]) }
-        var badColour = Look(id: "look_p", name: "p")
-        badColour.picked = [PickedColor(id: "pc", color: "red")]
-        await #expect(throws: EditorError.self) { try await s.apply([PutLook(look: badColour)]) }
+        var badColor = Look(id: "look_p", name: "p")
+        badColor.picked = [PickedColor(id: "pc", color: "red")]
+        await #expect(throws: EditorError.self) { try await s.apply([PutLook(look: badColor)]) }
         try await s.apply([PutLook(look: Look(id: "look_p", name: "p"))])
     }
 
@@ -110,7 +110,7 @@ import Testing
         }
     }
 
-    @Test func aProfileLoadsTwiceWithItsPickedColours() async throws {
+    @Test func aProfileLoadsTwiceWithItsPickedColors() async throws {
         let (s, url) = try session()
         let editor = Editor(settings: try UserSettingsStore(directory: url.deletingLastPathComponent().appendingPathComponent("home")),
                             prober: RefusingProber())

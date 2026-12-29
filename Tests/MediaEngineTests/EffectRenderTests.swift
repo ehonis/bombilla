@@ -41,7 +41,7 @@ struct EffectRenderTests {
         #expect(start.px.allSatisfy { $0.max() < 0.001 }, "first frame is fully transparent over black")
         let half = try await render([try fx("fade.in", progress: 0.5, ["easing": 0])])
         for c in [3, 8, 15] { #expect(close(half.patch(c, 0), neutral.patch(c, 0) * 0.5, 0.004), "linear halfway is half") }
-        #expect(abs(Chart.hue(half.patch(1, 1)) - Chart.hue(neutral.patch(1, 1))) < 2, "colour kept")
+        #expect(abs(Chart.hue(half.patch(1, 1)) - Chart.hue(neutral.patch(1, 1))) < 2, "color kept")
     }
 
     @Test func fadeOut() async throws {

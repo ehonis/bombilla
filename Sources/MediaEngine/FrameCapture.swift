@@ -123,7 +123,7 @@ public enum FrameCapture {
         return CIContext().createCGImage(ci, from: ci.extent.integral, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
     }
 
-    /// Frames laid out in a grid, each labelled with its time.
+    /// Frames laid out in a grid, each labeled with its time.
     public static func sheet(_ images: [(Time, CGImage)], columns: Int) -> CGImage? {
         guard let first = images.first?.1 else { return nil }
         let cw = first.width, ch = first.height, label = max(14, ch / 14)

@@ -7,9 +7,9 @@ import Testing
 
 /// What the player shows: raw footage as a plain player shows the file, and
 /// an HLG project in SDR exactly as its export looks, on every frame.
-@Suite("Preview colour", .serialized)
+@Suite("Preview color", .serialized)
 struct SDRPreviewTests {
-    typealias Files = SourceColourTests
+    typealias Files = SourceColorTests
 
     static func built(_ p: Project, preview: Bool = true) async throws -> BuiltComposition {
         try await CompositionBuilder().build(p, sdrPreview: preview)
@@ -21,7 +21,7 @@ struct SDRPreviewTests {
         return light <= 0.0031308 ? 12.92 * light : 1.055 * pow(light, 1 / 2.4) - 0.055
     }
 
-    static let raw = Files.colours + [RGB(1, 1, 1), RGB(0, 0, 0), RGB(0.063, 0.063, 0.063), RGB(0.9, 0.86, 0.8)]
+    static let raw = Files.colors + [RGB(1, 1, 1), RGB(0, 0, 0), RGB(0.063, 0.063, 0.063), RGB(0.9, 0.86, 0.8)]
 
     @Test(arguments: raw) func rawSDRFootageLooksAsStored(_ c: RGB) async throws {
         let b = try await Self.built(try await Files.project([try await Files.file(c, hlg: false)], in: .hlg))
@@ -69,7 +69,7 @@ struct SDRPreviewTests {
         #expect(!b.sdrPreview && !b.hdr)
     }
 
-    /// Without the colour space on the compositor's frames shadows came out
+    /// Without the color space on the compositor's frames shadows came out
     /// lifted: 8 showed as 20, where players and other editors show about 4.
     @Test(arguments: [8.0, 16, 32, 64, 128, 224], [DynamicRange.sdr, .hlg]) func picturesOnScreenHaveTheGammaOfVideoFiles(_ level: Double, _ range: DynamicRange) async throws {
         let v = level / 255
