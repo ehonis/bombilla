@@ -14,7 +14,7 @@ env:
 jobs:
   test:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: sw_vers && xcodebuild -version && swift --version
@@ -23,7 +23,7 @@ jobs:
         run: tail -n 80 .build/test-logs/*.log
   install:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: sw_vers && swift --version

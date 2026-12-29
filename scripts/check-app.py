@@ -74,7 +74,7 @@ try:
         f.write(call("ui_screenshot")["png"])
 
     if "--keep" in sys.argv:
-        print(f"running: port {PORT}, settings {settings}, pid {app.pid}")
+        print(f"running: port {PORT}, settings {settings}, pid {app.pid}", flush=True)
         os._exit(0)
 
     t = time.time()

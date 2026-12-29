@@ -12,6 +12,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 jobs="${BOMBILLA_JOBS:-4}"
+limit="${BOMBILLA_TEST_LIMIT:-300}"   # seconds for one part
 if [[ "${1:-}" == --built ]]; then shift; else
     nice -n 10 scripts/swift.sh build --build-tests -j "$jobs" || exit 1
 fi
@@ -35,12 +36,18 @@ part() {
     local name=$1 module=$2 start=$SECONDS status x
     shift 2
     x="$(bundle "$module")"
-    # env after nice: nice is a protected binary and drops DYLD_ variables.
-    nice -n 10 env DYLD_FRAMEWORK_PATH="$platform/Library/Frameworks" DYLD_LIBRARY_PATH="$platform/usr/lib" \
+    # A part that hangs is stopped and names the tests it hung in. env comes
+    # last: nice and perl are protected binaries and drop DYLD_ variables.
+    nice -n 10 perl -e 'alarm shift; exec @ARGV' "$limit" env DYLD_FRAMEWORK_PATH="$platform/Library/Frameworks" DYLD_LIBRARY_PATH="$platform/usr/lib" \
         "$helper" --test-bundle-path "$x" "$x" --testing-library swift-testing "$@" >"$logs/$name.log" 2>&1
     status=$?
     echo "$status" >"$logs/$name.status"
     printf '%-22s %4ss  %s\n' "$name" $((SECONDS - start)) "$(grep -E 'Test run with' "$logs/$name.log" | tail -1 || true)"
+    if ((status == 142)); then
+        echo "stopped after $limit s; still running:"
+        comm -23 <(grep -oE '◇ Test .* started' "$logs/$name.log" | sed 's/^◇ Test //; s/ started$//' | sort -u) \
+                 <(grep -oE '[✔✘] Test .* (passed|failed) after' "$logs/$name.log" | sed 's/^[✔✘] Test //; s/ \(passed\|failed\) after$//; s/ with [0-9]* test cases*$//' | sort -u)
+    fi
     if ((status != 0)); then grep -E -A3 '✘ Test .*recorded|error:|Fatal' "$logs/$name.log" | head -60; fi
 }
 
@@ -56,12 +63,14 @@ else
     timed='timed[A-Z]'
     sweep='^MediaEngineTests\.LookSweep'
     pictures='^MediaEngineTests\.(Look|Accent|HLG|SDR|Preview|Source|Still|Effect)'
+    # A small machine runs the parts that render one after another.
+    turn() { if (($(sysctl -n hw.ncpu) < 6)); then wait; fi; }
     part core EditorCoreTests --filter '^EditorCoreTests\.' --skip "$timed" &
     part kit EditorKitTests --filter '^EditorKitTests\.' --skip "$timed" &
     part mcp MCPServerTests --filter '^MCPServerTests\.' --skip "$timed" &
-    part sweep MediaEngineTests --filter "$sweep" --skip "$timed" &
-    part pictures MediaEngineTests --filter "$pictures" --skip "$sweep" --skip "$timed" &
-    part media MediaEngineTests --filter '^MediaEngineTests\.' --skip "$pictures" --skip "$timed" &
+    turn; part sweep MediaEngineTests --filter "$sweep" --skip "$timed" &
+    turn; part pictures MediaEngineTests --filter "$pictures" --skip "$sweep" --skip "$timed" &
+    turn; part media MediaEngineTests --filter '^MediaEngineTests\.' --skip "$pictures" --skip "$timed" &
     wait
     # Wall-clock limits: beside other suites they would measure the queue.
     for m in EditorKitTests MediaEngineTests; do
