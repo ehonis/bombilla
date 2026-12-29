@@ -1,6 +1,7 @@
 import AppKit
 import EditorCore
 import EditorKit
+import UniformTypeIdentifiers
 
 /// The colour panel: the Adjust, White Balance, HSL and Style tabs of the
 /// owner's Edits panel, acting on the selected clips. Every change is a tool
@@ -23,6 +24,14 @@ final class InspectorView: NSView {
     private let rangeSlider = CommitSlider(value: 25, minValue: 5, maxValue: 90, target: nil, action: nil)
     private let rangeLabel = NSTextField(labelWithString: "")
     private let hint = NSTextField(wrappingLabelWithString: "")
+    /// How the clip's file records colour, for flat (log) footage.
+    let inputPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let curveEditor = CurveEditor()
+    let curveChannel = NSSegmentedControl(labels: ["All", "Red", "Green", "Blue"], trackingMode: .selectOne, target: nil, action: nil)
+    private static let channels: [ToneCurve] = [.all, .red, .green, .blue]
+    private let lutName = NSTextField(labelWithString: "")
+    private let lutRemove = NSButton(title: "Remove", target: nil, action: nil)
+    let glowTint = NSColorWell(style: .minimal)
 
     private var project: Project?
     private var selection: [EntityID] = []
@@ -56,22 +65,41 @@ final class InspectorView: NSView {
         let presetRow = NSStackView(views: [presetLabel, presetPopup, button("Apply", #selector(loadProfile))])
         let presetButtons = NSStackView(views: [button("Save as New…", #selector(saveProfile)), button("Update", #selector(updateProfile)),
                                                 button("Rename…", #selector(renameProfile)), button("Delete", #selector(deleteProfile))])
-        for v in [lookRow, presetRow, presetButtons] { v.spacing = 8 }
-        let row = NSStackView(views: [lookRow, presetRow, presetButtons])
+        let inputLabel = NSTextField(labelWithString: "Footage")
+        inputLabel.textColor = .secondaryLabelColor
+        inputLabel.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        inputPopup.toolTip = "How the clip's file records colour. It holds for every clip of that file and comes before the look"
+        inputPopup.target = self
+        inputPopup.action = #selector(inputChosen)
+        inputPopup.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        let inputRow = NSStackView(views: [inputLabel, inputPopup])
+        for v in [lookRow, presetRow, presetButtons, inputRow] { v.spacing = 8 }
+        let row = NSStackView(views: [inputRow, lookRow, presetRow, presetButtons])
         row.orientation = .vertical
         row.alignment = .leading
         row.spacing = 10
 
-        for tab in ["Adjust", "White Balance", "Style"] {
+        for tab in ["Adjust", "White Balance", "Style", "Film", "Curves"] {
             let stack = NSStackView()
             stack.orientation = .vertical
             stack.alignment = .leading
             stack.spacing = 12
             stack.edgeInsets = NSEdgeInsets(top: 10, left: 4, bottom: 10, right: 4)
+            if tab == "Curves" { buildCurves(stack) }
             for s in Look.sliders where s.tab == tab {
                 stack.addArrangedSubview(sliderRow(s.name, s.range, store: &sliders))
+                if Look.start(s.name) != 0 { (sliders[s.name]!.0 as? CommitSlider)?.origin = Look.start(s.name) }
             }
-            addTab(tab, stack)
+            if tab == "Film" {
+                let l = NSTextField(labelWithString: "Glow colour")
+                l.textColor = .secondaryLabelColor
+                l.widthAnchor.constraint(equalToConstant: 92).isActive = true
+                glowTint.widthAnchor.constraint(equalToConstant: 34).isActive = true
+                glowTint.target = self
+                glowTint.action = #selector(tintChanged)
+                stack.addArrangedSubview(NSStackView(views: [l, glowTint]))
+            }
+            addTab(tab == "White Balance" ? "White" : tab, stack)
         }
         // HSL: a band or picked colour, then hue, saturation, luminance.
         bandPopup.target = self
@@ -115,6 +143,25 @@ final class InspectorView: NSView {
         refresh()
     }
 
+    private func buildCurves(_ stack: NSStackView) {
+        curveChannel.selectedSegment = 0
+        curveChannel.controlSize = .small
+        curveChannel.target = self
+        curveChannel.action = #selector(channelChosen)
+        curveEditor.toolTip = "Click the curve to add a point and drag it; double-click a point, or drag it out, to remove it"
+        curveEditor.changed = { [weak self] points, final in self?.curveChanged(points, final) }
+        stack.addArrangedSubview(NSStackView(views: [curveChannel, button("Reset", #selector(resetCurve))]))
+        stack.addArrangedSubview(curveEditor)
+        lutName.textColor = .secondaryLabelColor
+        lutName.lineBreakMode = .byTruncatingMiddle
+        lutName.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        lutRemove.target = self
+        lutRemove.action = #selector(removeLUT)
+        lutRemove.bezelStyle = .rounded
+        lutRemove.controlSize = .small
+        stack.addArrangedSubview(NSStackView(views: [lutName, button("Import LUT…", #selector(importLUT)), lutRemove]))
+    }
+
     private func button(_ t: String, _ a: Selector) -> NSButton {
         let b = NSButton(title: t, target: self, action: a)
         b.bezelStyle = .rounded
@@ -154,8 +201,13 @@ final class InspectorView: NSView {
     }
 
     static func display(_ name: String) -> String {
-        name == "noiseReduction" ? "Noise reduction" : name.prefix(1).uppercased() + name.dropFirst()
+        ["noiseReduction": "Noise reduction", "grainSize": "Grain size", "grainColor": "Grain colour", "glowThreshold": "Glow from",
+         "glowSize": "Glow size", "lutAmount": "LUT amount"][name] ?? name.prefix(1).uppercased() + name.dropFirst()
     }
+
+    var shownLook: Look? { look }
+    nonisolated static let tabLabels = ["Adjust", "White", "HSL", "Style", "Film", "Curves"]
+    func showTab(_ label: String) { if let i = tabs.tabViewItems.firstIndex(where: { $0.label == label }) { tabs.selectTabViewItem(at: i) } }
 
     // MARK: state
 
@@ -189,10 +241,22 @@ final class InspectorView: NSView {
         enabled.state = (look?.enabled ?? true) ? .on : .off
         for (name, (s, v)) in sliders where CommitSlider.isFinal(s) {
             // A slider being dragged keeps its knob; the project catches up on release.
-            let value = look?[slider: name] ?? 0
+            let value = look?[slider: name] ?? Look.start(name)
             s.doubleValue = value
             v.stringValue = "\(Int(value.rounded()))"
         }
+        if !curveEditor.isDragging { curveEditor.curves = look?.curves ?? [:] }
+        lutName.stringValue = look?.lut?.name ?? "No LUT"
+        lutName.toolTip = look?.lut?.name
+        lutRemove.isEnabled = look?.lut != nil
+        let tint = Look.rgb(look?.glowTint ?? "") ?? (1, 1, 1)
+        if !glowTint.isActive { glowTint.color = NSColor(srgbRed: tint.0, green: tint.1, blue: tint.2, alpha: 1) }
+        let input = clipFile?.input
+        inputPopup.removeAllItems()
+        inputPopup.addItems(withTitles: ["Normal colour", "DJI D-Log M (approximate)", "Log, through a LUT…"])
+        if input?.kind == .lut { inputPopup.addItem(withTitle: "LUT: \(input?.lut?.name ?? "")") }
+        inputPopup.selectItem(at: input == nil ? 0 : input?.kind == .dlogm ? 1 : 3)
+        inputPopup.isEnabled = clipFile != nil
         let chosen = bandPopup.titleOfSelectedItem
         bandPopup.removeAllItems()
         for b in HSLBand.allCases { bandPopup.addItem(withTitle: b.rawValue.capitalized) }
@@ -286,7 +350,7 @@ final class InspectorView: NSView {
         let value = s.doubleValue.rounded()
         // While dragging, a live picture; the change is applied when the
         // slider is let go, so a drag is one undo step.
-        let current = look?[slider: name] ?? 0
+        let current = look?[slider: name] ?? Look.start(name)
         guard CommitSlider.isFinal(s) else {
             // A press that has not moved the value yet changes nothing.
             if look == nil, value == current { return }
@@ -304,6 +368,82 @@ final class InspectorView: NSView {
             owner?.endPreview()
         }
     }
+
+    /// The file of the first selected clip, when it is footage.
+    private var clipFile: MediaAsset? {
+        guard let p = project, let first = selection.first, let (t, c) = try? p.locate(clip: first),
+              let a = p.media.first(where: { $0.id == p.tracks[t].clips[c].asset }), a.info.video != nil, a.layer == nil, !a.isHyperFrames else { return nil }
+        return a
+    }
+
+    @objc private func inputChosen() {
+        guard let p = project else { return }
+        let files = Set(selection.compactMap { id in (try? p.locate(clip: id)).map { p.tracks[$0.track].clips[$0.clip].asset } })
+        let media = JSONValue.array(p.media.filter { files.contains($0.id) && $0.info.video != nil }.map { .string($0.id.raw) })
+        switch inputPopup.indexOfSelectedItem {
+        case 0: Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("normal")])) }
+        case 1: Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("dlogm")])) }
+        case 2:
+            guard let path = Self.chooseCube("Choose the LUT made for the camera") else { refresh(); return }
+            Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("lut"), "path": .string(path)])); refresh() }
+        default: break
+        }
+    }
+
+    private static func chooseCube(_ message: String) -> String? {
+        let panel = NSOpenPanel()
+        panel.message = message
+        panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+
+    @objc private func importLUT() {
+        guard !selection.isEmpty, let path = Self.chooseCube("Choose a .cube file for this look") else { return }
+        Task { await setLUT(path) }
+    }
+
+    func setLUT(_ path: String?) async {
+        guard let id = await ensureLook() else { return }
+        await owner?.runTool("look.setLUT", .object(["look": .string(id), "path": path.map { .string($0) } ?? .null]))
+    }
+
+    @objc private func removeLUT() { Task { await setLUT(nil) } }
+
+    @objc private func channelChosen() { curveEditor.channel = Self.channels[max(0, curveChannel.selectedSegment)] }
+
+    @objc private func resetCurve() {
+        guard let look, look.curves[curveEditor.channel.rawValue] != nil else { return }
+        Task { await owner?.runTool("look.update", .object(["id": .string(look.id.raw), "curves": .object([curveEditor.channel.rawValue: .array([])])])) }
+    }
+
+    private func curveChanged(_ points: [[Double]], _ final: Bool) {
+        let name = curveEditor.channel.rawValue
+        guard final else {
+            startLookOnce()
+            if look != nil, let p = previewProject({ $0.curves[name] = points }) { owner?.preview(p) }
+            return
+        }
+        Task {
+            defer { owner?.endPreview() }
+            guard let id = await ensureLook(), look?.curves[name] ?? [[0, 0], [1, 1]] != points else { return }
+            await owner?.runTool("look.update", .object(["id": .string(id), "curves": .object([name: .array(points.map { .array($0.map { .number($0) }) })])]))
+        }
+    }
+
+    /// The colour panel sends every shade passed over: shown live, kept once it rests.
+    @objc private func tintChanged() {
+        guard let hex = glowTint.color.hex else { return }
+        startLookOnce()
+        if look != nil, let p = previewProject({ $0.glowTint = hex }) { owner?.preview(p) }
+        tintRest?.cancel()
+        tintRest = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled, let id = await ensureLook() else { return }
+            await owner?.runTool("look.update", .object(["id": .string(id), "glowTint": .string(hex)]))
+            owner?.endPreview()
+        }
+    }
+    private var tintRest: Task<Void, Never>?
 
     @objc private func hslChanged(_ s: NSSlider) {
         if let name = s.identifier?.rawValue { hslSliders[name]?.1.stringValue = "\(Int(s.doubleValue.rounded()))" }
@@ -355,11 +495,16 @@ final class InspectorView: NSView {
     @objc private func resetLook() {
         guard let look else { return }
         var args: [String: JSONValue] = ["id": .string(look.id.raw)]
-        for s in Look.sliders { args[s.name] = .number(0) }
+        for s in Look.sliders { args[s.name] = .number(Look.start(s.name)) }
+        args["glowTint"] = .string(Look.neutral.glowTint)
+        args["curves"] = .object(Dictionary(uniqueKeysWithValues: ToneCurve.allCases.map { ($0.rawValue, JSONValue.array([])) }))
         args["hsl"] = .object(Dictionary(uniqueKeysWithValues: HSLBand.allCases.map {
             ($0.rawValue, JSONValue.object(["hue": .number(0), "saturation": .number(0), "luminance": .number(0)]))
         }))
-        Task { await owner?.runTool("look.update", .object(args)) }
+        Task {
+            if look.lut != nil { await setLUT(nil) }
+            await owner?.runTool("look.update", .object(args))
+        }
     }
 
     @objc private func pickColour() {
@@ -387,7 +532,8 @@ final class InspectorView: NSView {
         guard let owner else { return }
         presetsLoaded = true
         Task {
-            let names = await owner.callTool("look.listProfiles", .object([:]))?["profiles"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            let list = await owner.callTool("look.listProfiles", .object([:]))
+            let names = ["profiles", "builtIn"].flatMap { list?[$0]?.arrayValue?.compactMap(\.stringValue) ?? [] }
             presetPopup.removeAllItems()
             if names.isEmpty {
                 presetPopup.addItem(withTitle: "No saved presets")

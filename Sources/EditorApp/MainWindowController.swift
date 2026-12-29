@@ -658,10 +658,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// frame and a paused frame is drawn again. No composition is built.
     func preview(_ p: Project) {
         var fast = false
-        if var same = project, runtime.player.built != nil {
-            (same.looks, same.covers) = (p.looks, p.covers)
-            fast = same == p
-        }
+        if let project, runtime.player.built != nil { fast = project.differsOnlyLive(from: p) }
         if fast {
             runtime.player.previewLive(p)
             // The player draws the paused frame again with the new values;

@@ -22,12 +22,14 @@ public struct ProjectDiff: Equatable, Sendable {
         let oldLooks = Dictionary(old.looks.map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })
         let looks = Set(new.looks.filter { oldLooks[$0.id] != $0 }.map(\.id))
         let covered = Set((old.covers.filter { !new.covers.contains($0) } + new.covers.filter { !old.covers.contains($0) }).map(\.asset))
+        let read = Dictionary(old.media.map { ($0.id, $0.input) }, uniquingKeysWith: { x, _ in x })
+        let reread = Set(new.media.filter { read[$0.id].map { [i = $0.input] in $0 != i } == true }.map(\.id))
         for (id, n) in b {
             guard let o = a[id] else { added.insert(id); continue }
             var same = o.clip
             same.start = n.clip.start
             if same != n.clip || o.track != n.track || n.clip.look.map(looks.contains) == true
-                || covered.contains(n.clip.asset) && !n.clip.uncovered {
+                || covered.contains(n.clip.asset) && !n.clip.uncovered || reread.contains(n.clip.asset) {
                 changed.insert(id)
             } else if o.clip.start != n.clip.start, o.before != n.before, n.after == nil || o.after != n.after {
                 changed.insert(id)   // moved by itself: the space on both sides is new

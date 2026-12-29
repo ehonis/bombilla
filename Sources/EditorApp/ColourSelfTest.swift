@@ -1,0 +1,70 @@
+import AppKit
+import EditorCore
+import EditorKit
+import MediaEngine
+
+/// The self-test's part on curves, LUTs, glow and how footage is read.
+extension MainWindowController {
+    func testColour(_ check: (String, Bool, String) -> Void) async throws {
+        guard let main = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first else { return check("a clip to colour", false, "") }
+        showTab("Colour")
+        timeline.select([main.id])
+        _ = await until { self.lastPanelTarget == [main.id] }
+        func look() async -> Look? {
+            guard let p = await currentProject(), let (t, c) = try? p.locate(clip: main.id) else { return nil }
+            return (p.tracks[t].clips[c].look ?? p.tracks[t].look).flatMap { id in p.looks.first { $0.id == id } }
+        }
+        _ = try await call("look.create", ["id": .string("look_selftest"), "name": .string("curves")])
+        _ = try await call("look.assign", ["look": .string("look_selftest"), "clips": .array([.string(main.id.raw)])])
+        _ = await until { self.inspector.shownLook?.id == "look_selftest" }
+
+        // A point put on the curve and pulled up, as the mouse does it.
+        let view = inspector.curveEditor
+        inspector.showTab("Curves")
+        view.layoutSubtreeIfNeeded()
+        func mouse(_ type: NSEvent.EventType, _ p: [Double], clicks: Int = 1) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: view.convert(view.place(p), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+        }
+        let revision = await runtime.editor.session?.revision ?? 0
+        view.mouseDown(with: mouse(.leftMouseDown, [0.5, 0.5]))
+        for y in [0.55, 0.6, 0.65] { view.mouseDragged(with: mouse(.leftMouseDragged, [0.5, y])) }
+        let flat = LookUniforms(Look(id: "look_selftest", name: ""))
+        let live = await until { self.runtime.player.built?.live.current("look_selftest").map { $0 != flat } == true }
+        view.mouseUp(with: mouse(.leftMouseUp, [0.5, 0.65]))
+        var ok = await until { (await look()?.curves["all"]?.count ?? 0) == 3 }
+        let points = await look()?.curves["all"] ?? []
+        let steps = (await runtime.editor.session?.revision ?? 0) - revision
+        check("a point drawn on the curve is one change, seen while it is dragged",
+              ok && live && steps == 1 && abs(points[1][0] - 0.5) < 0.02 && abs(points[1][1] - 0.65) < 0.02, "live \(live), \(steps) steps, \(points)")
+        _ = await until { self.inspector.shownLook?.curves["all"]?.count == 3 }
+        view.mouseDown(with: mouse(.leftMouseDown, points.count > 1 ? points[1] : [0.5, 0.65], clicks: 2))
+        ok = await until { await look()?.curves.isEmpty == true }
+        check("a double click takes the point away", ok, "\(await look()?.curves ?? [:])")
+
+        // A LUT, in and out.
+        let cube = FileManager.default.temporaryDirectory.appendingPathComponent("selftest-\(UUID().uuidString.prefix(6)).cube")
+        defer { try? FileManager.default.removeItem(at: cube) }
+        try Data("LUT_3D_SIZE 2\n1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n".utf8).write(to: cube)
+        await inspector.setLUT(cube.path)
+        ok = await until { self.inspector.shownLook?.lut != nil }
+        check("a LUT is brought into the look", ok, "")
+        await inspector.setLUT(nil)
+        ok = await until { self.inspector.shownLook != nil && self.inspector.shownLook?.lut == nil }
+        check("and taken out", ok, "")
+
+        // Flat footage.
+        inspector.inputPopup.selectItem(at: 1)
+        inspector.inputPopup.sendAction(inspector.inputPopup.action, to: inspector.inputPopup.target)
+        ok = await until { await self.currentProject()?.media.first { $0.id == main.asset }?.input?.kind == .dlogm }
+        check("footage can be read as D-Log M", ok, "")
+        _ = await until { self.inspector.inputPopup.indexOfSelectedItem == 1 }
+        inspector.inputPopup.selectItem(at: 0)
+        inspector.inputPopup.sendAction(inspector.inputPopup.action, to: inspector.inputPopup.target)
+        ok = await until { await self.currentProject()?.media.first { $0.id == main.asset }?.input == nil }
+        check("and as normal again", ok, "")
+        check("the looks that come with the app are in the preset list", inspector.presetPopup.itemTitles.contains("Last light"), inspector.presetPopup.itemTitles.joined(separator: ","))
+        _ = try await call("look.remove", ["id": .string("look_selftest")])
+        inspector.showTab("Adjust")
+    }
+}

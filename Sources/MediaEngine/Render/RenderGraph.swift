@@ -28,6 +28,8 @@ public struct RenderLayer: Sendable {
     var sourceSpace: FrameSpace?
     /// Solid boxes over the picture, drawn after its look and before its effects.
     var boxes: [CoveredBox] = []
+    /// How the file's own colours are read, before the look.
+    var input = InputUniforms()
 
     public init(transform: Transform, opacity: Double, sourceRotation: Int, look: LookUniforms = .none,
                 effects: [ActiveEffect] = [], depth: DepthLayer? = nil) {
@@ -156,6 +158,9 @@ public final class RenderGraph: @unchecked Sendable {
     private let noMatte: MTLTexture
     /// Shadow of a composition that casts none: one clear pixel.
     private let noShadow: MTLTexture
+    /// Stand-in for a colour table a layer does not use.
+    private let noTable: MTLTexture
+    private let glowBlurPipeline: MTLRenderPipelineState
     private let pool = TexturePool()
 
     private init() {
@@ -190,6 +195,9 @@ public final class RenderGraph: @unchecked Sendable {
         md0.vertexFunction = lib.makeFunction(name: "layerVertex")
         md0.fragmentFunction = lib.makeFunction(name: "matteFragment")
         md0.colorAttachments[0].pixelFormat = .rgba16Float
+        md0.fragmentFunction = lib.makeFunction(name: "glowBlurFragment")
+        glowBlurPipeline = try! device.makeRenderPipelineState(descriptor: md0)
+        md0.fragmentFunction = lib.makeFunction(name: "matteFragment")
         mattePipeline = try! device.makeRenderPipelineState(descriptor: md0)
         let nd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 1, height: 1, mipmapped: false)
         noPerson = device.makeTexture(descriptor: nd)!
@@ -200,6 +208,11 @@ public final class RenderGraph: @unchecked Sendable {
         noMatte.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8](repeating: 255, count: 4), bytesPerRow: 4)
         noShadow = device.makeTexture(descriptor: md)!
         noShadow.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8](repeating: 0, count: 4), bytesPerRow: 4)
+        let td = MTLTextureDescriptor()
+        td.textureType = .type3D
+        td.pixelFormat = .rgba32Float
+        td.usage = .shaderRead
+        noTable = device.makeTexture(descriptor: td)!
         let sd = MTLSamplerDescriptor()
         sd.minFilter = .linear
         sd.magFilter = .linear
@@ -291,9 +304,15 @@ public final class RenderGraph: @unchecked Sendable {
             screenMatte[j] = t
         }
 
+        // The light each glowing picture spreads, made small and soft first.
+        var glows: [Int: MTLTexture] = [:]
+        for (i, (pb, layer)) in layers.enumerated() where layer.opacity > 0 {
+            glows[i] = makeGlow(cmd, pb, layer, seed: seed, keep: &keep, pooled: &pooled)
+        }
+
         for (i, (pb, layer)) in layers.enumerated() where layer.opacity > 0 && !layer.effects.isEmpty && layer.depth == nil {
             let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
-            if let t = drawAlone(cmd, pb, layer, quad: Self.fullFrame, width: w, height: h, hdr: hdr, seed: seed, keep: &keep, pooled: &pooled) {
+            if let t = drawAlone(cmd, pb, layer, quad: Self.fullFrame, width: w, height: h, hdr: hdr, seed: seed, glow: glows[i], keep: &keep, pooled: &pooled) {
                 processed[i] = t
             }
         }
@@ -305,8 +324,8 @@ public final class RenderGraph: @unchecked Sendable {
         for (i, (pb, layer)) in layers.enumerated() where layer.opacity > 0 {
             guard let d = layer.depth else { continue }
             let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb) / 2
-            guard let back = drawAlone(cmd, pb, layer, quad: Self.halfFrame(0), width: w, height: h, hdr: hdr, seed: seed, keep: &keep, pooled: &pooled),
-                  let front = drawAlone(cmd, pb, layer, quad: Self.halfFrame(1), width: w, height: h, hdr: hdr, seed: seed, keep: &keep, pooled: &pooled) else { continue }
+            guard let back = drawAlone(cmd, pb, layer, quad: Self.halfFrame(0), width: w, height: h, hdr: hdr, seed: seed, glow: glows[i], keep: &keep, pooled: &pooled),
+                  let front = drawAlone(cmd, pb, layer, quad: Self.halfFrame(1), width: w, height: h, hdr: hdr, seed: seed, glow: glows[i], keep: &keep, pooled: &pooled) else { continue }
             var shadow = noShadow
             if d.shadowOpacity > 0, d.shadowFromBack || d.shadowFromFront {
                 let scale = Self.pixelScale(layer, sourceWidth: Double(w), sourceHeight: Double(h), canvasWidth: width, canvasHeight: height)
@@ -341,7 +360,7 @@ public final class RenderGraph: @unchecked Sendable {
                 enc.setFragmentBytes(&opacity, length: MemoryLayout<Float>.stride, index: 0)
                 enc.setVertexBytes(&quad, length: MemoryLayout<QuadVertex>.stride * 4, index: 0)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-            } else if let held = encodeSource(enc, pb, layer, hdr: hdr, seed: seed, quad: &quad) {
+            } else if let held = encodeSource(enc, pb, layer, hdr: hdr, seed: seed, glow: glows[i], quad: &quad) {
                 keep += held
             }
         }
@@ -385,7 +404,7 @@ public final class RenderGraph: @unchecked Sendable {
     }
 
     private func encodeSource(_ enc: MTLRenderCommandEncoder, _ pb: CVPixelBuffer, _ layer: RenderLayer,
-                              hdr: Bool, seed: Float, quad: inout [QuadVertex]) -> [CVMetalTexture]? {
+                              hdr: Bool, seed: Float, glow: MTLTexture? = nil, glowOnly: Bool = false, quad: inout [QuadVertex]) -> [CVMetalTexture]? {
         let src = layer.sourceSpace ?? FrameSpace(pb)
         var params = LayerParams(matrix: Self.matrix(pb), range: Self.range(pb), opacity: Float(layer.opacity),
                                  mode: hdr ? (src == .sdr ? 1 : 0) : (src == .hlg ? 2 : 0), alpha: 0)
@@ -426,6 +445,14 @@ public final class RenderGraph: @unchecked Sendable {
             // same frame in preview and in a 4K export gets the same look.
             look[5] = [1 / Float(w), 1 / Float(h), max(2, 0.008 * Float(max(w, h))), 0]
         }
+        if glow == nil, !glowOnly { look[23].x = 0 }
+        params.input = layer.input.kind
+        params.glow = glowOnly ? 1 : 0
+        enc.setFragmentTexture(layer.look.lut?.texture ?? noTable, index: 2)
+        enc.setFragmentTexture(layer.input.lut?.texture ?? noTable, index: 3)
+        enc.setFragmentTexture(glow ?? noShadow, index: 4)
+        var curves = layer.look.curves ?? [.zero]
+        enc.setFragmentBytes(&curves, length: MemoryLayout<SIMD4<Float>>.stride * curves.count, index: 4)
         enc.setFragmentBytes(&look, length: MemoryLayout<SIMD4<Float>>.stride * look.count, index: 1)
         var boxes = Self.boxes(layer, hdr: hdr)
         enc.setFragmentBytes(&boxes, length: MemoryLayout<SIMD4<Float>>.stride * boxes.count, index: 3)
@@ -439,7 +466,7 @@ public final class RenderGraph: @unchecked Sendable {
     /// `quad` reads, and runs its effects on it. The result is premultiplied
     /// RGBA in the output's colour space, at full opacity.
     private func drawAlone(_ cmd: MTLCommandBuffer, _ pb: CVPixelBuffer, _ layer: RenderLayer, quad: [QuadVertex],
-                           width w: Int, height h: Int, hdr: Bool, seed: Float,
+                           width w: Int, height h: Int, hdr: Bool, seed: Float, glow: MTLTexture?,
                            keep: inout [CVMetalTexture], pooled: inout [MTLTexture]) -> MTLTexture? {
         let mips = layer.effects.contains { $0.mipmaps }
         var a = pool.take(device, w, h, mipmaps: mips)
@@ -450,7 +477,7 @@ public final class RenderGraph: @unchecked Sendable {
         plain.opacity = 1
         var q = quad
         Self.setMask(enc, nil, width: 0, height: 0)   // the mask belongs to the canvas
-        guard let held = encodeSource(enc, pb, plain, hdr: hdr, seed: seed, quad: &q) else { enc.endEncoding(); return nil }
+        guard let held = encodeSource(enc, pb, plain, hdr: hdr, seed: seed, glow: glow, quad: &q) else { enc.endEncoding(); return nil }
         keep += held
         enc.endEncoding()
         guard !layer.effects.isEmpty else { return a }
@@ -491,6 +518,41 @@ public final class RenderGraph: @unchecked Sendable {
         let withAlpha = [kCVPixelFormatType_4444AYpCbCr16, kCVPixelFormatType_32BGRA].contains(CVPixelBufferGetPixelFormatType(pb))
         return !withAlpha && layer.opacity >= 1 && layer.effects.isEmpty && layer.depth == nil && layer.mask == nil
             && (layer.sourceSpace ?? FrameSpace(pb)) == .sdr
+    }
+
+    /// The blurred light of a layer whose look glows, over its whole stored
+    /// frame. Drawn no larger than the blur needs: with a sigma of four
+    /// pixels there, nothing finer would be left of it.
+    private func makeGlow(_ cmd: MTLCommandBuffer, _ pb: CVPixelBuffer, _ layer: RenderLayer, seed: Float,
+                          keep: inout [CVMetalTexture], pooled: inout [MTLTexture]) -> MTLTexture? {
+        guard let part = layer.look.glowSigma else { return nil }
+        let w = Float(CVPixelBufferGetWidth(pb)), h = Float(CVPixelBufferGetHeight(pb))
+        let sigma = part * min(w, h)
+        let scale = min(1, max(4 / sigma, 0.125))
+        let gw = max(1, Int((w * scale).rounded())), gh = max(1, Int((h * scale).rounded()))
+        let a = pool.take(device, gw, gh, mipmaps: false), b = pool.take(device, gw, gh, mipmaps: false)
+        pooled += [a, b]
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: Self.pass(a, clear: .init(red: 0, green: 0, blue: 0, alpha: 1))) else { return nil }
+        enc.setFragmentSamplerState(sampler, index: 0)
+        Self.setMask(enc, nil, width: 0, height: 0)
+        var plain = layer, q = Self.fullFrame
+        plain.opacity = 1
+        let held = encodeSource(enc, pb, plain, hdr: false, seed: seed, glowOnly: true, quad: &q)
+        enc.endEncoding()
+        guard let held else { return nil }
+        keep += held
+        for (from, to, step) in [(a, b, SIMD2<Float>(1 / Float(gw), 0)), (b, a, SIMD2<Float>(0, 1 / Float(gh)))] {
+            guard let e = cmd.makeRenderCommandEncoder(descriptor: Self.pass(to, clear: nil)) else { return nil }
+            var p: SIMD4<Float> = [step.x, step.y, sigma * scale, 0]
+            e.setRenderPipelineState(glowBlurPipeline)
+            e.setFragmentTexture(from, index: 0)
+            e.setFragmentSamplerState(sampler, index: 0)
+            e.setFragmentBytes(&p, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+            e.setVertexBytes(&q, length: MemoryLayout<QuadVertex>.stride * 4, index: 0)
+            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            e.endEncoding()
+        }
+        return a
     }
 
     /// The shadow is made at this fraction of the layer's size.
@@ -719,7 +781,9 @@ struct LayerParams {
     var opacity: Float
     var mode: Int32
     var alpha: Int32
-    var pad: Int32 = 0
+    var input: Int32 = 0
+    var glow: Int32 = 0
+    var pad: (Int32, Int32, Int32) = (0, 0, 0)
 
     init(matrix: simd_float3x3, range: SIMD4<Float>, opacity: Float, mode: Int32, alpha: Int32) {
         self.yuvToRGB = matrix

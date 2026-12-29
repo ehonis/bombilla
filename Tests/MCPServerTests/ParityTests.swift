@@ -6,7 +6,7 @@ import Testing
 import MediaEngine
 
 /// Commands that are not tools themselves, and the tool that creates each.
-let internalCommands = ["media.add": "media.import", "media.setPath": "media.relink", "transcript.add": "transcript.import", "look.put": "look.loadProfile", "effect.put": "effect.add",
+let internalCommands = ["media.add": "media.import", "media.setPath": "media.relink", "transcript.add": "transcript.import", "look.put": "look.loadProfile", "look.putLUT": "look.setLUT", "media.putInput": "media.setInput", "effect.put": "effect.add",
                         "layer.put": "layer.write", "cover.put": "face.track"]
 
 @Suite struct ParityTests {

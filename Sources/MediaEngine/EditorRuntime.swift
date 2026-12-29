@@ -23,7 +23,7 @@ public final class EditorRuntime {
         EffectCatalog.shared.configure(userFolder: settings.directory.appendingPathComponent("effects", isDirectory: true))
         let base = ToolCatalog.all + MediaTools.make(media) + MediaTools.playerTools(player)
             + jobs.toolsSync() + AnalysisTools.make(media)
-            + ColorTools.make(media) + EffectTools.make(media) + ExportTools.make(media, jobs: jobs) + HyperFramesTools.make(media, jobs: jobs)
+            + ColorTools.make(media) + LUTTools.make() + EffectTools.make(media) + ExportTools.make(media, jobs: jobs) + HyperFramesTools.make(media, jobs: jobs)
             + MatteTools.make(media, jobs: jobs) + LayerTools.make(media, jobs: jobs) + FaceTools.make(media, jobs: jobs)
             + MediaTools.voiceTools(media, player: player, recorder: voice)
         let names = Set(base.map(\.name))

@@ -78,6 +78,7 @@ struct FullPropertyTests {
         for l in p.looks {
             unique(l.id, "look")
             for sl in Look.sliders where !sl.range.contains(l[slider: sl.name]) { out.append("look \(l.id) \(sl.name) \(l[slider: sl.name])") }
+            do { try l.validate() } catch { out.append("look \(l.id): \(error)") }
             if l.picked.count > 4 { out.append("look \(l.id) holds \(l.picked.count) picked colours") }
             for c in l.picked where !(5...90).contains(c.range) { out.append("picked colour \(c.id) range \(c.range)") }
             for c in l.picked {
@@ -85,6 +86,7 @@ struct FullPropertyTests {
                 if Accent.rgb(c.color) == nil { out.append("picked colour \(c.id) is not a colour: \(c.color)") }
             }
         }
+        for a in p.media { do { try a.input?.validate() } catch { out.append("media \(a.id) input: \(error)") } }
         for m in p.markers {
             unique(m.id, "marker")
             if m.time.ticks < 0 { out.append("marker \(m.id) before 0") }
@@ -261,6 +263,11 @@ struct FullPropertyTests {
             }
         }
 
+        /// A table as the tools store one; now and then a name no store gives.
+        mutating func table() -> LUTFile {
+            LUTFile(name: "film", file: chance(0.9) ? String(repeating: ["a", "b", "c"].randomElement(using: &g)!, count: 64) + ".cube" : "../film.cube")
+        }
+
         mutating func hex() -> String {
             if chance(0.08) { return ["red", "#12", "#GGGGGG", "", "#1234567"].randomElement(using: &g)! }
             return String(format: "#%06X", Int.random(in: 0...0xFFFFFF, using: &g))
@@ -288,7 +295,16 @@ struct FullPropertyTests {
             case "range": return r(5, 90, &g)
             case "hue", "saturation", "luminance", "exposure", "clarity", "highlights", "shadows", "contrast", "brightness",
                  "whites", "blacks", "vibrance", "temperature", "tint": return r(-100, 100, &g)
-            case "sharpen", "noiseReduction", "fade", "vignette", "grain": return r(0, 100, &g)
+            case "sharpen", "noiseReduction", "fade", "vignette", "grain", "grainSize", "grainColor", "glow", "glowSize", "lutAmount": return r(0, 100, &g)
+            case "glowThreshold": return r(0, 95, &g)
+            case "glowTint": return .string(hex())
+            case "curves":
+                var o: [String: JSONValue] = [:]
+                for c in ["red", "green", "blue", "all"] where chance(0.5) {
+                    let n = [0, 0, 1, 2, 3, 5].randomElement(using: &g)!
+                    o[c] = .array((0..<n).map { i in .array([.number(Double(i) / Double(max(n - 1, 1))), .number(Double.random(in: 0...1, using: &g))]) })
+                }
+                return .object(o)
             case "angle": return r(0, 360, &g)
             case "hiPercent": return r(30, 95, &g)
             case "frames": return .number(Double(Int.random(in: -30...30, using: &g)))
@@ -360,7 +376,9 @@ struct FullPropertyTests {
         mutating func toolCommand() -> (String, Result<any EditorCommand, Error>) {
             let (name, params) = Self.tools[Int.random(in: 0..<Self.tools.count, using: &g)]
             var args: [String: JSONValue] = [:]
-            for prm in params where prm.required || chance(0.45) {
+            // A look takes dozens of values: a few at a time, or one bad one refuses them all.
+            let some = params.count > 20 ? 0.12 : 0.45
+            for prm in params where prm.required || chance(some) {
                 args[prm.name] = value(prm, prm.kind, name)
             }
             let json = JSONValue.object(args)
@@ -375,7 +393,7 @@ struct FullPropertyTests {
 
         /// Commands only other tools make, built as those tools build them.
         mutating func internalCommand() -> (String, any EditorCommand) {
-            switch Int.random(in: 0..<9, using: &g) {
+            switch Int.random(in: 0..<11, using: &g) {
             case 0:
                 let id = EntityID(chance(0.8) ? "m\(Int.random(in: 0..<20, using: &g))" : (pick(p.media)?.id.raw ?? "cam"))
                 let sound = chance(0.5)
@@ -401,8 +419,18 @@ struct FullPropertyTests {
             case 2:
                 var l = Look(id: EntityID(chance(0.5) ? "look_p\(Int.random(in: 0..<5, using: &g))" : (pick(p.looks)?.id.raw ?? "look_p0")), name: "profile")
                 l.exposure = number("exposure")
+                if chance(0.4) { l.curves = ["red": [[0, 0.1], [chance(0.9) ? 0.5 : 0, 0.4], [1, 1]]] }
+                if chance(0.4) { l.lut = table() }
                 l.picked = chance(0.5) ? [PickedColor(id: EntityID("pc_\(Int.random(in: 0..<5, using: &g))"), color: hex())] : []
                 return ("look.put \(l.id) exposure \(l.exposure)", PutLook(look: l))
+            case 6:
+                let l = pick(p.looks)?.id ?? "nope", t = chance(0.7) ? table() : nil
+                return ("look.putLUT \(l) \(t?.file.prefix(6) ?? "none")", PutLookLUT(look: l, lut: t))
+            case 7:
+                let ids = Array(p.media.map(\.id).shuffled(using: &g).prefix(Int.random(in: 1...2, using: &g)))
+                let kind = InputColour.Kind.allCases.randomElement(using: &g)!
+                let i = chance(0.2) ? nil : InputColour(kind: kind, lut: (kind == .lut) == chance(0.9) ? table() : nil)
+                return ("media.putInput \(ids) \(i.map { $0.kind.rawValue } ?? "normal")", PutInputColour(media: ids, input: i))
             case 5:
                 let path = (0..<Int.random(in: 1...40, using: &g)).map { _ in
                     Box(x: Double.random(in: 0...1, using: &g), y: Double.random(in: 0...1, using: &g), width: Double.random(in: 0.05...0.5, using: &g), height: Double.random(in: 0.05...0.5, using: &g))
@@ -579,7 +607,8 @@ struct FullPropertyTests {
             }
         }
         #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n\n"))")
-        #expect(applied > steps / 15, "most steps should apply (\(applied) of \(steps))")
+        // A floor for one unlucky order, not the usual share: with nothing applied the run would test nothing.
+        #expect(applied >= steps / 20, "too few steps apply (\(applied) of \(steps))")
         // Undo a few steps and redo them, so the journal holds undo and redo
         // of steps from before the last snapshot too; note each project.
         var undone: [Project] = []

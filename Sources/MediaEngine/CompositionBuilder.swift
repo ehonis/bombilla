@@ -19,7 +19,7 @@ public struct BuiltComposition: @unchecked Sendable {
     public let sdrPreview: Bool
     /// How its SDR frames are read on screen; only the preview differs from `video`.
     public let buildSeconds: Double
-    /// The looks and covers the compositor reads at every frame (see `LiveTable`).
+    /// The looks, covers and input colours the compositor reads at every frame (see `LiveTable`).
     public let live: LiveTable
     /// Stretches whose frames come out right only when decoded in order from
     /// `from` (the first frames of clips with a lead-in; see `DecodeStart`).
@@ -43,7 +43,7 @@ public struct BuiltComposition: @unchecked Sendable {
         }
     }
 
-    /// Puts new slider values and covers into this composition (and its
+    /// Puts new colours and covers into this composition (and its
     /// pre-roll twin), for the frames drawn from now on.
     public func setLive(_ p: Project) {
         live.set(p)
@@ -216,7 +216,7 @@ public actor CompositionBuilder {
             ft.scaleTimeRange(CMTimeRange(start: .zero, duration: one.duration), toDuration: cm(duration))
         }
         FrameSpace.stripDolbyVision(comp)
-        let table = LiveTable(p)
+        let table = LiveTable(p, package: package)
         var videoComposition: AVMutableVideoComposition?
         if !visual.isEmpty, duration.ticks > 0 {
             let vc = AVMutableVideoComposition()
@@ -535,6 +535,7 @@ public actor CompositionBuilder {
                                                                      sourceRotation: sources[c.asset]?.rotation ?? 0),
                                                animated: c.keyframes.isEmpty && c.effects.isEmpty ? nil : c)
                 e.lookID = lookID
+                e.asset = c.asset
                 if !c.uncovered, hfDepth[c.asset] == nil { e.covered = c }
                 e.layer.mask = c.mask
                 // HyperFrames renders are Rec.709; a still's buffer carries its own tags.
