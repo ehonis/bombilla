@@ -1,0 +1,94 @@
+import AppKit
+import EditorCore
+import EditorKit
+
+/// The self-test's part on the plan and comments.
+extension MainWindowController {
+    func testPlan(_ check: (String, Bool, String) -> Void) async throws {
+        guard let clips = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips, let first = clips.first else { return check("a clip for the plan", false, "") }
+        func plan() async -> [PlanCard] { await currentProject()?.plan ?? [] }
+        func press(_ key: String) { (planPanel.controls[key] as? NSButton)?.performClick(nil) }
+        func type(_ key: String, _ value: String) {
+            guard let c = planPanel.controls[key] else { return }
+            c.stringValue = value
+            c.sendAction(c.action, to: c.target)
+        }
+        showTab("Plan")
+        press("plan.add")
+        var ok = await until { self.planPanel.plan.rows.count == 1 && self.planPanel.controls["card.what"] != nil }
+        check("Add card opens an empty card", ok, "\(planPanel.controls.keys.sorted())")
+        type("card.what", "The door")
+        ok = await until { await plan().first?.what == "The door" }
+        _ = await until { self.planPanel.plan.rows.first?.card.what == "The door" }
+        type("card.length", "1.5")
+        let length = await until { await plan().first?.length == Time(seconds: 1.5) }
+        check("a card is filled in by hand", ok && length, "\(await plan())")
+        _ = try await call("plan.add", ["what": .string("The hill"), "id": .string("card_hill"), "length": .number(3)])
+        ok = await until { self.planStrip.plan.missing.count == 2 }
+        check("cards without footage are missing in the window and for an agent", ok && !planStrip.isHidden, "\(planStrip.plan.summary)")
+        guard let door = await plan().first else { return }
+
+        timeline.select([first.id])
+        _ = await until { self.planPanel.controls["card.attach"] != nil }
+        press("card.attach")
+        ok = await until { self.planStrip.plan.rows.first?.state == .inCut }
+        let missing = try await call("plan.get", [:])["missing"]?.arrayValue?.compactMap(\.stringValue)
+        check("Attach selected clips fills the card", ok && missing == ["card_hill"], "\(missing ?? [])")
+
+        // The second card dragged in front of the first.
+        window?.contentView?.layoutSubtreeIfNeeded()
+        timeline.zoomToFit()
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: planStrip.convert(NSPoint(x: x, y: 20), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        if planStrip.plan.rows.count == 2 {
+            let a = planStrip.rect(of: planStrip.plan.rows[1]).midX, b = planStrip.rect(of: planStrip.plan.rows[0]).minX + 1
+            planStrip.mouseDown(with: mouse(.leftMouseDown, a))
+            for k in 1...3 { planStrip.mouseDragged(with: mouse(.leftMouseDragged, a + (b - a) * CGFloat(k) / 3)) }
+            planStrip.mouseUp(with: mouse(.leftMouseUp, b))
+        }
+        ok = await until { await plan().map(\.id) == ["card_hill", door.id] }
+        check("dragging a card above the timeline moves it in the plan", ok && planPanel.open == "card_hill", "\(await plan().map(\.what))")
+
+        // An agent's suggestion waits for a yes.
+        try await EditContext.$current.withValue(EditContext(author: Author(kind: .agent, name: "helper", id: "selftest"))) {
+            try await EditContext.recording {
+                _ = try await self.call("plan.attach", ["card": .string("card_hill"), "clips": .array([.string(first.id.raw)]), "suggest": .string("same light")])
+            }
+        }
+        let take = await plan().first?.takes.first?.id.raw ?? ""
+        ok = await until { self.planPanel.controls["take.drop.\(take)"] != nil }
+        press("take.drop.\(take)")
+        let gone = await until { await plan().first?.takes.isEmpty == true }
+        check("a suggestion of an agent is turned down in the panel", ok && gone, "\(await plan().first?.takes ?? [])")
+
+        // A comment follows its moment.
+        let at = first.start + Time(seconds: min(0.4, first.duration.seconds / 2)).snapped(to: .fps30)
+        _ = try await call("player.seek", ["time": .number(at.seconds)])
+        _ = await until { self.timeline.playhead == at }
+        planPanel.show(comment: nil)
+        type("comment.new", "Hold this longer")
+        ok = await until { self.project?.comments.count == 1 }
+        guard let note = project?.comments.first else { return check("a comment at the playhead", false, "") }
+        check("a comment is pinned to the playhead", ok && note.pin?.clip == first.id && note.by == nil, "\(note)")
+        _ = try await call("player.seek", ["time": .number(0)])
+        planPanel.show(card: nil)
+        if let p = timeline.commentPoint(note.id) {
+            let e = NSEvent.mouseEvent(with: .leftMouseDown, location: timeline.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            timeline.mouseDown(with: e)
+        }
+        ok = await until { self.planPanel.side == .comments && self.timeline.playhead == at }
+        check("a click on its bubble goes there and opens it", ok, "\(timeline.playhead.seconds) \(at.seconds)")
+        type("comment.reply.\(note.id)", "Done")
+        ok = await until { self.project?.comments.first?.replies == [.init(text: "Done")] && self.planPanel.controls["comment.resolve.\(note.id)"] != nil }
+        press("comment.resolve.\(note.id)")
+        let resolved = await until { self.project?.comments.first?.resolved == true && self.timeline.commentPoint(note.id) == nil }
+        check("a comment is answered and resolved", ok && resolved, "\(String(describing: project?.comments.first))")
+        _ = try await call("plan.remove", ["ids": .array([.string("card_hill"), .string(door.id.raw)])])
+        ok = await until { self.planStrip.isHidden }
+        check("without a plan the timeline has its room back", ok, "")
+        timeline.select([])
+    }
+}

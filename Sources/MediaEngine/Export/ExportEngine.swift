@@ -566,7 +566,10 @@ struct SegmentHasher {
             d += Data("|track\(i)".utf8)
             if let l = v.look { d += (try? enc.encode(l)) ?? Data() }
             for c in v.track.overlapping(range) {
-                d += (try? enc.encode(c)) ?? Data()
+                // What a clip belongs to is not in the picture.
+                var shown = c
+                (shown.card, shown.anchor) = (nil, nil)
+                d += (try? enc.encode(shown)) ?? Data()
                 if let h = hyperframes[c.asset] { d += Data("hf:\(h)".utf8) }
                 else if let a = project.media.first(where: { $0.id == c.asset }) { d += Data("\(a.fingerprint)|\(a.path)".utf8) }
                 if let i = project.media.first(where: { $0.id == c.asset })?.input { d += (try? enc.encode(i)) ?? Data() }

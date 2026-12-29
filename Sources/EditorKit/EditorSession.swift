@@ -135,6 +135,11 @@ public actor EditorSession {
         var applied: [StoredCommand] = []
         for (i, var c) in commands.enumerated() {
             do {
+                if var signed = c as? any SignedCommand {
+                    let me = EditContext.current.author
+                    signed.by = me.kind == .agent ? me.name ?? "Agent" : nil
+                    c = signed
+                }
                 try c.prepare(in: p)
                 try c.apply(to: &p)
             } catch var e as EditorError {

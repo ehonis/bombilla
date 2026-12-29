@@ -10,11 +10,7 @@ import MediaEngine
 /// (LayerPanel.swift). Track-wide sound tools (silence cuts, loudness) sit at the
 /// bottom. Every control is a tool call, the same an agent makes.
 @MainActor
-final class ClipInspectorView: NSView {
-    weak var owner: MainWindowController?
-
-    let content = NSStackView()
-    var project: Project?
+final class ClipInspectorView: ControlPanel {
     var selection: [EntityID] = []
     let resultLabel = NSTextField(wrappingLabelWithString: "")
 
@@ -23,31 +19,6 @@ final class ClipInspectorView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.11, alpha: 1).cgColor
-        content.orientation = .vertical
-        content.alignment = .leading
-        content.spacing = 12
-        content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        let doc = TopDownView()
-        doc.translatesAutoresizingMaskIntoConstraints = false
-        content.translatesAutoresizingMaskIntoConstraints = false
-        doc.addSubview(content)
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.documentView = doc
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
-            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            content.leadingAnchor.constraint(equalTo: doc.leadingAnchor), content.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
-            content.topAnchor.constraint(equalTo: doc.topAnchor), content.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
-        ])
         resultLabel.font = .systemFont(ofSize: 11)
         resultLabel.textColor = .secondaryLabelColor
         resultLabel.preferredMaxLayoutWidth = 300
@@ -59,33 +30,13 @@ final class ClipInspectorView: NSView {
     func update(project p: Project?, selection: [EntityID]) {
         project = p
         self.selection = selection
-        // A hidden tab is rebuilt when it is shown: building every control
-        // takes tens of milliseconds, and with nothing selected this runs
-        // each time the playhead reaches another clip (measured: a scrub
-        // across cuts blocked the window for about 50 ms per clip).
-        guard window != nil else { stale = true; return }
-        stale = false
-        rebuild()
+        refresh()
     }
 
-    /// What a control made in LayerPanel.swift does when it changes.
-    var handlers: [ObjectIdentifier: (NSControl) -> Void] = [:]
-    var rebuilding = false
-    /// The clip the panel shows, for a field being typed in.
-    var builtFor: EntityID?
     /// The file whose source and licence are being written down.
     var writingCredit: EntityID?
-    var settling: Timer?
     /// Says whether the layer's render is ready.
     weak var stateLabel: NSStackView?
-
-    /// Built for an older project or selection while hidden.
-    private var stale = false
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if stale, window != nil { stale = false; rebuild() }
-    }
 
     var clip: Clip? {
         guard let p = project, let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
@@ -104,19 +55,10 @@ final class ClipInspectorView: NSView {
 
     // MARK: building
 
-    /// Controls, by identifier, for the self-test.
-    var controls: [String: NSControl] = [:]
+    override var subject: EntityID? { selection.first }
 
-    func rebuild() {
-        // Someone may be typing in a field while an agent edits: the field
-        // that takes its place goes on with the same text.
-        let typing = typed()
-        rebuilding = true
-        defer { rebuilding = false; goOnTyping(typing) }
-        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    override func build() {
         valueLabels = [:]
-        controls = [:]
-        handlers = [:]
         stateLabel = nil
         guard project != nil else {
             content.addArrangedSubview(note("Open or create a project."))
@@ -370,10 +312,6 @@ final class ClipInspectorView: NSView {
         run("timeline.setJoinFades", a)
     }
 
-    func run(_ tool: String, _ args: [String: JSONValue]) {
-        Task { await owner?.runTool(tool, .object(args)) }
-    }
-
     /// Runs a tool and shows a short reading of its result under the panel.
     func report(_ tool: String, _ args: [String: JSONValue], _ text: @escaping @MainActor (JSONValue) -> String) {
         resultLabel.stringValue = "\(tool)…"
@@ -417,33 +355,6 @@ final class ClipInspectorView: NSView {
         return row
     }
 
-    func title(_ s: String) -> NSTextField {
-        let l = NSTextField(labelWithString: s)
-        l.font = .systemFont(ofSize: 12, weight: .semibold)
-        l.lineBreakMode = .byTruncatingMiddle
-        l.widthAnchor.constraint(lessThanOrEqualToConstant: 300).isActive = true
-        return l
-    }
-
-    func label(_ s: String) -> NSTextField {
-        let l = NSTextField(labelWithString: s)
-        l.textColor = .secondaryLabelColor
-        return l
-    }
-
-    func note(_ s: String) -> NSTextField {
-        let l = NSTextField(wrappingLabelWithString: s)
-        l.textColor = .secondaryLabelColor
-        l.font = .systemFont(ofSize: 11)
-        l.preferredMaxLayoutWidth = 300
-        return l
-    }
-
-    func fixed(_ v: NSView, _ w: CGFloat) -> NSView {
-        v.widthAnchor.constraint(equalToConstant: w).isActive = true
-        return v
-    }
-
     func button(_ t: String, _ a: Selector) -> NSButton {
         let b = NSButton(title: t, target: self, action: a)
         b.bezelStyle = .rounded
@@ -451,15 +362,4 @@ final class ClipInspectorView: NSView {
         return b
     }
 
-    func separator() -> NSView {
-        let b = NSBox()
-        b.boxType = .separator
-        b.widthAnchor.constraint(equalToConstant: 300).isActive = true
-        return b
-    }
-}
-
-/// Lays out top-down inside a scroll view.
-final class TopDownView: NSView {
-    override var isFlipped: Bool { true }
 }

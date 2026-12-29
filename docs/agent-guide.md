@@ -222,6 +222,31 @@ the person can change it later without you.
   frames yourself as well (`frame_capture`), the check can miss a face. Tell the
   person about every warning.
 
+## Planning a film
+
+- A project can start as a plan. `plan_add` makes a card: what happens, `shot`,
+  `camera`, target `length`, `feel`, `notes`, `mustHave`. Send a whole plan with
+  one `batch_apply`.
+- `plan_get` shows what each card has; `missing` are the cards still without
+  footage. `plan_checklist` writes the plan as a page with ticks for a phone.
+- `plan_attach` puts footage on a card: `clips` on the timeline, or part of a
+  `media` file. Clips cut from attached footage belong to the card by
+  themselves.
+- When you are not sure, give `suggest` with your reason: it waits for the
+  person's yes. For a good clip nobody planned, `plan_add` with `suggest`, then
+  attach the clip to that card. `plan_match` finds candidates by words; look at
+  the pictures (`frame_captureSource`) before you suggest one.
+- After cutting, `plan_compare` tells how the cut differs: lengths, cards out of
+  order, cards not in the cut, clips nobody planned. Drift can be right. Say
+  so, or ask, rather than cutting back to the plan by yourself.
+
+## Comments
+
+`comment_list` gives the open comments with where each is now. "Hold this
+longer" from the person is a request: do it, answer with `comment_reply` what
+you did, and `resolve` it. Ask your own questions the same way with
+`comment_add`, on the moment they are about.
+
 ## Versions, loops, stills and credits
 
 - `version_add` makes version B of the whole edit and goes on in it; nothing is

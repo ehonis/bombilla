@@ -17,6 +17,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let clipPanel = ClipInspectorView()
     let mediaPanel = MediaPoolPanel()
     let wordsPanel = TranscriptPanel()
+    let planPanel = PlanPanel()
+    let planStrip = PlanStrip()
     private let timeLabel = NSTextField(labelWithString: "--:--.--")
     private let statusLabel = NSTextField(labelWithString: "")
     private let playButton = NSButton()
@@ -157,7 +159,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         top.addArrangedSubview(playerArea)
         // Right column: colour and effects, one tab each.
         let side = NSTabView()
-        for (label, view) in zip(Self.tabLabels, [mediaPanel as NSView, clipPanel, inspector, effectsPanel, accentTab, wordsPanel]) {
+        for (label, view) in zip(Self.tabLabels, [mediaPanel as NSView, clipPanel, inspector, effectsPanel, accentTab, wordsPanel, planPanel]) {
             let item = NSTabViewItem(identifier: label)
             item.label = label
             item.view = view
@@ -172,6 +174,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         clipPanel.owner = self
         mediaPanel.owner = self
         wordsPanel.owner = self
+        planPanel.owner = self
+        planStrip.owner = self
+        planStrip.isHidden = true
         side.selectTabViewItem(at: 2)
         sideTabs = side
         top.setHoldingPriority(.init(260), forSubviewAt: 1)
@@ -181,7 +186,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         split.isVertical = false
         split.dividerStyle = .thin
         split.addArrangedSubview(top)
-        split.addArrangedSubview(scroll)
+        let lower = NSStackView(views: [planStrip, scroll])
+        lower.orientation = .vertical
+        lower.spacing = 0
+        split.addArrangedSubview(lower)
         let all = NSStackView(views: [allowBar, split])
         all.orientation = .vertical
         all.spacing = 0
@@ -195,6 +203,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             all.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             split.widthAnchor.constraint(equalTo: all.widthAnchor), allowBar.widthAnchor.constraint(equalTo: all.widthAnchor),
             bar.heightAnchor.constraint(equalToConstant: 34),
+            planStrip.widthAnchor.constraint(equalTo: lower.widthAnchor), scroll.widthAnchor.constraint(equalTo: lower.widthAnchor),
             scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
             playerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
@@ -233,6 +242,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             await runtime.player.follow()
             guard let session = ref?.session else {
                 project = nil
+                showPlan(nil)
                 timeline.setProject(nil)
                 closedRun = nil
                 showAgentRun(nil)
@@ -269,10 +279,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         versionTabs.update(p)
         playerView.canvas = CGSize(width: p.settings.width, height: p.settings.height)
         for w in codeWindows.values { w.update() }
+        showPlan(p)
         timeline.setProject(p)
         showAgentRun(run?.id == closedRun ? nil : run)
         selectionChanged()
         refreshStatus()
+    }
+
+    private func showPlan(_ p: Project?) {
+        let c = p?.plan.isEmpty == false ? p!.comparePlan() : PlanComparison()
+        planStrip.update(p, c)
+        planStrip.isHidden = c.rows.isEmpty
+        planPanel.update(project: p, plan: c)
     }
 
     private func showAgentRun(_ run: AgentRun?) {
@@ -308,7 +326,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private(set) var lastPanelTarget: [EntityID] = []
     /// The right-hand tabs, in order.
-    nonisolated static let tabLabels = ["Media", "Clip", "Colour", "Effects", "Accent", "Words"]
+    nonisolated static let tabLabels = ["Media", "Clip", "Colour", "Effects", "Accent", "Words", "Plan"]
     private(set) weak var sideTabs: NSTabView?
 
     /// Brings a right-hand tab to the front by its label.

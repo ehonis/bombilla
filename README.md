@@ -22,6 +22,10 @@ project, at the same time. Built for personal use.
 - **Colour like film.** Curves, `.cube` LUTs, glow, grain and vignette in saved
   looks, on 10-bit footage from decode to export. Log footage goes through
   your camera's LUT, or a built-in curve for DJI D-Log M.
+- **Start from a plan.** Write the shots the film needs before there is any
+  footage, take the checklist to the shoot on your phone, and see above the
+  timeline what is missing and where the cut drifted. Pin comments to a moment;
+  you and the agent answer and resolve them.
 - **Made for real footage.** Metal rendering, and an export that re-renders only
   what changed.
 

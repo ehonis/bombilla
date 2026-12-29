@@ -328,6 +328,23 @@ public struct Version: Codable, Equatable, Sendable, Identifiable {
         /// The project's layers as this version has them, so a headline can
         /// differ between two versions.
         public var layers: [MediaAsset]
+        public var comments: [Comment] = []
+
+        init(settings: ProjectSettings, tracks: [Track], markers: [Marker], looks: [Look], accent: Accent?, layers: [MediaAsset], comments: [Comment]) {
+            (self.settings, self.tracks, self.markers, self.looks) = (settings, tracks, markers, looks)
+            (self.accent, self.layers, self.comments) = (accent, layers, comments)
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            settings = try c.decode(ProjectSettings.self, forKey: .settings)
+            tracks = try c.decode([Track].self, forKey: .tracks)
+            markers = try c.decode([Marker].self, forKey: .markers)
+            looks = try c.decode([Look].self, forKey: .looks)
+            accent = try c.decodeIfPresent(Accent.self, forKey: .accent)
+            layers = try c.decode([MediaAsset].self, forKey: .layers)
+            comments = try c.decodeIfPresent([Comment].self, forKey: .comments) ?? []
+        }
     }
 
     public var id: EntityID
@@ -337,13 +354,14 @@ public struct Version: Codable, Equatable, Sendable, Identifiable {
 
 extension Project {
     var versionState: Version.State {
-        get { .init(settings: settings, tracks: tracks, markers: markers, looks: looks, accent: accent, layers: media.filter { $0.layer != nil }) }
+        get { .init(settings: settings, tracks: tracks, markers: markers, looks: looks, accent: accent, layers: media.filter { $0.layer != nil }, comments: comments) }
         set {
             settings = newValue.settings
             tracks = newValue.tracks
             markers = newValue.markers
             looks = newValue.looks
             accent = newValue.accent
+            comments = newValue.comments
             for l in newValue.layers {
                 if let i = media.firstIndex(where: { $0.id == l.id }) { media[i] = l } else { media.append(l) }
             }
