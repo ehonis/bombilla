@@ -6,15 +6,20 @@ ssh is replaced by a small program that runs the command here with a home and
 caches of its own; the originals are moved after they were read, so this side
 cannot see them. Everything else is what runs between two real Macs.
 
-usage: scripts/e2e_two_macs.py <bombilla command line> <video, 8 s or longer>
+With --sshd it goes through the real ssh and rsync: an ssh server of its own,
+on this computer only, with keys made for the run and thrown away after it.
+
+usage: scripts/e2e_two_macs.py <bombilla command line> <video, 8 s or longer> [--sshd]
 """
 import base64
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 TOOL, MEDIA = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 top = tempfile.mkdtemp(prefix="bombilla-two-")
@@ -32,6 +37,39 @@ shift
 export BOMBILLA_HOME="{there}/home" BOMBILLA_CACHES="{there}/caches"
 exec /bin/bash -c "$*"
 """)
+server = None
+if "--sshd" in sys.argv:
+    keys = f"{here}/ssh"
+    os.makedirs(keys, mode=0o700)
+    for k in ("host", "me"):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", f"{keys}/{k}"], check=True)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with open(f"{keys}/server", "w") as f:
+        f.write(f"""Port {port}
+ListenAddress 127.0.0.1
+HostKey {keys}/host
+AuthorizedKeysFile {keys}/me.pub
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+PidFile none
+SetEnv BOMBILLA_HOME={there}/home BOMBILLA_CACHES={there}/caches
+""")
+    with open(f"{keys}/known", "w") as f:
+        f.write(f"[127.0.0.1]:{port} " + open(f"{keys}/host.pub").read())
+    with open(f"{keys}/client", "w") as f:
+        f.write(f"Host studio\n HostName 127.0.0.1\n Port {port}\n IdentityFile {keys}/me\n IdentitiesOnly yes\n UserKnownHostsFile {keys}/known\n")
+    with open(ssh, "w") as f:
+        f.write(f'#!/bin/bash\nexec /usr/bin/ssh -F "{keys}/client" "$@"\n')
+    server = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", f"{keys}/server"], stderr=open(f"{here}/sshd.log", "w"))
+    for _ in range(50):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                break
+        time.sleep(0.1)
 os.chmod(ssh, 0o755)
 env = dict(os.environ, BOMBILLA_HOME=f"{here}/home", BOMBILLA_CACHES=f"{here}/caches", BOMBILLA_SSH=ssh)
 failed = []
@@ -140,6 +178,9 @@ try:
     r = subprocess.run([TOOL, "export", f"{here}/film.bombilla", f"{here}/line.mp4", "--preset", "lesson", "--footage", f"{there}/disk"], env=env, capture_output=True, text=True)
     check("bombilla export", r.returncode == 0 and os.path.exists(f"{here}/line.mp4"), r.stderr)
 finally:
+    if server:
+        server.terminate()
+        server.wait(10)
     if "--keep" in sys.argv:
         print(top)
     else:

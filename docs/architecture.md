@@ -975,7 +975,8 @@ password is ever asked for or stored.
 
 Splitting one export over several Macs is left out on purpose: on a 20 s clip,
 copying took as long as rendering. `scripts/e2e_two_macs.py` runs the whole
-path with a stand-in for ssh and compares the frames with a local export.
+path, with `--sshd` through a real ssh server on this computer, and compares the
+frames with a local export.
 
 ## Performance targets
 
