@@ -99,6 +99,22 @@ struct FullPropertyTests {
                 if let b = c.box(at: Time(seconds: s)), ![b.x, b.y, b.width, b.height].allSatisfy(\.isFinite) || b.width <= 0 || b.height <= 0 { out.append("cover \(c.id) at \(s): \(b)") }
             }
         }
+        let cards = Set(p.plan.map(\.id))
+        for c in p.plan {
+            unique(c.id, "card")
+            do { try c.validate() } catch { out.append("card \(c.id): \(error)") }
+            for t in c.takes {
+                unique(t.id, "take")
+                if media[t.asset] == nil { out.append("take \(t.id) uses missing media \(t.asset)") }
+            }
+        }
+        for c in p.tracks.flatMap(\.clips) { if let card = c.card, !cards.contains(card) { out.append("\(c.id) belongs to missing card \(card)") } }
+        for c in p.comments {
+            unique(c.id, "comment")
+            let at = p.place(of: c).range
+            if at.start.ticks < 0 || at.duration.ticks < 0 { out.append("comment \(c.id) at \(at.start.seconds) for \(at.duration.seconds)") }
+        }
+        _ = p.comparePlan()
         for t in p.transcripts {
             unique(t.id, "transcript")
             if media[t.asset] == nil { out.append("transcript \(t.id) belongs to missing media \(t.asset)") }
@@ -199,7 +215,9 @@ struct FullPropertyTests {
             let family = command.split(separator: ".").first.map(String.init) ?? ""
             switch param {
             case "track", "tracks": pool = p.tracks.map(\.id)
-            case "asset": pool = p.media.map(\.id)
+            case "card": pool = p.plan.map(\.id)
+            case "takes": pool = p.plan.flatMap(\.takes).map(\.id)
+            case "asset", "media": pool = p.media.map(\.id)
             case "marker": pool = p.markers.map(\.id)
             case "look": pool = p.looks.map(\.id)
             case "clip", "clips": pool = clips.map(\.id)
@@ -210,6 +228,9 @@ struct FullPropertyTests {
                 case "media": pool = p.media.map(\.id)
                 case "marker": pool = p.markers.map(\.id)
                 case "cover": pool = p.covers.map(\.id)
+                case "comment": pool = p.comments.map(\.id)
+                case "plan" where command == "plan.accept": pool = p.plan.filter { $0.suggested != nil }.map(\.id) + p.plan.flatMap(\.takes).filter { $0.suggested != nil }.map(\.id)
+                case "plan": pool = p.plan.map(\.id)
                 case "version": pool = p.versions.map(\.id)
                 case "layer": pool = p.media.filter { $0.layer != nil }.map(\.id)
                 case "transcript": pool = p.transcripts.map(\.id)
@@ -219,7 +240,7 @@ struct FullPropertyTests {
                 }
             }
             // A new id for a command that creates something.
-            if param == "id", ["clip.add", "track.add", "marker.add", "look.create", "look.addPickedColor", "version.add", "cover.add"].contains(command) {
+            if param == "id", ["clip.add", "track.add", "marker.add", "look.create", "look.addPickedColor", "version.add", "cover.add", "plan.add", "comment.add"].contains(command) {
                 return chance(0.6) ? "made_\(Int.random(in: 0..<40, using: &g))" : (pick(all)?.raw ?? "made_0")
             }
             return pick(pool)?.raw ?? "nope_x"
@@ -307,6 +328,7 @@ struct FullPropertyTests {
                 return .object(o)
             case "angle": return r(0, 360, &g)
             case "hiPercent": return r(30, 95, &g)
+            case "length" where command.hasPrefix("plan."): return r(0, 8, &g)
             case "frames": return .number(Double(Int.random(in: -30...30, using: &g)))
             case "index": return .number(Double(Int.random(in: 0...3, using: &g)))
             case "width" where command.hasPrefix("cover."), "height" where command.hasPrefix("cover."): return r(0.05, 1.2, &g)

@@ -1,0 +1,217 @@
+import AppKit
+import EditorCore
+import EditorKit
+
+/// A panel of controls that is built again whenever the project changes. Every
+/// control is a tool call, the same an agent makes, and a field someone is
+/// typing in survives the building.
+@MainActor
+class ControlPanel: NSView {
+    weak var owner: MainWindowController?
+    let content = NSStackView()
+    var project: Project?
+    /// Controls, by identifier, for the self-test.
+    var controls: [String: NSControl] = [:]
+    private var handlers: [ObjectIdentifier: (NSControl) -> Void] = [:]
+    var rebuilding = false
+    /// What the panel shows, for a field being typed in.
+    private var builtFor: EntityID?
+    private var settling: Timer?
+    /// Built for an older project or selection while hidden.
+    private var stale = false
+
+    /// Fills `content`.
+    func build() {}
+    /// The object the controls are about: typing goes on only while it is the same.
+    var subject: EntityID? { nil }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(white: 0.11, alpha: 1).cgColor
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 12
+        content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        let doc = TopDownView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(content)
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.documentView = doc
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            content.leadingAnchor.constraint(equalTo: doc.leadingAnchor), content.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+            content.topAnchor.constraint(equalTo: doc.topAnchor), content.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Builds the panel again, or once it is shown: building every control
+    /// takes tens of milliseconds, and with nothing selected this runs each
+    /// time the playhead reaches another clip (measured: a scrub across cuts
+    /// blocked the window for about 50 ms per clip).
+    func refresh() {
+        guard window != nil else { stale = true; return }
+        stale = false
+        rebuild()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if stale, window != nil { stale = false; rebuild() }
+    }
+
+    func rebuild() {
+        // Someone may be typing in a field while an agent edits: the field
+        // that takes its place goes on with the same text.
+        let typing = typed()
+        rebuilding = true
+        defer { rebuilding = false; goOnTyping(typing) }
+        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        controls = [:]
+        handlers = [:]
+        build()
+    }
+
+    func run(_ tool: String, _ args: [String: JSONValue]) {
+        Task { await owner?.runTool(tool, .object(args)) }
+    }
+
+    // MARK: small views
+
+    func register(_ c: NSControl, _ key: String, width: CGFloat? = nil, _ change: @escaping (NSControl) -> Void) {
+        c.controlSize = .small
+        c.identifier = .init(key)
+        c.target = self
+        c.action = #selector(changed(_:))
+        if let width { c.widthAnchor.constraint(equalToConstant: width).isActive = true }
+        controls[key] = c
+        handlers[ObjectIdentifier(c)] = change
+    }
+
+    @objc private func changed(_ c: NSControl) {
+        guard !rebuilding else { return }
+        handlers[ObjectIdentifier(c)]?(c)
+    }
+
+    func field(_ key: String, _ value: String, width: CGFloat, _ set: @escaping (String) -> Void) -> ParamField {
+        let f = ParamField(string: value)
+        f.given = value
+        f.font = .systemFont(ofSize: 12)
+        f.cell?.sendsActionOnEndEditing = true
+        register(f, key, width: width) { set($0.stringValue) }
+        return f
+    }
+
+    func popup(_ key: String, _ items: [String], _ value: String?, _ set: @escaping (String) -> Void) -> NSPopUpButton {
+        let b = NSPopUpButton(frame: .zero, pullsDown: false)
+        // addItems would merge two of the same name.
+        for i in items { b.menu?.addItem(NSMenuItem(title: i, action: nil, keyEquivalent: "")) }
+        if let value { b.selectItem(withTitle: value) }
+        register(b, key) { set(($0 as? NSPopUpButton)?.titleOfSelectedItem ?? "") }
+        return b
+    }
+
+    func action(_ key: String, _ text: String, _ press: @escaping (NSControl) -> Void) -> NSButton {
+        let b = NSButton(title: text, target: nil, action: nil)
+        b.bezelStyle = .rounded
+        register(b, key, press)
+        return b
+    }
+
+    static func number(_ v: Double) -> String { v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%.3f", v).replacing(/0+$/, with: "") }
+    static func number(_ s: String) -> Double? { Double(s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) }
+
+    func settle(_ f: @escaping @MainActor () -> Void) {
+        settling?.invalidate()
+        settling = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in MainActor.assumeIsolated { f() } }
+    }
+
+    func title(_ s: String) -> NSTextField {
+        let l = NSTextField(labelWithString: s)
+        l.font = .systemFont(ofSize: 12, weight: .semibold)
+        l.lineBreakMode = .byTruncatingMiddle
+        l.widthAnchor.constraint(lessThanOrEqualToConstant: 300).isActive = true
+        return l
+    }
+
+    func label(_ s: String) -> NSTextField {
+        let l = NSTextField(labelWithString: s)
+        l.textColor = .secondaryLabelColor
+        return l
+    }
+
+    func note(_ s: String) -> NSTextField {
+        let l = NSTextField(wrappingLabelWithString: s)
+        l.textColor = .secondaryLabelColor
+        l.font = .systemFont(ofSize: 11)
+        l.preferredMaxLayoutWidth = 300
+        return l
+    }
+
+    func fixed(_ v: NSView, _ w: CGFloat) -> NSView {
+        v.widthAnchor.constraint(equalToConstant: w).isActive = true
+        return v
+    }
+
+    func separator() -> NSView {
+        let b = NSBox()
+        b.boxType = .separator
+        b.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        return b
+    }
+
+    // MARK: a field that outlives the panel being built again
+
+    struct Typing {
+        var key: String, subject: EntityID?, range: NSRange
+        /// Set when something was typed: a field that is only in focus shows
+        /// what an agent or an undo just made of its value.
+        var text: String?
+    }
+
+    func typed() -> Typing? {
+        guard let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor, let f = editor.delegate as? NSControl,
+              let key = f.identifier?.rawValue, controls[key] === f else { return nil }
+        let typed = (f as? ParamField).map { $0.given != editor.string } ?? true
+        return Typing(key: key, subject: builtFor, range: editor.selectedRange(), text: typed ? editor.string : nil)
+    }
+
+    func goOnTyping(_ t: Typing?) {
+        builtFor = subject
+        guard let t, t.subject == builtFor, let f = controls[t.key] as? NSTextField else { return }
+        window?.makeFirstResponder(f)
+        guard let editor = f.currentEditor() else { return }
+        if let text = t.text { editor.string = text }
+        let length = (editor.string as NSString).length, start = min(t.range.location, length)
+        editor.selectedRange = NSRange(location: start, length: min(t.range.length, length - start))
+    }
+}
+
+/// A text field that also tells what is in it while someone types.
+final class ParamField: NSTextField {
+    /// What it showed when it was made.
+    var given = ""
+    var onType: ((String) -> Void)?
+
+    override func textDidChange(_ n: Notification) {
+        super.textDidChange(n)
+        invalidateIntrinsicContentSize()
+        onType?(currentEditor()?.string ?? stringValue)
+    }
+}
+
+/// Lays out top-down inside a scroll view.
+final class TopDownView: NSView {
+    override var isFlipped: Bool { true }
+}

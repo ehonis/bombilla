@@ -78,16 +78,21 @@ extension MainWindowController {
             },
             Tool("ui.panel", .manage, "Bring one of the panels on the right to the front. Clip holds the controls of a selected layer.", [
                 Parameter("panel", .oneOf(MainWindowController.tabLabels), "Panel", required: true),
-                Parameter("tab", .oneOf(InspectorView.tabLabels), "Tab of the Colour panel"),
+                Parameter("tab", .oneOf(InspectorView.tabLabels + ["Cards", "Comments"]), "Tab of the Colour panel, or Cards or Comments of the Plan panel"),
+                Parameter("card", .id, "Card of the plan to open"),
             ]) { _, args in
                 let name = try args.requiredString("panel")
                 guard MainWindowController.tabLabels.contains(name) else { throw EditorError.invalid("panel is one of \(MainWindowController.tabLabels.joined(separator: ", "))", parameter: "panel") }
-                let tab = try args.string("tab")
+                let tab = try args.string("tab"), card = try args.string("card").map { EntityID($0) }
                 return await MainActor.run {
                     w.value.showTab(name)
-                    if let tab { w.value.inspector.showTab(tab) }
+                    if let card { w.value.planPanel.show(card: card) } else if tab == "Cards" { w.value.planPanel.show(card: nil) } else if tab == "Comments" { w.value.planPanel.show(comment: nil) }
+                    else if let tab { w.value.inspector.showTab(tab) }
                     return w.value.uiState()
                 }
+            },
+            Tool("ui.comment", .manage, "Ask the person for a comment on the playhead or the marked range, as ⇧M does. To write one yourself use comment_add.") { _, _ in
+                await MainActor.run { DispatchQueue.main.async { w.value.askForComment() }; return .object(["asked": .bool(true)]) }
             },
             Tool("ui.editCode", .manage, "Open the window with a layer's source for the person to read and change.", [
                 Parameter("id", .id, "Layer id", required: true),
@@ -155,6 +160,7 @@ extension MainWindowController {
             "loop": runtime.player.loop.map { span($0.start, $0.end) } ?? .null,
             "version": project?.versions.first { $0.id == project?.version }.map { .object(["id": .string($0.id.raw), "name": .string($0.name)]) } ?? .null,
             "panel": side.map { .string($0) } ?? .null,
+            "openCard": side == "Plan" ? planPanel.open.map { .string($0.raw) } ?? .null : .null,
             "panelsActOn": .array(lastPanelTarget.map { .string($0.raw) }),
         ])
     }
@@ -834,6 +840,7 @@ extension MainWindowController {
             try await testLayers { check($0, $1, $2) }
             try await testPicture { check($0, $1, $2) }
             try await testColour { check($0, $1, $2) }
+            try await testPlan { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a colour
             // set in the page and its save button (by id) set the accent, and

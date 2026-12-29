@@ -32,7 +32,7 @@ extension MainWindowController {
         (0..<steps).map { i in
             let t0 = CACurrentMediaTime()
             body(i)
-            timeline.displayIfNeeded()
+            timeline.displayIfNeeded(); planStrip.displayIfNeeded()
             return (CACurrentMediaTime() - t0) * 1000
         }
     }
@@ -78,6 +78,13 @@ extension MainWindowController {
                 start += len
             }
             _ = try await perfCall("batch.apply", ["commands": .array(commands)])
+            // A card of the plan for every fifth cut, and a comment.
+            let made = await runtime.editor.session?.project.tracks.first?.clips ?? []
+            _ = try await perfCall("batch.apply", ["commands": .array(stride(from: 0, to: made.count, by: 5).flatMap { i in [
+                .object(["name": .string("plan.add"), "args": .object(["what": .string("Shot \(i)"), "id": .string("card\(i)"), "length": .number(4)])]),
+                .object(["name": .string("plan.attach"), "args": .object(["card": .string("card\(i)"), "clips": .array([.string(made[i].id.raw)])])]),
+                .object(["name": .string("comment.add"), "args": .object(["text": .string("look"), "time": .number(made[i].start.seconds)])]),
+            ] })])
             let ok = await waitFor { self.project?.tracks.first?.clips.count == cuts }
             guard ok else { throw EditorError.invalid("the window did not show the \(cuts) cuts") }
             out["cuts"] = .number(Double(cuts))
@@ -138,7 +145,7 @@ extension MainWindowController {
                 timeline.pixelsPerSecond = pps
                 sv.contentView.scroll(to: NSPoint(x: 0, y: 0))
                 sv.reflectScrolledClipView(sv.contentView)
-                timeline.displayIfNeeded()
+                timeline.displayIfNeeded(); planStrip.displayIfNeeded()
                 let x0 = sv.contentView.bounds.minX + 150
                 timeline.mouseDown(with: perfEvent(.leftMouseDown, NSPoint(x: x0, y: y)))
                 let landed0 = runtime.player.seeksLanded
@@ -148,7 +155,7 @@ extension MainWindowController {
                 for i in 0..<120 {
                     let a = CACurrentMediaTime()
                     timeline.mouseDragged(with: perfEvent(.leftMouseDragged, NSPoint(x: x0 + CGFloat(i) * 3, y: y)))
-                    timeline.displayIfNeeded()
+                    timeline.displayIfNeeded(); planStrip.displayIfNeeded()
                     let b = CACurrentMediaTime()
                     try? await Task.sleep(nanoseconds: 16_000_000)
                     draw.append((b - a) * 1000)

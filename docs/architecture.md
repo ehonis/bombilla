@@ -93,6 +93,9 @@ All types are value types and `Codable`.
 - **Cover.** A solid box over part of a media file's picture, such as a face:
   a path (one box a frame, or a single one), changes made by hand, and when it
   shows. See Covering faces.
+- **Plan.** A row of cards, one for each shot the film needs, with the footage
+  that belongs to each. **Comment.** A remark pinned to a moment. See Plan and
+  comments.
 - **Transcript.** Words with source-time ranges, tied to an asset. Timeline
   positions are derived through the clip mapping, so a transcript follows
   cuts and speed changes without being rewritten.
@@ -802,7 +805,7 @@ window, or when the person allowed it.
   the key bound to that tool and those arguments in the current keymap.
 - Layout: player and transport (start, frame back, play, frame forward, end)
   on the left, tabs on the right (Media, Clip, Colour, Effects, Accent,
-  Words), timeline below. 
+  Words, Plan), timeline below, with the plan above it when there is one.
 - Panels: Media lists the pool (drag a row onto the timeline, relink,
   remove unused); Clip holds speed, sound (gain, mute, fades),
   fit and crop, slip, replace, the footage's person matte, a HyperFrames
@@ -823,6 +826,30 @@ window, or when the person allowed it.
   CapCut; a user `keymap.json` next to the settings file replaces it, and
   the `keymap` tools change it.
 - The person sees agent work live: timeline edits, and jobs with progress.
+
+### Plan and comments
+
+- A card (`PlanCard`) says what happens, the shot, the camera, a target length,
+  the feel, notes and whether the film needs it. Only the text is stored; what
+  a card has is worked out (`Project.comparePlan`), so it cannot go stale.
+- Footage is attached as a *take*: part of a media file. A clip that shows
+  mostly a take belongs to its card by itself, so splits, trims, copies and
+  other versions need no bookkeeping. A clip attached by hand names its card,
+  which wins, for footage used in two places.
+- The plan belongs to the project and every version is held against it.
+- What an agent proposes is stored as a suggestion with its reason (a take on a
+  card, or a whole card) and counts for nothing until `plan.accept`.
+- `PlanStrip` draws the cards at the timeline's own scale, each where it would
+  be at the target lengths, with a line to where its clips are. That makes
+  drift a slanted line. The cards out of order are those outside the longest
+  run that is in order, so one moved shot marks one card, not all after it.
+- A comment stores the media file and file time shown where it was put, and its
+  place is found again from the clips (`Project.place(of:)`). When that moment
+  is cut out, it stays listed as cut out. Comments belong to a version.
+- `by` on cards, takes and comments is filled in by the session from the
+  connection that made the edit (`SignedCommand`), never by the caller.
+- Writing the plan or a comment builds no new composition and exports nothing
+  again: neither is part of a segment's fingerprint.
 
 ### Composition length
 

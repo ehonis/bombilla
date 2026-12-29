@@ -292,6 +292,8 @@ public struct Clip: Codable, Equatable, Sendable, Identifiable {
     public var anchor: EntityID?
     /// Leaves out the covers of its file (`Project.covers`).
     public var uncovered = false
+    /// The card of the plan this clip was attached to (`Project.cardsByClip`).
+    public var card: EntityID?
 
     public init(id: EntityID, asset: EntityID, start: Time, duration: Time,
                 sourceStart: Time, sourceDuration: Time) {
@@ -324,6 +326,7 @@ public struct Clip: Codable, Equatable, Sendable, Identifiable {
         mask = try c.decodeIfPresent(Mask.self, forKey: .mask)
         anchor = try c.decodeIfPresent(EntityID.self, forKey: .anchor)
         uncovered = try c.decodeIfPresent(Bool.self, forKey: .uncovered) ?? false
+        card = try c.decodeIfPresent(EntityID.self, forKey: .card)
     }
 
     public var end: Time { start + duration }
@@ -462,6 +465,10 @@ public struct Project: Codable, Equatable, Sendable {
     /// Solid boxes over parts of pictures, such as faces. They belong to the
     /// footage, so every version of the edit has them.
     public var covers: [Cover] = []
+    /// The shots the film needs, in order; every version is held against them.
+    public var plan: [PlanCard] = []
+    /// Remarks pinned to moments of this version.
+    public var comments: [Comment] = []
     /// The owner's accent colour for motion graphics, when picked.
     public var accent: Accent?
     /// Alternatives of this edit, once there is more than one.
@@ -493,6 +500,8 @@ public struct Project: Codable, Equatable, Sendable {
         transcripts = try c.decodeIfPresent([Transcript].self, forKey: .transcripts) ?? []
         looks = try c.decodeIfPresent([Look].self, forKey: .looks) ?? []
         covers = try c.decodeIfPresent([Cover].self, forKey: .covers) ?? []
+        plan = try c.decodeIfPresent([PlanCard].self, forKey: .plan) ?? []
+        comments = try c.decodeIfPresent([Comment].self, forKey: .comments) ?? []
         accent = try c.decodeIfPresent(Accent.self, forKey: .accent)
         versions = try c.decodeIfPresent([Version].self, forKey: .versions) ?? []
         version = try c.decodeIfPresent(EntityID.self, forKey: .version)
@@ -535,7 +544,7 @@ public struct Project: Codable, Equatable, Sendable {
     /// checked once after every step.
     public func checkLimits() throws {
         let limit = Time(seconds: Time.maxTimelineSeconds)
-        if duration > limit || markers.contains(where: { $0.time > limit }) {
+        if duration > limit || markers.contains(where: { $0.time > limit }) || comments.contains(where: { $0.time > limit || $0.duration > limit }) {
             throw EditorError.invalid("the timeline would run past \(Int(Time.maxTimelineSeconds)) s; use shorter clips, holds or times")
         }
     }
@@ -560,7 +569,12 @@ public struct Project: Codable, Equatable, Sendable {
             try a.input?.validate()
         }
         for c in covers { try c.validate() }
+        for c in plan { try c.validate() }
         for s in states {
+            for c in s.comments {
+                let times = [c.time, c.duration, c.pin?.source ?? .zero]
+                try check(times.allSatisfy { (0...longest).contains($0.ticks) }, "comment \(c.id.raw.prefix(80)) has impossible times")
+            }
             for l in s.looks { try l.validate() }
             try check((1...16_384).contains(s.settings.width) && (1...16_384).contains(s.settings.height), "impossible canvas")
             for c in s.tracks.flatMap(\.clips) {
@@ -599,11 +613,17 @@ public struct Project: Codable, Equatable, Sendable {
     }
 
     /// Whether all that differs is what a frame reads as it is drawn: looks,
-    /// covers, and how files' colours are read.
+    /// covers, how files' colours are read, and what is only written down (the
+    /// plan and comments).
     public func differsOnlyLive(from p: Project) -> Bool {
         guard media.count == p.media.count else { return false }
         var same = self
-        (same.looks, same.covers) = (p.looks, p.covers)
+        (same.looks, same.covers, same.plan, same.comments) = (p.looks, p.covers, p.plan, p.comments)
+        for t in same.tracks.indices where same.tracks.count == p.tracks.count && same.tracks[t].clips.count == p.tracks[t].clips.count {
+            for c in same.tracks[t].clips.indices where same.tracks[t].clips[c].card != p.tracks[t].clips[c].card {
+                same.tracks[t].clips[c].card = p.tracks[t].clips[c].card
+            }
+        }
         for i in same.media.indices where same.media[i].input != p.media[i].input { same.media[i].input = p.media[i].input }
         return same == p
     }
@@ -612,8 +632,9 @@ public struct Project: Codable, Equatable, Sendable {
     public func containsID(_ x: EntityID) -> Bool {
         if id == x { return true }
         if versions.contains(where: { $0.id == x }) { return true }
-        if covers.contains(where: { $0.id == x }) { return true }
-        for s in otherStates where s.markers.contains(where: { $0.id == x }) || s.layers.contains(where: { $0.id == x })
+        if covers.contains(where: { $0.id == x }) || comments.contains(where: { $0.id == x }) { return true }
+        if plan.contains(where: { $0.id == x || $0.takes.contains { $0.id == x } }) { return true }
+        for s in otherStates where s.markers.contains(where: { $0.id == x }) || s.comments.contains(where: { $0.id == x }) || s.layers.contains(where: { $0.id == x })
             || s.looks.contains(where: { $0.id == x || $0.picked.contains { $0.id == x } })
             || s.tracks.contains(where: { $0.id == x || $0.clips.contains { $0.id == x || $0.effects.contains { $0.id == x } } }) { return true }
         if media.contains(where: { $0.id == x }) || markers.contains(where: { $0.id == x }) || transcripts.contains(where: { $0.id == x }) || looks.contains(where: { $0.id == x || $0.picked.contains { $0.id == x } }) { return true }
@@ -629,6 +650,8 @@ public struct Project: Codable, Equatable, Sendable {
         for t in tracks { s.insert(t.id); for c in t.clips { s.insert(c.id); for e in c.effects { s.insert(e.id) } } }
         for m in markers { s.insert(m.id) }
         for c in covers { s.insert(c.id) }
+        for c in comments { s.insert(c.id) }
+        for c in plan { s.insert(c.id); for t in c.takes { s.insert(t.id) } }
         for t in transcripts { s.insert(t.id) }
         for l in looks { s.insert(l.id); for c in l.picked { s.insert(c.id) } }
         return s

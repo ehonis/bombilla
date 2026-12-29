@@ -162,6 +162,7 @@ public struct RemoveMedia: EditorCommand {
         p.media.removeAll { set.contains($0.id) }
         p.transcripts.removeAll { set.contains($0.asset) }
         p.covers.removeAll { set.contains($0.asset) }
+        for i in p.plan.indices { p.plan[i].takes.removeAll { set.contains($0.asset) } }
     }
 }
 

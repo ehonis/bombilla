@@ -5,7 +5,7 @@ import Foundation
 /// `CommandRegistry`, so a new command is a new tool with no extra code.
 public enum ToolCatalog {
     public static let all: [Tool] = appTools + projectTools + historyTools + settingsTools + noteTools
-        + mediaTools + readTools + transcriptTools + lookTools + commandTools
+        + mediaTools + readTools + transcriptTools + planTools + lookTools + commandTools
 
     public static func named(_ name: String) -> Tool? { byName[name] }
     private static let byName = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })

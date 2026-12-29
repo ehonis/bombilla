@@ -12,6 +12,7 @@ public enum AgentTools {
         "If notes are older than the project (changesSinceNotes), history_list since their revision shows what changed.",
         "Look with timeline_get, clip_list, frame_sheet and frame_capture; read speech with transcript_find and transcript_get instead of watching the video.",
         "Edit with the write tools; use batch_apply for many edits (one step, one undo); dryRun checks, ifRevision refuses stale state.",
+        "Open comments (comment_list) are what the person wants looked at; a plan (plan_get, plan_compare) says what the film needs and what is still missing.",
         "Before you stop: notes_write progress (done, next, open questions) and keep spec current. Next time you start from there.",
     ]
 
@@ -59,6 +60,8 @@ public enum AgentTools {
             }),
             "looks": .array(p.looks.map { .object(["id": .string($0.id.raw), "name": .string($0.name), "enabled": .bool($0.enabled)]) }),
             "covers": .array(p.covers.map { .object(["id": .string($0.id.raw), "name": .string($0.name), "media": .string($0.asset.raw)]) }),
+            "plan": .string(p.plan.isEmpty ? "none" : p.comparePlan().summary),
+            "openComments": .number(Double(p.comments.filter { !$0.resolved }.count)),
             "effectsUsed": .object(effects.mapValues { .number(Double($0)) }),
             "clipsWithKeyframes": .number(Double(keyframed)),
             "markers": .array(p.markers.prefix(50).map { .object(["time": .number($0.time.seconds), "name": .string($0.name)]) }),

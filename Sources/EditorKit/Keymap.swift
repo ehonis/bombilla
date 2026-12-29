@@ -55,6 +55,7 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("cmd+a", "ui.select", .object(["ids": .string("$all")])),
         Binding("escape", "ui.select", .object(["ids": .array([])])),
         Binding("m", "marker.add", .object(["time": .string("$playhead")])),
+        Binding("shift+m", "ui.comment"),
         Binding("cmd+l", "ui.loop"),
         Binding("r", "audio.record", .object(["action": .string("toggle")])),
         Binding("cmd+=", "ui.zoom", .object(["to": .string("in")])),

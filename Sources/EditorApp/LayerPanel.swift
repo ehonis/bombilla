@@ -235,39 +235,6 @@ extension ClipInspectorView {
 
     // MARK: small views
 
-    func register(_ c: NSControl, _ key: String, width: CGFloat? = nil, _ change: @escaping (NSControl) -> Void) {
-        c.controlSize = .small
-        c.identifier = .init(key)
-        c.target = self
-        c.action = #selector(changed(_:))
-        if let width { c.widthAnchor.constraint(equalToConstant: width).isActive = true }
-        controls[key] = c
-        handlers[ObjectIdentifier(c)] = change
-    }
-
-    @objc private func changed(_ c: NSControl) {
-        guard !rebuilding else { return }
-        handlers[ObjectIdentifier(c)]?(c)
-    }
-
-    private func field(_ key: String, _ value: String, width: CGFloat, _ set: @escaping (String) -> Void) -> ParamField {
-        let f = ParamField(string: value)
-        f.given = value
-        f.font = .systemFont(ofSize: 12)
-        f.cell?.sendsActionOnEndEditing = true
-        register(f, key, width: width) { set($0.stringValue) }
-        return f
-    }
-
-    private func popup(_ key: String, _ items: [String], _ value: String?, _ set: @escaping (String) -> Void) -> NSPopUpButton {
-        let b = NSPopUpButton(frame: .zero, pullsDown: false)
-        // addItems would merge two of the same name.
-        for i in items { b.menu?.addItem(NSMenuItem(title: i, action: nil, keyEquivalent: "")) }
-        if let value { b.selectItem(withTitle: value) }
-        register(b, key) { set(($0 as? NSPopUpButton)?.titleOfSelectedItem ?? "") }
-        return b
-    }
-
     private func markerPopup(_ key: String, _ marker: EntityID?, _ p: Project, _ set: @escaping (EntityID?) -> Void) -> NSPopUpButton {
         let b = NSPopUpButton(frame: .zero, pullsDown: false)
         b.menu?.addItem(NSMenuItem(title: "No marker", action: nil, keyEquivalent: ""))
@@ -280,66 +247,12 @@ extension ClipInspectorView {
         return b
     }
 
-    private func action(_ key: String, _ text: String, _ press: @escaping (NSControl) -> Void) -> NSButton {
-        let b = NSButton(title: text, target: nil, action: nil)
-        b.bezelStyle = .rounded
-        register(b, key, press)
-        return b
-    }
-
     /// Sets what was shown while a control moved, then goes back to the player's own picture.
     private func commit(_ tool: String, _ args: [String: JSONValue]) {
         Task {
             await owner?.runTool(tool, .object(args))
             owner?.endPreview()
         }
-    }
-
-    static func number(_ v: Double) -> String { v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%.3f", v).replacing(/0+$/, with: "") }
-    static func number(_ s: String) -> Double? { Double(s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) }
-
-    func settle(_ f: @escaping @MainActor () -> Void) {
-        settling?.invalidate()
-        settling = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in MainActor.assumeIsolated { f() } }
-    }
-
-    // MARK: a field that outlives the panel being built again
-
-    struct Typing {
-        var key: String, clip: EntityID?, range: NSRange
-        /// Set when something was typed: a field that is only in focus shows
-        /// what an agent or an undo just made of its value.
-        var text: String?
-    }
-
-    func typed() -> Typing? {
-        guard let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor, let f = editor.delegate as? NSControl,
-              let key = f.identifier?.rawValue, controls[key] === f else { return nil }
-        let typed = (f as? ParamField).map { $0.given != editor.string } ?? true
-        return Typing(key: key, clip: builtFor, range: editor.selectedRange(), text: typed ? editor.string : nil)
-    }
-
-    func goOnTyping(_ t: Typing?) {
-        builtFor = selection.first
-        guard let t, t.clip == builtFor, let f = controls[t.key] as? NSTextField else { return }
-        window?.makeFirstResponder(f)
-        guard let editor = f.currentEditor() else { return }
-        if let text = t.text { editor.string = text }
-        let length = (editor.string as NSString).length, start = min(t.range.location, length)
-        editor.selectedRange = NSRange(location: start, length: min(t.range.length, length - start))
-    }
-}
-
-/// A text field that also tells what is in it while someone types.
-final class ParamField: NSTextField {
-    /// What it showed when it was made.
-    var given = ""
-    var onType: ((String) -> Void)?
-
-    override func textDidChange(_ n: Notification) {
-        super.textDidChange(n)
-        invalidateIntrinsicContentSize()
-        onType?(currentEditor()?.string ?? stringValue)
     }
 }
 

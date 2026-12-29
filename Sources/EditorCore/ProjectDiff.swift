@@ -27,7 +27,7 @@ public struct ProjectDiff: Equatable, Sendable {
         for (id, n) in b {
             guard let o = a[id] else { added.insert(id); continue }
             var same = o.clip
-            same.start = n.clip.start
+            (same.start, same.card) = (n.clip.start, n.clip.card)
             if same != n.clip || o.track != n.track || n.clip.look.map(looks.contains) == true
                 || covered.contains(n.clip.asset) && !n.clip.uncovered || reread.contains(n.clip.asset) {
                 changed.insert(id)

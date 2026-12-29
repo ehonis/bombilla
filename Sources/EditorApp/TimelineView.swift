@@ -27,7 +27,10 @@ final class TimelineView: NSView {
             clip.postsBoundsChangedNotifications = true
             if let o = scrollObserver { NotificationCenter.default.removeObserver(o) }
             scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setNeedsDisplay(self?.visibleRect ?? .zero) }
+                MainActor.assumeIsolated {
+                    self?.setNeedsDisplay(self?.visibleRect ?? .zero)
+                    self?.owner?.planStrip.needsDisplay = true
+                }
             }
         }
     }
@@ -40,6 +43,9 @@ final class TimelineView: NSView {
     /// Sound levels per media file (dB per 10 ms), loaded in the background.
     private var waveforms: [EntityID: [Float]] = [:]
     private var loading = Set<EntityID>()
+    /// Open comments where they are now.
+    private var comments: [(comment: Comment, range: TimeRange)] = []
+    static let commentColor = NSColor.systemTeal
     /// The render a layer's sound levels were read from.
     private var heard: [EntityID: URL] = [:]
     /// Pixels per second.
@@ -175,6 +181,7 @@ final class TimelineView: NSView {
         } else {
             selection = []
         }
+        comments = p.map { p in p.comments.filter { !$0.resolved }.map { ($0, p.place(of: $0).range) } } ?? []
         // An edit by an agent in the middle of a drag: go on from the new state.
         if drag != nil, dragStarted { updatePlan() }
         relayoutRows()
@@ -229,11 +236,12 @@ final class TimelineView: NSView {
     }
 
     private func resize() {
-        let duration = shown?.duration.seconds ?? 0
+        let duration = max(shown?.duration ?? .zero, owner?.planStrip.end ?? .zero).seconds
         let visible = scrollView?.contentSize ?? bounds.size
         let width = max(visible.width, header + CGFloat(duration + 10) * pps)
         let height = max(visible.height, (rows.last.map { $0.y + $0.height } ?? rulerHeight) + 20)
         setFrameSize(NSSize(width: width, height: height))
+        owner?.planStrip.needsDisplay = true
     }
 
     // MARK: coordinates
@@ -303,7 +311,7 @@ final class TimelineView: NSView {
     }
 
     func zoomToFit() {
-        guard let sv = scrollView, let d = project?.duration.seconds, d > 0 else { return }
+        guard let sv = scrollView, let d = project.map({ max($0.duration, owner?.planStrip.end ?? .zero).seconds }), d > 0 else { return }
         pps = min(Self.maxPPS, max(Self.minPPS, (sv.contentSize.width - header - 30) / CGFloat(d)))
         resize()
         sv.contentView.scroll(to: .zero)
@@ -392,6 +400,11 @@ final class TimelineView: NSView {
             markedRange = nil
         } else {
             if !e.modifierFlags.contains(.shift) { selection = [] }
+            if let c = comment(at: p) {
+                scrub(to: x(c.range.start))
+                owner?.showComment(c.comment.id)
+                return needsDisplay = true
+            }
             markedRange = nil
             if let m = marker(at: p) {
                 if e.clickCount == 2 { return rename(m) }
@@ -695,6 +708,7 @@ final class TimelineView: NSView {
         drawFloating(p)
         drawRuler(dirty, project: p)
         drawMarkers(dirty, project: p)
+        drawComments(dirty)
         if let l = loop {
             NSColor.systemGreen.setFill()
             NSRect(x: x(l.start), y: 0, width: x(Time.min(l.end, Time.max(p.duration, l.start))) - x(l.start), height: 3).fill()
@@ -965,6 +979,35 @@ final class TimelineView: NSView {
         }
     }
 
+    // MARK: comments
+
+    private func comment(at p: CGPoint) -> (comment: Comment, range: TimeRange)? {
+        guard p.y < 13 else { return nil }
+        return comments.last { abs(x($0.range.start) - p.x) <= 8 }
+    }
+
+    /// Where a comment's bubble is (the self-test clicks it).
+    func commentPoint(_ id: EntityID) -> NSPoint? { comments.first { $0.comment.id == id }.map { NSPoint(x: x($0.range.start), y: 6) } }
+
+    private func drawComments(_ dirty: NSRect) {
+        for (c, range) in comments {
+            let a = x(range.start), b = x(range.end)
+            guard b > dirty.minX - 10, a < dirty.maxX + 10 else { continue }
+            let color = c.by == nil ? Self.commentColor : Self.agentColor
+            color.setFill()
+            if b > a { NSRect(x: a, y: rulerHeight - 2, width: b - a, height: 2).fill() }
+            NSBezierPath(roundedRect: NSRect(x: a - 6, y: 1, width: 12, height: 9), xRadius: 2.5, yRadius: 2.5).fill()
+            let tail = NSBezierPath()
+            tail.move(to: NSPoint(x: a - 2.5, y: 9.5))
+            tail.line(to: NSPoint(x: a + 2.5, y: 9.5))
+            tail.line(to: NSPoint(x: a, y: 13))
+            tail.close()
+            tail.fill()
+            NSColor(white: 0.1, alpha: 1).setFill()
+            for k in 0..<3 { NSBezierPath(ovalIn: NSRect(x: a - 4 + CGFloat(k) * 3, y: 4.5, width: 2, height: 2)).fill() }
+        }
+    }
+
     // MARK: right-click menus
 
     private var menuPoint: CGPoint = .zero
@@ -988,6 +1031,7 @@ final class TimelineView: NSView {
         }
         if p.y < rulerHeight {
             item("Add Marker Here", #selector(menuAddMarker(_:)))
+            item("Comment Here…", #selector(menuComment(_:)))
             return m
         }
         if p.x < visibleRect.minX + header, let r = row(atY: p.y) {
@@ -1017,6 +1061,21 @@ final class TimelineView: NSView {
             item("Duplicate", #selector(menuBinding(_:)), "duplicate")
             item("Delete", #selector(menuBinding(_:)), "delete")
             if let a = try? project?.asset(c.asset), a.layer?.isNative == false { item("Edit Code…", #selector(menuEditCode(_:)), a.id.raw) }
+            m.addItem(.separator())
+            item("Comment…", #selector(menuComment(_:)), c.id.raw)
+            if let cards = project?.plan.filter({ $0.suggested == nil }), !cards.isEmpty {
+                let sub = NSMenu(), top = NSMenuItem(title: "Attach to Card", action: nil, keyEquivalent: "")
+                let mine = project?.cardsByClip()[c.id]
+                for (i, card) in cards.enumerated() {
+                    let e = NSMenuItem(title: "\(i + 1)  \(card.what)", action: #selector(menuAttach(_:)), keyEquivalent: "")
+                    e.target = self
+                    e.representedObject = card.id.raw
+                    e.state = card.id == mine ? .on : .off
+                    sub.addItem(e)
+                }
+                top.submenu = sub
+                m.addItem(top)
+            }
             m.addItem(.separator())
             item("Extract Audio", #selector(menuBinding(_:)), "extractAudio")
             item("Freeze Frame at Playhead", #selector(menuBinding(_:)), "freeze")
@@ -1052,6 +1111,13 @@ final class TimelineView: NSView {
     @objc private func menuAddMarker(_ i: NSMenuItem) {
         let t = time(atX: menuPoint.x)
         Task { await owner?.runTool("marker.add", .object(["time": .number(t.seconds)])) }
+    }
+    @objc private func menuComment(_ i: NSMenuItem) {
+        owner?.askForComment(at: time(atX: menuPoint.x), clip: (i.representedObject as? String).map { EntityID($0) })
+    }
+    @objc private func menuAttach(_ i: NSMenuItem) {
+        guard let card = i.representedObject as? String else { return }
+        Task { await owner?.runTool("plan.attach", .object(["card": .string(card), "clips": .array(selection.sorted().map { .string($0.raw) })])) }
     }
     @objc private func menuRenameTrack(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String, let t = project?.tracks.first(where: { $0.id.raw == id }) else { return }
