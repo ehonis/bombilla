@@ -19,7 +19,12 @@ import VideoToolbox
 
     /// Frame times of a phone: mostly 30 a second, some late, one missing.
     static func times(_ n: Int) -> [CMTime] {
-        (0..<n).compactMap { i in i == 17 ? nil : CMTime(value: Int64(i * 20 + (i % 7 == 3 ? 4 : 0)), timescale: 600) }
+        var out: [CMTime] = []
+        for i in 0..<n where i != 17 {
+            let late: Int = i % 7 == 3 ? 4 : 0
+            out.append(CMTime(value: Int64(i * 20 + late), timescale: 600))
+        }
+        return out
     }
 
     /// A clip `w` by `h` as seen, stored turned by `turn` degrees as cameras do, with a beep at 1 s.
@@ -28,18 +33,19 @@ import VideoToolbox
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         var coding: [String: Any] = [AVVideoAverageBitRateKey: 20_000_000]
         if deep { coding[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String }
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: deep ? AVVideoCodecType.hevc : .h264, AVVideoWidthKey: sw, AVVideoHeightKey: sh,
-            AVVideoCompressionPropertiesKey: coding,
-            AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
-        ])
+        let codec: AVVideoCodecType = deep ? .hevc : .h264
+        let colour: [String: String] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                                        AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
+        let picture: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: sw, AVVideoHeightKey: sh, AVVideoCompressionPropertiesKey: coding, AVVideoColorPropertiesKey: colour]
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: picture)
         // As cameras write it: turned, then moved back into view.
         let (tx, ty): (Double, Double) = switch turn { case 90: (Double(sh), 0); case 180: (Double(sw), Double(sh)); case 270: (0, Double(sw)); default: (0, 0) }
         video.transform = CGAffineTransform(rotationAngle: Double(turn) * .pi / 180).concatenating(CGAffineTransform(translationX: tx, y: ty))
         video.mediaTimeScale = 600
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: nil)
-        let audio = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
-                                                                          AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
+        let heard: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
+                                    AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
+        let audio = AVAssetWriterInput(mediaType: .audio, outputSettings: heard)
         writer.add(video)
         writer.add(audio)
         #expect(writer.startWriting())
@@ -51,16 +57,18 @@ import VideoToolbox
             CVPixelBufferLockBaseAddress(pb, [])
             let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
                                 space: CGColorSpace(name: CGColorSpace.itur_709)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+            let wide = Double(w), high = Double(h), halfW: Double = wide / 2, halfH: Double = high / 2
             ctx.translateBy(x: Double(sw) / 2, y: Double(sh) / 2)
             ctx.rotate(by: Double(turn) * .pi / 180)
-            ctx.translateBy(x: -Double(w) / 2, y: -Double(h) / 2)
+            ctx.translateBy(x: -halfW, y: -halfH)
             for c in corners {
                 ctx.setFillColor(red: c.rgb.0, green: c.rgb.1, blue: c.rgb.2, alpha: 1)
-                ctx.fill(CGRect(x: c.x < 0.5 ? 0 : Double(w) / 2, y: c.y < 0.5 ? Double(h) / 2 : 0, width: Double(w) / 2, height: Double(h) / 2))
+                let x: Double = c.x < 0.5 ? 0 : halfW, y: Double = c.y < 0.5 ? halfH : 0
+                ctx.fill(CGRect(x: x, y: y, width: halfW, height: halfH))
             }
-            let grey = 0.1 + 0.8 * Double(i) / Double(at.count)
+            let part: Double = Double(i) / Double(at.count), grey: Double = 0.1 + 0.8 * part
             ctx.setFillColor(red: grey, green: grey, blue: grey, alpha: 1)
-            ctx.fill(CGRect(x: Double(w) * 0.3, y: Double(h) * 0.3, width: Double(w) * 0.4, height: Double(h) * 0.4))
+            ctx.fill(CGRect(x: wide * 0.3, y: high * 0.3, width: wide * 0.4, height: high * 0.4))
             CVPixelBufferUnlockBaseAddress(pb, [])
             while !video.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
             #expect(adaptor.append(pb, withPresentationTime: t))
@@ -74,7 +82,11 @@ import VideoToolbox
 
     private static func beep(seconds: Int) throws -> CMSampleBuffer {
         let n = 48_000 * seconds
-        let samples = (0..<n).map { i in i >= 48_000 && i < 52_800 ? Int16(20_000 * sin(Double(i) * 0.13)) : 0 }
+        var samples = [Int16](repeating: 0, count: n)
+        for i in 48_000..<52_800 {
+            let wave: Double = sin(Double(i) * 0.13)
+            samples[i] = Int16(20_000 * wave)
+        }
         var asbd = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
                                                mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0)
         var format: CMAudioFormatDescription?, block: CMBlockBuffer?, out: CMSampleBuffer?
@@ -103,13 +115,18 @@ import VideoToolbox
     }
 
     static func near(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ by: Double) -> Bool {
-        abs(a.0 - b.0) < by && abs(a.1 - b.1) < by && abs(a.2 - b.2) < by
+        let d: [Double] = [abs(a.0 - b.0), abs(a.1 - b.1), abs(a.2 - b.2)]
+        return d.allSatisfy { $0 < by }
     }
 
     static func mean(_ p: ColorTools.Pixels, _ x: Double, _ y: Double, _ size: Double = 0.08) -> (Double, Double, Double) {
         var sum = (0.0, 0.0, 0.0), n = 0.0
-        for j in Int(y * Double(p.height))..<max(Int(y * Double(p.height)) + 1, Int((y + size) * Double(p.height))) {
-            for i in Int(x * Double(p.width))..<max(Int(x * Double(p.width)) + 1, Int((x + size) * Double(p.width))) {
+        func span(_ from: Double, _ all: Int) -> Range<Int> {
+            let a = Int(from * Double(all)), b = Int((from + size) * Double(all))
+            return a..<max(a + 1, b)
+        }
+        for j in span(y, p.height) {
+            for i in span(x, p.width) {
                 let c = p.rgb(i, j)
                 sum = (sum.0 + c.0, sum.1 + c.1, sum.2 + c.2)
                 n += 1
