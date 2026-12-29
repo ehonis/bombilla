@@ -27,11 +27,18 @@ That builds a release and puts `Bombilla.app` in `/Applications`. To update,
 
 ## Connect an agent
 
-The app runs an MCP server on `127.0.0.1`, protected by a token.
-This prints the exact commands for your Mac:
+An agent and you work in the same open project, live: its edits are marked on
+your timeline, and one undo takes back what it did.
 
 ```bash
-/Applications/Bombilla.app/Contents/Helpers/bombilla info
+claude mcp add bombilla -- /Applications/Bombilla.app/Contents/Helpers/bombilla mcp
+```
+
+From another machine, the same through ssh (the app itself never listens on
+the network):
+
+```bash
+claude mcp add bombilla -- ssh <mac> /Applications/Bombilla.app/Contents/Helpers/bombilla mcp
 ```
 
 [docs/agent-guide.md](docs/agent-guide.md) is the guide agents follow; the

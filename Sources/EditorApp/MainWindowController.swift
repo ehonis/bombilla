@@ -20,6 +20,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let timeLabel = NSTextField(labelWithString: "--:--.--")
     private let statusLabel = NSTextField(labelWithString: "")
     private let playButton = NSButton()
+    /// What an agent just did, with a button that takes it back.
+    let agentPill = AgentPill()
+    private(set) var agentRun: AgentRun?
+    /// The run whose marks were closed by hand.
+    private var closedRun: Int?
     private var projectWatch: Task<Void, Never>?
     private var keyMonitor: Any?
     private(set) var message: (String, Date)?
@@ -90,7 +95,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             playButton,
             transport("chevron.forward", "Forward one frame", "player.step", ["frames": .number(1)]),
             transport("forward.end.fill", "Go to end", "player.jump", ["to": .string("end")]),
-            timeLabel, NSView(), statusLabel])
+            timeLabel, NSView(), agentPill, statusLabel])
+        agentPill.isHidden = true
+        agentPill.onUndo = { [weak self] in Task { await self?.runTool("history.undo", .object(["whole": .bool(true)])) } }
+        agentPill.onClose = { [weak self] in
+            guard let self else { return }
+            closedRun = agentRun?.id
+            showAgentRun(nil)
+        }
+        agentPill.onShow = { [weak self] in
+            guard let self, let clips = agentRun?.clips else { return }
+            timeline.reveal(clips)
+        }
         bar.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
         bar.spacing = 10
 
@@ -160,6 +176,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             guard let session = ref?.session else {
                 project = nil
                 timeline.setProject(nil)
+                closedRun = nil
+                showAgentRun(nil)
                 selectionChanged()
                 window?.title = "Bombilla"
                 refreshStatus()
@@ -179,14 +197,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func load(_ session: EditorSession) async {
-        let (p, rev) = await (session.project, session.revision)
+        let (p, rev, run) = await (session.project, session.revision, session.agentRun())
         project = p
         revision = rev
         window?.title = "\(p.name) — Bombilla"
         window?.representedURL = session.url
         timeline.setProject(p)
+        showAgentRun(run?.id == closedRun ? nil : run)
         selectionChanged()
         refreshStatus()
+    }
+
+    private func showAgentRun(_ run: AgentRun?) {
+        agentRun = run
+        timeline.highlight = run?.clips ?? []
+        agentPill.show(run)
+    }
+
+    /// Applies a command from the window itself and shows the project as it is then.
+    func perform(_ command: any EditorCommand) async {
+        guard let session = await runtime.editor.session else { return }
+        do {
+            try await session.apply([command])
+            await load(session)
+        } catch {
+            show("\(command.name): \(error)")
+            NSSound.beep()
+        }
     }
 
     /// Called by the timeline when the selected clips change.
@@ -416,6 +453,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, windowNumber == self.window?.windowNumber,
                       !(self.window?.firstResponder is NSText) else { return false }
+                if key == "escape", self.timeline.cancelDrag() { return true }
                 return self.handleKey(key)
             }
             return handled ? nil : event
@@ -558,10 +596,65 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// The clip whose edge is being trimmed, by itself and as long as its file
+    /// allows, so every place its edge can go is a frame of one composition.
+    private var edgeClip: (id: EntityID, source: Time, built: BuiltComposition, lead: Time)?
+    private var edgeWanted: (clip: Clip, edge: TrimClip.Edge, by: Time)?
+    private var edgeTask: Task<Void, Never>?
+
+    /// Shows the frame at a clip's edge while it is trimmed: the first or last
+    /// one the clip would show. The newest place wins; one frame at a time.
+    func previewEdge(of c: Clip, _ edge: TrimClip.Edge, by: Time) {
+        guard let p = project, let a = try? p.asset(c.asset), a.info.video != nil, !a.isImage else { return }
+        if runtime.player.isPlaying { runtime.player.pause() }
+        edgeWanted = (c, edge, by)
+        guard edgeTask == nil else { return }
+        edgeTask = Task { [weak self] in
+            while let self, let next = self.edgeWanted {
+                self.edgeWanted = nil
+                if self.edgeClip?.id != next.clip.id || self.edgeClip?.source != next.clip.sourceStart {
+                    let solo = await self.soloClip(next.clip)
+                    if Task.isCancelled { return }
+                    self.edgeClip = solo
+                }
+                guard let e = self.edgeClip else { continue }
+                let frame = e.built.frameRate.frameDuration
+                let t = next.edge == .start ? e.lead + next.by : e.lead + next.clip.duration + next.by - frame
+                let width = Int(self.playerView.bounds.width * (self.window?.backingScaleFactor ?? 2))
+                if let image = try? await FrameCapture.timelineFrame(e.built, at: Time.min(Time.max(.zero, t), e.built.duration - frame), maxWidth: max(320, min(width, 1280))),
+                   !Task.isCancelled {
+                    self.playerView.showStill(image)
+                    self.previewShown = true
+                }
+            }
+            if !Task.isCancelled { self?.edgeTask = nil }
+        }
+    }
+
+    private func soloClip(_ c: Clip) async -> (id: EntityID, source: Time, built: BuiltComposition, lead: Time)? {
+        guard var p = project, let (ti, _) = try? p.locate(clip: c.id), let room = try? p.room(c),
+              var long = try? TrimClip.trimmed(c, .start, by: .zero - room.start, in: p) else { return nil }
+        long = (try? TrimClip.trimmed(long, .end, by: room.end, in: p)) ?? long
+        long.start = .zero
+        long.effects = []   // fades and moves belong to the edges, which are elsewhere now
+        long.opacity = 1
+        long.keyframes = [:]
+        var t = p.tracks[ti]
+        t.clips = [long]
+        t.hidden = false
+        p.tracks = [t]
+        guard let built = try? await runtime.media.composition(for: p, preview: runtime.player.previewMode) else { return nil }
+        return (c.id, c.sourceStart, built, room.start)
+    }
+
     /// The drag ended and its change was applied: back to the player once
     /// it has the new picture.
     func endPreview() {
         previewPending = nil
+        edgeWanted = nil
+        edgeTask?.cancel()
+        edgeTask = nil
+        edgeClip = nil
         guard previewShown else { return }
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)

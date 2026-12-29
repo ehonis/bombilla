@@ -10,16 +10,40 @@ can do is a tool; there is no step that needs the UI.
 the address, the settings file and the exact commands for this Mac;
 `bombilla tools` lists every tool.
 
-Only one process can have a project open. When the app is running, connect to
-its server over HTTP: it holds the open project and the person sees your edits
-live in the window. The bearer token is `mcp.token` in the settings file; no
-tool ever returns it.
-
-Without the app, the same editor runs with no window:
+Only one process can have a project open. When the person has the app open,
+work through the app, so you both edit the same project and they see your
+edits as you make them:
 
 ```bash
-claude mcp add bombilla -- /Applications/Bombilla.app/Contents/Helpers/bombilla stdio
+claude mcp add bombilla -- /Applications/Bombilla.app/Contents/Helpers/bombilla mcp
 ```
+
+`bombilla mcp` passes your calls on to the running app, and opens the app when
+it is closed (`--no-launch` does not). From another machine the same command
+runs over ssh:
+
+```bash
+claude mcp add bombilla -- ssh <mac> /Applications/Bombilla.app/Contents/Helpers/bombilla mcp
+```
+
+The app itself only listens on its own Mac (`127.0.0.1`), with a bearer token
+that is in the settings file and that no tool ever returns.
+
+Without the app, the same editor runs with no window: `bombilla stdio`.
+
+## Editing next to a person
+
+- **"This", "here".** `ui_state` says what the person is looking at: the clips
+  they selected, the clip under the playhead, the playhead, the part of the
+  timeline in view and a range they marked. "Make this longer" is the selected
+  clip, or with none selected the one under the playhead.
+- **Say what you do.** Call `edit_begin` with a few words when you start on a
+  request. The clips you change are marked on their timeline under that title,
+  and one undo (⌘Z) takes back everything you did since.
+- **They edit too.** When someone changed the project after you last looked,
+  your next edit is refused with `stale_revision` and nothing happens. Any
+  reading tool counts as looking, and lists what the others did under
+  `changedByOthers`. Read what your edit depends on again and retry.
 
 ## Start every session with `agent_onboard`
 
@@ -56,8 +80,8 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   choose ids yourself (`id` on `clip_add`, `track_add`, `marker_add`), which
   lets one batch refer to things it creates.
 - **Revisions.** Every change returns the new `revision` and the commands as
-  applied, with times snapped and new ids filled in. Pass `ifRevision` to
-  refuse the change if someone else edited in between.
+  applied, with times snapped and new ids filled in. `ifRevision` makes a
+  change apply only to exactly that revision.
 - **Dry run.** Pass `dryRun: true` to check a change and see how it would be
   applied, without making it.
 - **Undo.** Every change is undoable: `history_undo`, `history_redo`,
@@ -75,6 +99,8 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 2. `media_import` with file paths. Files are referenced, never copied.
 3. `clip_add` on the main track (its id is in `project_get`).
 4. Cut with `timeline_split`, `timeline_deleteToEdge`, `timeline_deleteRange`.
+   Make a clip longer or shorter with `clip_trim`: mode `ripple` moves the rest
+   along, `roll` moves a cut. Change the order with `clip_reorder`.
 5. Read back with `timeline_get` or `clip_list`.
 
 ## Looking at the result

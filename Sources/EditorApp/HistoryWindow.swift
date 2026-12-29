@@ -10,17 +10,17 @@ import MediaEngine
 final class HistoryWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     weak var mainWindow: MainWindowController?
     private let table = NSTableView()
-    private(set) var rows: [(revision: Int, op: String, at: String, commands: String)] = []
+    private(set) var rows: [(revision: Int, op: String, at: String, who: String, commands: String)] = []
 
     init(mainWindow: MainWindowController) {
         self.mainWindow = mainWindow
-        let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420), styleMask: [.titled, .closable, .resizable, .utilityWindow],
+        let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled, .closable, .resizable, .utilityWindow],
                         backing: .buffered, defer: false)
         w.title = "History"
         w.isFloatingPanel = false
         w.hidesOnDeactivate = false
         super.init(window: w)
-        for (id, title, width) in [("rev", "Revision", 70.0), ("op", "Kind", 60.0), ("at", "Time", 90.0), ("what", "Change", 280.0)] {
+        for (id, title, width) in [("rev", "Revision", 70.0), ("op", "Kind", 60.0), ("at", "Time", 80.0), ("who", "Who", 110.0), ("what", "Change", 280.0)] {
             let c = NSTableColumn(identifier: .init(id))
             c.title = title
             c.width = width
@@ -58,8 +58,10 @@ final class HistoryWindow: NSWindowController, NSTableViewDataSource, NSTableVie
             let iso = ISO8601DateFormatter()
             rows = (r["changes"]?.arrayValue ?? []).reversed().map { c in
                 let at = c["at"]?.stringValue.flatMap { iso.date(from: $0) }.map { out.string(from: $0) } ?? ""
-                return (Int(c["revision"]?.doubleValue ?? 0), c["op"]?.stringValue ?? "",
-                        at, (c["commands"]?.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", "))
+                let commands = (c["commands"]?.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", ")
+                return (Int(c["revision"]?.doubleValue ?? 0), c["op"]?.stringValue ?? "", at,
+                        c["by"]?.stringValue == "agent" ? "✦ " + (c["agent"]?.stringValue ?? "Agent") : "You",
+                        c["title"]?.stringValue.map { "\($0): \(commands)" } ?? commands)
             }
             table.reloadData()
         }
@@ -73,6 +75,7 @@ final class HistoryWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         case "rev": String(r.revision)
         case "op": r.op
         case "at": r.at
+        case "who": r.who
         default: r.commands
         }
         let f = NSTextField(labelWithString: s)

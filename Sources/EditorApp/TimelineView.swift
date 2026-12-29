@@ -6,10 +6,14 @@ import MediaEngine
 /// The timeline: a ruler, one row per track and the playhead.
 ///
 /// Click or drag on the ruler or empty space to scrub. Click a clip to select
-/// it (Shift adds or removes), drag it to move it, drag near an edge to trim
-/// it. A drag counts only past a few pixels; moved and trimmed edges snap to
-/// other clips' edges and the playhead, and a trim stops at the neighbouring
-/// clip. Cmd-scroll or pinch zooms. Every edit is a tool call, like an agent's.
+/// it (Shift adds or removes), drag it to move it, drag an edge to trim or
+/// extend it. On the main track clips change places and the rest follows; on
+/// other tracks a clip goes where it is dropped (see `HandEdit`). ⌥ swaps the
+/// two when trimming, ⌘ moves the cut between two clips, Escape cancels.
+///
+/// While the mouse moves the timeline shows the result of the edit itself,
+/// made on a copy of the project; letting go applies that same command.
+/// Cmd-scroll or pinch zooms.
 @MainActor
 final class TimelineView: NSView {
     weak var owner: MainWindowController?
@@ -64,13 +68,42 @@ final class TimelineView: NSView {
     /// from every track (timeline.deleteRange).
     var markedRange: (start: Time, end: Time)? { didSet { needsDisplay = true } }
 
+    /// Clips an agent just made or changed: drawn with a ring.
+    var highlight = Set<EntityID>() { didSet { if highlight != oldValue { needsDisplay = true } } }
+
+    /// `grab` is how far from the clip's start, or from the edge, the mouse
+    /// took hold, so nothing jumps when a drag starts.
     private enum Drag {
         case mark(from: Time)
         case scrub
-        case move(clip: Clip, fromTrack: EntityID, grabOffset: CGFloat)
-        case trim(clip: Clip, edge: TrimClip.Edge)
+        case move(clip: EntityID, grab: CGFloat)
+        case trim(clip: EntityID, edge: TrimClip.Edge, grab: CGFloat)
     }
     private var drag: Drag?
+
+    /// The edit a drag would make if the mouse were let go now.
+    private struct Plan {
+        /// Nil: letting go here changes nothing.
+        var command: (any EditorCommand)?
+        /// The project with it applied: what is drawn.
+        var project: Project
+        var clips: Set<EntityID>
+        /// The clips are drawn at the mouse too, over the place they will take.
+        var floats = false
+        /// This clip and later ones on its track are drawn this much later:
+        /// the edge being trimmed stays under the mouse.
+        var shift: (from: EntityID, by: Time)?
+        /// The edge or marker the drag snapped to.
+        var snappedTo: Time?
+        var label = ""
+        var limited = false
+    }
+    private var plan: Plan?
+    /// Counts drags, so a finished edit clears its own plan and no later one.
+    private var dragCount = 0
+    private var modifiers: NSEvent.ModifierFlags = []
+    /// The project as shown: with the edit being dragged.
+    var shown: Project? { plan?.project ?? project }
     private var dragPoint: CGPoint = .zero
     private var downPoint: CGPoint = .zero
     /// A move or trim starts only once the mouse has gone this far, so a
@@ -133,6 +166,8 @@ final class TimelineView: NSView {
         } else {
             selection = []
         }
+        // An edit by an agent in the middle of a drag: go on from the new state.
+        if drag != nil, dragStarted { updatePlan() }
         relayoutRows()
         loadWaveforms()
         needsDisplay = true
@@ -155,7 +190,7 @@ final class TimelineView: NSView {
 
     private func relayoutRows() {
         rows = []
-        guard let p = project else { resize(); return }
+        guard let p = shown else { resize(); return }
         // Top layer first, as pictures stack; sound tracks below.
         let ordered = p.tracks.filter { $0.kind != .audio }.reversed() + p.tracks.filter { $0.kind == .audio }
         var y = rulerHeight
@@ -168,7 +203,7 @@ final class TimelineView: NSView {
     }
 
     private func resize() {
-        let duration = project?.duration.seconds ?? 0
+        let duration = shown?.duration.seconds ?? 0
         let visible = scrollView?.contentSize ?? bounds.size
         let width = max(visible.width, header + CGFloat(duration + 10) * pps)
         let height = max(visible.height, (rows.last.map { $0.y + $0.height } ?? rulerHeight) + 20)
@@ -184,12 +219,37 @@ final class TimelineView: NSView {
         return Time(seconds: max(0, Double((x - header) / pps))).snapped(to: rate)
     }
 
+    /// The time at `x` on the project's frames, also left of 0 s: an edge
+    /// can be pulled out past the start of the timeline.
+    private func freeTime(atX x: CGFloat) -> Time {
+        Time(seconds: Double((x - header) / pps)).snapped(to: project?.settings.frameRate ?? .fps60)
+    }
+
     private func stripRect(for t: Time) -> NSRect { NSRect(x: x(t) - 8, y: 0, width: 16, height: bounds.height) }
 
     private func row(atY y: CGFloat) -> Row? { rows.first { y >= $0.y && y < $0.y + $0.height } }
 
     private func clipRect(_ c: Clip, in r: Row) -> NSRect {
         NSRect(x: x(c.start), y: r.y + 3, width: max(1, CGFloat(c.duration.seconds) * pps), height: r.height - 6)
+    }
+
+    /// The clip edge the mouse can take hold of at `p`. The zone reaches a
+    /// little outside the clip where there is nothing, and shrinks on short
+    /// clips so their middle can still be grabbed.
+    private func edge(at p: CGPoint) -> (Row, Clip, TrimClip.Edge)? {
+        guard p.y >= rulerHeight, p.x >= visibleRect.minX + header, let r = row(atY: p.y), !r.track.locked else { return nil }
+        if let (r, c) = hit(p) {
+            let rect = clipRect(c, in: r), zone = min(8, rect.width / 4)
+            if p.x - rect.minX < zone { return (r, c, .start) }
+            if rect.maxX - p.x < zone { return (r, c, .end) }
+            return nil
+        }
+        let i = r.track.firstClipIndex(endingAfter: Time(seconds: Double((p.x - header) / pps)))
+        let next = r.track.clips.indices.contains(i) ? r.track.clips[i] : nil
+        let previous = i > 0 ? r.track.clips[i - 1] : nil
+        let toNext = next.map { x($0.start) - p.x } ?? .infinity, toPrevious = previous.map { p.x - x($0.end) } ?? .infinity
+        guard min(toNext, toPrevious) <= 6 else { return nil }
+        return toNext < toPrevious ? (r, next!, .start) : (r, previous!, .end)
     }
 
     private func hit(_ p: CGPoint) -> (Row, Clip)? {
@@ -222,6 +282,24 @@ final class TimelineView: NSView {
         resize()
         sv.contentView.scroll(to: .zero)
         needsDisplay = true
+    }
+
+    /// Scrolls to the first of these clips when none of them is in view.
+    func reveal(_ ids: Set<EntityID>) {
+        guard let sv = scrollView else { return }
+        let rects = rows.flatMap { r in r.track.clips.filter { ids.contains($0.id) }.map { clipRect($0, in: r) } }
+        var seen = visibleRect
+        seen.origin.x += header
+        seen.size.width -= header
+        guard let first = rects.min(by: { $0.minX < $1.minX }), !rects.contains(where: seen.intersects) else { return }
+        sv.contentView.scroll(to: NSPoint(x: max(0, first.minX - header - 40), y: sv.contentView.bounds.origin.y))
+        sv.reflectScrolledClipView(sv.contentView)
+    }
+
+    /// The part of the timeline in view.
+    var visibleTimes: (start: Time, end: Time) {
+        let v = visibleRect
+        return (time(atX: v.minX + header), time(atX: v.maxX))
     }
 
     func keepPlayheadVisible() {
@@ -266,22 +344,21 @@ final class TimelineView: NSView {
             }
             return
         }
-        if p.y >= rulerHeight, let (r, c) = hit(p) {
+        dragCount += 1
+        plan = nil
+        modifiers = e.modifierFlags
+        let edge = edge(at: p)
+        if let (r, c) = edge.map({ ($0.0, $0.1) }) ?? (p.y >= rulerHeight ? hit(p) : nil) {
             if e.modifierFlags.contains(.shift) {
                 if selection.contains(c.id) { selection.remove(c.id); needsDisplay = true; return }
                 selection.insert(c.id)
             } else if !selection.contains(c.id) {
                 selection = [c.id]
             }
-            let rect = clipRect(c, in: r)
-            // A HyperFrames layer is view-only by hand: selectable, not dragged.
-            let viewOnly = (try? project?.asset(c.asset).isHyperFrames) == true
-            if !r.track.locked, !viewOnly {
-                // Edge zones shrink on short clips so the middle can still be grabbed.
-                let edge = min(7, rect.width / 4)
-                if p.x - rect.minX < edge { drag = .trim(clip: c, edge: .start) }
-                else if rect.maxX - p.x < edge { drag = .trim(clip: c, edge: .end) }
-                else { drag = .move(clip: c, fromTrack: r.track.id, grabOffset: p.x - rect.minX) }
+            if let (_, _, side) = edge {
+                drag = .trim(clip: c.id, edge: side, grab: p.x - x(side == .start ? c.start : c.end))
+            } else if !r.track.locked {
+                drag = .move(clip: c.id, grab: p.x - x(c.start))
             }
         } else if p.y < rulerHeight, e.modifierFlags.contains(.option) {
             let t = time(atX: p.x)
@@ -297,38 +374,208 @@ final class TimelineView: NSView {
     }
 
     override func mouseDragged(with e: NSEvent) {
+        guard drag != nil else { return }
+        lastDrag = e
+        modifiers = e.modifierFlags
+        followMouse()
+        autoscroll(with: e)
+        // Held still past the edge of the view, the timeline goes on scrolling.
+        if scrollTimer == nil {
+            scrollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let e = self.lastDrag, self.drag != nil,
+                          !self.visibleRect.insetBy(dx: 0, dy: -10_000).contains(self.convert(e.locationInWindow, from: nil)) else { return }
+                    if self.autoscroll(with: e) { self.followMouse() }
+                }
+            }
+        }
+    }
+
+    private var lastDrag: NSEvent?
+    private var scrollTimer: Timer?
+
+    private func followMouse() {
+        guard let e = lastDrag else { return }
         dragPoint = convert(e.locationInWindow, from: nil)
         if !dragStarted, hypot(dragPoint.x - downPoint.x, dragPoint.y - downPoint.y) >= dragThreshold { dragStarted = true }
-        if case .scrub = drag { scrub(to: dragPoint.x) }
-        if case .mark(let from) = drag {
-            let t = snapped(time(atX: dragPoint.x), excluding: EntityID(""))
+        switch drag {
+        case .scrub: scrub(to: dragPoint.x)
+        case .mark(let from):
+            let t = snapped(time(atX: dragPoint.x), excluding: [])
             markedRange = t == from ? nil : (Time.min(from, t), Time.max(from, t))
+        case .move, .trim: if dragStarted { updatePlan(); relayoutRows() }
+        case nil: break
         }
-        autoscroll(with: e)
+        needsDisplay = true
+    }
+
+    /// ⌥ and ⌘ pressed or let go while an edge is held change what it does.
+    override func flagsChanged(with e: NSEvent) {
+        super.flagsChanged(with: e)
+        guard case .trim = drag, dragStarted else { return }
+        modifiers = e.modifierFlags
+        updatePlan()
+        relayoutRows()
+        needsDisplay = true
+    }
+
+    /// Escape: the drag never happened. False when there was none.
+    func cancelDrag() -> Bool {
+        guard drag != nil, dragStarted, plan != nil else { return false }
+        dropDrag()
+        return true
+    }
+
+    private func dropDrag() {
+        drag = nil
+        endDrag()
+    }
+
+    private func endDrag() {
+        scrollTimer?.invalidate()
+        scrollTimer = nil
+        lastDrag = nil
+        plan = nil
+        owner?.endPreview()
+        relayoutRows()
         needsDisplay = true
     }
 
     override func mouseUp(with e: NSEvent) {
-        defer { drag = nil; needsDisplay = true }
-        guard let d = drag, let owner else { return }
-        let p = convert(e.locationInWindow, from: nil)
-        if case .scrub = d {} else if case .mark = d {} else if !dragStarted { return }   // a click, not a drag
-        switch d {
-        case .scrub, .mark:
-            break
-        case .move(let c, let from, let grab):
-            let start = movedStart(c, grab: grab, at: p.x)
-            let target = row(atY: p.y)?.track.id ?? from
-            guard start != c.start || target != from else { return }
-            var args: [String: JSONValue] = ["id": .string(c.id.raw), "start": .number(start.seconds)]
-            if target != from { args["track"] = .string(target.raw) }
-            Task { await owner.runTool("clip.move", .object(args)) }
-        case .trim(let c, let edge):
-            let t = trimmedTime(c, edge, at: p.x)
-            guard t != (edge == .start ? c.start : c.end) else { return }
-            Task { await owner.runTool("clip.trim", .object(["id": .string(c.id.raw), "edge": .string(edge.rawValue), "time": .number(t.seconds)])) }
+        guard let d = drag else { return }
+        if dragStarted, case .scrub = d {} else if dragStarted, let last = lastDrag, last.locationInWindow != e.locationInWindow {
+            lastDrag = e
+            modifiers = e.modifierFlags
+            followMouse()
+        }
+        drag = nil
+        if !dragStarted, case .move(let id, _) = d, !e.modifierFlags.contains(.shift) { selection = [id] }
+        guard dragStarted, let command = plan?.command, let owner else { return endDrag() }
+        scrollTimer?.invalidate()
+        scrollTimer = nil
+        lastDrag = nil
+        // The result stays on screen until the project has it.
+        plan?.floats = false
+        let count = dragCount
+        Task {
+            await owner.perform(command)
+            if dragCount == count || drag == nil { endDrag() }
         }
     }
+
+    // MARK: what a drag does
+
+    /// Works out the edit for where the mouse is now, on the project as it is now.
+    private func updatePlan() {
+        guard let p = project else { plan = nil; return }
+        switch drag {
+        case .trim(let id, let edge, let grab): plan = trimPlan(id, edge, grab, p)
+        case .move(let id, let grab): plan = movePlan(id, grab, p)
+        case .scrub, .mark, nil: return
+        }
+        if plan == nil { dropDrag() }   // the clip is gone
+    }
+
+    /// `command` on a copy of the project; nil when it cannot be done.
+    private func applied(_ command: any EditorCommand, to p: Project) -> (command: any EditorCommand, project: Project)? {
+        var c = command, q = p
+        do {
+            try c.prepare(in: q)
+            try c.apply(to: &q)
+        } catch { return nil }
+        return (c, q)
+    }
+
+    private func trimPlan(_ id: EntityID, _ edge: TrimClip.Edge, _ grab: CGFloat, _ p: Project) -> Plan? {
+        guard let (ti, ci) = try? p.locate(clip: id) else { return nil }
+        let c = p.tracks[ti].clips[ci]
+        let other = modifiers.contains(.option), roll = modifiers.contains(.command)
+        let mouse = freeTime(atX: dragPoint.x - grab)
+        guard let first = try? HandEdit.trim(id, edge, to: mouse, other: other, roll: roll, in: p) else { return nil }
+        // Clips that will follow the edge are no place to snap to.
+        let following = first.mode == .ripple ? Set(p.tracks[ti].clips[ci...].map(\.id)) : [id]
+        let wanted = snapped(mouse, excluding: following)
+        guard let t = try? HandEdit.trim(id, edge, to: wanted, other: other, roll: roll, in: p) else { return nil }
+        let longer = edge == .end ? t.by : .zero - t.by
+        var out = Plan(command: nil, project: p, clips: [id], limited: t.limited)
+        if t.by != .zero, let done = applied(TrimClip(id: id, edge: edge, by: t.by, mode: t.mode), to: p) {
+            out.command = done.command
+            out.project = done.project
+        }
+        if t.mode == .ripple, edge == .start, t.by > .zero { out.shift = (id, t.by) }
+        if wanted != mouse, !t.limited { out.snappedTo = wanted }
+        out.label = String(format: "%+.2f s   %.2f s", longer.seconds, (c.duration + longer).seconds)
+        if t.limited, longer >= .zero, let room = try? p.room(c), longer >= (edge == .end ? room.end : room.start) {
+            out.label += edge == .end ? "   end of the file" : "   start of the file"
+        }
+        if t.mode == .roll { out.label = String(format: "cut %+.2f s", t.by.seconds) }
+        owner?.previewEdge(of: c, edge, by: t.by)
+        return out
+    }
+
+    private func movePlan(_ id: EntityID, _ grab: CGFloat, _ p: Project) -> Plan? {
+        guard let (ti, ci) = try? p.locate(clip: id) else { return nil }
+        let from = p.tracks[ti], c = from.clips[ci]
+        var ids: Set<EntityID> = [id]
+        if selection.contains(id) {
+            // Several clips move together: on the main track in its order, elsewhere in time.
+            for t in p.tracks where !t.locked && (from.kind == .main ? t.id == from.id : t.kind != .main) {
+                ids.formUnion(t.clips.lazy.map(\.id).filter(selection.contains))
+            }
+        }
+        let still = Plan(command: nil, project: p, clips: ids)
+        let mouse = freeTime(atX: dragPoint.x - grab)
+        let start = Time.max(.zero, movedStart(c, wanted: mouse, moving: ids))
+
+        if from.kind != .main, ids.count > 1 {
+            let frames = Int((start - c.start).ticks / p.settings.frameRate.frameDuration.ticks)
+            guard frames != 0 else { return still }
+            // Where they do not fit they stay where they last did.
+            guard let done = applied(NudgeClips(ids: ids.sorted(), frames: frames), to: p) else {
+                return plan.map { $0.command is NudgeClips && $0.clips == ids ? $0 : still } ?? still
+            }
+            return Plan(command: done.command, project: done.project, clips: ids, snappedTo: start == mouse ? nil : start,
+                        label: MainWindowController.format(start))
+        }
+
+        func onto(_ t: Track) -> Plan? {
+            if t.kind == .main {
+                let before = HandEdit.dropBefore(time(atX: dragPoint.x), on: t, dragging: ids)
+                guard let done = applied(ReorderClips(ids: ids.sorted(), before: before, track: t.id), to: p) else { return nil }
+                var out = still
+                out.floats = true
+                if done.project.tracks.map({ $0.clips.map(\.id) }) != p.tracks.map({ $0.clips.map(\.id) }) {
+                    out.command = done.command
+                    out.project = done.project
+                }
+                return out
+            }
+            guard ids.count == 1 else { return nil }
+            let free = HandEdit.freeStart(near: start, length: c.duration, on: t, ignoring: ids)
+            guard t.id != from.id || free != c.start else { return still }
+            guard let done = applied(MoveClip(id: id, start: free, track: t.id == from.id ? nil : t.id), to: p) else { return nil }
+            return Plan(command: done.command, project: done.project, clips: ids, snappedTo: free == start && start != mouse ? free : nil,
+                        label: MainWindowController.format(free))
+        }
+        // A track that cannot take the clip (locked, or sound over picture): its own.
+        let under = row(atY: dragPoint.y).flatMap { r in p.tracks.first { $0.id == r.track.id } }
+        return under.flatMap(onto) ?? onto(from) ?? still
+    }
+
+    // MARK: cursors
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for a in trackingAreas where a.owner === self { removeTrackingArea(a) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with e: NSEvent) {
+        guard drag == nil else { return }
+        (edge(at: convert(e.locationInWindow, from: nil)) == nil ? NSCursor.arrow : .resizeLeftRight).set()
+    }
+
+    override func mouseExited(with e: NSEvent) { if drag == nil { NSCursor.arrow.set() } }
 
     private var scrubTask: Task<Void, Never>?
     private func scrub(to px: CGFloat) {
@@ -342,42 +589,26 @@ final class TimelineView: NSView {
         }
     }
 
-    /// Times an edge snaps to: other clips' edges and the playhead.
-    private func snapTargets(excluding id: EntityID) -> [Time] {
-        var out = [playhead, .zero] + (project?.markers.map(\.time) ?? [])
-        for r in rows { for c in r.track.clips where c.id != id { out += [c.start, c.end] } }
-        return out
-    }
-
-    /// `t`, pulled to the nearest edge or the playhead when it is close on screen.
-    private func snapped(_ t: Time, excluding id: EntityID) -> Time {
-        let best = snapTargets(excluding: id).min { abs($0.seconds - t.seconds) < abs($1.seconds - t.seconds) }
-        guard let best, abs(CGFloat(best.seconds - t.seconds)) * pps <= snapDistance else { return t }
+    /// `t`, pulled to the nearest clip edge, marker or the playhead when it is close on screen.
+    private func snapped(_ t: Time, excluding ids: Set<EntityID>) -> Time {
+        guard let p = project else { return t }
+        let reach = Time(seconds: Double(snapDistance / pps)).ticks
+        var best = t, distance = reach + 1
+        func offer(_ x: Time) {
+            let d = abs((x - t).ticks)
+            if d < distance { (best, distance) = (x, d) }
+        }
+        offer(playhead)
+        offer(.zero)
+        for m in p.markers { offer(m.time) }
+        for track in p.tracks { for c in track.clips where !ids.contains(c.id) { offer(c.start); offer(c.end) } }
         return best
     }
 
-    /// Where a trimmed edge goes: snapped, never past the clip's neighbours
-    /// on its track (or past its own other edge).
-    private func trimmedTime(_ c: Clip, _ edge: TrimClip.Edge, at px: CGFloat) -> Time {
-        var t = snapped(time(atX: px), excluding: c.id)
-        guard let track = rows.first(where: { $0.track.clips.contains { $0.id == c.id } })?.track,
-              let i = track.clips.firstIndex(where: { $0.id == c.id }) else { return t }
-        let frame = project?.settings.frameRate.frameDuration ?? Time(ticks: 1)
-        if edge == .start {
-            if i > 0 { t = Time.max(t, track.clips[i - 1].end) }
-            t = Time.min(t, c.end - frame)
-        } else {
-            if i + 1 < track.clips.count { t = Time.min(t, track.clips[i + 1].start) }
-            t = Time.max(t, c.start + frame)
-        }
-        return t
-    }
-
     /// Where a dragged clip starts: its start or its end snaps, whichever is closer.
-    private func movedStart(_ c: Clip, grab: CGFloat, at px: CGFloat) -> Time {
-        let start = time(atX: px - grab)
-        let byStart = snapped(start, excluding: c.id)
-        let byEnd = snapped(start + c.duration, excluding: c.id) - c.duration
+    private func movedStart(_ c: Clip, wanted start: Time, moving: Set<EntityID>) -> Time {
+        let byStart = snapped(start, excluding: moving)
+        let byEnd = snapped(start + c.duration, excluding: moving) - c.duration
         let ds = abs(byStart.seconds - start.seconds), de = abs(byEnd.seconds - start.seconds)
         if byStart != start, ds <= de || byEnd == start { return byStart }
         if byEnd != start, byEnd.ticks >= 0 { return byEnd }
@@ -389,7 +620,7 @@ final class TimelineView: NSView {
     override func draw(_ dirty: NSRect) {
         NSColor(white: 0.12, alpha: 1).setFill()
         dirty.fill()
-        guard let p = project else {
+        guard let p = shown else {
             let s = NSAttributedString(string: "No project open", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 13)])
             s.draw(at: NSPoint(x: 20, y: 40))
             return
@@ -401,13 +632,17 @@ final class TimelineView: NSView {
         for r in rows where NSRect(x: dirty.minX, y: r.y, width: dirty.width, height: r.height).intersects(dirty) {
             NSColor(white: r.track.kind == .main ? 0.17 : 0.15, alpha: 1).setFill()
             NSRect(x: dirty.minX, y: r.y, width: dirty.width, height: r.height).fill()
-            var i = r.track.firstClipIndex(endingAfter: t0)
+            // An edge being trimmed stays under the mouse; what follows it is drawn with it.
+            let shift = plan?.shift.flatMap { s in r.track.clips.firstIndex { $0.id == s.from }.map { (from: $0, by: s.by) } }
+            var i = r.track.firstClipIndex(endingAfter: Time.max(.zero, t0 - (shift?.by ?? .zero)))
             while i < r.track.clips.count, r.track.clips[i].start < t1 {
-                drawClip(r.track.clips[i], in: r, project: p)
+                var c = r.track.clips[i]
+                if let shift, i >= shift.from { c.start = c.start + shift.by }
+                drawClip(c, in: r, project: p, alpha: plan?.floats == true && plan!.clips.contains(c.id) ? 0.3 : 1)
                 i += 1
             }
         }
-        drawDragPreview()
+        drawFloating(p)
         drawRuler(dirty, project: p)
         drawMarkers(dirty, project: p)
         if let m = markedRange {
@@ -428,6 +663,7 @@ final class TimelineView: NSView {
             label.draw(with: NSRect(x: h.minX + 8, y: h.minY + 5, width: header - 14, height: 14), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             for (flag, rect) in headerButtons(r) { drawHeaderButton(flag, on: r.track, in: rect) }
         }
+        drawPlan()
         // Playhead
         let px = x(playhead)
         NSColor.white.setFill()
@@ -440,8 +676,13 @@ final class TimelineView: NSView {
         tri.fill()
     }
 
-    private func drawClip(_ c: Clip, in r: Row, project p: Project) {
-        let rect = clipRect(c, in: r)
+    private func drawClip(_ c: Clip, in r: Row, project p: Project, alpha: CGFloat = 1, at place: NSRect? = nil) {
+        let rect = place ?? clipRect(c, in: r)
+        if alpha < 1 {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.cgContext.setAlpha(alpha)
+        }
+        defer { if alpha < 1 { NSGraphicsContext.restoreGraphicsState() } }
         let hf = (try? p.asset(c.asset).isHyperFrames) == true
         let base: NSColor = switch r.track.kind {
         case _ where hf: NSColor(calibratedRed: 0.78, green: 0.52, blue: 0.18, alpha: 1)
@@ -461,10 +702,17 @@ final class TimelineView: NSView {
             path.lineWidth = 1
             path.stroke()
         }
+        if highlight.contains(c.id) {
+            // Made by an agent: a ring inside the clip, apart from the selection's.
+            let ring = NSBezierPath(roundedRect: rect.insetBy(dx: min(3, rect.width / 3), dy: 3), xRadius: 3, yRadius: 3)
+            Self.agentColor.setStroke()
+            ring.lineWidth = 2
+            ring.stroke()
+        }
         drawWaveform(c, in: rect, sound: r.track.kind == .audio)
         guard rect.width > 34 else { return }
         let name = (try? p.asset(c.asset).name) ?? c.asset.raw
-        var text = hf ? "HyperFrames · \(name) · view-only" : name
+        var text = hf ? "HyperFrames · \(name)" : name
         if abs(c.speed - 1) > 0.001 { text += String(format: "  %.2f×", c.speed) }
         let label = NSAttributedString(string: text, attributes: [
             .foregroundColor: NSColor(white: 1, alpha: 0.9), .font: NSFont.systemFont(ofSize: 10)])
@@ -507,21 +755,42 @@ final class TimelineView: NSView {
         path.fill()
     }
 
-    private func drawDragPreview() {
-        guard let d = drag else { return }
-        switch d {
-        case .scrub, .mark: return
-        case .move(let c, let from, let grab):
-            guard dragStarted, let r = row(atY: dragPoint.y) ?? rows.first(where: { $0.track.id == from }) else { return }
-            let start = movedStart(c, grab: grab, at: dragPoint.x)
-            let rect = NSRect(x: x(start), y: r.y + 3, width: CGFloat(c.duration.seconds) * pps, height: r.height - 6)
-            NSColor(white: 1, alpha: 0.25).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
-        case .trim(let c, let edge):
-            guard dragStarted else { return }
-            NSColor.systemYellow.setFill()
-            NSRect(x: x(trimmedTime(c, edge, at: dragPoint.x)) - 1, y: rulerHeight, width: 2, height: bounds.height).fill()
+    /// What agents did is marked in this colour.
+    static let agentColor = NSColor(calibratedRed: 1, green: 0.72, blue: 0.3, alpha: 1)
+
+    /// The clips being moved in the main track's order, at the mouse.
+    private func drawFloating(_ p: Project) {
+        guard let plan, plan.floats, case .move(let id, let grab) = drag,
+              let r = rows.first(where: { r in r.track.clips.contains { $0.id == id } }) else { return }
+        var at = dragPoint.x - grab
+        let moving = r.track.clips.filter { plan.clips.contains($0.id) }
+        for c in moving.prefix(while: { $0.id != id }) { at -= CGFloat(c.duration.seconds) * pps }
+        for c in moving {
+            var rect = clipRect(c, in: r)
+            rect.origin.x = at
+            at += rect.width
+            drawClip(c, in: r, project: p, alpha: 0.85, at: rect.offsetBy(dx: 0, dy: -3))
         }
+    }
+
+    /// The line where a drag snapped and the label next to the mouse.
+    private func drawPlan() {
+        guard let plan, drag != nil else { return }
+        if let t = plan.snappedTo {
+            NSColor.systemYellow.setFill()
+            NSRect(x: x(t) - 0.5, y: rulerHeight, width: 1, height: bounds.height - rulerHeight).fill()
+        }
+        guard !plan.label.isEmpty else { return }
+        let text = NSAttributedString(string: plan.label, attributes: [
+            .foregroundColor: plan.limited ? NSColor.systemOrange : NSColor.white,
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)])
+        let size = text.size()
+        var box = NSRect(x: dragPoint.x + 14, y: dragPoint.y - 26, width: size.width + 14, height: size.height + 6)
+        box.origin.x = max(visibleRect.minX + header + 4, min(box.minX, visibleRect.maxX - box.width - 4))
+        box.origin.y = max(visibleRect.minY + 2, box.minY)
+        NSColor(white: 0, alpha: 0.85).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
+        text.draw(at: NSPoint(x: box.minX + 7, y: box.minY + 3))
     }
 
     // MARK: track header buttons

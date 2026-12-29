@@ -63,10 +63,12 @@ public final class HTTPTransport: @unchecked Sendable {
         switch method {
         case "POST":
             var extra: [String: String] = [:]
-            if body.range(of: Data("\"initialize\"".utf8)) != nil {
-                extra["Mcp-Session-Id"] = UUID().uuidString.lowercased()
+            var client = headers["mcp-session-id"]
+            if client == nil, body.range(of: Data("\"initialize\"".utf8)) != nil {
+                client = UUID().uuidString.lowercased()
+                extra["Mcp-Session-Id"] = client
             }
-            guard let reply = await handler.handle(body) else { return (202, extra, Data()) }
+            guard let reply = await handler.handle(body, client: client ?? "http") else { return (202, extra, Data()) }
             extra["Content-Type"] = "application/json"
             return (200, extra, reply)
         case "GET":

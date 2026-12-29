@@ -18,7 +18,7 @@ extension MainWindowController {
             let path = (try args.requiredString("media") as NSString).expandingTildeInPath
             let cuts = try args.int("cuts") ?? 500
             guard (2...5000).contains(cuts) else { throw EditorError.invalid("cuts must be 2 to 5000", parameter: "cuts") }
-            return await w.value.perfTest(media: path, cuts: cuts)
+            return await EditContext.$current.withValue(EditContext(author: .person)) { await w.value.perfTest(media: path, cuts: cuts) }
         }
     }
 

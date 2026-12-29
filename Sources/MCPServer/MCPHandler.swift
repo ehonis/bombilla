@@ -11,6 +11,7 @@ public struct MCPHandler: Sendable {
     public let editor: Editor
     let tools: [String: Tool]
     let toolList: JSONValue
+    private let clients = Clients()
 
     /// `tools` defaults to the catalog; the app adds the tools that need the
     /// media engine (playback, frames).
@@ -27,20 +28,20 @@ public struct MCPHandler: Sendable {
     public static func mcpName(_ name: String) -> String { name.replacingOccurrences(of: ".", with: "_") }
 
     /// Handles one message or a batch. Returns nil when there is nothing to
-    /// send back (only notifications).
-    public func handle(_ data: Data) async -> Data? {
+    /// send back (only notifications). `client` names the connection.
+    public func handle(_ data: Data, client: String = "local") async -> Data? {
         guard let message = try? JSONValue.parse(data) else {
             return try? Self.error(id: .null, code: -32700, "parse error").data()
         }
         if case .array(let batch) = message {
             var replies: [JSONValue] = []
-            for m in batch { if let r = await handle(message: m) { replies.append(r) } }
+            for m in batch { if let r = await handle(message: m, client: client) { replies.append(r) } }
             return replies.isEmpty ? nil : try? JSONValue.array(replies).data()
         }
-        return try? await handle(message: message)?.data()
+        return try? await handle(message: message, client: client)?.data()
     }
 
-    func handle(message m: JSONValue) async -> JSONValue? {
+    func handle(message m: JSONValue, client: String = "local") async -> JSONValue? {
         guard let method = m["method"]?.stringValue else {
             return Self.error(id: m["id"] ?? .null, code: -32600, "invalid request")
         }
@@ -49,6 +50,7 @@ public struct MCPHandler: Sendable {
         let params = m["params"] ?? .object([:])
         switch method {
         case "initialize":
+            await clients.named(client, params["clientInfo"]?["title"]?.stringValue ?? params["clientInfo"]?["name"]?.stringValue)
             let asked = params["protocolVersion"]?.stringValue ?? ""
             let version = Self.supportedVersions.contains(asked) ? asked : Self.supportedVersions[1]
             return Self.result(id: id, .object([
@@ -65,15 +67,55 @@ public struct MCPHandler: Sendable {
             guard let name = params["name"]?.stringValue, let tool = tools[name] else {
                 return Self.error(id: id, code: -32602, "unknown tool \(params["name"]?.stringValue ?? "")")
             }
-            return Self.result(id: id, await call(tool, params["arguments"]))
+            return Self.result(id: id, await call(tool, params["arguments"], client: client))
         default:
             return Self.error(id: id, code: -32601, "method not found: \(method)")
         }
     }
 
-    func call(_ tool: Tool, _ arguments: JSONValue?) async -> JSONValue {
-        do {
+    /// A command as others see it; long arguments (imported files) are left out.
+    private static func short(_ c: StoredCommand) -> JSONValue {
+        guard let v = try? JSONValue(encoding: c), let size = try? JSONEncoder().encode(v).count, size <= 600 else {
+            return .object(["name": .string(c.name)])
+        }
+        return v
+    }
+
+    /// Runs a tool as this client: its changes carry its name, and it is told
+    /// what others changed since it last looked.
+    private func run(_ tool: Tool, _ arguments: JSONValue?, client: String) async throws -> JSONValue {
+        let session = await editor.session
+        let revision = await session?.revision
+        let me = EditContext(author: await clients.author(client),
+                             seen: session == nil ? nil : await clients.seen(client, in: session!.instanceID))
+        return try await EditContext.$current.withValue(me) {
+            let news = tool.access == .read ? await session?.unseen() ?? [] : []
             var value = try await tool.call(editor, arguments: arguments)
+            let now = await editor.session
+            guard let now else { return value }
+            if tool.access == .read, let revision, now.instanceID == session?.instanceID {
+                if !news.isEmpty, case .object(var o) = value {
+                    o["changedByOthers"] = .array(news.suffix(20).map { r in
+                        .object(["revision": .number(Double(r.revision)), "by": .string(r.by.rawValue), "op": .string(r.op.rawValue),
+                                 "commands": .array((r.commands ?? []).prefix(10).map(Self.short))])
+                    })
+                    value = .object(o)
+                }
+                await clients.saw(client, revision, in: now.instanceID)
+            } else if now.instanceID != session?.instanceID {
+                // A project it just made or opened.
+                if let opened = value["revision"]?.intValue { await clients.saw(client, opened, in: now.instanceID) }
+            } else if arguments?["ifRevision"]?.intValue != nil, let revision, let own = await now.lastChange(by: me.author, after: revision) {
+                // It named the revision it edited, so it knew everything up to it.
+                await clients.saw(client, own, in: now.instanceID)
+            }
+            return value
+        }
+    }
+
+    func call(_ tool: Tool, _ arguments: JSONValue?, client: String = "local") async -> JSONValue {
+        do {
+            var value = try await run(tool, arguments, client: client)
             // A tool may return pictures under "images": each becomes an image
             // content block the model can see.
             var blocks: [JSONValue] = []
@@ -160,10 +202,48 @@ public struct MCPHandler: Sendable {
     Start with agent_onboard: one call gives the rules, the tool map, the open project in brief,
     its notes (spec and progress in full) and what changed since they were written.
     Keep your own spec and progress in the project with notes_write, so the next session starts from them.
+    A person has the project open and edits it too. When they say "this" or "here", ui_state shows what they
+    have selected and where the playhead is. Call edit_begin with a few words at the start of each request.
+    If they changed something you have not seen, your edit is refused and nothing is lost: read again, then retry.
     Times are timeline seconds snapped to the frame grid. Use batch_apply for many edits (one step, one undo).
     """
 }
 
 extension Parameter.Kind {
     var isSeconds: Bool { if case .seconds = self { true } else { false } }
+}
+
+/// What the server remembers about each connected agent.
+private actor Clients {
+    private struct Client { var name: String?; var project: UUID?; var seen = -1 }
+    private var all: [String: Client] = [:]
+
+    func named(_ id: String, _ name: String?) {
+        var c = known(id)
+        c.name = name
+        all[id] = c
+    }
+
+    /// Connections are never announced as closed, so past 500 all start over:
+    /// one still in use then has to look at the project again.
+    private func known(_ id: String) -> Client {
+        if let c = all[id] { return c }
+        if all.count >= 500 { all.removeAll() }
+        return Client()
+    }
+
+    func author(_ id: String) -> Author { Author(kind: .agent, name: all[id]?.name, id: "agent:" + id) }
+
+    /// The last revision the client saw of this project; -1: nothing yet.
+    func seen(_ id: String, in project: UUID) -> Int {
+        guard let c = all[id], c.project == project else { return -1 }
+        return c.seen
+    }
+
+    func saw(_ id: String, _ revision: Int, in project: UUID) {
+        var c = known(id)
+        c.seen = c.project == project ? max(c.seen, revision) : revision
+        c.project = project
+        all[id] = c
+    }
 }

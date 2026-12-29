@@ -11,7 +11,7 @@ extension MainWindowController {
     func appTools() -> [Tool] {
         let w = AppBox(value: self)
         return [
-            Tool("ui.state", .read, "What the app window shows: the open project, the timeline's selection, playhead and zoom, which side panel is open, and what the colour and effects panels act on.") { _, _ in
+            Tool("ui.state", .read, "What the person is looking at: the open project, the playhead, the clips they selected, the clip under the playhead, the part of the timeline in view, a range they marked and which side panel is open. Start here when they say \"this\" or \"here\".") { _, _ in
                 await MainActor.run { w.value.uiState() }
             },
             Tool("ui.screenshot", .read, "A picture of the app window as it is on screen: the player's frame, the panels and the timeline. Works with the window covered or the display asleep.", [
@@ -80,7 +80,8 @@ extension MainWindowController {
                 Parameter("media", .string, "A video file to build the scratch project from", required: true),
             ]) { _, args in
                 let path = (try args.requiredString("media") as NSString).expandingTildeInPath
-                return await w.value.selfTest(media: path)
+                // The test works the window as a person does.
+                return await EditContext.$current.withValue(EditContext(author: .person)) { await w.value.selfTest(media: path) }
             },
         ]
     }
@@ -88,14 +89,44 @@ extension MainWindowController {
     func uiState() -> JSONValue {
         let t = timeline
         let side = (window?.contentView?.firstSubview(of: NSTabView.self))?.selectedTabViewItem?.label
+        func span(_ a: Time, _ b: Time) -> JSONValue { .object(["start": .number(a.seconds), "end": .number(b.seconds)]) }
+        func detail(_ c: Clip, on track: Track) -> JSONValue {
+            .object(["id": .string(c.id.raw), "track": .string(track.id.raw), "kind": .string(track.kind.rawValue),
+                     "name": .string((try? project?.asset(c.asset).name) ?? c.asset.raw),
+                     "start": .number(c.start.seconds), "end": .number(c.end.seconds)])
+        }
+        let tracks = project?.tracks ?? []
+        let playhead = t.pendingSeek ?? t.playhead
         return .object([
             "project": project.map { .string($0.name) } ?? .null,
+            "path": project == nil ? .null : window?.representedURL.map { .string($0.path) } ?? .null,
+            "revision": project == nil ? .null : .number(Double(revision)),
+            "playhead": .number(playhead.seconds),
+            "playing": .bool(runtime.player.isPlaying),
             "selection": .array(t.selection.sorted().map { .string($0.raw) }),
-            "playhead": .number(t.playhead.seconds),
+            "selectedClips": .array(tracks.flatMap { track in track.clips.filter { t.selection.contains($0.id) }.map { detail($0, on: track) } }),
+            // Top picture first, sound last.
+            "underPlayhead": .array((tracks.filter { $0.kind != .audio }.reversed() + tracks.filter { $0.kind == .audio }).compactMap { track in
+                track.clipIndex(containing: playhead).map { detail(track.clips[$0], on: track) }
+            }),
+            "visible": project == nil ? .null : span(t.visibleTimes.start, t.visibleTimes.end),
+            "markedRange": t.markedRange.map { span($0.start, $0.end) } ?? .null,
             "pixelsPerSecond": .number(Double(t.pixelsPerSecond)),
             "panel": side.map { .string($0) } ?? .null,
             "panelsActOn": .array(lastPanelTarget.map { .string($0.raw) }),
         ])
+    }
+
+    /// The window as the screen shows it, asked of the window server. The
+    /// call is no longer in the SDK (its successor needs the screen recording
+    /// permission even for a program's own window), so it is looked up; nil
+    /// when it is gone or the window is not on a display.
+    private func windowServerPicture() -> CGImage? {
+        typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let w = window, w.isVisible, !w.isMiniaturized,
+              let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        let only = CGWindowListOption.optionIncludingWindow.rawValue, noShadow = CGWindowImageOption.boundsIgnoreFraming.rawValue
+        return unsafeBitCast(f, to: Create.self)(.null, only, UInt32(w.windowNumber), noShadow)?.takeRetainedValue()
     }
 
     /// The window drawn into an image. The player's picture comes from another
@@ -105,6 +136,7 @@ extension MainWindowController {
               let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else {
             throw EditorError(.io, "the app has no window to draw")
         }
+        if let image = windowServerPicture() { return image }
         frameView.cacheDisplay(in: frameView.bounds, to: rep)
         if let built = runtime.player.built, project != nil, built.duration > .zero,
            let frame = try? await FrameCapture.timelineFrame(built, at: runtime.player.currentTime, maxWidth: 1920),
@@ -218,11 +250,88 @@ extension MainWindowController {
             }
             ok = await until { abs((self.clip(await self.currentProject(), o1)?.end.seconds ?? 0) - 10) < frame * 1.5 }
             check("dragging an end edge trims", ok, "end \(clip(await currentProject(), o1)?.end.seconds ?? -1)")
+            // The main track: the rest follows an edge, clips change places, and
+            // the window shows it all before anything is applied.
+            func mainClips() async -> [Clip] { await currentProject()?.tracks.first?.clips ?? [] }
+            func layout(_ cs: [Clip]) -> String { cs.map { "\($0.id.raw.suffix(4)) \($0.start.seconds)-\($0.end.seconds)" }.joined(separator: ", ") }
+            func undoLast() async {
+                let r = await rev()
+                _ = handleKey("cmd+z")
+                _ = await until { await rev() > r }
+                _ = await until { self.revision > r }
+            }
+            func edgeDrag(_ at: Double, _ dx: CGFloat, by seconds: Double, _ flags: NSEvent.ModifierFlags = []) {
+                guard let p = timeline.point(at: Time(seconds: at), track: main) else { return }
+                drag(NSPoint(x: p.x + dx, y: p.y), NSPoint(x: p.x + dx + seconds * pps, y: p.y), flags)
+            }
+            if let p = timeline.point(at: Time(seconds: 4), track: main) {
+                r0 = await rev()
+                let a = NSPoint(x: p.x - 2, y: p.y)
+                timeline.mouseDown(with: mouse(.leftMouseDown, a))
+                for k in 1...6 { timeline.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: a.x + CGFloat(k) * pps / 6, y: a.y))) }
+                let live = timeline.shown?.tracks.first?.clips ?? []
+                let picture = await until(4) { self.previewShown }
+                let same = await rev() == r0
+                check("while an edge is dragged the timeline shows the result and the player its frame, and nothing is applied",
+                      live.count == 2 && live[0].end == Time(seconds: 5) && live[1].start == Time(seconds: 5) && picture && same,
+                      "\(layout(live)), picture \(picture), unchanged \(same)")
+                let cancelled = timeline.cancelDrag()
+                timeline.mouseUp(with: mouse(.leftMouseUp, a))
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                let still = await rev() == r0
+                check("Escape cancels a drag", cancelled && still && timeline.shown == project)
+            }
+            edgeDrag(4, -2, by: 1)
+            ok = await until { let m = await mainClips(); return m.count == 2 && m[0].end == Time(seconds: 5) && m[1].start == Time(seconds: 5) && m[1].end == Time(seconds: 9) }
+            check("pulling a clip's end past the cut shows more of it and pushes the rest", ok, layout(await mainClips()))
+            await undoLast()
+            edgeDrag(4, 2, by: -1)
+            ok = await until { let m = await mainClips(); return m.count == 2 && m[1].start == Time(seconds: 4) && m[1].end == Time(seconds: 9) && m[1].sourceStart == Time(seconds: 19) }
+            check("pulling a clip's start back shows what came before", ok, layout(await mainClips()))
+            await undoLast()
+            edgeDrag(4, -2, by: 1, .command)
+            ok = await until { let m = await mainClips(); return m.count == 2 && m[0].end == Time(seconds: 5) && m[1].start == Time(seconds: 5) && m[1].end == Time(seconds: 8) }
+            check("⌘ moves the cut between two clips", ok, layout(await mainClips()))
+            await undoLast()
+            if let p = timeline.point(at: Time(seconds: 1), track: main) { drag(p, NSPoint(x: p.x + 6 * pps, y: p.y)) }
+            ok = await until { let m = await mainClips(); return m.map(\.id) == [c2, c1] && m[1].start == Time(seconds: 4) }
+            check("dragging a clip past another swaps them, with no gap", ok, layout(await mainClips()))
+            await undoLast()
+            _ = await until { self.timeline.project?.tracks.first?.clips.map(\.id) == [c1, c2] }
+
+            // An agent's edits: marked on the timeline, taken back together.
+            let agent = EditContext(author: Author(kind: .agent, name: "self-test", id: "self-test"))
             r0 = await rev()
-            if let p = timeline.point(at: Time(seconds: 4), track: main) { drag(NSPoint(x: p.x + 2, y: p.y), NSPoint(x: p.x + 2 - pps, y: p.y)) }
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            check("a trim into the neighbouring clip stops at it", clip(await currentProject(), c2)?.start == Time(seconds: 4) && message?.0.contains("overlap") != true,
-                  "start \(clip(await currentProject(), c2)?.start.seconds ?? -1)")
+            try await EditContext.$current.withValue(agent) {
+                _ = try await call("edit.begin", ["title": .string("shorter")])
+                _ = try await call("clip.trim", ["id": .string(c1.raw), "edge": .string("end"), "by": .number(-1), "mode": .string("ripple")])
+                _ = try await call("clip.setAudio", ["ids": .array([.string(c1.raw)]), "gainDB": .number(-3)])
+            }
+            ok = await until { self.timeline.highlight == [c1] && !self.agentPill.isHidden }
+            check("an agent's edits are marked, and only the clips it changed", ok, "\(timeline.highlight), \(agentRun.map(AgentPill.describe) ?? "no run")")
+            await undoLast()
+            ok = await until { let m = await mainClips(); return m.first?.duration == Time(seconds: 4) && m.first?.gainDB == 0 && self.agentPill.isHidden && self.timeline.highlight.isEmpty }
+            check("one undo takes back everything the agent did", ok, layout(await mainClips()))
+
+            // The person's drag, an agent's edit, a drag again: undo goes back through them in that order.
+            var states = [await mainClips()]
+            edgeDrag(4, -2, by: 1)
+            _ = await until { await mainClips() != states[0] && self.timeline.project?.tracks.first?.clips.first?.end == Time(seconds: 5) }
+            states.append(await mainClips())
+            try await EditContext.$current.withValue(agent) {
+                _ = try await call("clip.trim", ["id": .string(c2.raw), "edge": .string("end"), "by": .number(-2), "mode": .string("ripple")])
+            }
+            _ = await until { self.timeline.highlight == [c2] }
+            states.append(await mainClips())
+            edgeDrag(5, -2, by: -2)
+            _ = await until { await mainClips() != states[2] && self.timeline.project?.tracks.first?.clips.first?.end == Time(seconds: 3) }
+            let edits = await rev() - r0
+            var inOrder = true
+            for want in states.reversed() {
+                await undoLast()
+                inOrder = await mainClips() == want && inOrder
+            }
+            check("hand and agent edits undo in the order they were made", inOrder && edits >= 3, layout(await mainClips()))
 
             // Scrubbing and every shortcut.
             if let p = timeline.point(at: Time(seconds: 2.5), track: main) { drag(NSPoint(x: p.x, y: timeline.rulerY), NSPoint(x: p.x, y: timeline.rulerY)) }

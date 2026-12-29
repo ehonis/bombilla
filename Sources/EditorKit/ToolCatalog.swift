@@ -148,19 +148,35 @@ public enum ToolCatalog {
                         "revision": .number(Double(r.revision)), "op": .string(r.op.rawValue),
                         "at": .string(ISO8601DateFormatter().string(from: r.at)),
                         "commands": .array((r.commands ?? []).map { .string($0.name) }),
+                        "by": .string(r.by.rawValue),
                     ]
+                    if let a = r.agent { o["agent"] = .string(a) }
+                    if let t = r.title { o["title"] = .string(t) }
                     if detail { o["detail"] = try JSONValue(encoding: r.commands ?? []) }
                     return .object(o)
                 }),
             ])
         },
-        Tool("history.undo", .write, "Undo the last change.") { editor, _ in
+        Tool("edit.begin", .manage, "Say what you are about to do, in a few words, at the start of each request (for example \"Tighten the intro\"). The person sees it on the timeline, and everything you change until the next edit.begin is one undo for them.", [
+            Parameter("title", .string, "What this set of edits does", required: true),
+        ]) { editor, args in
             let s = try await editor.requireSession()
-            return .object(["revision": .number(Double(try await s.undo()))])
+            let title = try args.requiredString("title").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { throw EditorError.invalid("title is empty", parameter: "title") }
+            await s.beginRun(String(title.prefix(80)))
+            return .object(["revision": .number(Double(await s.revision)), "title": .string(title)])
         },
-        Tool("history.redo", .write, "Redo the last undone change.") { editor, _ in
+        Tool("history.undo", .write, "Undo the last change.", [
+            Parameter("whole", .boolean, "Also undo the steps made in the same go: all of what an agent did for one request"),
+        ]) { editor, args in
             let s = try await editor.requireSession()
-            return .object(["revision": .number(Double(try await s.redo()))])
+            return .object(["revision": .number(Double(try await s.undo(whole: try args.bool("whole") ?? false)))])
+        },
+        Tool("history.redo", .write, "Redo the last undone change.", [
+            Parameter("whole", .boolean, "Also redo the steps made in the same go"),
+        ]) { editor, args in
+            let s = try await editor.requireSession()
+            return .object(["revision": .number(Double(try await s.redo(whole: try args.bool("whole") ?? false)))])
         },
         Tool("history.revertTo", .write, "Undo changes until the project is as it was at a revision.", [
             Parameter("revision", .integer, "Target revision", required: true),
