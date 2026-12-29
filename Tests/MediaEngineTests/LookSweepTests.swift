@@ -241,7 +241,10 @@ struct LookSweepTests {
     /// frame still fits a 60 fps frame.
     @Test func timedFullLookAt4KFitsAFrame() async throws {
         let (w, h) = (3840, 2160)
-        let look = LookRender.look { l in for s in Look.sliders { l[slider: s.name] = s.range.lowerBound < 0 ? 40 : 30 } }
+        let look = LookRender.look { l in
+            for s in Look.sliders { l[slider: s.name] = s.range.lowerBound < 0 ? 40 : 30 }
+            for b in HSLBand.allCases { l.hsl[b.rawValue] = HSLAdjust(hue: 20, saturation: 30, luminance: -20) }
+        }
         let pair = Unchecked((LookRender.buffer(w, h, kCVPixelFormatType_32BGRA), LookRender.buffer(w, h, kCVPixelFormatType_64RGBAHalf)))
         let layer = RenderLayer(transform: .identity, opacity: 1, sourceRotation: 0, look: LookUniforms(look))
         func once() async throws {

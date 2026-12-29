@@ -52,6 +52,7 @@ public struct LookUniforms: Sendable, Equatable {
             picks.append([Float(h), Float(mx > 0 ? d / mx : 0), Float(mx), Float(c.range / 360)])
             adj.append([v(c.adjust.hue), v(c.adjust.saturation), v(c.adjust.luminance), 1])
         }
+        out[4].w = out[6...].contains { $0 != .zero } || !picks.isEmpty ? 1 : 0
         while picks.count < 4 { picks.append(.zero); adj.append(.zero) }
         self.lut = lut
         if !l.curves.isEmpty {

@@ -115,7 +115,7 @@ struct LookParams {
     float4 a1;        // highlights, shadows, whites, blacks
     float4 a2;        // vibrance, clarity, temperature, tint
     float4 s0;        // sharpen, noise reduction, fade, vignette (each 0..1)
-    float4 s1;        // grain (its spread), enabled, frame seed, unused
+    float4 s1;        // grain (its spread), enabled, frame seed, whether bands or picked colours do something
     float4 texel;     // one source pixel in texture units (x, y), clarity radius in pixels (z)
     float4 bands[8];  // hue, saturation, luminance per HSL band (-1..1)
     float4 pick[4];   // picked colour: hue 0..1, saturation, value, reach (0..1 of the hue circle)
@@ -124,8 +124,6 @@ struct LookParams {
     float4 glow;      // strength, threshold, blur (parts of the shorter side), unused
     float4 glowTint;
 };
-
-constant float bandHue[8] = {0.0, 30.0/360.0, 60.0/360.0, 120.0/360.0, 180.0/360.0, 240.0/360.0, 270.0/360.0, 300.0/360.0};
 
 float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -144,14 +142,16 @@ float3 hsv2rgb(float3 c) {
 
 float hueDist(float a, float b) { float d = abs(a - b); return min(d, 1.0 - d); }
 
-/// Weight of band `i` at hue `h`: 1 at its centre, falling linearly to 0 at
-/// the centres of the bands on either side, so the weights of all bands add
-/// up to 1 and a band's own colour is touched by that band alone.
-float bandWeight(float h, int i) {
-    float c = bandHue[i];
-    float d = fract(h - c + 0.5) - 0.5;                       // signed offset, -0.5..0.5
-    float span = d >= 0.0 ? fract(bandHue[(i + 1) % 8] - c + 1.0) : fract(c - bandHue[(i + 7) % 8] + 1.0);
-    return max(0.0, 1.0 - abs(d) / span);
+/// Weights of bands `4 * j` to `4 * j + 3` at hue `h`: 1 at a band's centre,
+/// falling linearly to 0 at the centres of the bands on either side, so the
+/// weights of all bands add up to 1 and a band's own colour is touched by that
+/// band alone.
+constant float4 bandHue[2] = {float4(0, 0.08333333, 0.1666667, 0.3333333), float4(0.5, 0.6666667, 0.75, 0.8333333)};
+constant float4 bandUp[2] = {float4(12, 12, 6, 6), float4(6, 12, 12, 6)};      // one over the way to the next centre
+constant float4 bandDown[2] = {float4(6, 12, 12, 6), float4(6, 6, 12, 12)};    // and to the one before
+float4 bandWeights(float h, int j) {
+    float4 d = fract(h - bandHue[j] + 0.5) - 0.5;             // signed offset, -0.5..0.5
+    return max(0.0, 1.0 - max(d * bandUp[j], -d * bandDown[j]));
 }
 
 // A well mixed hash of three whole numbers (pcg3d, Jarzynski and Olano 2020).
@@ -163,11 +163,12 @@ uint3 pcg3d(uint3 v) {
     return v;
 }
 
-/// Three bell-curved random numbers for one grain, new in every frame.
+/// Three bell-curved random numbers for one grain, new in every frame: the
+/// sum of the four bytes of a hash, brought to a spread of 1 (at most 3.45).
 float3 grainCell(int2 at, uint seed) {
     uint3 a = pcg3d(uint3(uint(at.x + 65536), uint(at.y + 65536), seed));
-    float3 u = (float3(a >> 8u) + 0.5) / 16777216.0, v = float3(pcg3d(a ^ 0x9e3779b9u) >> 8u) / 16777216.0;
-    return clamp(sqrt(-2.0 * log(u)) * cos(6.2831853 * v), -3.5, 3.5);
+    a = (a & 0x00ff00ffu) + ((a >> 8u) & 0x00ff00ffu);
+    return (float3((a & 0xffffu) + (a >> 16u)) - 510.0) / 147.8;
 }
 
 /// Grain at a place given in pixels of a 1080 frame: coarser grain is smooth
@@ -330,12 +331,15 @@ float3 applyLook(float3 rgb, float l0, float blurSmall, float blurBig, constant 
     }
 
     // HSL: each band and each picked colour shifts hue, scales saturation and value.
+    if (k.s1.w == 0.0) return rgb;
     float3 hsv = rgb2hsv(max(rgb, 0.0));
     float colourful = smoothstep(0.04, 0.2, hsv.y);
     float dh = 0.0, ds = 0.0, dv = 0.0;
-    for (int i = 0; i < 8; i++) {
-        float w = bandWeight(hsv.x, i) * colourful;
-        dh += w * k.bands[i].x; ds += w * k.bands[i].y; dv += w * k.bands[i].z;
+    for (int j = 0; j < 2; j++) {
+        float4 w = bandWeights(hsv.x, j) * colourful;
+        constant float4 *b = k.bands + 4 * j;
+        float3 sum = w.x * b[0].xyz + w.y * b[1].xyz + w.z * b[2].xyz + w.w * b[3].xyz;
+        dh += sum.x; ds += sum.y; dv += sum.z;
     }
     for (int i = 0; i < 4; i++) {
         if (k.pickAdj[i].w < 0.5) continue;
@@ -429,34 +433,43 @@ struct Tables {
     constant float4 *curves;
 };
 
-template <typename Source>
-float lumaAt(Source src, float2 uv, constant LayerParams &p, Tables t) {
-    float y = src.luma(uv, p);
+/// A luma as the camera wrote it, in the picture the look works on. A mean of
+/// several is converted once, not each on its own.
+float lumaIn(float y, constant LayerParams &p, Tables t) {
     return p.input == 0 ? y : lum(fromCamera(float3(y), p.input, t.input));
 }
 
-/// The graded colour at a place, before what belongs to the whole picture.
+constant float2 outerRing[8] = {{1.000000, 0.000000}, {0.707107, 0.707107}, {0.000000, 1.000000}, {-0.707106, 0.707107}, {-1.000000, 0.000001}, {-0.707107, -0.707106}, {-0.000001, -1.000000}, {0.707106, -0.707108}};
+constant float2 innerRing[8] = {{0.923880, 0.382683}, {0.382684, 0.923879}, {-0.382683, 0.923880}, {-0.923879, 0.382684}, {-0.923880, -0.382683}, {-0.382684, -0.923879}, {0.382682, -0.923880}, {0.923879, -0.382685}};
+
+/// The luma around a place for clarity: two rings of 8 samples, at the clarity
+/// radius (texel.z, in pixels) and half of it, turned against each other.
 template <typename Source>
-float4 graded(Source src, float2 uv, constant LayerParams &p, constant LookParams &look, Tables tables) {
+float lumaAround(Source src, float2 uv, constant LayerParams &p, constant LookParams &look, Tables tables) {
+    float big = 0.0;
+    if (look.s1.y <= 0.5 || look.a2.y == 0.0) return big;
+    float2 r = look.texel.xy * look.texel.z;
+    for (int i = 0; i < 8; i++) big += 0.6 * src.luma(uv + outerRing[i] * r, p);
+    for (int i = 0; i < 8; i++) big += 0.4 * src.luma(uv + innerRing[i] * r * 0.5, p);
+    return lumaIn(big * 0.125, p, tables);
+}
+
+/// The graded colour at a place, before what belongs to the whole picture.
+/// `big` is `lumaAround` it; without `fine`, sharpen and noise reduction are
+/// left out.
+template <typename Source>
+float4 graded(Source src, float2 uv, float big, bool fine, constant LayerParams &p, constant LookParams &look, Tables tables) {
     float4 v = src.color(uv, p);
     float3 rgb = fromCamera(v.rgb, p.input, tables.input);
     if (look.s1.y > 0.5) {
-        float small = 0.0, big = 0.0, here = 0.0;
-        // Neighbourhood luma: 4 neighbours one pixel away; for clarity two
-        // rings of 8 samples, at the clarity radius (texel.z, in pixels) and
-        // half of it, turned against each other.
+        float small = 0.0, here = 0.0;
         if (look.s0.x != 0.0 || look.s0.y != 0.0 || look.a2.y != 0.0) {
             float2 t = look.texel.xy;
-            #define L(at) lumaAt(src, at, p, tables)
-            here = L(uv);
-            small = 0.25 * (L(uv + float2(t.x, 0)) + L(uv - float2(t.x, 0)) + L(uv + float2(0, t.y)) + L(uv - float2(0, t.y)));
-            if (look.a2.y != 0.0) {
-                for (int i = 0; i < 8; i++) {
-                    float a1 = float(i) * 0.785398, a2 = a1 + 0.392699;
-                    big += 0.6 * L(uv + float2(cos(a1), sin(a1)) * t * look.texel.z);
-                    big += 0.4 * L(uv + float2(cos(a2), sin(a2)) * t * look.texel.z * 0.5);
-                }
-                big *= 0.125;
+            here = small = lumaIn(src.luma(uv, p), p, tables);
+            if (fine && (look.s0.x != 0.0 || look.s0.y != 0.0)) {     // the 4 neighbours one pixel away
+                float sum = src.luma(uv + float2(t.x, 0), p) + src.luma(uv - float2(t.x, 0), p)
+                          + src.luma(uv + float2(0, t.y), p) + src.luma(uv - float2(0, t.y), p);
+                small = lumaIn(sum * 0.25, p, tables);
             }
         }
         rgb = applyLook(rgb, here, small, big, look);
@@ -476,17 +489,20 @@ float4 drawSource(VertexOut in, Source src, constant LayerParams &p, constant Lo
     if (p.glow == 1) {
         // Drawn small: four places in each pixel, so a small bright spot
         // does not come and go as it moves. What is under a box gives no light.
+        // The pixel is a fraction of the blur, so the four share what is around
+        // them, and detail of one pixel does not matter.
         float3 sum = 0.0;
+        float big = lumaAround(src, in.uv, p, look, tables);
         for (int k = 0; k < 4; k++) {
             float2 uv = in.uv + dx * (k % 2 == 0 ? -0.25 : 0.25) + dy * (k < 2 ? -0.25 : 0.25);
             if (covered(uv, boxes, p, box)) continue;
-            float4 c = graded(src, uv, p, look, tables);
+            float4 c = graded(src, uv, big, false, p, look, tables);
             sum += glowLight(c.rgb, look) * (p.alpha == 1 ? c.a : 1.0);
         }
         return float4(sum * 0.25, 1.0);
     }
     if (covered(in.uv, boxes, p, box)) return box * maskAt(in.position.xy, mask);
-    float4 c = graded(src, in.uv, p, look, tables);
+    float4 c = graded(src, in.uv, lumaAround(src, in.uv, p, look, tables), true, p, look, tables);
     if (look.s1.y > 0.5) c.rgb = applyFilm(c.rgb, in.uv, look.glow.x > 0.0 ? light.sample(s, in.uv).rgb : float3(0.0), look);
     return finish(c.rgb, c.a, p) * maskAt(in.position.xy, mask);
 }

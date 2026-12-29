@@ -370,7 +370,7 @@ A look holds the parameters below:
   touches its own colour and the hues between it and its neighbours, never a
   neighbour's own colour.
 - Evaluated per pixel rather than baked into a lookup table: simpler, and
-  fast enough for 4K playback: 6.0 ms a frame on an M6 for a 10-bit 4K picture with
+  fast enough for 4K playback: 3.0 ms a frame on an M6 for a 10-bit 4K picture with
   a log input, a LUT, curves, glow, grain and every slider set.
 - **Curves** go through their points as a natural cubic spline, held inside
   0 to 1, like ffmpeg's `curves`. They reach the shader as 256 steps, read
