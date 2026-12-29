@@ -74,19 +74,34 @@ final class WebLayer {
             }
         } catch {
             stuck = true
-            close()
+            await close()
             throw error
         }
     }
 
-    func close() {
+    func close() async {
         view.stopLoading()
-        // A page stuck in a loop would go on using a processor.
-        let kill = Selector(("_killWebContentProcess"))
-        if stuck, view.responds(to: kill) { view.perform(kill) }
+        // Its own task: closing goes on when the render was cancelled.
+        if stuck { await Task { await self.stop() }.value }
         view.navigationDelegate = nil
         window.contentView = nil
         window.close()
+    }
+
+    /// Ends the process of a page that does not answer: one stuck in a loop
+    /// would go on using a processor. Most are only busy with a frame and get
+    /// a second to finish it. The view stays whole until WebKit has noticed
+    /// the end; taking it apart before that crashed the app on macOS 26.
+    private func stop() async {
+        func wait(_ seconds: Double, for done: () -> Bool) async {
+            let end = ContinuousClock.now + .seconds(seconds)
+            while !done(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        await wait(1) { !loading.late || loading.gone }
+        let kill = Selector(("_killWebContentProcess"))
+        guard loading.late, !loading.gone, view.responds(to: kill) else { return }
+        view.perform(kill)
+        await wait(5) { loading.gone }
     }
 
     /// Moves the page on to a frame, through every frame before it.
@@ -286,6 +301,8 @@ private final class Loading: NSObject, WKNavigationDelegate {
     private var answer: Answer?
     /// Why the page cannot go on, once it cannot.
     private(set) var ended: String?
+    /// The page's process is no longer there.
+    private(set) var gone = false
     /// The last question had no answer from the page.
     private(set) var late = false
 
@@ -317,7 +334,10 @@ private final class Loading: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { answer?.give(.success(())) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { end("the page did not load: \(error.localizedDescription)") }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { end("the page did not load: \(error.localizedDescription)") }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { end("the page used too much memory or crashed") }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        gone = true
+        end("the page used too much memory or crashed")
+    }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         ["layer", "about", "data", "blob"].contains(action.request.url?.scheme ?? "") ? .allow : .cancel
     }
