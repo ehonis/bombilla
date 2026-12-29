@@ -238,6 +238,8 @@ extension MainWindowController {
         var results: [JSONValue] = []
         func check(_ name: String, _ ok: Bool, _ detail: String = "") {
             results.append(.object(["check": .string(name), "ok": .bool(ok), "detail": .string(detail)]))
+            // The app's log says how far it came, should it not come back.
+            FileHandle.standardError.write(Data("\(ok ? "ok" : "FAIL") \(name)\n".utf8))
         }
         let previous = await runtime.editor.session?.url
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).bombilla")
