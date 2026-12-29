@@ -58,6 +58,7 @@ public enum AgentTools {
                 .object(["id": .string($0.id.raw), "asset": .string($0.asset.raw), "language": .string($0.language), "words": .number(Double($0.words.count))])
             }),
             "looks": .array(p.looks.map { .object(["id": .string($0.id.raw), "name": .string($0.name), "enabled": .bool($0.enabled)]) }),
+            "covers": .array(p.covers.map { .object(["id": .string($0.id.raw), "name": .string($0.name), "media": .string($0.asset.raw)]) }),
             "effectsUsed": .object(effects.mapValues { .number(Double($0)) }),
             "clipsWithKeyframes": .number(Double(keyframed)),
             "markers": .array(p.markers.prefix(50).map { .object(["time": .number($0.time.seconds), "name": .string($0.name)]) }),

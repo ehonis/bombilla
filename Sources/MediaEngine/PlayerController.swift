@@ -156,11 +156,11 @@ public final class PlayerController {
         player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    /// Shows looks that are not applied yet (a colour slider being dragged)
+    /// Shows looks and covers that are not applied yet (a slider or a box being dragged)
     /// on the current frame, without touching the project.
-    public func previewLooks(_ looks: [Look]) {
+    public func previewLive(_ p: Project) {
         guard let built else { return }
-        built.setLooks(looks)
+        built.setLive(p)
         if player.rate == 0 { redrawFrame() }
     }
 

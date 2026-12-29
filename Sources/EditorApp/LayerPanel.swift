@@ -235,7 +235,7 @@ extension ClipInspectorView {
 
     // MARK: small views
 
-    private func register(_ c: NSControl, _ key: String, width: CGFloat? = nil, _ change: @escaping (NSControl) -> Void) {
+    func register(_ c: NSControl, _ key: String, width: CGFloat? = nil, _ change: @escaping (NSControl) -> Void) {
         c.controlSize = .small
         c.identifier = .init(key)
         c.target = self
@@ -298,7 +298,7 @@ extension ClipInspectorView {
     static func number(_ v: Double) -> String { v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%.3f", v).replacing(/0+$/, with: "") }
     static func number(_ s: String) -> Double? { Double(s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) }
 
-    private func settle(_ f: @escaping @MainActor () -> Void) {
+    func settle(_ f: @escaping @MainActor () -> Void) {
         settling?.invalidate()
         settling = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in MainActor.assumeIsolated { f() } }
     }

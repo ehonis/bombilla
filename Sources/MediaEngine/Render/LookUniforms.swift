@@ -49,18 +49,26 @@ public struct LookUniforms: Sendable, Equatable {
     }
 }
 
-/// The looks of one built composition, read by the compositor for every
-/// frame. A change that only moves colour sliders updates this table in
-/// place: the picture follows at once, with no new composition.
-public final class LookTable: @unchecked Sendable {
+/// The looks and covers of one built composition, read by the compositor for
+/// every frame. A change that only moves colour sliders or a cover updates
+/// this table in place: the picture follows at once, with no new composition.
+public final class LiveTable: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [EntityID: LookUniforms] = [:]
+    private var covers: [EntityID: [Cover]] = [:]
 
-    public init(_ looks: [Look] = []) { set(looks) }
+    public init() {}
+    public init(_ p: Project) { set(p) }
 
-    public func set(_ looks: [Look]) {
-        let v = Dictionary(uniqueKeysWithValues: looks.map { ($0.id, LookUniforms($0)) })
-        lock.withLock { values = v }
+    public func set(_ p: Project) {
+        let v = Dictionary(p.looks.map { ($0.id, LookUniforms($0)) }) { $1 }, c = Dictionary(grouping: p.covers, by: \.asset)
+        lock.withLock { (values, covers) = (v, c) }
+    }
+
+    /// The boxes over a file's picture at a source time.
+    public func boxes(_ asset: EntityID, at t: Time) -> [CoveredBox] {
+        guard let list = lock.withLock({ covers[asset] }) else { return [] }
+        return list.compactMap { c in c.box(at: t).map { CoveredBox(box: $0, color: DepthInfo.color(c.color)) } }
     }
 
     /// The values a look has in this table now (a drag in progress shows
@@ -73,4 +81,10 @@ public final class LookTable: @unchecked Sendable {
         guard let u, u.values[4].y > 0.5 else { return .none }
         return u
     }
+}
+
+/// A cover as it is drawn in one frame.
+public struct CoveredBox: Sendable, Equatable {
+    public var box: Box
+    public var color: SIMD3<Float>
 }

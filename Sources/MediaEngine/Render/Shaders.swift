@@ -290,6 +290,23 @@ float4 finish(float3 rgbIn, float a, constant LayerParams &p) {
     return float4(rgb * alpha, alpha);
 }
 
+// Solid boxes over the picture: how many, whether the canvas is HLG, then
+// each box's edges in the stored frame and its colour. They replace the
+// picture outright: no pixel of what is under them takes part in anything.
+struct BoxParams { float4 head; float4 box[32]; };
+
+bool covered(float2 uv, constant BoxParams &b, constant LayerParams &p, thread float4 &out) {
+    for (int i = int(b.head.x) - 1; i >= 0; i--) {
+        float4 e = b.box[i * 2];
+        if (uv.x >= e.x && uv.y >= e.y && uv.x <= e.z && uv.y <= e.w) {
+            float3 c = b.box[i * 2 + 1].rgb;
+            out = float4(b.head.y > 0.5 ? convertSpace(c, 1) : c, 1.0) * p.opacity;
+            return true;
+        }
+    }
+    return false;
+}
+
 float3 yuv(float3 ycc, constant LayerParams &p) {
     float y = (ycc.x - p.range.x) * p.range.y;
     float2 c = (ycc.yz - p.range.z) * p.range.w;
@@ -319,7 +336,10 @@ fragment float4 biplanarFragment(VertexOut in [[stage_in]],
                                  sampler s [[sampler(0)]],
                                  constant LayerParams &p [[buffer(0)]],
                                  constant LookParams &look [[buffer(1)]],
-                                 constant MaskParams &mask [[buffer(2)]]) {
+                                 constant MaskParams &mask [[buffer(2)]],
+                             constant BoxParams &boxes [[buffer(3)]]) {
+    float4 box;
+    if (covered(in.uv, boxes, p, box)) return box * maskAt(in.position.xy, mask);
     float3 rgb = yuv(float3(lumaTex.sample(s, in.uv).r, chromaTex.sample(s, in.uv).rg), p);
     if (look.s1.y > 0.5) {
         #define BLUMA(uv) ((lumaTex.sample(s, uv).r - p.range.x) * p.range.y)
@@ -335,7 +355,10 @@ fragment float4 ayuvFragment(VertexOut in [[stage_in]],
                              sampler s [[sampler(0)]],
                              constant LayerParams &p [[buffer(0)]],
                              constant LookParams &look [[buffer(1)]],
-                                 constant MaskParams &mask [[buffer(2)]]) {
+                                 constant MaskParams &mask [[buffer(2)]],
+                             constant BoxParams &boxes [[buffer(3)]]) {
+    float4 box;
+    if (covered(in.uv, boxes, p, box)) return box * maskAt(in.position.xy, mask);
     float4 v = tex.sample(s, in.uv);
     float3 rgb = yuv(v.gba, p);
     if (look.s1.y > 0.5) {
@@ -370,7 +393,10 @@ fragment float4 rgbFragment(VertexOut in [[stage_in]],
                             sampler s [[sampler(0)]],
                             constant LayerParams &p [[buffer(0)]],
                             constant LookParams &look [[buffer(1)]],
-                                 constant MaskParams &mask [[buffer(2)]]) {
+                                 constant MaskParams &mask [[buffer(2)]],
+                             constant BoxParams &boxes [[buffer(3)]]) {
+    float4 box;
+    if (covered(in.uv, boxes, p, box)) return box * maskAt(in.position.xy, mask);
     float4 v = tex.sample(s, in.uv);
     float3 rgb = v.rgb;
     if (look.s1.y > 0.5) {

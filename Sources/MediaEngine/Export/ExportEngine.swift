@@ -31,6 +31,8 @@ public enum ExportEngine {
         public var renderSeconds: Double
         public var totalSeconds: Double
         public var projectRevision: Int
+        /// What to look at before showing the file to anyone.
+        public var warnings: [String]?
     }
 
     struct Segment: Sendable {
@@ -569,6 +571,14 @@ struct SegmentHasher {
                     for k in chunks where k.start <= s1 && k.end >= s0 { d += Data("matte:\(k.hash)".utf8) }
                 }
                 if let id = c.look, let l = project.looks.first(where: { $0.id == id }) { d += (try? enc.encode(l)) ?? Data() }
+                for v in project.covers(on: c) {
+                    // Only where it is in this stretch: moving it elsewhere renders nothing again.
+                    let frame = project.settings.frameRate.frameDuration
+                    var t = Time.max(start, c.start), places: [Box?] = []
+                    while t < Time.min(end, c.end) { places.append(v.box(at: c.sourceTime(at: t))); t = t + frame }
+                    guard places.contains(where: { $0 != nil }) else { continue }
+                    d += Data(v.color.utf8) + ((try? enc.encode(places)) ?? Data())
+                }
                 for e in c.effects { d += Data((effectCode[e.effect] ?? "").utf8) }
             }
         }

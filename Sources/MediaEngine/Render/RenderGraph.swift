@@ -26,6 +26,8 @@ public struct RenderLayer: Sendable {
     /// converts it (see `FrameSpace`). nil reads the frame's tags: buffers
     /// made here (stills) and spaces left to AVFoundation.
     var sourceSpace: FrameSpace?
+    /// Solid boxes over the picture, drawn after its look and before its effects.
+    var boxes: [CoveredBox] = []
 
     public init(transform: Transform, opacity: Double, sourceRotation: Int, look: LookUniforms = .none,
                 effects: [ActiveEffect] = [], depth: DepthLayer? = nil) {
@@ -425,6 +427,8 @@ public final class RenderGraph: @unchecked Sendable {
             look[5] = [1 / Float(w), 1 / Float(h), max(2, 0.008 * Float(max(w, h))), 0]
         }
         enc.setFragmentBytes(&look, length: MemoryLayout<SIMD4<Float>>.stride * look.count, index: 1)
+        var boxes = Self.boxes(layer, hdr: hdr)
+        enc.setFragmentBytes(&boxes, length: MemoryLayout<SIMD4<Float>>.stride * boxes.count, index: 3)
         enc.setVertexBytes(&quad, length: MemoryLayout<QuadVertex>.stride * 4, index: 0)
         enc.setFragmentBytes(&params, length: MemoryLayout<LayerParams>.stride, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
@@ -555,6 +559,25 @@ public final class RenderGraph: @unchecked Sendable {
                  [Float(m.radius * 2 * min(hw, hh)), Float(m.feather * width), m.shape == .rectangle ? 1 : 2, m.invert ? 1 : 0]]
         }
         enc.setFragmentBytes(&v, length: MemoryLayout<SIMD4<Float>>.stride * v.count, index: 2)
+    }
+
+    /// Must match `BoxParams` in the shader source: boxes given in the picture
+    /// as shown, turned into edges of the frame as stored.
+    private static func boxes(_ l: RenderLayer, hdr: Bool) -> [SIMD4<Float>] {
+        let list = l.boxes.prefix(Cover.limit)
+        var out: [SIMD4<Float>] = [[Float(list.count), hdr ? 1 : 0, 0, 0]]
+        for b in list {
+            let (x0, y0, x1, y1) = (b.box.left, b.box.top, b.box.right, b.box.bottom)
+            let e = switch ((l.sourceRotation % 360) + 360) % 360 {
+            case 90: (y0, 1 - x1, y1, 1 - x0)
+            case 180: (1 - x1, 1 - y1, 1 - x0, 1 - y0)
+            case 270: (1 - y1, x0, 1 - y0, x1)
+            default: (x0, y0, x1, y1)
+            }
+            out.append([Float(e.0), Float(e.1), Float(e.2), Float(e.3)])
+            out.append(SIMD4(b.color, 1))
+        }
+        return out
     }
 
     private static func pass(_ t: MTLTexture, clear: MTLClearColor?) -> MTLRenderPassDescriptor {

@@ -152,7 +152,7 @@ public enum ToolCatalog {
                     ]
                     if let a = r.agent { o["agent"] = .string(a) }
                     if let t = r.title { o["title"] = .string(t) }
-                    if detail { o["detail"] = try JSONValue(encoding: r.commands ?? []) }
+                    if detail { o["detail"] = try JSONValue(encoding: r.commands ?? []).shortened }
                     return .object(o)
                 }),
             ])
@@ -248,5 +248,17 @@ public enum ToolCatalog {
             "mediaCount": .number(Double(p.media.count)),
             "markerCount": .number(Double(p.markers.count)),
         ])
+    }
+}
+
+private extension JSONValue {
+    /// Without the long lists of numbers, like the path of a tracked cover.
+    var shortened: JSONValue {
+        switch self {
+        case .array(let a) where a.count > 64 && a.allSatisfy({ if case .number = $0 { true } else { false } }): .string("\(a.count) numbers")
+        case .array(let a): .array(a.map(\.shortened))
+        case .object(let o): .object(o.mapValues(\.shortened))
+        default: self
+        }
     }
 }

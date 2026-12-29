@@ -59,6 +59,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         w.delegate = self
         layout()
         playerView.player = runtime.player.player
+        playerView.overlay.owner = self
         playerView.onDrop = { [weak self] urls in Task { await self?.importAndAppend(urls) } }
         timeline.owner = self
         runtime.player.onRebuild = { [weak self] in
@@ -298,6 +299,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         lastPanelTarget = target
         inspector.update(project: project, selection: target)
         effectsPanel.update(project: project, selection: target)
+        playerView.overlay.update()
         clipPanel.update(project: project, selection: target)
         accentTab.update(project: project)
         mediaPanel.update(project: project)
@@ -337,6 +339,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: export
 
     private var exportJob: String?
+    private(set) var exportWarnings: [String] = []
 
     /// Starts an export through the export.start tool and follows the job in
     /// the status bar.
@@ -360,6 +363,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     let rendered = info.result?["rendered"]?.doubleValue ?? 0, reused = info.result?["reused"]?.doubleValue ?? 0
                     let secs = info.result?["totalSeconds"]?.doubleValue ?? 0
                     show("Exported \((path as NSString).lastPathComponent) in \(Int(secs.rounded())) s (\(Int(rendered)) segments rendered, \(Int(reused)) reused)")
+                    if let w = info.result?["warnings"]?.arrayValue?.compactMap(\.stringValue), !w.isEmpty { warnAfterExport(w, path) }
                     if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                 case .cancelled: show("Export cancelled; finished segments are kept for next time")
                 default: show("Export failed: \(info.error ?? "")"); NSSound.beep()
@@ -370,6 +374,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             show("export: \(error)")
             NSSound.beep()
         }
+    }
+
+    /// The file is made; something in it wants a look before anyone sees it.
+    private func warnAfterExport(_ list: [String], _ path: String) {
+        show("Exported with a warning: \(list[0])")
+        exportWarnings = list
+        guard let window, window.isVisible else { return }
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = "Look at \((path as NSString).lastPathComponent) before you share it"
+        a.informativeText = list.map { $0.replacingOccurrences(of: "; face_check lists them", with: "") }.joined(separator: "\n").capitalizedFirst + "."
+        a.beginSheetModal(for: window)
     }
 
     func cancelExport() {
@@ -524,6 +540,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 guard let self, windowNumber == self.window?.windowNumber,
                       !(self.window?.firstResponder is NSText) else { return false }
                 if key == "escape", self.timeline.cancelDrag() { return true }
+                if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
                 return self.handleKey(key)
             }
             return handled ? nil : event
@@ -610,11 +627,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // during a scrub only where it ends.
         if !p.isPlaying, !timeline.isScrubbing, timeline.selection.isEmpty, inspectorTarget() != lastPanelTarget { selectionChanged() }
         updateStill(t, playing: p.isPlaying)
+        if outlined?.0 != timeline.playhead || outlined?.1 != p.isPlaying {
+            outlined = (timeline.playhead, p.isPlaying)
+            playerView.overlay.update()
+        }
         if p.isPlaying { timeline.keepPlayheadVisible() }
         if let m = message, Date().timeIntervalSince(m.1) >= 6 { message = nil; refreshStatus() }
     }
 
     private var playButtonShowsPause: Bool?
+    /// The moment the outlines on the picture are for.
+    private var outlined: (Time, Bool)?
     private var stillFor: Time?
     /// The time of the exact still on screen, if one is.
     private var stillShownAt: Time?
@@ -630,17 +653,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// changing the project: a slider being dragged. The newest change wins
     /// and only one frame is made at a time.
     ///
-    /// When only slider values of existing looks differ, they go straight
-    /// into the player's look table: playback picks them up at the next
+    /// When only slider values of existing looks, or covers, differ, they go straight
+    /// into the player's table: playback picks them up at the next
     /// frame and a paused frame is drawn again. No composition is built.
     func preview(_ p: Project) {
         var fast = false
         if var same = project, runtime.player.built != nil {
-            same.looks = p.looks
+            (same.looks, same.covers) = (p.looks, p.covers)
             fast = same == p
         }
         if fast {
-            runtime.player.previewLooks(p.looks)
+            runtime.player.previewLive(p)
             // The player draws the paused frame again with the new values;
             // a still left from a slower preview would hide it. On a frame
             // the player cannot show itself (an exact still lies over it),
@@ -790,6 +813,7 @@ final class PlayerView: NSView {
     private let still = CALayer()
     /// Darkens what a crop would cut off.
     private let shade = CAShapeLayer()
+    let overlay = PictureOverlay()
 
     var guide = Guide.none { didSet { needsLayout = true } }
     /// The size of the project's picture.
@@ -835,6 +859,9 @@ final class PlayerView: NSView {
         shade.isHidden = true
         layer?.addSublayer(shade)
         registerForDraggedTypes([.fileURL])
+        overlay.frame = bounds
+        overlay.autoresizingMask = [.width, .height]
+        addSubview(overlay)
     }
 
     /// Files dropped on the picture: imported and placed like File › Import.
@@ -872,5 +899,10 @@ final class PlayerView: NSView {
         shade.frame = bounds
         drawGuide()
         CATransaction.commit()
+        overlay.update()
     }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

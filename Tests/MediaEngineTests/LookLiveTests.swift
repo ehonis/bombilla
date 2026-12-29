@@ -45,7 +45,7 @@ struct LookLiveTests {
         var b = a
         b.exposure = -45; b.contrast = 35; b.temperature = 40; b.clarity = 50; b.shadows = 30
         let live = try await CompositionBuilder().build(try await project(a))
-        live.setLooks([b])
+        live.setLive(try await project(b))
         let fresh = try await CompositionBuilder().build(try await project(b))
         let before = try await CompositionBuilder().build(try await project(a))
         for n in [5, 22, 40] {

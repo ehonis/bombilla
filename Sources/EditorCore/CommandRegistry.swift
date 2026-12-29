@@ -13,6 +13,7 @@ public enum CommandRegistry {
         SplitAt.self, DeleteToClipEdge.self, DeleteRange.self, CloseGaps.self,
         AddMarker.self, RemoveMarkers.self, SetMarker.self,
         PutLayer.self, SetLayerParams.self, LinkLayerParam.self, SetClipAnchor.self, SetClipMask.self, SetMediaCredit.self,
+        PutCover.self, AddCover.self, PinCover.self, UnpinCover.self, UpdateCover.self, RemoveCover.self, ShowCovers.self,
         AddVersion.self, SwitchVersion.self, RenameVersion.self, RemoveVersion.self,
         AddTranscript.self, RemoveTranscripts.self,
         CreateLook.self, UpdateLook.self, PutLook.self, AssignLook.self, RemoveLook.self,

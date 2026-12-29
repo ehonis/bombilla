@@ -152,6 +152,8 @@ final class ClipInspectorView: NSView {
             content.addArrangedSubview(presets)
         }
 
+        if asset.info.video != nil, count == 1 { buildCovers(clip, asset) }
+
         // Sound
         if asset.info.audio != nil {
             content.addArrangedSubview(title("Sound"))

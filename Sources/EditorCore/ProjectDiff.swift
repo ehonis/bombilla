@@ -2,7 +2,7 @@
 public struct ProjectDiff: Equatable, Sendable {
     public var added: Set<EntityID> = []
     public var removed: Set<EntityID> = []
-    /// Clips with another length, source, place, look, effect or sound.
+    /// Clips with another length, source, place, look, cover, effect or sound.
     /// A clip that only slid along when an earlier one changed is not here.
     public var changed: Set<EntityID> = []
 
@@ -21,11 +21,13 @@ public struct ProjectDiff: Equatable, Sendable {
         let a = places(old), b = places(new)
         let oldLooks = Dictionary(old.looks.map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })
         let looks = Set(new.looks.filter { oldLooks[$0.id] != $0 }.map(\.id))
+        let covered = Set((old.covers.filter { !new.covers.contains($0) } + new.covers.filter { !old.covers.contains($0) }).map(\.asset))
         for (id, n) in b {
             guard let o = a[id] else { added.insert(id); continue }
             var same = o.clip
             same.start = n.clip.start
-            if same != n.clip || o.track != n.track || n.clip.look.map(looks.contains) == true {
+            if same != n.clip || o.track != n.track || n.clip.look.map(looks.contains) == true
+                || covered.contains(n.clip.asset) && !n.clip.uncovered {
                 changed.insert(id)
             } else if o.clip.start != n.clip.start, o.before != n.before, n.after == nil || o.after != n.after {
                 changed.insert(id)   // moved by itself: the space on both sides is new

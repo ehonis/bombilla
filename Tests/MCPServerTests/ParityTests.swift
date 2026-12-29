@@ -7,7 +7,7 @@ import MediaEngine
 
 /// Commands that are not tools themselves, and the tool that creates each.
 let internalCommands = ["media.add": "media.import", "media.setPath": "media.relink", "transcript.add": "transcript.import", "look.put": "look.loadProfile", "effect.put": "effect.add",
-                        "layer.put": "layer.write"]
+                        "layer.put": "layer.write", "cover.put": "face.track"]
 
 @Suite struct ParityTests {
     @MainActor @Test func everyCommandIsReachableThroughATool() throws {
