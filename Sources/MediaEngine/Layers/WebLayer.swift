@@ -82,24 +82,25 @@ final class WebLayer {
     func close() async {
         view.stopLoading()
         // Its own task: closing goes on when the render was cancelled.
-        if stuck { await Task { await self.stop() }.value }
+        await Task { await self.stop() }.value
         view.navigationDelegate = nil
         window.contentView = nil
         window.close()
     }
 
-    /// Ends the process of a page that does not answer: one stuck in a loop
-    /// would go on using a processor. Most are only busy with a frame and get
-    /// a second to finish it. The view stays whole until WebKit has noticed
-    /// the end; taking it apart before that crashed the app on macOS 26.
+    /// Ends the page's process and waits until WebKit has noticed. On macOS 26
+    /// a drawing still on its way from the page to a view that is being taken
+    /// apart crashes the program (in didCommitLayerTree; WebKit checks for it
+    /// since). A page that does not answer is mostly only busy with a frame
+    /// and gets a second to finish it.
     private func stop() async {
         func wait(_ seconds: Double, for done: () -> Bool) async {
             let end = ContinuousClock.now + .seconds(seconds)
             while !done(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
         }
-        await wait(1) { !loading.late || loading.gone }
-        let kill = Selector(("_killWebContentProcess"))
-        guard loading.late, !loading.gone, view.responds(to: kill) else { return }
+        if stuck { await wait(1) { !loading.late || loading.gone } }
+        let kill = Selector(("_killWebContentProcessAndResetState"))
+        guard !loading.gone, view.responds(to: kill) else { return }
         view.perform(kill)
         await wait(5) { loading.gone }
     }
