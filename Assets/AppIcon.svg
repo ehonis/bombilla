@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<!-- App icon source: a light bulb (bombilla) whose filament is a play mark. scripts/make-icon.sh turns it into Assets/AppIcon.icns. -->
+<defs>
+<filter id="drop" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#000" flood-opacity=".35"/></filter>
+<filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="30"/></filter>
+<clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26231F"/><stop offset="1" stop-color="#121110"/></linearGradient>
+<radialGradient id="halo" cx="512" cy="430" r="430" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFB347" stop-opacity=".62"/><stop offset=".55" stop-color="#FF9A2E" stop-opacity=".16"/><stop offset="1" stop-color="#FF9A2E" stop-opacity="0"/></radialGradient>
+<radialGradient id="glass" cx="512" cy="440" r="250" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFF3D2"/><stop offset=".6" stop-color="#FFD27A"/><stop offset="1" stop-color="#FFAE3B"/></radialGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" filter="url(#drop)"/>
+<g clip-path="url(#sq)">
+<rect x="100" y="100" width="824" height="824" fill="url(#halo)"/>
+<path id="b" d="M512 212 C388 212 296 306 296 424 C296 500 334 552 374 598 C402 630 416 656 420 690 H604 C608 656 622 630 650 598 C690 552 728 500 728 424 C728 306 636 212 512 212 Z" fill="url(#glass)"/>
+<path d="M462 338 L608 426 L462 514 Z" fill="#1A1816" stroke="#1A1816" stroke-width="34" stroke-linejoin="round"/>
+<g fill="#CFC8BC"><rect x="420" y="712" width="184" height="34" rx="17"/><rect x="432" y="760" width="160" height="34" rx="17"/><path d="M462 808 H562 C556 836 538 850 512 850 C486 850 468 836 462 808 Z"/></g>
+</g>
+<rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="4"/>
+</svg>
