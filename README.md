@@ -5,11 +5,17 @@
 A native Mac video editor you and your AI agent edit together, in the same
 project, at the same time. Built for personal use.
 
+![The sample project: a counter that lands on a marker, with its controls beside the picture](docs/images/editor.png)
+
 - **Everything is a tool.** Every capability of the editor is an MCP tool, a
   menu item or key runs the same tool, and all of it shares one undo history.
 - **Nothing is flattened.** Cuts, looks, effects and animated layers stay
   editable data in the project folder. Source footage is never copied or
   changed.
+- **Graphics are code you can both change.** Titles, counters, wipes and sounds
+  come from HTML or any program, with their source in the project and a slider,
+  field or colour well for everything worth changing. Code in a project from
+  someone else never runs until you allow it.
 - **Made for real footage.** 10-bit decode, Metal rendering, export that
   re-renders only what changed.
 
@@ -43,6 +49,17 @@ claude mcp add bombilla -- ssh <mac> /Applications/Bombilla.app/Contents/Helpers
 
 [docs/agent-guide.md](docs/agent-guide.md) is the guide agents follow; the
 `agent_onboard` tool gives them the short version.
+
+## Try it
+
+`scripts/make-sample.py` builds a small project from the code in
+[examples/sample](examples/sample): three shots, an animated title, a counter
+that lands on a sound, and a wipe. Everything goes through the tools an agent
+uses.
+
+```bash
+scripts/make-sample.py /Applications/Bombilla.app/Contents/Helpers/bombilla ~/Movies/Sample.bombilla
+```
 
 ## Work on it
 

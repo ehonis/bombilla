@@ -72,6 +72,32 @@ public struct UserSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// How layers made by code are rendered.
+    public struct LayerSettings: Codable, Equatable, Sendable {
+        /// Length of one rendered piece of a web layer.
+        public var chunkSeconds: Double = 2
+        /// Pieces and programs that render at once.
+        public var parallel = 2
+        /// Quality of the rendered pieces (HEVC with alpha), 0 to 1.
+        public var quality: Double = 0.9
+        /// A program that takes longer than this is stopped.
+        public var timeoutSeconds: Double = 1800
+        /// Renders older than the newest are kept up to this size for each
+        /// project, so undo and other versions show at once.
+        public var cacheGB: Double = 8
+
+        public init() {}
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self), d = LayerSettings()
+            chunkSeconds = try c.decodeIfPresent(Double.self, forKey: .chunkSeconds) ?? d.chunkSeconds
+            parallel = try c.decodeIfPresent(Int.self, forKey: .parallel) ?? d.parallel
+            quality = try c.decodeIfPresent(Double.self, forKey: .quality) ?? d.quality
+            timeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .timeoutSeconds) ?? d.timeoutSeconds
+            cacheGB = try c.decodeIfPresent(Double.self, forKey: .cacheGB) ?? d.cacheGB
+        }
+    }
+
     /// How person mattes are made and drawn (architecture section 11).
     public struct MatteSettings: Codable, Equatable, Sendable {
         /// Vision person segmentation quality: fast, balanced or accurate.
@@ -277,6 +303,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
     public var export: ExportOptions
     public var hyperframes: HyperFramesSettings
     public var matte: MatteSettings
+    public var layers = LayerSettings()
     public var voice = VoiceSettings()
     public var preview = PreviewSettings()
 
@@ -307,6 +334,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         export = try c.decodeIfPresent(ExportOptions.self, forKey: .export) ?? d.export
         hyperframes = try c.decodeIfPresent(HyperFramesSettings.self, forKey: .hyperframes) ?? d.hyperframes
         matte = try c.decodeIfPresent(MatteSettings.self, forKey: .matte) ?? d.matte
+        layers = try c.decodeIfPresent(LayerSettings.self, forKey: .layers) ?? d.layers
         voice = try c.decodeIfPresent(VoiceSettings.self, forKey: .voice) ?? d.voice
         preview = try c.decodeIfPresent(PreviewSettings.self, forKey: .preview) ?? d.preview
     }

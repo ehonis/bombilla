@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         startServer(settings)
         Task { await window.followSessions() }
+        Task { await window.followLayers() }
         // A project opened from Finder, else the last one.
         if let asked = openAtLaunch {
             run("project.open", ["path": .string(asked)])
@@ -53,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
+            for w in window.codeWindows.values {
+                guard await w.mayGo() else { return sender.reply(toApplicationShouldTerminate: false) }
+            }
             try? await runtime.editor.closeProject()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -152,6 +156,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard ok, let url = panel.url, let preset = popup.titleOfSelectedItem else { return }
         // The save panel already asked about replacing an existing file.
         Task { await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path)) }
+    }
+
+    @objc func saveFrame(_ sender: Any?) { window.saveStill() }
+    @objc func compareVersions(_ sender: Any?) { Task { await window.compareVersions() } }
+
+    /// Insert › Text and shapes: a layer at the playhead.
+    @objc func insertLayer(_ sender: NSMenuItem) {
+        let shape = sender.representedObject as? String
+        Task { await window.addLayer(shape == nil ? "text" : "shape", shape.map { ["shape": .string($0)] } ?? [:]) }
     }
 
     @objc func cancelExport(_ sender: Any?) { window.cancelExport() }
@@ -349,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.show("MCP address copied: http://127.0.0.1:\(port)/mcp")
     }
 
-    /// The menu bar, laid out as macOS apps are: the app, File, Edit, Clip,
+    /// The menu bar, laid out as macOS apps are: the app, File, Edit, Insert, Clip,
     /// Timeline, Playback, View, Window, Help. Items that edit run their tool
     /// through the keymap's arguments; their titles show the current key.
     private func buildMenu() -> NSMenu {
@@ -420,6 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Import Media…", #selector(importMedia(_:)), "i"),
             .separator(),
             item("Export…", #selector(exportFile(_:)), "e"),
+            item("Save Frame…", #selector(saveFrame(_:)), "e", [.command, .shift]),
             item("Cancel Export", #selector(cancelExport(_:))),
             item("Verify Exported File…", #selector(verifyExport(_:))),
             sub("Export Presets", [
@@ -443,6 +457,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Deselect All", "ui.select", ["ids": .array([])]),
         ])
 
+        menu("Insert", [item("Text", #selector(insertLayer(_:)), "t")] + ["rectangle", "ellipse", "line", "arrow", "triangle"].map { s in
+            let i = item(s.capitalized, #selector(insertLayer(_:)))
+            i.representedObject = s
+            return i
+        } + [.separator(), tool("Marker", "marker.add", ["time": playhead])])
+
         menu("Clip", [
             tool("Split at Playhead", "timeline.split", ["time": playhead, "tracks": .string("$selectedTracks")]),
             tool("Delete to Clip Start", "timeline.deleteToEdge", ["time": playhead, "side": .string("left")]),
@@ -462,6 +482,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Add Marker", "marker.add", ["time": playhead]),
             tool("Delete Marked Range", "ui.deleteRange"),
             .separator(),
+            tool("New Version", "version.add"),
+            item("Compare Versions at Playhead", #selector(compareVersions(_:))),
+            .separator(),
             tool("Add Overlay Track", "track.add", ["kind": .string("overlay")]),
             tool("Add Audio Track", "track.add", ["kind": .string("audio")]),
             .separator(),
@@ -474,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu("Playback", [
             tool("Play / Pause", "player.toggle"),
+            tool("Loop", "ui.loop"),
             .separator(),
             tool("Back One Frame", "player.step", ["frames": .number(-1)]),
             tool("Forward One Frame", "player.step", ["frames": .number(1)]),

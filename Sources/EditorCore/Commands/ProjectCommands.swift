@@ -59,6 +59,8 @@ public struct AddMedia: EditorCommand {
         var known = Set(p.media.map(\.id))
         for a in assets {
             guard known.insert(a.id).inserted else { throw EditorError(.conflict, "media id \(a.id) already exists") }
+            guard (a.kind == .layer) == (a.layer != nil) else { throw EditorError.invalid("media \(a.id) is a layer without code") }
+            try a.layer?.validate()
             p.media.append(a)
         }
     }
@@ -85,9 +87,10 @@ public struct SetMediaPath: EditorCommand {
 
     public func apply(to p: inout Project) throws {
         guard let i = p.media.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("media asset", id) }
+        guard p.media[i].kind != .layer else { throw EditorError.invalid("media \(id) is made by code and has no file; use layer.write", parameter: "id") }
         var relinked = p.media[i]
         relinked.info = info
-        for t in p.tracks {
+        for t in p.tracks + p.otherStates.flatMap(\.tracks) {
             for c in t.clips where c.asset == id {
                 if c.sourceEnd > info.duration {
                     throw EditorError(.conflict, "the new file is shorter than clip \(c.id) needs (\(c.sourceEnd.seconds) s)")
@@ -150,6 +153,12 @@ public struct RemoveMedia: EditorCommand {
                 throw EditorError(.conflict, "media \(c.asset) is used by clip \(c.id); remove the clips first")
             }
         }
+        for v in p.versions where v.id != p.version {
+            if let c = v.state.tracks.lazy.flatMap(\.clips).first(where: { set.contains($0.asset) }) {
+                throw EditorError(.conflict, "media \(c.asset) is used in version \(v.name); remove its clips there first")
+            }
+        }
+        for i in p.versions.indices { p.versions[i].state.layers.removeAll { set.contains($0.id) } }
         p.media.removeAll { set.contains($0.id) }
         p.transcripts.removeAll { set.contains($0.asset) }
     }
@@ -198,12 +207,28 @@ public struct RemoveMarkers: EditorCommand {
     public func apply(to p: inout Project) throws {
         let set = Set(ids)
         for id in set where !p.markers.contains(where: { $0.id == id }) { throw EditorError.notFound("marker", id) }
+        // What followed a marker stays where it is.
+        for i in p.media.indices where p.media[i].layer?.params.contains(where: { $0.marker.map(set.contains) == true }) == true {
+            let resolved = p.resolvedParams(p.media[i])
+            for (k, r) in resolved.enumerated() where r.marker.map(set.contains) == true {
+                p.media[i].layer!.params[k].value = r.value
+                p.media[i].layer!.params[k].marker = nil
+            }
+        }
+        for t in p.tracks.indices {
+            for c in p.tracks[t].clips.indices where p.tracks[t].clips[c].anchor.map(set.contains) == true { p.tracks[t].clips[c].anchor = nil }
+        }
         p.markers.removeAll { set.contains($0.id) }
     }
 }
 
 /// Fails when a caller-chosen id is already taken.
 func requireUnusedID(_ id: EntityID, in p: Project) throws {
-    guard !id.raw.isEmpty else { throw EditorError.invalid("id must not be empty", parameter: "id") }
+    try checkNewID(id)
     if p.containsID(id) { throw EditorError(.conflict, "id \(id) is already used", parameter: "id") }
+}
+
+/// Fails for an id that could not name a folder.
+public func checkNewID(_ id: EntityID) throws {
+    guard id.isName else { throw EditorError.invalid("an id is 1 to 200 characters, without / and not starting with a dot", parameter: "id") }
 }

@@ -100,6 +100,7 @@ A project is a folder package:
 Name.bombilla/
   project.json        last compacted snapshot
   journal.jsonl       commands applied since that snapshot
+  files/              source and assets of code layers, named by content
   hyperframes/        composition folders
   looks/              looks saved in this project
   notes/              markdown notes for agents and the person
@@ -491,6 +492,78 @@ Default cut rules, stored in settings:
 | Join fade | 0.05 s |
 | Voice loudness target | -16 LUFS, peak ceiling -1 dB |
 
+## Code layers
+
+A layer is a picture or a sound made by code. The project keeps the code, not
+only what came out of it: source, assets, fonts, the command and the controls
+(`MediaAsset.layer`). It is an asset like any other, so its clips are moved,
+trimmed, split, masked, faded and given effects by hand.
+
+- **Engines.** `text` and `shape` are drawn by the editor. `html` is a web
+  page drawn frame by frame. `script` is any program: it is given a folder
+  with the layer's files and writes pictures, a movie, a still or a sound.
+  A finished file can be stored with its source (`finished`): it is shown
+  until something in the layer changes, then the code makes it again.
+- **Files** live in `files/` in the project, named by the hash of their
+  content (`ProjectFiles`). Nothing refers to the folder they came from, and
+  every earlier state of a layer can be undone to, because its files are
+  still there.
+- **Controls** (`LayerParam`: text, number, colour, time, choice, file,
+  toggle) are declared by the code's author and shown in the Clip panel. A
+  time can follow a marker: its value is then worked out from the marker's
+  place in the clip (`Project.resolvedParams`). Clips can be anchored to the
+  same marker, so moving it moves a sound and the animation it belongs to
+  together, as one command (`marker.set`).
+- **Rendering.** `LayerHost` names a render by a digest of all it depends on:
+  code, files, values of the controls, size, frame rate, length. Changing one
+  control renders that layer and nothing else; going back finds the earlier
+  render. Pages, and programs that take `{from}`, render in pieces of
+  `layers.chunkSeconds`, nearest to the playhead first, each kept as HEVC with
+  alpha. Until a new piece exists the timeline plays the last one. Export,
+  stills and captured frames wait for the layers they show, and the hashes of
+  the pieces are part of the export's segment hashes. Everything in
+  `~/Library/Caches/Bombilla/layers` can be deleted (a test exports, deletes
+  every cache, and compares the second export).
+- **Same frame, same picture.** A page's clock stands still and is moved from
+  frame to frame: `Date`, `performance.now`, timers, `requestAnimationFrame`,
+  CSS and web animations and registered GSAP timelines read it, and
+  `Math.random` is seeded. A page is always driven through every frame before
+  the one that is drawn, so a frame does not depend on where rendering
+  started. `layer.check` draws frames twice and names those that differ. One
+  page pixel is one picture pixel on every screen: the view's own scale is set
+  to 1 with a WebKit call that is not in the SDK. Zooming the page out on a
+  Retina display instead made type sized in `vw` half as large (measured).
+- **Versions** (`Project.versions`) each hold their own tracks, markers, looks
+  and layer settings. Files and renders are shared, so a version costs a few
+  kilobytes and switching is one undoable command.
+
+### Whose code runs
+
+A project can come from anywhere, and a script layer runs as the person. So
+code runs only when it was written on this Mac, through the tools or the code
+window, or when the person allowed it.
+
+- Approval (`TrustStore`, in the settings folder, never in a project) is for
+  the code: a hash of its command and files. Changed code is new code, unless
+  the change was made here to code that was already allowed. A stranger's
+  files count as their code before anything runs them. HyperFrames
+  folders are edited in place by other programs, so they are named by the
+  folder itself; a copied project holds other folders.
+- Opening a project from elsewhere runs nothing. Its layers are striped on the
+  timeline, a yellow bar shows all the code and asks, and `bombilla allow
+  <project>` asks at a terminal, naming each file and where to read it. No tool can answer for the person: an
+  agent is told to ask. The person's own agents can run programs through
+  `layer.create`; whoever can reach the MCP server could always write files and
+  is trusted as the person is.
+- A page has no network: only the layer's own files load, whatever asks for
+  them. This keeps renders repeatable and a page from sending anything out.
+  Programs are not sandboxed.
+- What a project file says is checked before it is used (`Project.checkSound`,
+  on open and for every step of the journal): ids cannot point at another
+  folder, layer files stay inside their layer, sizes and times are possible.
+- A page that gives no answer is stopped after 30 s and 2 s for each frame, so
+  it cannot hold up the other layers.
+
 ## HyperFrames host
 
 - A composition is a HyperFrames project folder inside the project package
@@ -521,7 +594,7 @@ Default cut rules, stored in settings:
   player rebuilds.
 - Looks never apply to a composition. Export renders missing slices
   first; their hashes are part of the export segment hashes.
-- In the window the layer is an amber block. It is moved and trimmed like
+- In the window the layer is a rose block, like other layers. It is moved and trimmed like
   any clip; what it shows is changed through its files.
 - A depth composition (elements `#back` and `#front`, hidden per pass by
   the classes `pass-back` / `pass-front` on `<html>`) renders each slice in

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  div { position: absolute; top: -10vh; height: 120vh; width: 160vw; transform: skewX(-12deg); }
+</style>
+<div id="a"></div><div id="b"></div>
+<script>
+  const ease = x => x < .5 ? 8 * x ** 4 : 1 - (-2 * x + 2) ** 4 / 2
+  window.render = (t, l) => {
+    // The picture is covered exactly at `covers`: put the cut there.
+    const at = x => ease(Math.min(1, Math.max(0, x)))
+    const c = l.params.covers, x = t < c ? -190 + 160 * at(t / c) * 1 : -30 + 190 * at((t - c) / (l.duration - c))
+    a.style.left = x + 'vw'; a.style.background = l.params.color
+    b.style.left = x - 14 + 'vw'; b.style.background = l.params.color; b.style.opacity = .45
+  }
+</script>

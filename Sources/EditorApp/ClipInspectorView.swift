@@ -6,16 +6,17 @@ import MediaEngine
 /// The Clip panel: what a selected clip is made of besides colour and
 /// effects. Speed, sound (gain, mute, fades), fit and crop, slip, replacing
 /// the file, the person matte of its footage and, for a HyperFrames layer,
-/// its render. Track-wide sound tools (silence cuts, loudness) sit at the
+/// its render. A layer made by code shows the controls its code declares
+/// (LayerPanel.swift). Track-wide sound tools (silence cuts, loudness) sit at the
 /// bottom. Every control is a tool call, the same an agent makes.
 @MainActor
 final class ClipInspectorView: NSView {
     weak var owner: MainWindowController?
 
-    private let content = NSStackView()
-    private var project: Project?
-    private var selection: [EntityID] = []
-    private let resultLabel = NSTextField(wrappingLabelWithString: "")
+    let content = NSStackView()
+    var project: Project?
+    var selection: [EntityID] = []
+    let resultLabel = NSTextField(wrappingLabelWithString: "")
 
     /// Slider rows: identifier → (slider, value label, unit).
     private var valueLabels: [String: (NSTextField, String)] = [:]
@@ -67,6 +68,17 @@ final class ClipInspectorView: NSView {
         rebuild()
     }
 
+    /// What a control made in LayerPanel.swift does when it changes.
+    var handlers: [ObjectIdentifier: (NSControl) -> Void] = [:]
+    var rebuilding = false
+    /// The clip the panel shows, for a field being typed in.
+    var builtFor: EntityID?
+    /// The file whose source and licence are being written down.
+    var writingCredit: EntityID?
+    var settling: Timer?
+    /// Says whether the layer's render is ready.
+    weak var stateLabel: NSStackView?
+
     /// Built for an older project or selection while hidden.
     private var stale = false
 
@@ -75,7 +87,7 @@ final class ClipInspectorView: NSView {
         if stale, window != nil { stale = false; rebuild() }
     }
 
-    private var clip: Clip? {
+    var clip: Clip? {
         guard let p = project, let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
         return p.tracks[t].clips[c]
     }
@@ -85,7 +97,7 @@ final class ClipInspectorView: NSView {
         return p.tracks[t]
     }
 
-    private var asset: MediaAsset? {
+    var asset: MediaAsset? {
         guard let clip else { return nil }
         return try? project?.asset(clip.asset)
     }
@@ -93,18 +105,28 @@ final class ClipInspectorView: NSView {
     // MARK: building
 
     /// Controls, by identifier, for the self-test.
-    private(set) var controls: [String: NSControl] = [:]
+    var controls: [String: NSControl] = [:]
 
-    private func rebuild() {
+    func rebuild() {
+        // Someone may be typing in a field while an agent edits: the field
+        // that takes its place goes on with the same text.
+        let typing = typed()
+        rebuilding = true
+        defer { rebuilding = false; goOnTyping(typing) }
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
         valueLabels = [:]
         controls = [:]
+        handlers = [:]
+        stateLabel = nil
         guard project != nil else {
             content.addArrangedSubview(note("Open or create a project."))
             return
         }
         if let clip, let asset {
             if asset.isHyperFrames { buildHyperFrames(asset) } else { buildClip(clip, asset) }
+            if asset.info.video != nil { buildMask(clip) }
+            buildAnchor(clip)
+            if asset.layer == nil, !asset.isHyperFrames { buildCredit(asset) }
         } else {
             content.addArrangedSubview(note("Put the playhead over a clip or select one to change its speed, sound, crop and matte."))
         }
@@ -116,16 +138,19 @@ final class ClipInspectorView: NSView {
     private func buildClip(_ clip: Clip, _ asset: MediaAsset) {
         let count = selection.count
         content.addArrangedSubview(title(count > 1 ? "\(count) clips" : asset.name))
+        if count == 1, asset.layer != nil { buildLayer(asset) }
 
         // Speed
-        content.addArrangedSubview(title("Speed"))
-        content.addArrangedSubview(sliderRow("speed", "Speed", clip.speed, 0.1...4, "×"))
-        let presets = NSStackView(views: [0.5, 1, 1.22, 1.5, 2].map { v in
-            let b = button(v == 1 ? "1×" : "\(EffectsInspectorView.format(v))×", #selector(speedPreset(_:)))
-            b.tag = Int(v * 100)
-            return b
-        })
-        content.addArrangedSubview(presets)
+        if !asset.isImage {
+            content.addArrangedSubview(title("Speed"))
+            content.addArrangedSubview(sliderRow("speed", "Speed", clip.speed, 0.1...4, "×"))
+            let presets = NSStackView(views: [0.5, 1, 1.22, 1.5, 2].map { v in
+                let b = button(v == 1 ? "1×" : "\(EffectsInspectorView.format(v))×", #selector(speedPreset(_:)))
+                b.tag = Int(v * 100)
+                return b
+            })
+            content.addArrangedSubview(presets)
+        }
 
         // Sound
         if asset.info.audio != nil {
@@ -140,7 +165,7 @@ final class ClipInspectorView: NSView {
         }
 
         // Picture: fit and crop
-        if asset.info.video != nil {
+        if asset.info.video != nil, asset.layer?.isNative != true {
             content.addArrangedSubview(title("Fit and crop"))
             let fit = NSPopUpButton(frame: .zero, pullsDown: false)
             fit.addItems(withTitles: ["Fit (whole picture)", "Fill (cover the canvas)"])
@@ -183,7 +208,7 @@ final class ClipInspectorView: NSView {
         }
 
         // Person matte of the footage
-        if asset.info.video != nil, !asset.isImage {
+        if asset.info.video != nil, !asset.isImage, asset.layer == nil {
             content.addArrangedSubview(title("Person matte (depth)"))
             let pop = NSPopUpButton(frame: .zero, pullsDown: false)
             pop.addItems(withTitles: ["Off", "Vision (made here)", "Imported masks"])
@@ -218,7 +243,7 @@ final class ClipInspectorView: NSView {
 
     // MARK: actions
 
-    private var ids: JSONValue { .array(selection.map { .string($0.raw) }) }
+    var ids: JSONValue { .array(selection.map { .string($0.raw) }) }
     /// The track the track-wide sound tools act on: the clip's audio track, else the main track (the tools' default).
     private var trackArg: [String: JSONValue] {
         guard let t = track, t.kind == .audio else { return [:] }
@@ -343,12 +368,12 @@ final class ClipInspectorView: NSView {
         run("timeline.setJoinFades", a)
     }
 
-    private func run(_ tool: String, _ args: [String: JSONValue]) {
+    func run(_ tool: String, _ args: [String: JSONValue]) {
         Task { await owner?.runTool(tool, .object(args)) }
     }
 
     /// Runs a tool and shows a short reading of its result under the panel.
-    private func report(_ tool: String, _ args: [String: JSONValue], _ text: @escaping @MainActor (JSONValue) -> String) {
+    func report(_ tool: String, _ args: [String: JSONValue], _ text: @escaping @MainActor (JSONValue) -> String) {
         resultLabel.stringValue = "\(tool)…"
         Task {
             guard let r = await owner?.callTool(tool, .object(args)) else { resultLabel.stringValue = ""; return }
@@ -375,7 +400,7 @@ final class ClipInspectorView: NSView {
         return row
     }
 
-    private func sliderRow(_ key: String, _ text: String, _ value: Double, _ range: ClosedRange<Double>, _ unit: String) -> NSView {
+    func sliderRow(_ key: String, _ text: String, _ value: Double, _ range: ClosedRange<Double>, _ unit: String) -> NSView {
         let s = CommitSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(sliderChanged(_:)))
         s.identifier = .init(key)
         if key == "speed" { s.origin = 1 }
@@ -390,7 +415,7 @@ final class ClipInspectorView: NSView {
         return row
     }
 
-    private func title(_ s: String) -> NSTextField {
+    func title(_ s: String) -> NSTextField {
         let l = NSTextField(labelWithString: s)
         l.font = .systemFont(ofSize: 12, weight: .semibold)
         l.lineBreakMode = .byTruncatingMiddle
@@ -398,13 +423,13 @@ final class ClipInspectorView: NSView {
         return l
     }
 
-    private func label(_ s: String) -> NSTextField {
+    func label(_ s: String) -> NSTextField {
         let l = NSTextField(labelWithString: s)
         l.textColor = .secondaryLabelColor
         return l
     }
 
-    private func note(_ s: String) -> NSTextField {
+    func note(_ s: String) -> NSTextField {
         let l = NSTextField(wrappingLabelWithString: s)
         l.textColor = .secondaryLabelColor
         l.font = .systemFont(ofSize: 11)
@@ -412,19 +437,19 @@ final class ClipInspectorView: NSView {
         return l
     }
 
-    private func fixed(_ v: NSView, _ w: CGFloat) -> NSView {
+    func fixed(_ v: NSView, _ w: CGFloat) -> NSView {
         v.widthAnchor.constraint(equalToConstant: w).isActive = true
         return v
     }
 
-    private func button(_ t: String, _ a: Selector) -> NSButton {
+    func button(_ t: String, _ a: Selector) -> NSButton {
         let b = NSButton(title: t, target: self, action: a)
         b.bezelStyle = .rounded
         b.controlSize = .small
         return b
     }
 
-    private func separator() -> NSView {
+    func separator() -> NSView {
         let b = NSBox()
         b.boxType = .separator
         b.widthAnchor.constraint(equalToConstant: 300).isActive = true

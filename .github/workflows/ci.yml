@@ -35,6 +35,8 @@ jobs:
           python3 scripts/e2e_recovery.py /Applications/Bombilla.app/Contents/Helpers/bombilla "$RUNNER_TEMP/test.mov"
       - name: The app opens and works
         run: scripts/check-app.py /Applications/Bombilla.app "$RUNNER_TEMP/test.mov" "$RUNNER_TEMP/app"
+      - name: The sample project, made, changed and exported twice through the tools
+        run: scripts/make-sample.py /Applications/Bombilla.app/Contents/Helpers/bombilla "$RUNNER_TEMP/Sample.bombilla" --check
       - if: always()
         uses: actions/upload-artifact@v4
         with:

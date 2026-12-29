@@ -133,6 +133,7 @@ public final class PlayerController {
             player.replaceCurrentItem(with: item)
             let end = cm(built.duration)
             self.built = built
+            watchLoop()
             let target = time(CMTimeMinimum(keep, end))
             if await exactSeek(target), let w = wanted, w >= target { wanted = nil }
             if wasPlaying { player.play() }
@@ -179,8 +180,48 @@ public final class PlayerController {
     public var isPlaying: Bool { player.rate != 0 }
     public var duration: Time { built?.duration ?? .zero }
 
+    /// The stretch playback repeats; nil plays to the end and stops.
+    public private(set) var loop: TimeRange?
+    private var loopWatch: [Any] = []
+
+    /// Repeats a stretch of the timeline from now on (nil: no more).
+    public func setLoop(_ range: TimeRange?) {
+        loop = range
+        watchLoop()
+        onRebuild?()
+    }
+
+    /// Goes back to the start whenever the end of the loop is reached. Asked
+    /// again for every new player item.
+    private func watchLoop() {
+        for w in loopWatch { player.removeTimeObserver(w) }
+        loopWatch = []
+        NotificationCenter.default.removeObserver(self, name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        // What it repeated was cut away.
+        if let l = loop, duration.ticks > 0, l.start >= duration { loop = nil }
+        guard let loop else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(playedToEnd(_:)), name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        guard loop.end < duration else { return }
+        loopWatch = [player.addBoundaryTimeObserver(forTimes: [NSValue(time: cm(loop.end))], queue: .main) { [weak self] in
+            MainActor.assumeIsolated { self?.again() }
+        }]
+    }
+
+    @objc private func playedToEnd(_ n: Notification) {
+        if n.object as? AVPlayerItem === player.currentItem { again() }
+    }
+
+    private func again() {
+        guard let loop else { return }
+        let rate = player.rate == 0 ? 1 : player.rate
+        player.seek(to: cm(Time.min(loop.start, duration)), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.rate = rate
+    }
+
     public func play(rate: Float = 1) {
-        if currentTime >= duration - Time(seconds: 0.05) { player.seek(to: .zero) }
+        if let loop, !(loop.start <= currentTime && currentTime < loop.end - Time(seconds: 0.02)) {
+            player.seek(to: cm(loop.start), toleranceBefore: .zero, toleranceAfter: .zero)
+        } else if currentTime >= duration - Time(seconds: 0.05) { player.seek(to: .zero) }
         player.rate = rate
     }
 
@@ -324,6 +365,7 @@ extension MediaTools {
                 .object([
                     "time": .number(player.currentTime.seconds),
                     "playing": .bool(player.isPlaying),
+                    "loop": player.loop.map { .object(["start": .number($0.start.seconds), "end": .number(Time.min($0.end, player.duration).seconds)]) } ?? .null,
                     "duration": .number(player.duration.seconds),
                     "revision": .number(Double(player.revision)),
                     "previewRange": player.previewRange.map { .string($0.rawValue) } ?? .null,
@@ -354,6 +396,20 @@ extension MediaTools {
             Tool("player.toggle", .read, "Play if paused, pause if playing (the space bar).") { _, _ in
                 await player.follow()
                 await player.togglePlay()
+                return await state()
+            },
+            Tool("player.loop", .read, "Repeat a stretch of the timeline while playing, to look at a loop or one moment again and again.", [
+                Parameter("start", .seconds, "Start; default 0"),
+                Parameter("end", .seconds, "End; default the end of the project"),
+                Parameter("off", .boolean, "true: stop repeating"),
+            ]) { _, args in
+                await player.follow()
+                // Without an end it stays at the end of the project as that changes.
+                let start = try args.time("start") ?? .zero, end = try args.time("end") ?? MediaAsset.stillDuration
+                if try args.bool("off") == true { await player.setLoop(nil) } else {
+                    guard end - start >= Time(seconds: 0.1), start >= .zero else { throw EditorError.invalid("the loop must be at least 0.1 s long", parameter: "end") }
+                    await player.setLoop(TimeRange(start: start, end: end))
+                }
                 return await state()
             },
             Tool("player.step", .read, "Move the playhead by whole frames; negative goes back.", [

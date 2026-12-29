@@ -8,6 +8,7 @@ usage: scripts/check-app.py <Bombilla.app> <video, 34 s or longer> <output folde
 --keep leaves the app running and prints how to talk to it.
 """
 import base64
+import glob
 import json
 import os
 import shutil
@@ -48,7 +49,7 @@ def call(name, timeout=600, **args):
 
 log = open(os.path.join(OUT, "app.log"), "w")
 app = subprocess.Popen([f"{APP}/Contents/MacOS/Bombilla"], env=env, stdout=log, stderr=log)
-failed = []
+failed, started = [], time.time()
 try:
     for _ in range(100):
         try:
@@ -109,6 +110,24 @@ try:
         failed.append("bridge")
         print("FAIL the bridge should say the app is closed:", r)
     bridge.stdin.close()
+except OSError as e:
+    # It went away in the middle of a call: say where, not only that.
+    try:
+        print(f"FAIL the app stopped with status {app.wait(20)}: {e}")
+    except subprocess.TimeoutExpired:
+        print(f"FAIL the app did not answer: {e}")
+    failed.append("stopped")
+    for _ in range(30):
+        time.sleep(1)
+        reports = [r for r in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/Bombilla*.ips")) if os.path.getmtime(r) > started]
+        if reports:
+            shutil.copy(reports[0], OUT)
+            with open(reports[0]) as f:
+                r = json.loads(f.read().split("\n", 1)[1])
+            print(json.dumps(r.get("exception")), json.dumps(r.get("asi")), json.dumps(r.get("lastExceptionBacktrace", []))[:3000])
+            for frame in r["threads"][r["faultingThread"]]["frames"][:40]:
+                print("  ", r["usedImages"][frame["imageIndex"]].get("name"), frame.get("symbol", hex(frame["imageOffset"])))
+            break
 finally:
     if "--keep" not in sys.argv:
         app.terminate()

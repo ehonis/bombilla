@@ -6,7 +6,8 @@ import Testing
 import MediaEngine
 
 /// Commands that are not tools themselves, and the tool that creates each.
-let internalCommands = ["media.add": "media.import", "media.setPath": "media.relink", "transcript.add": "transcript.import", "look.put": "look.loadProfile", "effect.put": "effect.add"]
+let internalCommands = ["media.add": "media.import", "media.setPath": "media.relink", "transcript.add": "transcript.import", "look.put": "look.loadProfile", "effect.put": "effect.add",
+                        "layer.put": "layer.write"]
 
 @Suite struct ParityTests {
     @MainActor @Test func everyCommandIsReachableThroughATool() throws {
@@ -57,6 +58,7 @@ let internalCommands = ["media.add": "media.import", "media.setPath": "media.rel
             case .boolean: .bool(true)
             case .oneOf(let v): .string(v[0])
             case .array(.object): .array([])
+            case .object: .object([:])
             case .array: .array([.string("x")])
             default: .string("x")
             }

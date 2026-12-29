@@ -160,6 +160,55 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 - Pictures (PNG, JPEG, HEIC) import like video (`media_import`) and go on
   any picture track; give `sourceDuration` for their length.
 
+## Titles, graphics and sounds made by code
+
+Anything you can make with code can go on the timeline and stay editable. Never
+hand over a finished video of a graphic alone: put its source in a layer, so
+the person can change it later without you.
+
+- `layer_create` with `engine`:
+  - `text` and `shape`: drawn by the editor. Set `values` (`text`, `font`,
+    `size`, `color`, ...). Start here for plain titles and boxes.
+  - `html`: a web page with transparency. Its clock moves frame by frame: CSS
+    and web animations, `requestAnimationFrame`, timers and GSAP timelines in
+    `window.__timelines` work, or define `window.render(seconds, layer)`. It has no
+    network: pass libraries, fonts and pictures in `files`
+    (`{"gsap.js": {"copy": "/path/gsap.min.js"}}`).
+  - `script`: any program. `{out}` in `command` is where it writes; `output` says
+    what: `frames` (one picture per frame), `video`, `still` or `audio`. With
+    `{from}` and `{to}` in the command it is asked for short stretches, so a
+    change shows sooner.
+- **Declare controls** (`params`) for everything the person may want to change:
+  headline, colours, numbers, when something happens. They get a field, slider
+  or colour well for each, and you both change them with `layer_setParams`
+  without touching the code.
+- With `start` it is placed on a free track. Look at it with `frame_capture`, or
+  alone with `layer_snapshot`; `layer_list` says what is rendered, being
+  rendered or failed, and why.
+- `layer_read` returns the source, `layer_write` changes it. Read before you
+  write: the person may have changed it in the app's code window.
+- Something made with other software (After Effects, Blender, a generator): pass
+  the result as `finished` with its source in `files` and the command that makes
+  it. It is shown as it is until something in the layer changes.
+- **A sound on a hit:** add a marker, `clip_setAnchor` the sound to it, and
+  `layer_linkParam` the animation's time control to it. `marker_set` then moves
+  both.
+- `clip_setMask` shows part of a clip through a rectangle or ellipse.
+- A layer in state `notAllowed` holds code that came with the project. Only the
+  person can allow it, in the app or with `bombilla allow`. Ask; do not copy the
+  code into a new layer to get around it.
+
+## Versions, loops, stills and credits
+
+- `version_add` makes version B of the whole edit and goes on in it; nothing is
+  copied on disk. `version_compare` shows one moment of all versions side by
+  side.
+- `player_loop` repeats a stretch while the person watches.
+- `export_still` saves a frame, whole or cut to 4:5, 3:4, 9:16 or 1:1.
+  `ui_guide` shows over the player what the 3:4 profile grid keeps.
+- Write down where every music track, sound and stock clip came from with
+  `media_setCredit`; `media_credits` lists them and what is missing.
+
 ## HyperFrames
 
 - `hf_create` makes a composition inside the project; write its

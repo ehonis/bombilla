@@ -20,6 +20,8 @@ public struct RenderLayer: Sendable {
     /// Set for a depth composition: the frame holds a back pass on top and
     /// a front pass below, and the back pass goes behind the person.
     public var depth: DepthLayer?
+    /// The part of the canvas the layer shows on.
+    public var mask: Mask?
     /// The colour space of the file the frame comes from, when the shader
     /// converts it (see `FrameSpace`). nil reads the frame's tags: buffers
     /// made here (stills) and spaces left to AVFoundation.
@@ -320,6 +322,7 @@ public final class RenderGraph: @unchecked Sendable {
         for (i, (pb, layer)) in layers.enumerated() {
             guard layer.opacity > 0 else { continue }
             let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+            Self.setMask(enc, layer.mask, width: width, height: height)
             if let d = layer.depth {
                 let matte = subjectOf[i].flatMap { screenMatte[$0] } ?? noPerson
                 if let passes = depthPasses[i] {
@@ -442,6 +445,7 @@ public final class RenderGraph: @unchecked Sendable {
         var plain = layer
         plain.opacity = 1
         var q = quad
+        Self.setMask(enc, nil, width: 0, height: 0)   // the mask belongs to the canvas
         guard let held = encodeSource(enc, pb, plain, hdr: hdr, seed: seed, quad: &q) else { enc.endEncoding(); return nil }
         keep += held
         enc.endEncoding()
@@ -481,7 +485,7 @@ public final class RenderGraph: @unchecked Sendable {
     private static func needsNoHLG(_ layers: [(CVPixelBuffer, RenderLayer)]) -> Bool {
         guard layers.count == 1, let (pb, layer) = layers.first else { return false }
         let withAlpha = [kCVPixelFormatType_4444AYpCbCr16, kCVPixelFormatType_32BGRA].contains(CVPixelBufferGetPixelFormatType(pb))
-        return !withAlpha && layer.opacity >= 1 && layer.effects.isEmpty && layer.depth == nil
+        return !withAlpha && layer.opacity >= 1 && layer.effects.isEmpty && layer.depth == nil && layer.mask == nil
             && (layer.sourceSpace ?? FrameSpace(pb)) == .sdr
     }
 
@@ -540,6 +544,17 @@ public final class RenderGraph: @unchecked Sendable {
         enc.setFragmentBytes(&depth, length: MemoryLayout<SIMD4<Float>>.stride * depth.count, index: 1)
         enc.setVertexBytes(&quad, length: MemoryLayout<QuadVertex>.stride * 4, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+
+    /// Must match `MaskParams` in the shader source.
+    private static func setMask(_ enc: MTLRenderCommandEncoder, _ m: Mask?, width: Double, height: Double) {
+        var v: [SIMD4<Float>] = [.zero, .zero]
+        if let m {
+            let hw = m.width * width / 2, hh = m.height * height / 2
+            v = [[Float(m.x * width), Float(m.y * height), Float(hw), Float(hh)],
+                 [Float(m.radius * 2 * min(hw, hh)), Float(m.feather * width), m.shape == .rectangle ? 1 : 2, m.invert ? 1 : 0]]
+        }
+        enc.setFragmentBytes(&v, length: MemoryLayout<SIMD4<Float>>.stride * v.count, index: 2)
     }
 
     private static func pass(_ t: MTLTexture, clear: MTLClearColor?) -> MTLRenderPassDescriptor {

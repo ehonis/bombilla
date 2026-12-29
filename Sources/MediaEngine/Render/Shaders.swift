@@ -27,6 +27,28 @@ vertex VertexOut layerVertex(uint vid [[vertex_id]], constant VertexIn *v [[buff
     return o;
 }
 
+// The part of a layer that shows, in output pixels: a shape's centre and half
+// size; its corner radius, soft edge, kind (0 none, 1 rectangle, 2 ellipse)
+// and whether it hides the inside.
+struct MaskParams { float4 rect; float4 edge; };
+
+float maskAt(float2 at, constant MaskParams &m) {
+    if (m.edge.z < 0.5) return 1.0;
+    float2 d = at - m.rect.xy;
+    float dist;   // to the shape's edge, negative inside
+    if (m.edge.z < 1.5) {
+        float2 q = abs(d) - m.rect.zw + m.edge.x;
+        dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - m.edge.x;
+    } else {
+        float2 r = max(m.rect.zw, 0.001);
+        float k = length(d / r);
+        dist = k < 0.0001 ? -min(r.x, r.y) : k * (k - 1.0) / length(d / (r * r));
+    }
+    float soft = max(m.edge.y, 1.0) * 0.5;
+    float inside = 1.0 - smoothstep(-soft, soft, dist);
+    return m.edge.w > 0.5 ? 1.0 - inside : inside;
+}
+
 // HLG (ITU-R BT.2100)
 constant float hlgA = 0.17883277, hlgB = 0.28466892, hlgC = 0.55991073;
 float hlgOETF(float e) { return e <= 1.0/12.0 ? sqrt(3.0 * e) : hlgA * log(12.0 * e - hlgB) + hlgC; }
@@ -296,14 +318,15 @@ fragment float4 biplanarFragment(VertexOut in [[stage_in]],
                                  texture2d<float> chromaTex [[texture(1)]],
                                  sampler s [[sampler(0)]],
                                  constant LayerParams &p [[buffer(0)]],
-                                 constant LookParams &look [[buffer(1)]]) {
+                                 constant LookParams &look [[buffer(1)]],
+                                 constant MaskParams &mask [[buffer(2)]]) {
     float3 rgb = yuv(float3(lumaTex.sample(s, in.uv).r, chromaTex.sample(s, in.uv).rg), p);
     if (look.s1.y > 0.5) {
         #define BLUMA(uv) ((lumaTex.sample(s, uv).r - p.range.x) * p.range.y)
         NEIGHBOURS(BLUMA)
         rgb = applyLook(rgb, in.uv, BLUMA(in.uv), small, big, look);
     }
-    return finish(rgb, 1.0, p);
+    return finish(rgb, 1.0, p) * maskAt(in.position.xy, mask);
 }
 
 // 4:4:4:4 16-bit, ordered A Y Cb Cr (y416): ProRes 4444 and HEVC with alpha
@@ -311,7 +334,8 @@ fragment float4 ayuvFragment(VertexOut in [[stage_in]],
                              texture2d<float> tex [[texture(0)]],
                              sampler s [[sampler(0)]],
                              constant LayerParams &p [[buffer(0)]],
-                             constant LookParams &look [[buffer(1)]]) {
+                             constant LookParams &look [[buffer(1)]],
+                                 constant MaskParams &mask [[buffer(2)]]) {
     float4 v = tex.sample(s, in.uv);
     float3 rgb = yuv(v.gba, p);
     if (look.s1.y > 0.5) {
@@ -319,7 +343,7 @@ fragment float4 ayuvFragment(VertexOut in [[stage_in]],
         NEIGHBOURS(ALUMA)
         rgb = applyLook(rgb, in.uv, ALUMA(in.uv), small, big, look);
     }
-    return finish(rgb, v.r, p);
+    return finish(rgb, v.r, p) * maskAt(in.position.xy, mask);
 }
 
 // A layer that already went through its effects: premultiplied RGBA in the
@@ -327,8 +351,9 @@ fragment float4 ayuvFragment(VertexOut in [[stage_in]],
 fragment float4 compositeFragment(VertexOut in [[stage_in]],
                                   texture2d<float> tex [[texture(0)]],
                                   sampler s [[sampler(0)]],
-                                  constant float &opacity [[buffer(0)]]) {
-    return tex.sample(s, in.uv) * opacity;
+                                  constant float &opacity [[buffer(0)]],
+                                  constant MaskParams &mask [[buffer(2)]]) {
+    return tex.sample(s, in.uv) * opacity * maskAt(in.position.xy, mask);
 }
 
 // The whole HLG frame, finished, turned into its SDR preview.
@@ -344,7 +369,8 @@ fragment float4 rgbFragment(VertexOut in [[stage_in]],
                             texture2d<float> tex [[texture(0)]],
                             sampler s [[sampler(0)]],
                             constant LayerParams &p [[buffer(0)]],
-                            constant LookParams &look [[buffer(1)]]) {
+                            constant LookParams &look [[buffer(1)]],
+                                 constant MaskParams &mask [[buffer(2)]]) {
     float4 v = tex.sample(s, in.uv);
     float3 rgb = v.rgb;
     if (look.s1.y > 0.5) {
@@ -352,7 +378,7 @@ fragment float4 rgbFragment(VertexOut in [[stage_in]],
         NEIGHBOURS(RLUMA)
         rgb = applyLook(rgb, in.uv, RLUMA(in.uv), small, big, look);
     }
-    return finish(rgb, v.a, p);
+    return finish(rgb, v.a, p) * maskAt(in.position.xy, mask);
 }
 
 // MARK: person matte and depth layers
@@ -399,7 +425,8 @@ fragment float4 depthFragment(VertexOut in [[stage_in]],
                               texture2d<float> front [[texture(2)]],
                               texture2d<float> shadow [[texture(3)]],
                               sampler s [[sampler(0)]],
-                              constant DepthParams &d [[buffer(1)]]) {
+                              constant DepthParams &d [[buffer(1)]],
+                              constant MaskParams &mask [[buffer(2)]]) {
     int mode = d.c.x > 0.5 ? 1 : 0;
     float4 pb = back.sample(s, in.uv);
     float4 pf = front.sample(s, in.uv);
@@ -426,7 +453,7 @@ fragment float4 depthFragment(VertexOut in [[stage_in]],
     }
     C = pf.rgb + C * (1.0 - pf.a);
     A = pf.a + A * (1.0 - pf.a);
-    return float4(C, A) * d.c.z;
+    return float4(C, A) * d.c.z * maskAt(in.position.xy, mask);
 }
 
 // The alpha of the passes that cast a shadow, at a quarter of the size:

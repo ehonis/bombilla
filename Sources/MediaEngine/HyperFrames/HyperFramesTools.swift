@@ -69,6 +69,14 @@ public enum HyperFramesTools {
         return Ctx(session: session, asset: a, composition: try HyperFramesHost.composition(a, package: session.url))
     }
 
+    /// A composition that is about to run: refused when it came with the
+    /// project and the person has not allowed it on this Mac.
+    static func runnable(_ editor: Editor, _ args: Args) async throws -> Ctx {
+        let c = try await context(editor, args)
+        try editor.checkMayRun(c.asset, package: c.session.url)
+        return c
+    }
+
     /// A path inside the composition folder, refusing anything that leaves it.
     static func file(_ c: Ctx, _ rel: String) throws -> URL {
         let clean = rel.trimmingCharacters(in: .whitespaces)
@@ -144,6 +152,7 @@ public enum HyperFramesTools {
                 let session = try await editor.requireSession()
                 let p = await session.project
                 let id = try args.string("id").map { EntityID($0) } ?? .random("hf")
+                try checkNewID(id)
                 guard !p.containsID(id) else { throw EditorError(.conflict, "id \(id) is in use") }
                 let duration = try args.double("duration")!
                 guard duration > 0 else { throw EditorError.invalid("duration must be above 0", parameter: "duration") }
@@ -160,6 +169,7 @@ public enum HyperFramesTools {
                 let root = HFDocument.Root(id: "main", width: w, height: h, fps: fps, duration: duration)
                 let asset = MediaAsset(id: id, path: rel, name: try args.requiredString("name"), fingerprint: "", info: info(root), kind: .hyperframes)
                 let r = try await session.apply([AddMedia(assets: [asset])])
+                if let code = asset.codeID(package: session.url) { try editor.trust.allow([code]) }
                 return .object(["id": .string(id.raw), "folder": .string(folder.path), "revision": .number(Double(r.revision))])
             })
         tools.append(Tool("hf.list", .read, "HyperFrames compositions in the project: size, frame rate, length, folder and how many slices are rendered.") { editor, _ in
@@ -299,7 +309,7 @@ public enum HyperFramesTools {
         tools.append(Tool("hf.check", .read, "HyperFrames lint of a composition: errors and warnings.", [
                 Parameter("id", .id, "Composition id", required: true),
             ]) { editor, args in
-                let c = try await context(editor, args)
+                let c = try await runnable(editor, args)
                 let r = try await HyperFramesHost.run(editor.settings.current.hyperframes.command + ["lint", c.composition.folder.path],
                                                       env: ["HYPERFRAMES_SKIP_SKILLS": "1", "HYPERFRAMES_NO_TELEMETRY": "1", "DO_NOT_TRACK": "1"], timeout: 600)
                 return .object(["ok": .bool(r.status == 0), "output": .string(Self.plain(r.output))])
@@ -309,7 +319,7 @@ public enum HyperFramesTools {
                 Parameter("time", .seconds, "Time in the composition", required: true),
                 Parameter("path", .string, "Also save the PNG to this file"),
             ]) { editor, args in
-                let c = try await context(editor, args)
+                let c = try await runnable(editor, args)
                 let t = try args.double("time")!
                 let out = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-hfsnap-\(UUID().uuidString)")
                 defer { try? FileManager.default.removeItem(at: out) }   // the snapshot's own temporary folder
@@ -342,7 +352,7 @@ public enum HyperFramesTools {
                 Parameter("id", .id, "Composition id", required: true),
                 Parameter("slices", .array(.integer), "Only these slice indexes"),
             ]) { editor, args in
-                let c = try await context(editor, args)
+                let c = try await runnable(editor, args)
                 let p = await c.session.project
                 let only = try args.values["slices"]?.arrayValue.map { Set($0.compactMap { $0.doubleValue.map { Int($0) } }) }
                 let comp = c.composition
