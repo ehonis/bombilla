@@ -134,7 +134,8 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 
 ## Colour and light
 
-- A look holds the Adjust, White Balance, HSL and Style values. Create it with
+- A look holds the Adjust, White Balance, HSL, Style, Film (grain, glow) and
+  Curves values, and may have a LUT. Create it with
   `look_create`, use it with `look_assign` on the camera clips or the main
   track, never on graphics. `look_update` changes every clip that uses it.
 - To match a reference (a film still, another clip): `color_compare` gives the
@@ -142,8 +143,15 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   look, check again, repeat. `frame_capture` shows the result.
 - `color_sample` reads a colour (for example skin) from the camera picture;
   `look_addPickedColor` then changes only that colour.
+- `look_update` with `curves` draws tone curves: `{"all": [[0, 0.05], [0.5, 0.5],
+  [1, 0.95]]}`. `look_setLUT` gives a look a `.cube` file; `lutAmount` sets how
+  much of it shows. Order: sliders, LUT, curves, glow, fade, grain, vignette.
+- Flat, grey-looking footage is log. Say so once per file with
+  `media_setInput` before grading: `lut` with the camera maker's own `.cube`
+  is exact; `dlogm` (DJI D-Log M) is close, not exact.
 - `look_saveProfile` keeps a finished look for later projects;
-  `look_loadProfile` brings it back.
+  `look_loadProfile` brings it back. `look_listProfiles` also lists the looks
+  that come with the app ("Last light": warm, dark, grainy, with glowing lamps).
 
 ## Effects and zoom
 

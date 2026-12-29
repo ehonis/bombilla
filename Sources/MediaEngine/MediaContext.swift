@@ -49,11 +49,9 @@ public actor MediaContext {
         let renders = await layers.renders
         if let c = cached[mode], c.session == session.instanceID, c.renders == renders {
             if c.revision == revision { return c.built }
-            // Only colour sliders or covers moved: same composition, new
+            // Only colours or covers changed: same composition, new
             // values in its table. The picture changes without a rebuild or a flash.
-            var same = c.project
-            (same.looks, same.covers) = (project.looks, project.covers)
-            if same == project {
+            if c.project.differsOnlyLive(from: project) {
                 c.built.setLive(project)
                 cached[mode] = (c.session, revision, project, renders, c.built)
                 return c.built

@@ -71,6 +71,8 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         var still: CVPixelBuffer? = nil
         /// The clip's look, read from the composition's table at each frame.
         var lookID: EntityID? = nil
+        /// The file it comes from, whose own colours the table may say how to read.
+        var asset: EntityID? = nil
         /// The clip, when covers of its file show on it.
         var covered: Clip? = nil
 
@@ -78,6 +80,7 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         func layer(at t: Time, live: LiveTable) -> RenderLayer {
             var l = layer
             if let lookID { l.look = live.uniforms(lookID) }
+            if let asset { l.input = live.input(asset) }
             if let covered { l.boxes = live.boxes(covered.asset, at: covered.sourceTime(at: t)) }
             if let depth { l.depth = depth.layer(at: t) }
             guard let c = animated else { return l }

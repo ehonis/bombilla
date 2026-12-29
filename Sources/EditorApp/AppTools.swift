@@ -78,10 +78,16 @@ extension MainWindowController {
             },
             Tool("ui.panel", .manage, "Bring one of the panels on the right to the front. Clip holds the controls of a selected layer.", [
                 Parameter("panel", .oneOf(MainWindowController.tabLabels), "Panel", required: true),
+                Parameter("tab", .oneOf(InspectorView.tabLabels), "Tab of the Colour panel"),
             ]) { _, args in
                 let name = try args.requiredString("panel")
                 guard MainWindowController.tabLabels.contains(name) else { throw EditorError.invalid("panel is one of \(MainWindowController.tabLabels.joined(separator: ", "))", parameter: "panel") }
-                return await MainActor.run { w.value.showTab(name); return w.value.uiState() }
+                let tab = try args.string("tab")
+                return await MainActor.run {
+                    w.value.showTab(name)
+                    if let tab { w.value.inspector.showTab(tab) }
+                    return w.value.uiState()
+                }
             },
             Tool("ui.editCode", .manage, "Open the window with a layer's source for the person to read and change.", [
                 Parameter("id", .id, "Layer id", required: true),
@@ -827,6 +833,7 @@ extension MainWindowController {
 
             try await testLayers { check($0, $1, $2) }
             try await testPicture { check($0, $1, $2) }
+            try await testColour { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a colour
             // set in the page and its save button (by id) set the accent, and

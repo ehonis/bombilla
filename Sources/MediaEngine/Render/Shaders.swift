@@ -17,7 +17,9 @@ struct LayerParams {
     float opacity;
     int mode;            // 0 same space, 1 SDR to HLG, 2 HLG to SDR
     int alpha;           // 1 when the source carries alpha
-    int pad;
+    int input;           // how the file's colours are read: 0 as they are, 1 D-Log M, 2 a table
+    int glow;            // 1 while drawing only the light a glow spreads
+    int pad[3];
 };
 
 vertex VertexOut layerVertex(uint vid [[vertex_id]], constant VertexIn *v [[buffer(0)]]) {
@@ -113,11 +115,14 @@ struct LookParams {
     float4 a1;        // highlights, shadows, whites, blacks
     float4 a2;        // vibrance, clarity, temperature, tint
     float4 s0;        // sharpen, noise reduction, fade, vignette (each 0..1)
-    float4 s1;        // grain, enabled, frame seed, unused
+    float4 s1;        // grain (its spread), enabled, frame seed, unused
     float4 texel;     // one source pixel in texture units (x, y), clarity radius in pixels (z)
     float4 bands[8];  // hue, saturation, luminance per HSL band (-1..1)
     float4 pick[4];   // picked colour: hue 0..1, saturation, value, reach (0..1 of the hue circle)
     float4 pickAdj[4];// hue, saturation, luminance (-1..1), active
+    float4 film;      // LUT amount, curves on, grain size (1 = one pixel of a 1080 frame), how much its colours differ
+    float4 glow;      // strength, threshold, blur (parts of the shorter side), unused
+    float4 glowTint;
 };
 
 constant float bandHue[8] = {0.0, 30.0/360.0, 60.0/360.0, 120.0/360.0, 180.0/360.0, 240.0/360.0, 270.0/360.0, 300.0/360.0};
@@ -149,7 +154,75 @@ float bandWeight(float h, int i) {
     return max(0.0, 1.0 - abs(d) / span);
 }
 
-float hash(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+// A well mixed hash of three whole numbers (pcg3d, Jarzynski and Olano 2020).
+uint3 pcg3d(uint3 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return v;
+}
+
+/// Three bell-curved random numbers for one grain, new in every frame.
+float3 grainCell(int2 at, uint seed) {
+    uint3 a = pcg3d(uint3(uint(at.x + 65536), uint(at.y + 65536), seed));
+    float3 u = (float3(a >> 8u) + 0.5) / 16777216.0, v = float3(pcg3d(a ^ 0x9e3779b9u) >> 8u) / 16777216.0;
+    return clamp(sqrt(-2.0 * log(u)) * cos(6.2831853 * v), -3.5, 3.5);
+}
+
+/// Grain at a place given in pixels of a 1080 frame: coarser grain is smooth
+/// between its cells and just as strong.
+float3 grainAt(float2 at, float size, uint seed) {
+    if (size <= 1.01) return grainCell(int2(floor(at)), seed);
+    float2 p = at / size - 0.5, i = floor(p), f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    float4 w = float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    int2 c = int2(i);
+    return (grainCell(c, seed) * w.x + grainCell(c + int2(1, 0), seed) * w.y
+            + grainCell(c + int2(0, 1), seed) * w.z + grainCell(c + int2(1, 1), seed) * w.w) / length(w);
+}
+
+/// A colour through a table, between the four nearest points of a
+/// tetrahedron, as colour programs do; a 1D table is one row.
+float3 throughTable(float3 c, texture3d<float> t) {
+    int n = int(t.get_width());
+    float3 p = saturate(c) * float(n - 1), a = min(floor(p), float(max(n - 2, 0))), f = p - a;
+    uint3 i = uint3(a);
+    if (t.get_height() == 1) {
+        float3 o;
+        for (int k = 0; k < 3; k++) o[k] = mix(t.read(uint3(i[k], 0, 0))[k], t.read(uint3(i[k] + 1, 0, 0))[k], f[k]);
+        return o;
+    }
+    bool3 g = f.xyz >= f.yzx;    // r >= g, g >= b, b >= r
+    uint3 one, two;              // the corners on the way from the near one to the far one
+    float3 s;                    // fractions, largest first
+    if (g.x) {
+        if (g.y) { one = uint3(1, 0, 0); two = uint3(1, 1, 0); s = f.xyz; }
+        else if (g.z) { one = uint3(0, 0, 1); two = uint3(1, 0, 1); s = f.zxy; }
+        else { one = uint3(1, 0, 0); two = uint3(1, 0, 1); s = f.xzy; }
+    } else {
+        if (!g.y) { one = uint3(0, 0, 1); two = uint3(0, 1, 1); s = f.zyx; }
+        else if (g.z) { one = uint3(0, 1, 0); two = uint3(0, 1, 1); s = f.yzx; }
+        else { one = uint3(0, 1, 0); two = uint3(1, 1, 0); s = f.yxz; }
+    }
+    return t.read(i).rgb * (1.0 - s.x) + t.read(i + one).rgb * (s.x - s.y)
+        + t.read(i + two).rgb * (s.y - s.z) + t.read(i + 1).rgb * s.z;
+}
+
+/// D-Log M to a normal picture. DJI publishes no formula; this is a log
+/// curve fitted by others to DJI's own table (light = 10^((code - 0.652) /
+/// 0.35) - 0.0193, 18 % grey at code 0.41), then a plain picture: mid grey
+/// stays, and the highlights roll off to white at the top of the curve.
+float3 fromDLogM(float3 c) {
+    float3 light = max(pow(10.0, (c - 0.652) / 0.35) - 0.0193, 0.0);
+    float3 x = light * 1.217;
+    x = min(x * (1.0 + x / (11.99 * 11.99)) / (1.0 + x), 1.0);
+    return select(1.099 * pow(x, 0.45) - 0.099, 4.5 * x, x < 0.018);
+}
+
+float3 fromCamera(float3 c, int input, texture3d<float> table) {
+    return input == 0 ? c : input == 1 ? fromDLogM(c) : throughTable(c, table);
+}
 
 float max3(float3 c) { return max(c.r, max(c.g, c.b)); }
 
@@ -193,7 +266,7 @@ float toneCurve(float y, constant LookParams &k) {
 
 /// `l0`, `blurSmall` and `blurBig` are the source luma at the pixel and
 /// averaged around it, for sharpen, noise reduction and clarity.
-float3 applyLook(float3 rgb, float2 uv, float l0, float blurSmall, float blurBig, constant LookParams &k) {
+float3 applyLook(float3 rgb, float l0, float blurSmall, float blurBig, constant LookParams &k) {
     float fineDetail = l0 - blurSmall, broadDetail = l0 - blurBig;
     rgb -= k.s0.y * 0.9 * fineDetail;                       // noise reduction
     rgb += k.s0.x * 1.3 * fineDetail;                       // sharpen
@@ -277,11 +350,32 @@ float3 applyLook(float3 rgb, float2 uv, float l0, float blurSmall, float blurBig
         rgb = hsv2rgb(hsv);
     }
 
-    rgb = rgb * (1.0 - 0.2 * k.s0.z) + 0.1 * k.s0.z;        // fade
-    float d = distance(uv, float2(0.5)) * 1.41421;
-    rgb *= 1.0 - k.s0.w * 0.8 * smoothstep(0.35, 1.0, d);   // vignette
-    if (k.s1.x != 0.0) rgb += k.s1.x * 0.08 * (hash(uv / k.texel.xy + k.s1.z) - 0.5);   // grain
     return rgb;
+}
+
+/// What happens to the finished picture as a whole, in the order of a
+/// camera and its film: spilled light, a lifted black, grain, dark corners.
+float3 applyFilm(float3 rgb, float2 uv, float3 light, constant LookParams &k) {
+    if (k.glow.x != 0.0) rgb += light * (1.0 - min(rgb, 1.0));   // laid over like a second exposure
+    rgb = rgb * (1.0 - 0.2 * k.s0.z) + 0.1 * k.s0.z;
+    float2 px = 1.0 / k.texel.xy;                                // the picture's size
+    if (k.s1.x != 0.0) {
+        float3 n = grainAt(uv * px * (1080.0 / min(px.x, px.y)), k.film.z, as_type<uint>(k.s1.z));
+        rgb += k.s1.x * mix(float3(n.g), n, k.film.w);
+    }
+    if (k.s0.w != 0.0) {                                         // a lens's own falloff: cos to the 4th of the angle
+        float c = cos(k.s0.w * length((uv - 0.5) * px) / (0.5 * length(px)));
+        rgb *= c * c * c * c;
+    }
+    return rgb;
+}
+
+/// The light a glow takes from one colour: nothing up to the threshold, then
+/// a curve that sets in softly and reaches the full strength at white.
+float3 glowLight(float3 c, constant LookParams &k) {
+    float room = 1.0 - k.glow.y;
+    float3 u = saturate((saturate(c) - k.glow.y) / room), d = 1.0 - u;
+    return saturate(u - 0.5 * room * (d - d * d * d)) * k.glow.x * k.glowTint.rgb;
 }
 
 float4 finish(float3 rgbIn, float a, constant LayerParams &p) {
@@ -313,60 +407,113 @@ float3 yuv(float3 ycc, constant LayerParams &p) {
     return p.yuvToRGB * float3(y, c.x, c.y);
 }
 
-// Neighbourhood luma: 4 neighbours one pixel away; for clarity two rings of
-// 8 samples, at the clarity radius (texel.z, in pixels) and half of it,
-// turned against each other, only when clarity is set.
-#define NEIGHBOURS(LUMA) \
-    float2 t = look.texel.xy; \
-    float small = 0.25 * (LUMA(in.uv + float2(t.x, 0)) + LUMA(in.uv - float2(t.x, 0)) + LUMA(in.uv + float2(0, t.y)) + LUMA(in.uv - float2(0, t.y))); \
-    float big = 0.0; \
-    if (look.a2.y != 0.0) { \
-        for (int i = 0; i < 8; i++) { \
-            float a1 = float(i) * 0.785398, a2 = a1 + 0.392699; \
-            big += 0.6 * LUMA(in.uv + float2(cos(a1), sin(a1)) * t * look.texel.z); \
-            big += 0.4 * LUMA(in.uv + float2(cos(a2), sin(a2)) * t * look.texel.z * 0.5); \
-        } \
-        big *= 0.125; \
-    }
+// The kinds of decoded picture, each read at a place as colour with alpha.
+struct Biplanar {     // 4:2:0 two-plane, 8 or 10 bit (420v, 420f, x420, xf20)
+    texture2d<float> y, c; sampler s;
+    float luma(float2 uv, constant LayerParams &p) const { return (y.sample(s, uv).r - p.range.x) * p.range.y; }
+    float4 color(float2 uv, constant LayerParams &p) const { return float4(yuv(float3(y.sample(s, uv).r, c.sample(s, uv).rg), p), 1.0); }
+};
+struct AYUV {         // 4:4:4:4 16-bit, ordered A Y Cb Cr (y416): ProRes 4444 and HEVC with alpha
+    texture2d<float> t; sampler s;
+    float luma(float2 uv, constant LayerParams &p) const { return (t.sample(s, uv).g - p.range.x) * p.range.y; }
+    float4 color(float2 uv, constant LayerParams &p) const { float4 v = t.sample(s, uv); return float4(yuv(v.gba, p), v.r); }
+};
+struct Packed {       // already RGB (BGRA 8-bit)
+    texture2d<float> t; sampler s;
+    float luma(float2 uv, constant LayerParams &p) const { return lum(t.sample(s, uv).rgb); }
+    float4 color(float2 uv, constant LayerParams &p) const { return t.sample(s, uv); }
+};
 
-// 4:2:0 two-plane, 8 or 10 bit (420v, 420f, x420, xf20)
-fragment float4 biplanarFragment(VertexOut in [[stage_in]],
-                                 texture2d<float> lumaTex [[texture(0)]],
-                                 texture2d<float> chromaTex [[texture(1)]],
-                                 sampler s [[sampler(0)]],
-                                 constant LayerParams &p [[buffer(0)]],
-                                 constant LookParams &look [[buffer(1)]],
-                                 constant MaskParams &mask [[buffer(2)]],
-                             constant BoxParams &boxes [[buffer(3)]]) {
-    float4 box;
-    if (covered(in.uv, boxes, p, box)) return box * maskAt(in.position.xy, mask);
-    float3 rgb = yuv(float3(lumaTex.sample(s, in.uv).r, chromaTex.sample(s, in.uv).rg), p);
-    if (look.s1.y > 0.5) {
-        #define BLUMA(uv) ((lumaTex.sample(s, uv).r - p.range.x) * p.range.y)
-        NEIGHBOURS(BLUMA)
-        rgb = applyLook(rgb, in.uv, BLUMA(in.uv), small, big, look);
-    }
-    return finish(rgb, 1.0, p) * maskAt(in.position.xy, mask);
+struct Tables {
+    texture3d<float> look, input;
+    constant float4 *curves;
+};
+
+template <typename Source>
+float lumaAt(Source src, float2 uv, constant LayerParams &p, Tables t) {
+    float y = src.luma(uv, p);
+    return p.input == 0 ? y : lum(fromCamera(float3(y), p.input, t.input));
 }
 
-// 4:4:4:4 16-bit, ordered A Y Cb Cr (y416): ProRes 4444 and HEVC with alpha
-fragment float4 ayuvFragment(VertexOut in [[stage_in]],
-                             texture2d<float> tex [[texture(0)]],
-                             sampler s [[sampler(0)]],
-                             constant LayerParams &p [[buffer(0)]],
-                             constant LookParams &look [[buffer(1)]],
-                                 constant MaskParams &mask [[buffer(2)]],
-                             constant BoxParams &boxes [[buffer(3)]]) {
-    float4 box;
-    if (covered(in.uv, boxes, p, box)) return box * maskAt(in.position.xy, mask);
-    float4 v = tex.sample(s, in.uv);
-    float3 rgb = yuv(v.gba, p);
+/// The graded colour at a place, before what belongs to the whole picture.
+template <typename Source>
+float4 graded(Source src, float2 uv, constant LayerParams &p, constant LookParams &look, Tables tables) {
+    float4 v = src.color(uv, p);
+    float3 rgb = fromCamera(v.rgb, p.input, tables.input);
     if (look.s1.y > 0.5) {
-        #define ALUMA(uv) ((tex.sample(s, uv).g - p.range.x) * p.range.y)
-        NEIGHBOURS(ALUMA)
-        rgb = applyLook(rgb, in.uv, ALUMA(in.uv), small, big, look);
+        float small = 0.0, big = 0.0, here = 0.0;
+        // Neighbourhood luma: 4 neighbours one pixel away; for clarity two
+        // rings of 8 samples, at the clarity radius (texel.z, in pixels) and
+        // half of it, turned against each other.
+        if (look.s0.x != 0.0 || look.s0.y != 0.0 || look.a2.y != 0.0) {
+            float2 t = look.texel.xy;
+            #define L(at) lumaAt(src, at, p, tables)
+            here = L(uv);
+            small = 0.25 * (L(uv + float2(t.x, 0)) + L(uv - float2(t.x, 0)) + L(uv + float2(0, t.y)) + L(uv - float2(0, t.y)));
+            if (look.a2.y != 0.0) {
+                for (int i = 0; i < 8; i++) {
+                    float a1 = float(i) * 0.785398, a2 = a1 + 0.392699;
+                    big += 0.6 * L(uv + float2(cos(a1), sin(a1)) * t * look.texel.z);
+                    big += 0.4 * L(uv + float2(cos(a2), sin(a2)) * t * look.texel.z * 0.5);
+                }
+                big *= 0.125;
+            }
+        }
+        rgb = applyLook(rgb, here, small, big, look);
+        if (look.film.x > 0.0) rgb = mix(rgb, throughTable(rgb, tables.look), look.film.x);
+        if (look.film.y > 0.5) {
+            float3 at = saturate(rgb) * 255.0, i = min(floor(at), 254.0), f = at - i;
+            for (int c = 0; c < 3; c++) rgb[c] = mix(tables.curves[int(i[c])][c], tables.curves[int(i[c]) + 1][c], f[c]);
+        }
     }
-    return finish(rgb, v.r, p) * maskAt(in.position.xy, mask);
+    return float4(rgb, v.a);
+}
+
+template <typename Source>
+float4 drawSource(VertexOut in, Source src, constant LayerParams &p, constant LookParams &look, constant MaskParams &mask,
+                  constant BoxParams &boxes, Tables tables, texture2d<float> light, sampler s, float2 dx, float2 dy) {
+    float4 box;
+    if (p.glow == 1) {
+        // Drawn small: four places in each pixel, so a small bright spot
+        // does not come and go as it moves. What is under a box gives no light.
+        float3 sum = 0.0;
+        for (int k = 0; k < 4; k++) {
+            float2 uv = in.uv + dx * (k % 2 == 0 ? -0.25 : 0.25) + dy * (k < 2 ? -0.25 : 0.25);
+            if (covered(uv, boxes, p, box)) continue;
+            float4 c = graded(src, uv, p, look, tables);
+            sum += glowLight(c.rgb, look) * (p.alpha == 1 ? c.a : 1.0);
+        }
+        return float4(sum * 0.25, 1.0);
+    }
+    if (covered(in.uv, boxes, p, box)) return box * maskAt(in.position.xy, mask);
+    float4 c = graded(src, in.uv, p, look, tables);
+    if (look.s1.y > 0.5) c.rgb = applyFilm(c.rgb, in.uv, look.glow.x > 0.0 ? light.sample(s, in.uv).rgb : float3(0.0), look);
+    return finish(c.rgb, c.a, p) * maskAt(in.position.xy, mask);
+}
+
+#define SOURCE_ARGUMENTS \
+    sampler s [[sampler(0)]], \
+    texture3d<float> lookTable [[texture(2)]], \
+    texture3d<float> inputTable [[texture(3)]], \
+    texture2d<float> light [[texture(4)]], \
+    constant LayerParams &p [[buffer(0)]], \
+    constant LookParams &look [[buffer(1)]], \
+    constant MaskParams &mask [[buffer(2)]], \
+    constant BoxParams &boxes [[buffer(3)]], \
+    constant float4 *curves [[buffer(4)]]
+#define DRAW(SOURCE) drawSource(in, SOURCE, p, look, mask, boxes, Tables{lookTable, inputTable, curves}, light, s, dfdx(in.uv), dfdy(in.uv))
+
+fragment float4 biplanarFragment(VertexOut in [[stage_in]], texture2d<float> lumaTex [[texture(0)]],
+                                 texture2d<float> chromaTex [[texture(1)]], SOURCE_ARGUMENTS) {
+    return DRAW((Biplanar{lumaTex, chromaTex, s}));
+}
+
+fragment float4 ayuvFragment(VertexOut in [[stage_in]], texture2d<float> tex [[texture(0)]], SOURCE_ARGUMENTS) {
+    return DRAW((AYUV{tex, s}));
+}
+
+fragment float4 rgbFragment(VertexOut in [[stage_in]], texture2d<float> tex [[texture(0)]], SOURCE_ARGUMENTS) {
+    return DRAW((Packed{tex, s}));
 }
 
 // A layer that already went through its effects: premultiplied RGBA in the
@@ -385,26 +532,6 @@ fragment float4 sdrViewFragment(VertexOut in [[stage_in]],
                                 sampler s [[sampler(0)]],
                                 constant float &rollOff [[buffer(0)]]) {
     return float4(sdrView(tex.sample(s, in.uv).rgb, rollOff > 0.5), 1.0);
-}
-
-// Already RGB (BGRA 8-bit)
-fragment float4 rgbFragment(VertexOut in [[stage_in]],
-                            texture2d<float> tex [[texture(0)]],
-                            sampler s [[sampler(0)]],
-                            constant LayerParams &p [[buffer(0)]],
-                            constant LookParams &look [[buffer(1)]],
-                                 constant MaskParams &mask [[buffer(2)]],
-                             constant BoxParams &boxes [[buffer(3)]]) {
-    float4 box;
-    if (covered(in.uv, boxes, p, box)) return box * maskAt(in.position.xy, mask);
-    float4 v = tex.sample(s, in.uv);
-    float3 rgb = v.rgb;
-    if (look.s1.y > 0.5) {
-        #define RLUMA(uv) lum(tex.sample(s, uv).rgb)
-        NEIGHBOURS(RLUMA)
-        rgb = applyLook(rgb, in.uv, RLUMA(in.uv), small, big, look);
-    }
-    return finish(rgb, v.a, p) * maskAt(in.position.xy, mask);
 }
 
 // MARK: person matte and depth layers
@@ -515,5 +642,20 @@ fragment float4 shadowBlurFragment(VertexOut in [[stage_in]],
         total += w;
     }
     return float4(sum / total);
+}
+
+// The same blur for the colours of a glow.
+fragment float4 glowBlurFragment(VertexOut in [[stage_in]],
+                                 texture2d<float> tex [[texture(0)]],
+                                 sampler s [[sampler(0)]],
+                                 constant float4 &p [[buffer(0)]]) {
+    float sigma = max(p.z, 0.3), stride = max(1.0, sigma / 4.0), total = 0.0;
+    float3 sum = 0.0;
+    for (int k = -12; k <= 12; k++) {
+        float x = float(k) * stride, w = exp(-0.5 * x * x / (sigma * sigma));
+        sum += tex.sample(s, in.uv + p.xy * x).rgb * w;
+        total += w;
+    }
+    return float4(sum / total, 1.0);
 }
 """

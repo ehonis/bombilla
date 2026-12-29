@@ -20,7 +20,7 @@ cp "$bin/BombillaApp" "$app/Contents/MacOS/Bombilla"
 # The command-line tool. Not beside the app's own binary: on a
 # case-insensitive disk the two names are the same file.
 cp "$bin/bombilla" "$app/Contents/Helpers/bombilla"
-cp -R Effects "$app/Contents/Resources/Effects"
+cp -R Effects Looks "$app/Contents/Resources/"
 cp docs/agent-guide.md NOTICE LICENSE Assets/AppIcon.icns "$app/Contents/Resources/"
 
 version="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/EditorKit/Editor.swift)"

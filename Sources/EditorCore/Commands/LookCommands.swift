@@ -2,9 +2,28 @@
 
 private func sliderParameters() -> [Parameter] {
     Look.sliders.map { s in
-        Parameter(s.name, .number, "\(s.tab): \(Int(s.range.lowerBound)) to \(Int(s.range.upperBound)), 0 leaves the picture as it is")
+        let start = Int(Look.start(s.name))
+        return Parameter(s.name, .number, "\(sliderNotes[s.name] ?? s.tab): \(Int(s.range.lowerBound)) to \(Int(s.range.upperBound)), "
+            + (start == 0 && sliderNotes[s.name] == nil ? "0 leaves the picture as it is" : "\(start) at first"))
     }
 }
+
+/// Sliders that shape another control, and change nothing without it.
+private let sliderNotes = [
+    "grainSize": "How coarse the grain is, from one pixel of a 1080 frame to five",
+    "grainColor": "How much the grain's colours differ; 0 is grey grain",
+    "glow": "Light spilling from the bright parts",
+    "glowThreshold": "The brightness the glow starts at, in percent",
+    "glowSize": "How far the glow spreads, in thousandths of the picture's shorter side",
+    "lutAmount": "How much of the look's LUT shows (see look.setLUT)",
+]
+
+private let shapeParameters = [
+    hslParameter,
+    Parameter("curves", .object,
+        "Tone curves, for example {\"all\": [[0, 0.05], [0.5, 0.5], [1, 0.95]], \"blue\": [[0, 0.04], [1, 0.8]]}. Curves: red, green, blue, then all; points [in, out] from 0 to 1, joined smoothly. An empty list removes a curve; curves left out stay as they are"),
+    Parameter("glowTint", .string, "Colour of the glow as #RRGGBB; white keeps the light's own colour"),
+]
 
 private let hslParameter = Parameter("hsl", .object,
     "HSL changes per band, for example {\"orange\": {\"saturation\": -10, \"luminance\": 5}}. Bands: \(HSLBand.allCases.map(\.rawValue).joined(separator: ", ")); values hue, saturation, luminance from -100 to 100. Omitted values stay as they are.")
@@ -28,6 +47,14 @@ private protocol LookValues {
     var fade: Double? { get }
     var vignette: Double? { get }
     var grain: Double? { get }
+    var grainSize: Double? { get }
+    var grainColor: Double? { get }
+    var glow: Double? { get }
+    var glowThreshold: Double? { get }
+    var glowSize: Double? { get }
+    var lutAmount: Double? { get }
+    var glowTint: String? { get }
+    var curves: [String: [[Double]]]? { get }
     var hsl: [String: PartialHSL]? { get }
 }
 
@@ -44,6 +71,8 @@ extension LookValues {
             ("contrast", contrast), ("brightness", brightness), ("whites", whites), ("blacks", blacks),
             ("saturation", saturation), ("vibrance", vibrance), ("temperature", temperature), ("tint", tint),
             ("sharpen", sharpen), ("noiseReduction", noiseReduction), ("fade", fade), ("vignette", vignette), ("grain", grain),
+            ("grainSize", grainSize), ("grainColor", grainColor), ("glow", glow), ("glowThreshold", glowThreshold),
+            ("glowSize", glowSize), ("lutAmount", lutAmount),
         ]
         for (name, value) in given {
             guard let value else { continue }
@@ -66,6 +95,14 @@ extension LookValues {
             if let v = change.luminance { b.luminance = v }
             l.hsl[band] = b.isZero ? nil : b
         }
+        for (name, points) in curves ?? [:] {
+            let sorted = try ToneCurve.checked(points, name)
+            l.curves[name] = sorted.isEmpty || sorted == [[0, 0], [1, 1]] ? nil : sorted
+        }
+        if let glowTint {
+            guard Look.rgb(glowTint) != nil else { throw EditorError.invalid("glowTint must be #RRGGBB", parameter: "glowTint") }
+            l.glowTint = glowTint
+        }
     }
 }
 
@@ -81,13 +118,15 @@ public struct CreateLook: EditorCommand, LookValues {
     public static let spec = CommandSpec("Create a colour look with any starting values. It changes nothing until assigned to clips or tracks.", [
         Parameter("name", .string, "Look name"),
         Parameter("id", .id, "Id for the new look; one is made if omitted"),
-    ] + sliderParameters() + [hslParameter])
+    ] + sliderParameters() + shapeParameters)
 
     public var name: String?
     public var id: EntityID?
     public var exposure, clarity, highlights, shadows, contrast, brightness, whites, blacks, saturation, vibrance: Double?
     public var temperature, tint: Double?
-    public var sharpen, noiseReduction, fade, vignette, grain: Double?
+    public var sharpen, noiseReduction, fade, vignette, grain, grainSize, grainColor, glow, glowThreshold, glowSize, lutAmount: Double?
+    public var glowTint: String?
+    public var curves: [String: [[Double]]]?
     public var hsl: [String: PartialHSL]?
 
     public init(name: String? = nil, id: EntityID? = nil) {
@@ -112,14 +151,16 @@ public struct UpdateLook: EditorCommand, LookValues {
         Parameter("id", .id, "Look id", required: true),
         Parameter("name", .string, "New name"),
         Parameter("enabled", .boolean, "Switch the whole look on or off"),
-    ] + sliderParameters() + [hslParameter])
+    ] + sliderParameters() + shapeParameters)
 
     public var id: EntityID
     public var name: String?
     public var enabled: Bool?
     public var exposure, clarity, highlights, shadows, contrast, brightness, whites, blacks, saturation, vibrance: Double?
     public var temperature, tint: Double?
-    public var sharpen, noiseReduction, fade, vignette, grain: Double?
+    public var sharpen, noiseReduction, fade, vignette, grain, grainSize, grainColor, glow, glowThreshold, glowSize, lutAmount: Double?
+    public var glowTint: String?
+    public var curves: [String: [[Double]]]?
     public var hsl: [String: PartialHSL]?
 
     public init(id: EntityID) { self.id = id }
@@ -149,17 +190,7 @@ public struct PutLook: EditorCommand {
         try requireUnusedID(look.id, in: p)
         // A profile is a file that may have been edited by hand: the same
         // rules as for the sliders and colours set one by one.
-        for s in Look.sliders where !s.range.contains(look[slider: s.name]) {
-            throw EditorError.invalid("\(s.name) must be between \(Int(s.range.lowerBound)) and \(Int(s.range.upperBound))", parameter: s.name)
-        }
-        for (band, b) in look.hsl {
-            guard HSLBand(rawValue: band) != nil else {
-                throw EditorError.invalid("no HSL band \(band); bands are \(HSLBand.allCases.map(\.rawValue).joined(separator: ", "))", parameter: "hsl")
-            }
-            for v in [b.hue, b.saturation, b.luminance] where !(-100...100).contains(v) {
-                throw EditorError.invalid("hsl.\(band) values must be between -100 and 100", parameter: "hsl")
-            }
-        }
+        try look.validate()
         guard look.picked.count <= 4 else { throw EditorError.invalid("a look holds at most 4 picked colours") }
         var seen = Set<EntityID>()
         for c in look.picked {
@@ -168,6 +199,50 @@ public struct PutLook: EditorCommand {
             try requireUnusedID(c.id, in: p)
         }
         p.looks.append(look)
+    }
+}
+
+/// Gives a look a table already in the project's files, or takes it away.
+/// Created by `look.setLUT`.
+public struct PutLookLUT: EditorCommand {
+    public static let name = "look.putLUT"
+    public static let spec = CommandSpec("Set or clear a look's LUT.", exposedAsTool: false)
+
+    public var look: EntityID
+    public var lut: LUTFile?
+
+    public init(look: EntityID, lut: LUTFile?) {
+        self.look = look
+        self.lut = lut
+    }
+
+    public func apply(to p: inout Project) throws {
+        let i = try p.lookIndex(look)
+        try lut?.validate()
+        p.looks[i].lut = lut
+    }
+}
+
+/// Says what a file's colours are. Created by `media.setInput`.
+public struct PutInputColour: EditorCommand {
+    public static let name = "media.putInput"
+    public static let spec = CommandSpec("Set or clear how a file's colours are read.", exposedAsTool: false)
+
+    public var media: [EntityID]
+    public var input: InputColour?
+
+    public init(media: [EntityID], input: InputColour?) {
+        self.media = media
+        self.input = input
+    }
+
+    public func apply(to p: inout Project) throws {
+        try input?.validate()
+        for id in media {
+            guard let i = p.media.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("media asset", id) }
+            guard p.media[i].info.video != nil else { throw EditorError.invalid("\(id) has no picture", parameter: "media") }
+            p.media[i].input = input
+        }
     }
 }
 

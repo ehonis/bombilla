@@ -99,7 +99,8 @@ enum LookRender {
 
     static func render(_ look: Look?, width: Int = Chart.width, height: Int = Chart.height, seed: Float = 0,
                        effects: [ActiveEffect] = [], transform: Transform = .identity,
-                       pixel: (Int, Int) -> RGB = Chart.pixel, hdr: Bool = false, sourceHLG: Bool = false) async throws -> Picture {
+                       pixel: (Int, Int) -> RGB = Chart.pixel, hdr: Bool = false, sourceHLG: Bool = false,
+                       lut: ColourCube? = nil, layer change: (inout RenderLayer) -> Void = { _ in }) async throws -> Picture {
         let src = buffer(width, height, kCVPixelFormatType_32BGRA)
         if sourceHLG {
             CVBufferSetAttachment(src, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG, .shouldPropagate)
@@ -117,10 +118,12 @@ enum LookRender {
         CVPixelBufferUnlockBaseAddress(src, [])
 
         let out = buffer(width, height, kCVPixelFormatType_64RGBAHalf)
-        let layer = RenderLayer(transform: transform, opacity: 1, sourceRotation: 0, look: look.map(LookUniforms.init) ?? .none, effects: effects)
+        var layer = RenderLayer(transform: transform, opacity: 1, sourceRotation: 0, look: look.map { LookUniforms($0, lut: lut) } ?? .none, effects: effects)
+        change(&layer)
+        let made = layer
         let pair = Unchecked((src, out))
         try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in
-            RenderGraph.shared.render([(pair.value.0, layer)], into: pair.value.1, hdr: hdr, seed: seed) { e in
+            RenderGraph.shared.render([(pair.value.0, made)], into: pair.value.1, hdr: hdr, seed: seed) { e in
                 if let e { k.resume(throwing: e) } else { k.resume() }
             }
         }

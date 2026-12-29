@@ -56,7 +56,7 @@ public enum ExportEngine {
 
     /// Changes whenever the way frames are rendered or encoded changes, so
     /// old cached segments are not reused.
-    static let engineVersion = "export-4"
+    static let engineVersion = "export-5"
 
     public static func run(project source: Project, revision: Int, preset: ExportPreset, options: ExportOptions,
                            to output: URL, media: MediaContext, cacheFolder: URL? = nil,
@@ -67,6 +67,10 @@ public enum ExportEngine {
         var p = source
         p.settings = preset.settings(for: source.settings)
         guard p.duration.ticks > 0 else { throw EditorError.invalid("the timeline is empty") }
+        if !p.luts.isEmpty {
+            guard let package = await media.editor.session?.url else { throw EditorError(.conflict, "the project was closed") }
+            try p.checkLUTs(package: package)
+        }
         // HyperFrames compositions in use: render what is missing first, and
         // let their slice hashes stand for their content in the segment hashes.
         var hfDigest: [EntityID: String] = [:]
@@ -565,6 +569,7 @@ struct SegmentHasher {
                 d += (try? enc.encode(c)) ?? Data()
                 if let h = hyperframes[c.asset] { d += Data("hf:\(h)".utf8) }
                 else if let a = project.media.first(where: { $0.id == c.asset }) { d += Data("\(a.fingerprint)|\(a.path)".utf8) }
+                if let i = project.media.first(where: { $0.id == c.asset })?.input { d += (try? enc.encode(i)) ?? Data() }
                 if let chunks = mattes[c.asset] {
                     // Only the chunks this stretch shows, in source time.
                     let s0 = c.sourceTime(at: Time.max(start, c.start)).seconds, s1 = c.sourceTime(at: Time.min(end, c.end)).seconds

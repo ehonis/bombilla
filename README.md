@@ -19,8 +19,11 @@ project, at the same time. Built for personal use.
 - **Faces stay private.** One click puts a black box on a face and keeps it
   there through the clip. Drag it wherever it is wrong. A check lists every
   moment a face still shows, and an export says so too.
-- **Made for real footage.** 10-bit decode, Metal rendering, export that
-  re-renders only what changed.
+- **Colour like film.** Curves, `.cube` LUTs, glow, grain and vignette in saved
+  looks, on 10-bit footage from decode to export. Log footage goes through
+  your camera's LUT, or a built-in curve for DJI D-Log M.
+- **Made for real footage.** Metal rendering, and an export that re-renders only
+  what changed.
 
 ## Install
 

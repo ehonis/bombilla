@@ -311,7 +311,9 @@ A look holds the parameters below:
 | Adjust | exposure, clarity, highlights, shadows, contrast, brightness, whites, blacks, saturation, vibrance |
 | White balance | temperature, tint |
 | HSL | hue, saturation, luminance for eight fixed bands and for any number of picked colours |
-| Style | sharpen, noise reduction, fade, vignette, grain |
+| Style | sharpen, noise reduction, fade, vignette |
+| Film | grain, its size and colour; glow, its threshold, size and tint |
+| Curves | tone curves for red, green, blue and all; a `.cube` LUT and its amount |
 
 - The look runs in the layer shader, in the same pass that decodes the
   picture, before it is converted to the project's colour space, so preview,
@@ -325,7 +327,8 @@ A look holds the parameters below:
   channel), white balance, then one tone curve on luma (highlights, shadows,
   whites, blacks, brightness, contrast as an S-curve about 50%), saturation
   and vibrance, HSL bands and picked colours (hue shift up to ±30°,
-  saturation and value scaled), fade, vignette, grain (new every frame). The
+  saturation and value scaled), LUT, curves, then what belongs to the whole
+  picture: glow, fade, grain (new every frame), vignette. The
   formulas are in `Sources/MediaEngine/Render/Shaders.swift`.
 - The tone controls change light, not colour: the curve gives each pixel a
   new luma and its channels are scaled together, so hue and colourfulness
@@ -359,7 +362,7 @@ A look holds the parameters below:
   built, playback picks the values up at the next frame and a paused frame
   is drawn again. A colour slider follows the mouse through ordinary events
   rather than NSSlider's tracking loop, in which the player would not draw;
-  a double click puts it back to 0.
+  a double click puts it back to where it started.
 - Saturation and vibrance stop at the edge of the colour range, so a boost
   never clips a channel and changes brightness.
 - An HSL band reaches from its own hue to the hues of the bands on either
@@ -367,8 +370,37 @@ A look holds the parameters below:
   touches its own colour and the hues between it and its neighbours, never a
   neighbour's own colour.
 - Evaluated per pixel rather than baked into a lookup table: simpler, and
-  fast enough for 4K playback. A table can come later if a
-  measurement needs it.
+  fast enough for 4K playback: 6.0 ms a frame on an M6 for a 10-bit 4K picture with
+  a log input, a LUT, curves, glow, grain and every slider set.
+- **Curves** go through their points as a natural cubic spline, held inside
+  0 to 1, like ffmpeg's `curves`. They reach the shader as 256 steps, read
+  with interpolation.
+- **LUTs** are `.cube` files, 1D or 3D up to 129 points, read between the four
+  nearest points (tetrahedral), as colour programs do. The file is
+  copied into the project's `files/`, so a look renders the same on another
+  Mac, and beside a saved profile that uses it. An export stops when one
+  cannot be read instead of leaving it out.
+- **Glow** is drawn first as a small picture of its own: the graded
+  highlights above the threshold, four samples to a pixel so small lights do
+  not flicker, blurred, then laid over like a second exposure. Its size
+  is a part of the picture's shorter side. What a cover hides gives no light.
+- **Grain** is bell-curved noise in pixels of a 1080 frame, so preview, 4K
+  export and a preview file show the same grain. The **vignette** is a lens's
+  own falloff (cosine to the fourth), round in any shape of frame.
+- **Flat (log) footage** is turned into a normal picture before the look, per
+  file, since it says how the file was recorded (`MediaAsset.input`): through a
+  `.cube` made for the camera, or for DJI's D-Log M by a curve. DJI
+  publishes no formula for D-Log M. The curve here is a
+  [fit of DJI's own LUT](https://luttie.app/blog/what-is-dji-d-log-m) for the
+  dark and middle tones, with this editor's own highlight roll-off, and no gamut
+  conversion. It has not been checked against real D-Log M footage. DJI's LUT is not
+  included: its licence does not say it may be passed on.
+- **Ten bits** all the way: decode, half-float shading, HEVC Main 10 out. A
+  test exports a ramp with curves on it and counts 789 shades of grey, where 8 bits
+  hold 220 (`ColourTests.swift`).
+- **"Last light"** (`Looks/`) comes with the app. It was designed as an ffmpeg
+  filter chain; a test compares it with ffmpeg's own output: within 3 levels
+  of 255, 1.1 on average.
 - A picked colour is a hue with a reach in degrees and a soft edge,
   weighted by how close a pixel's saturation is to it. At most four per look.
   The colour comes from `color.sample` or the system colour sampler.

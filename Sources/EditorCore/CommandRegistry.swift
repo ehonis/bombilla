@@ -16,7 +16,7 @@ public enum CommandRegistry {
         PutCover.self, AddCover.self, PinCover.self, UnpinCover.self, UpdateCover.self, RemoveCover.self, ShowCovers.self,
         AddVersion.self, SwitchVersion.self, RenameVersion.self, RemoveVersion.self,
         AddTranscript.self, RemoveTranscripts.self,
-        CreateLook.self, UpdateLook.self, PutLook.self, AssignLook.self, RemoveLook.self,
+        CreateLook.self, UpdateLook.self, PutLook.self, PutLookLUT.self, PutInputColour.self, AssignLook.self, RemoveLook.self,
         PutEffect.self, RemoveEffect.self, ReorderEffect.self, SetKeyframes.self, RemoveKeyframes.self,
         AddPickedColor.self, UpdatePickedColor.self, RemovePickedColor.self,
     ]

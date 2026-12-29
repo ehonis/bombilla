@@ -166,6 +166,8 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
     /// The code that makes it, for `kind` layer.
     public var layer: CodeLayer?
     public var credit: Credit?
+    /// How its colours are read, when they were recorded flat (log).
+    public var input: InputColour?
 
     public init(id: EntityID, path: String, name: String, fingerprint: String, info: MediaInfo, kind: MediaKind = .file,
                 matte: MatteSource? = nil, layer: CodeLayer? = nil, credit: Credit? = nil) {
@@ -191,6 +193,7 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
         matte = try c.decodeIfPresent(MatteSource.self, forKey: .matte)
         layer = try c.decodeIfPresent(CodeLayer.self, forKey: .layer)
         credit = try c.decodeIfPresent(Credit.self, forKey: .credit)
+        input = try c.decodeIfPresent(InputColour.self, forKey: .input)
     }
 
     public var isHyperFrames: Bool { kind == .hyperframes }
@@ -554,9 +557,11 @@ public struct Project: Codable, Equatable, Sendable {
                 try check((0...100_000).contains(v.width) && (0...100_000).contains(v.height) && v.frameRate >= 0 && v.frameRate <= 100_000, "media \(a.id) has an impossible size or frame rate")
             }
             try a.checkLayer()
+            try a.input?.validate()
         }
         for c in covers { try c.validate() }
         for s in states {
+            for l in s.looks { try l.validate() }
             try check((1...16_384).contains(s.settings.width) && (1...16_384).contains(s.settings.height), "impossible canvas")
             for c in s.tracks.flatMap(\.clips) {
                 let times = [c.start, c.duration, c.sourceStart, c.sourceDuration, c.fadeIn, c.fadeOut]
@@ -591,6 +596,16 @@ public struct Project: Codable, Equatable, Sendable {
             throw EditorError.invalid("the project has no main track")
         }
         return i
+    }
+
+    /// Whether all that differs is what a frame reads as it is drawn: looks,
+    /// covers, and how files' colours are read.
+    public func differsOnlyLive(from p: Project) -> Bool {
+        guard media.count == p.media.count else { return false }
+        var same = self
+        (same.looks, same.covers) = (p.looks, p.covers)
+        for i in same.media.indices where same.media[i].input != p.media[i].input { same.media[i].input = p.media[i].input }
+        return same == p
     }
 
     /// Whether any object in the project has this id. A plain scan, no allocation.
