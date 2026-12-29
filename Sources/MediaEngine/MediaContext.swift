@@ -26,6 +26,7 @@ public actor MediaContext {
     public let hyperframes: HyperFramesHost
     public let mattes: MatteStore
     public let layers: LayerHost
+    public let faces = FaceFinder()
     private let builder = CompositionBuilder()
     /// Previews that differ build apart: a builder keeps state while it builds, and
     /// the player and a tool may ask for their compositions at once.
@@ -48,12 +49,12 @@ public actor MediaContext {
         let renders = await layers.renders
         if let c = cached[mode], c.session == session.instanceID, c.renders == renders {
             if c.revision == revision { return c.built }
-            // Only colour sliders moved: same composition, new values in its
-            // look table. The picture changes without a rebuild or a flash.
+            // Only colour sliders or covers moved: same composition, new
+            // values in its table. The picture changes without a rebuild or a flash.
             var same = c.project
-            same.looks = project.looks
+            (same.looks, same.covers) = (project.looks, project.covers)
             if same == project {
-                c.built.setLooks(project.looks)
+                c.built.setLive(project)
                 cached[mode] = (c.session, revision, project, renders, c.built)
                 return c.built
             }

@@ -71,11 +71,14 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         var still: CVPixelBuffer? = nil
         /// The clip's look, read from the composition's table at each frame.
         var lookID: EntityID? = nil
+        /// The clip, when covers of its file show on it.
+        var covered: Clip? = nil
 
         /// The layer at timeline time `t`.
-        func layer(at t: Time, looks: LookTable) -> RenderLayer {
+        func layer(at t: Time, live: LiveTable) -> RenderLayer {
             var l = layer
-            if let lookID { l.look = looks.uniforms(lookID) }
+            if let lookID { l.look = live.uniforms(lookID) }
+            if let covered { l.boxes = live.boxes(covered.asset, at: covered.sourceTime(at: t)) }
             if let depth { l.depth = depth.layer(at: t) }
             guard let c = animated else { return l }
             (l.transform, l.opacity) = c.animated(at: t)
@@ -91,7 +94,7 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     /// An HLG frame handed over as SDR, for preview.
     let sdrPreview: Bool
     /// How SDR output is to be read on screen.
-    let looks: LookTable
+    let live: LiveTable
 
     let enablePostProcessing = false
     /// True: every output frame is rendered, even when no source frame
@@ -111,12 +114,12 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     }
 
     init(timeRange: CMTimeRange, entries: [Entry], hdr: Bool, sdrPreview: Bool,
-         looks: LookTable) {
+         live: LiveTable) {
         self.timeRange = timeRange
         self.entries = entries
         self.hdr = hdr
         self.sdrPreview = sdrPreview
-        self.looks = looks
+        self.live = live
     }
 }
 
@@ -165,7 +168,7 @@ final class LayerCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         let now = time(request.compositionTime)
         for e in instruction.entries where e.draw {
             if let pb = e.still ?? request.sourceFrame(byTrackID: e.trackID) {
-                layers.append((pb, e.layer(at: now, looks: instruction.looks)))
+                layers.append((pb, e.layer(at: now, live: instruction.live)))
                 if let m = e.matteTrackID, let mp = request.sourceFrame(byTrackID: m) { mattes[layers.count - 1] = mp }
             } else {
                 MissedFrames.record(request.compositionTime)

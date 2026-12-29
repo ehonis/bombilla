@@ -89,6 +89,14 @@ struct FullPropertyTests {
             unique(m.id, "marker")
             if m.time.ticks < 0 { out.append("marker \(m.id) before 0") }
         }
+        for c in p.covers {
+            unique(c.id, "cover")
+            if media[c.asset] == nil { out.append("cover \(c.id) belongs to missing media \(c.asset)") }
+            do { try c.validate() } catch { out.append("cover \(c.id): \(error)") }
+            for s in [0, 1.5, 700] {
+                if let b = c.box(at: Time(seconds: s)), ![b.x, b.y, b.width, b.height].allSatisfy(\.isFinite) || b.width <= 0 || b.height <= 0 { out.append("cover \(c.id) at \(s): \(b)") }
+            }
+        }
         for t in p.transcripts {
             unique(t.id, "transcript")
             if media[t.asset] == nil { out.append("transcript \(t.id) belongs to missing media \(t.asset)") }
@@ -165,7 +173,7 @@ struct FullPropertyTests {
         static let tools: [(String, [Parameter])] = CommandRegistry.all.flatMap { t -> [(String, [Parameter])] in
             guard t.spec.exposedAsTool else { return [] }
             let n = t.name
-            let w = ["track.remove", "media.remove"].contains(n) ? 1
+            let w = ["track.remove", "media.remove"].contains(n) || n.hasPrefix("cover.") ? 1
                 : n == "clip.add" ? 12
                 : n.hasPrefix("clip.") || n.hasPrefix("timeline.") || n.hasPrefix("effect.") ? 5 : 2
             return Array(repeating: (n, t.spec.parameters), count: w)
@@ -199,6 +207,7 @@ struct FullPropertyTests {
                 case "track": pool = p.tracks.map(\.id)
                 case "media": pool = p.media.map(\.id)
                 case "marker": pool = p.markers.map(\.id)
+                case "cover": pool = p.covers.map(\.id)
                 case "version": pool = p.versions.map(\.id)
                 case "layer": pool = p.media.filter { $0.layer != nil }.map(\.id)
                 case "transcript": pool = p.transcripts.map(\.id)
@@ -208,7 +217,7 @@ struct FullPropertyTests {
                 }
             }
             // A new id for a command that creates something.
-            if param == "id", ["clip.add", "track.add", "marker.add", "look.create", "look.addPickedColor", "version.add"].contains(command) {
+            if param == "id", ["clip.add", "track.add", "marker.add", "look.create", "look.addPickedColor", "version.add", "cover.add"].contains(command) {
                 return chance(0.6) ? "made_\(Int.random(in: 0..<40, using: &g))" : (pick(all)?.raw ?? "made_0")
             }
             return pick(pool)?.raw ?? "nope_x"
@@ -284,6 +293,8 @@ struct FullPropertyTests {
             case "hiPercent": return r(30, 95, &g)
             case "frames": return .number(Double(Int.random(in: -30...30, using: &g)))
             case "index": return .number(Double(Int.random(in: 0...3, using: &g)))
+            case "width" where command.hasPrefix("cover."), "height" where command.hasPrefix("cover."): return r(0.05, 1.2, &g)
+            case "blend": return r(0.05, 3, &g)
             case "width", "height": return .number(Double([720, 1080, 1920, 2160].randomElement(using: &g)!))
             case "frameRate": return .number(Double([24, 25, 30, 50, 60].randomElement(using: &g)!))
             case "duration" where command == "timeline.setJoinFades": return r(0, 1, &g)
@@ -364,7 +375,7 @@ struct FullPropertyTests {
 
         /// Commands only other tools make, built as those tools build them.
         mutating func internalCommand() -> (String, any EditorCommand) {
-            switch Int.random(in: 0..<8, using: &g) {
+            switch Int.random(in: 0..<9, using: &g) {
             case 0:
                 let id = EntityID(chance(0.8) ? "m\(Int.random(in: 0..<20, using: &g))" : (pick(p.media)?.id.raw ?? "cam"))
                 let sound = chance(0.5)
@@ -392,6 +403,14 @@ struct FullPropertyTests {
                 l.exposure = number("exposure")
                 l.picked = chance(0.5) ? [PickedColor(id: EntityID("pc_\(Int.random(in: 0..<5, using: &g))"), color: hex())] : []
                 return ("look.put \(l.id) exposure \(l.exposure)", PutLook(look: l))
+            case 5:
+                let path = (0..<Int.random(in: 1...40, using: &g)).map { _ in
+                    Box(x: Double.random(in: 0...1, using: &g), y: Double.random(in: 0...1, using: &g), width: Double.random(in: 0.05...0.5, using: &g), height: Double.random(in: 0.05...0.5, using: &g))
+                }
+                var c = Cover(id: chance(0.6) ? EntityID("cover_\(Int.random(in: 0..<9, using: &g))") : (pick(p.covers)?.id ?? "cam"), name: "Face", asset: pick(p.media)?.id ?? "cam",
+                              start: Time(seconds: Double.random(in: 0...3, using: &g)), step: chance(0.95) ? Time(seconds: 1.0 / 30) : .zero, path: path)
+                c.pins = p.covers.first { $0.id == c.id }?.pins ?? []
+                return ("cover.put \(c.id) on \(c.asset), \(path.count) boxes", PutCover(cover: c))
             case 3:
                 let a = pick(p.media)?.id ?? "cam"
                 let words = (0..<Int.random(in: 0...5, using: &g)).map { i in

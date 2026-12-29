@@ -161,6 +161,7 @@ public struct RemoveMedia: EditorCommand {
         for i in p.versions.indices { p.versions[i].state.layers.removeAll { set.contains($0.id) } }
         p.media.removeAll { set.contains($0.id) }
         p.transcripts.removeAll { set.contains($0.asset) }
+        p.covers.removeAll { set.contains($0.asset) }
     }
 }
 

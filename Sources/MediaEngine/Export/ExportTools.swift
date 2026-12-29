@@ -121,6 +121,14 @@ public enum ExportTools {
                     try FileManager.default.moveItem(at: tmpTarget, to: target)
                     var r = report
                     r.path = target.path
+                    // Someone's face is being covered: say where one still shows.
+                    if !project.covers.isEmpty {
+                        await ctx.progress(0.95, "checking for faces")
+                        do {
+                            let open = try await FaceTools.uncovered(project, finder: media.faces) { await ctx.progress(0.95 + 0.05 * $0, $1) }
+                            if !open.isEmpty { r.warnings = [FaceTools.summary(open)] }
+                        } catch { r.warnings = ["the faces were not checked: \((error as? EditorError)?.message ?? error.localizedDescription)"] }
+                    }
                     return try JSONValue(encoding: r)
                 }
                 return .object(["jobId": .string(id), "path": .string(url.path), "preset": try JSONValue(encoding: p)])

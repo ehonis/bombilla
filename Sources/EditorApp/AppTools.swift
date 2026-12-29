@@ -447,7 +447,7 @@ extension MainWindowController {
                 // once) or, for a change that needs a new composition, a still.
                 let shown = await until(2) {
                     if self.previewShown { return true }
-                    guard var l = lookID, let now = self.runtime.player.built?.looks.current(l.id) else { return false }
+                    guard var l = lookID, let now = self.runtime.player.built?.live.current(l.id) else { return false }
                     l.contrast = 20
                     return now == LookUniforms(l) || { l.contrast = 10; return now == LookUniforms(l) }()
                 }
@@ -826,6 +826,7 @@ extension MainWindowController {
             check("Accent panel saves the picked colour", ok, await currentProject()?.accent?.css ?? "none")
 
             try await testLayers { check($0, $1, $2) }
+            try await testPicture { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a colour
             // set in the page and its save button (by id) set the accent, and

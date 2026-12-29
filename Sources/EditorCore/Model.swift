@@ -287,6 +287,8 @@ public struct Clip: Codable, Equatable, Sendable, Identifiable {
     public var mask: Mask?
     /// The marker this clip moves with.
     public var anchor: EntityID?
+    /// Leaves out the covers of its file (`Project.covers`).
+    public var uncovered = false
 
     public init(id: EntityID, asset: EntityID, start: Time, duration: Time,
                 sourceStart: Time, sourceDuration: Time) {
@@ -318,6 +320,7 @@ public struct Clip: Codable, Equatable, Sendable, Identifiable {
         keyframes = try c.decodeIfPresent([String: [Keyframe]].self, forKey: .keyframes) ?? [:]
         mask = try c.decodeIfPresent(Mask.self, forKey: .mask)
         anchor = try c.decodeIfPresent(EntityID.self, forKey: .anchor)
+        uncovered = try c.decodeIfPresent(Bool.self, forKey: .uncovered) ?? false
     }
 
     public var end: Time { start + duration }
@@ -453,6 +456,9 @@ public struct Project: Codable, Equatable, Sendable {
     public var markers: [Marker]
     public var transcripts: [Transcript]
     public var looks: [Look]
+    /// Solid boxes over parts of pictures, such as faces. They belong to the
+    /// footage, so every version of the edit has them.
+    public var covers: [Cover] = []
     /// The owner's accent colour for motion graphics, when picked.
     public var accent: Accent?
     /// Alternatives of this edit, once there is more than one.
@@ -483,6 +489,7 @@ public struct Project: Codable, Equatable, Sendable {
         markers = try c.decodeIfPresent([Marker].self, forKey: .markers) ?? []
         transcripts = try c.decodeIfPresent([Transcript].self, forKey: .transcripts) ?? []
         looks = try c.decodeIfPresent([Look].self, forKey: .looks) ?? []
+        covers = try c.decodeIfPresent([Cover].self, forKey: .covers) ?? []
         accent = try c.decodeIfPresent(Accent.self, forKey: .accent)
         versions = try c.decodeIfPresent([Version].self, forKey: .versions) ?? []
         version = try c.decodeIfPresent(EntityID.self, forKey: .version)
@@ -548,6 +555,7 @@ public struct Project: Codable, Equatable, Sendable {
             }
             try a.checkLayer()
         }
+        for c in covers { try c.validate() }
         for s in states {
             try check((1...16_384).contains(s.settings.width) && (1...16_384).contains(s.settings.height), "impossible canvas")
             for c in s.tracks.flatMap(\.clips) {
@@ -589,6 +597,7 @@ public struct Project: Codable, Equatable, Sendable {
     public func containsID(_ x: EntityID) -> Bool {
         if id == x { return true }
         if versions.contains(where: { $0.id == x }) { return true }
+        if covers.contains(where: { $0.id == x }) { return true }
         for s in otherStates where s.markers.contains(where: { $0.id == x }) || s.layers.contains(where: { $0.id == x })
             || s.looks.contains(where: { $0.id == x || $0.picked.contains { $0.id == x } })
             || s.tracks.contains(where: { $0.id == x || $0.clips.contains { $0.id == x || $0.effects.contains { $0.id == x } } }) { return true }
@@ -604,6 +613,7 @@ public struct Project: Codable, Equatable, Sendable {
         for v in versions { s.insert(v.id) }
         for t in tracks { s.insert(t.id); for c in t.clips { s.insert(c.id); for e in c.effects { s.insert(e.id) } } }
         for m in markers { s.insert(m.id) }
+        for c in covers { s.insert(c.id) }
         for t in transcripts { s.insert(t.id) }
         for l in looks { s.insert(l.id); for c in l.picked { s.insert(c.id) } }
         return s

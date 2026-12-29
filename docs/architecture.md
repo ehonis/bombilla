@@ -90,6 +90,9 @@ All types are value types and `Codable`.
   covers. Renders into slice clips.
 - **Look.** A set of colour parameters, stored once and referenced
   by clips or by a whole track.
+- **Cover.** A solid box over part of a media file's picture, such as a face:
+  a path (one box a frame, or a single one), changes made by hand, and when it
+  shows. See Covering faces.
 - **Transcript.** Words with source-time ranges, tied to an asset. Timeline
   positions are derived through the clip mapping, so a transcript follows
   cuts and speed changes without being rewritten.
@@ -203,6 +206,7 @@ for each visible layer, bottom to top:
   decoded pixel buffer (zero-copy texture, 8 or 10 bit YUV)
     → to linear working space (Rec.2020 primaries, 16-bit float)
     → look, only if the clip or its track has one       
+    → covers: solid boxes, drawn over the graded picture
     → effects in order
     → transform: position, scale, rotation from keyframes
     → composite with premultiplied alpha
@@ -658,6 +662,36 @@ window, or when the person allowed it.
 - Export makes the chunks it needs first; their hashes and the matte
   settings are part of the segment hashes.
 
+## Covering faces
+
+- A cover belongs to the media file and counts in its source time and in
+  fractions of its upright picture. So cutting, moving, slowing, cropping and
+  zooming leave it on the face, every clip and version that shows the moment
+  has it, and nothing has to be tracked again. A clip can leave covers out.
+- `FaceFinder` looks at every frame with Apple Vision, on this Mac: face
+  rectangles, and where a body has no visible face, a head worked out from its
+  eyes, ears, nose and neck. What was found is cached per file in chunks of
+  10 s (measured: a 12 s 1080x1920 clip in 6 s, then at once).
+- `FaceTracker` is pure and turns that into people and boxes. A face joins the
+  person nearest to it; one that would have to jump is someone else. The box is
+  a square 1.6 times the face, its centre raised by 12 % of the face. The place
+  is averaged over 7 frames; the size is the largest of 15 frames, then averaged
+  over 15, so the box is large before the face is. Frames without a face take
+  the nearest one, also after the person left: a box that disappears a moment
+  early shows the face.
+- The path is stored in the project, so a replay needs no tracking. A change by
+  hand is a pin: its difference from the path fades out over half a second on
+  both sides, runs into the next pin, or holds. Tracking again keeps the pins.
+- The shader draws covers after the look and before the clip's effects: black
+  is 0 whatever the grade does, and effects see the box instead of what is under
+  it. Boxes are read from the live table looks use, so dragging one builds no
+  composition.
+- `face.check` compares the faces found in what the timeline shows (after crop
+  and place on the canvas) with the covers, frame by frame. An export of a
+  project with covers runs it last and puts what it found in its report as a
+  warning; the file is still made. Vision can miss a face, so an empty list is
+  no proof.
+
 ## MCP server
 
 - The protocol is implemented in the repository (JSON-RPC 2.0 with
@@ -712,6 +746,11 @@ window, or when the person allowed it.
   an edge is dragged the player shows the frame at that edge, from a
   composition of that one clip made as long as its file, so no composition is
   built per mouse move.
+- On a paused picture the covers of the clip in the Clip panel and the selected
+  clip have an outline with corners (`PictureOverlay`). Dragging works like on
+  the timeline: a copy of the project is changed and shown, letting go sends
+  the same change as a tool. A click selects the smallest clip under it. A shot
+  that fills the picture is resized by its corners but not moved by a drag.
 - Menus follow the macOS layout: the app, File, Edit, Clip, Timeline,
   Playback, View, Window, Help. Help › Keyboard Shortcuts (⌘/) lists every
   key from the current keymap and the menus.
@@ -785,7 +824,7 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
 - A segment is stored in `~/Library/Caches/Bombilla/export/<project>/`
   under a SHA-256 of everything that affects its frames: the engine version,
   the output format, and for each visual track the clips seen in the
-  segment (all their fields, the file's fingerprint, their looks, and the
+  segment (all their fields, the file's fingerprint, their looks and covers, and the
   code of their effect plug-ins). A segment already there is not rendered
   again, so an interrupted export continues where it stopped and after
   an edit only the segments whose frames changed are rendered. New

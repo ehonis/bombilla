@@ -8,7 +8,7 @@ extension Project {
         return i
     }
 
-    fileprivate mutating func editClip(_ id: EntityID, _ change: (inout Clip) throws -> Void) throws {
+    mutating func editClip(_ id: EntityID, _ change: (inout Clip) throws -> Void) throws {
         let (ti, ci) = try locate(clip: id)
         try tracks[ti].ensureUnlocked()
         var c = tracks[ti].clips[ci]

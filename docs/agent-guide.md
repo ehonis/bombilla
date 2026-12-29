@@ -198,6 +198,22 @@ the person can change it later without you.
   person can allow it, in the app or with `bombilla allow`. Ask; do not copy the
   code into a new layer to get around it.
 
+## Covering faces
+
+- `face_track` with a clip puts a solid box on the face seen most and follows it
+  through the whole clip, also where it turns away and after it has left. Call
+  it again for the next person, or with `everyone`. `face_find` lists who is
+  there.
+- A cover belongs to the footage: every clip of the file has it, cuts and speed
+  changes leave it in place. `cover_show` leaves covers out on one clip.
+- `cover_pin` corrects it at one moment; the frames around it follow.
+  `cover_add` puts a box by hand where the tracker sees nothing. `cover_update`
+  sets when it shows and its colour, `cover_unpin` takes corrections back.
+- Finish with `face_check`: the stretches where a face shows and is not covered.
+  Export runs it too and puts a `warnings` entry in its report. Look at the
+  frames yourself as well (`frame_capture`), the check can miss a face. Tell the
+  person about every warning.
+
 ## Versions, loops, stills and credits
 
 - `version_add` makes version B of the whole edit and goes on in it; nothing is

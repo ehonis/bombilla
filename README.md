@@ -16,6 +16,9 @@ project, at the same time. Built for personal use.
   come from HTML or any program, with their source in the project and a slider,
   field or colour well for everything worth changing. Code in a project from
   someone else never runs until you allow it.
+- **Faces stay private.** One click puts a black box on a face and keeps it
+  there through the clip. Drag it wherever it is wrong. A check lists every
+  moment a face still shows, and an export says so too.
 - **Made for real footage.** 10-bit decode, Metal rendering, export that
   re-renders only what changed.
 

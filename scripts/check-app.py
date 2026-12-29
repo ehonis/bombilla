@@ -8,7 +8,6 @@ usage: scripts/check-app.py <Bombilla.app> <video, 34 s or longer> <output folde
 --keep leaves the app running and prints how to talk to it.
 """
 import base64
-import glob
 import json
 import os
 import shutil
@@ -117,17 +116,7 @@ except OSError as e:
     except subprocess.TimeoutExpired:
         print(f"FAIL the app did not answer: {e}")
     failed.append("stopped")
-    for _ in range(30):
-        time.sleep(1)
-        reports = [r for r in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/Bombilla*.ips")) if os.path.getmtime(r) > started]
-        if reports:
-            shutil.copy(reports[0], OUT)
-            with open(reports[0]) as f:
-                r = json.loads(f.read().split("\n", 1)[1])
-            print(json.dumps(r.get("exception")), json.dumps(r.get("asi")), json.dumps(r.get("lastExceptionBacktrace", []))[:3000])
-            for frame in r["threads"][r["faultingThread"]]["frames"][:40]:
-                print("  ", r["usedImages"][frame["imageIndex"]].get("name"), frame.get("symbol", hex(frame["imageOffset"])))
-            break
+    subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "crash-reports.py"), str(time.time() - started), OUT])
 finally:
     if "--keep" not in sys.argv:
         app.terminate()

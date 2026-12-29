@@ -19,8 +19,8 @@ public struct BuiltComposition: @unchecked Sendable {
     public let sdrPreview: Bool
     /// How its SDR frames are read on screen; only the preview differs from `video`.
     public let buildSeconds: Double
-    /// The looks the compositor reads at every frame (see `LookTable`).
-    public let looks: LookTable
+    /// The looks and covers the compositor reads at every frame (see `LiveTable`).
+    public let live: LiveTable
     /// Stretches whose frames come out right only when decoded in order from
     /// `from` (the first frames of clips with a lead-in; see `DecodeStart`).
     /// Jumping straight into them can give another frame of the file.
@@ -43,11 +43,11 @@ public struct BuiltComposition: @unchecked Sendable {
         }
     }
 
-    /// Puts new slider values into this composition's looks (and its
+    /// Puts new slider values and covers into this composition (and its
     /// pre-roll twin), for the frames drawn from now on.
-    public func setLooks(_ looks: [Look]) {
-        self.looks.set(looks)
-        preroll?.built.setLooks(looks)
+    public func setLive(_ p: Project) {
+        live.set(p)
+        preroll?.built.setLive(p)
     }
 
     /// Where the frame at `t` must be read from, when this composition cannot give it.
@@ -216,7 +216,7 @@ public actor CompositionBuilder {
             ft.scaleTimeRange(CMTimeRange(start: .zero, duration: one.duration), toDuration: cm(duration))
         }
         FrameSpace.stripDolbyVision(comp)
-        let lookTable = LookTable(p.looks)
+        let table = LiveTable(p)
         var videoComposition: AVMutableVideoComposition?
         if !visual.isEmpty, duration.ticks > 0 {
             let vc = AVMutableVideoComposition()
@@ -226,7 +226,7 @@ public actor CompositionBuilder {
             vc.colorPrimaries = hdrOut ? AVVideoColorPrimaries_ITU_R_2020 : AVVideoColorPrimaries_ITU_R_709_2
             vc.colorTransferFunction = hdrOut ? AVVideoTransferFunction_ITU_R_2100_HLG : AVVideoTransferFunction_ITU_R_709_2
             vc.colorYCbCrMatrix = hdrOut ? AVVideoYCbCrMatrix_ITU_R_2020 : AVVideoYCbCrMatrix_ITU_R_709_2
-            vc.instructions = instructions(visual, duration: duration, hdr: hdr, sdrPreview: sdrPreview, looks: lookTable, matte: matteSettings,
+            vc.instructions = instructions(visual, duration: duration, hdr: hdr, sdrPreview: sdrPreview, live: table, matte: matteSettings,
                                            halfFrame: Time(ticks: fps.frameDuration.ticks / 2))
             videoComposition = vc
         }
@@ -237,7 +237,7 @@ public actor CompositionBuilder {
         }
         var built = BuiltComposition(composition: comp.copy() as! AVComposition, videoComposition: videoComposition,
                                      audioMix: audioMix, duration: duration, frameRate: fps, hdr: hdr, sdrPreview: sdrPreview,
-                                     buildSeconds: Date().timeIntervalSince(t0), looks: lookTable)
+                                     buildSeconds: Date().timeIntervalSince(t0), live: table)
         built.inOrderOnly = visual.flatMap(\.inOrderOnly).sorted { $0.start < $1.start }
         for v in visual { if let m = v.matte { built.matteTracks[v.track.id] = m } }
         let unreachable = visual.flatMap(\.unreachable)
@@ -506,7 +506,7 @@ public actor CompositionBuilder {
 
     /// One instruction per stretch of time in which the set of visible clips
     /// does not change.
-    private func instructions(_ visual: [VisualTrack], duration: Time, hdr: Bool, sdrPreview: Bool, looks: LookTable,
+    private func instructions(_ visual: [VisualTrack], duration: Time, hdr: Bool, sdrPreview: Bool, live: LiveTable,
                               matte: UserSettings.MatteSettings, halfFrame: Time) -> [LayerInstruction] {
         var cuts = Set<Int64>([0, duration.ticks])
         for v in visual {
@@ -535,6 +535,7 @@ public actor CompositionBuilder {
                                                                      sourceRotation: sources[c.asset]?.rotation ?? 0),
                                                animated: c.keyframes.isEmpty && c.effects.isEmpty ? nil : c)
                 e.lookID = lookID
+                if !c.uncovered, hfDepth[c.asset] == nil { e.covered = c }
                 e.layer.mask = c.mask
                 // HyperFrames renders are Rec.709; a still's buffer carries its own tags.
                 if still == nil { e.layer.sourceSpace = isHF ? .sdr : sources[c.asset]?.space }
@@ -546,7 +547,7 @@ public actor CompositionBuilder {
                 entries.append(e)
             }
             out.append(LayerInstruction(timeRange: CMTimeRange(start: cm(Time(ticks: a)), duration: cm(Time(ticks: b - a))),
-                                        entries: entries, hdr: hdr, sdrPreview: sdrPreview, looks: looks))
+                                        entries: entries, hdr: hdr, sdrPreview: sdrPreview, live: live))
         }
         return out
     }
