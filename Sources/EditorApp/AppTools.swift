@@ -404,8 +404,9 @@ extension MainWindowController {
                 if let p = timeline.headerButtonPoint(track, flag) {
                     timeline.mouseDown(with: mouse(.leftMouseDown, p)); timeline.mouseUp(with: mouse(.leftMouseUp, p))
                 }
+                // As the window shows it: a click flips what is on screen.
                 func value() async -> Bool? {
-                    guard let t = await currentProject()?.tracks.first(where: { $0.id == track }) else { return nil }
+                    guard let t = timeline.project?.tracks.first(where: { $0.id == track }) else { return nil }
                     return switch flag { case .locked: t.locked; case .hidden: t.hidden; case .muted: t.muted }
                 }
                 ok = await until { await value() == true }
