@@ -52,7 +52,7 @@ public enum MediaTools {
                 Parameter("path", .string, "Also save the PNG to this file"),
             ]) { editor, args in
                 let session = try await editor.requireSession()
-                let a = try await session.project.asset(EntityID(try args.requiredString("asset")))
+                let a = try await session.local.asset(EntityID(try args.requiredString("asset")))
                 let t = try args.time("time")!
                 let img = try await FrameCapture.sourceFrame(path: a.path, at: t, maxWidth: try args.int("maxWidth") ?? 720)
                 return try imageResult(img, time: t, path: try args.string("path"))

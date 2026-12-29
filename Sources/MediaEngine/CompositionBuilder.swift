@@ -82,7 +82,7 @@ public enum BuildError: Error, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .missingFile(let id, let path): "media \(id) is missing: \(path); relink it with media.relink"
+        case .missingFile(let id, let path): "media \(id) is not here: \(path), and it has no preview. Connect the card or disk it is on, or find it with footage.find or media.relink"
         case .unreadable(let id, let why): "media \(id) cannot be read: \(why)"
         }
     }
@@ -140,18 +140,26 @@ public actor CompositionBuilder {
 
     private var last: Task<Void, Never>?
 
+    /// Closes every file it holds; the next build opens what it needs.
+    public func letGo() async {
+        await last?.value
+        (sources, stills, decodeStarts) = ([:], [:], [:])
+    }
+
     /// `package`, `hyperframes` and `layers` are needed only for projects
     /// with HyperFrames compositions or code layers. `sdrPreview` makes an HLG project come out
     /// in SDR for a display without HDR; it has no effect on an SDR project.
+    /// Footage whose original is not on this Mac is read from its preview;
+    /// with `small`, all footage that has one.
     public func build(_ p: Project, package: URL? = nil, hyperframes: HyperFramesHost? = nil,
                       layers: LayerHost? = nil, mattes: MatteStore? = nil, matteSettings: UserSettings.MatteSettings = .init(),
-                      sdrPreview: Bool = false) async throws -> BuiltComposition {
+                      sdrPreview: Bool = false, small: Bool = false) async throws -> BuiltComposition {
         // One after another: a build keeps what it loads in this actor, and
         // an export and a tool may ask at the same time.
         let before = last
         let mine = Task {
             await before?.value
-            return Unchecked(try await self.make(p, package: package, hyperframes: hyperframes, layers: layers, mattes: mattes,
+            return Unchecked(try await self.make(p.here(package: package, small: small), package: package, hyperframes: hyperframes, layers: layers, mattes: mattes,
                                                  matteSettings: matteSettings, sdrPreview: sdrPreview))
         }
         last = Task { _ = try? await mine.value }
@@ -259,7 +267,7 @@ public actor CompositionBuilder {
 
     private func load(_ a: MediaAsset) async throws {
         if let s = sources[a.id], s.fingerprint == a.fingerprint, s.asset.url.path == a.path { return }
-        guard FileManager.default.fileExists(atPath: a.path) else { throw BuildError.missingFile(a.id, a.path) }
+        guard FileManager.default.fileExists(atPath: a.path), !Disks.isLeaving(a.path) else { throw BuildError.missingFile(a.id, a.path) }
         let asset = AVURLAsset(url: URL(fileURLWithPath: a.path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         do {
             let v = try await asset.loadTracks(withMediaType: .video).first

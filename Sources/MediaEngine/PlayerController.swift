@@ -68,7 +68,7 @@ public final class PlayerController {
 
     /// How the player shows the project now: an HLG project may play as SDR.
     public var previewMode: MediaContext.PreviewMode {
-        .init(sdr: showsSDR)
+        .init(sdr: showsSDR, small: media.editor.settings.current.footage.playPreviews)
     }
 
     /// The range of the picture being played.
@@ -85,6 +85,16 @@ public final class PlayerController {
         guard now != last else { return }
         builtMode = now   // once per change, also when the build fails
         Task { await rebuild() }
+    }
+
+    /// Closes every file it plays and opens those that are here now, for
+    /// example when a card is about to be taken out. The playhead stays.
+    public func reopen() async {
+        wanted = currentTime
+        player.replaceCurrentItem(with: nil)
+        built = nil
+        await media.letGo()
+        await rebuild()
     }
 
     /// The rebuild running now; the next one waits for it.
@@ -108,13 +118,21 @@ public final class PlayerController {
         let mode = previewMode
         builtMode = mode
         do {
-            let built = try await media.composition(preview: mode)
+            var built: BuiltComposition, missing: String?
+            do { built = try await media.composition(preview: mode) } catch let e as BuildError {
+                // One lost file is no reason to show nothing: the rest plays.
+                guard case .missingFile = e else { throw e }
+                missing = "\(e)"
+                var rest = mode
+                rest.partial = true
+                built = try await media.composition(preview: rest)
+            }
             if let old = self.built, old.composition === built.composition, player.currentItem != nil {
                 // Only looks changed: the compositor already reads the new
                 // values; a paused frame is drawn again with them.
                 if player.rate == 0 { redrawFrame() }
                 self.revision = await media.editor.session?.revision ?? -1
-                lastError = nil
+                lastError = missing
                 onRebuild?()
                 return
             }
@@ -138,7 +156,7 @@ public final class PlayerController {
             if await exactSeek(target), let w = wanted, w >= target { wanted = nil }
             if wasPlaying { player.play() }
             self.revision = await media.editor.session?.revision ?? -1
-            lastError = nil
+            lastError = missing
         } catch {
             lastError = "\(error)"
         }

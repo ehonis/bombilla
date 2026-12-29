@@ -359,7 +359,7 @@ extension Project {
     }
 
     /// The states of the versions not being edited.
-    var otherStates: [Version.State] { versions.lazy.filter { $0.id != version }.map(\.state) }
+    public var otherStates: [Version.State] { versions.lazy.filter { $0.id != version }.map(\.state) }
 
     func layerIndex(_ id: EntityID) throws -> Int {
         guard let i = media.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("layer", id) }

@@ -55,8 +55,7 @@ public actor MatteStore {
 
     public static func cacheFolder(_ a: MediaAsset) -> URL {
         let key = digest(Data("\(a.path)|\(a.fingerprint)".utf8)).prefix(20)
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Bombilla/mattes/\(key)", isDirectory: true)
+        return Caches.folder("mattes/\(key)")
     }
 
     /// Where imported masks of an asset live inside the project package.

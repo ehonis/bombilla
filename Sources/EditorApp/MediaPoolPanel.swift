@@ -14,17 +14,23 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private var project: Project?
     private(set) var rows: [MediaAsset] = []
     private let info = NSTextField(labelWithString: "")
+    /// Where each file is; a card may come and go.
+    enum Place: String { case here = "", preview = "preview only", missing }
+    private(set) var places: [EntityID: Place] = [:]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 0.11, alpha: 1).cgColor
-        for (id, title, w) in [("name", "Name", 170.0), ("kind", "Kind", 60.0), ("length", "Length", 60.0), ("used", "Used", 40.0)] {
+        for (id, title, w) in [("name", "Name", 100.0), ("kind", "Kind", 44.0), ("length", "Length", 60.0), ("used", "Used", 36.0), ("where", "Original", 92.0)] {
             let c = NSTableColumn(identifier: .init(id))
             c.title = title
-            c.width = w
+            (c.width, c.minWidth) = (w, id == "name" ? 60 : w)
             table.addTableColumn(c)
         }
+        // All of them fit the panel: the name gives way.
+        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        table.intercellSpacing.width = 8
         table.dataSource = self
         table.delegate = self
         table.allowsMultipleSelection = true
@@ -44,6 +50,7 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
             return x
         }
         let bar1 = NSStackView(views: [b("Import…", #selector(importFiles), "Add files to the pool and the timeline"),
+                                       b("From card…", #selector(fromCard), "See everything on a card and add it with small previews"),
                                        b("Add at playhead", #selector(addAtPlayhead), "Place the selected files at the playhead"),
                                        b("Relink…", #selector(relink), "Point the selected file at a moved or replaced file")])
         let bar2 = NSStackView(views: [b("Remove unused", #selector(removeUnused), "Take files no clip uses out of the pool (the files stay on disk)"),
@@ -75,17 +82,44 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
         table.reloadData()
         table.selectRowIndexes(IndexSet(rows.indices.filter { picked.contains(rows[$0].id) }), byExtendingSelection: false)
-        let missing = rows.filter(Self.missing).count
-        info.stringValue = "\(rows.count) items" + (missing > 0 ? " · \(missing) missing: select and Relink" : "")
+        summary()
+        lookAgain()
     }
 
-    private static func missing(_ a: MediaAsset) -> Bool { a.layer == nil && !FileManager.default.fileExists(atPath: a.path) }
+    private func summary() {
+        let missing = rows.filter { places[$0.id] == .missing }.count, away = rows.filter { places[$0.id] == .preview }.count
+        info.stringValue = "\(rows.count) items" + (away > 0 ? " · \(away) edited from previews" : "") + (missing > 0 ? " · \(missing) missing: File › Footage › Find Missing Files" : "")
+    }
+
+    /// Checks which files are here, off the main thread: a disk may be slow to answer.
+    func lookAgain() {
+        let files = rows.filter { $0.layer == nil }, package = owner?.window?.representedURL
+        looking?.cancel()
+        looking = Task { [weak self] in
+            let now = await Task.detached {
+                Dictionary(files.map { a -> (EntityID, Place) in
+                    (a.id, a.original(package: package) != nil ? .here : package.flatMap { Previews.made(a, package: $0) } != nil ? .preview : .missing)
+                }, uniquingKeysWith: { a, _ in a })
+            }.value
+            guard let self, !Task.isCancelled, now != places else { return }
+            places = now
+            table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: IndexSet(table.tableColumns.indices))
+            summary()
+        }
+    }
+
+    private var looking: Task<Void, Never>?
 
     private var used: Set<EntityID> { Set(project?.tracks.flatMap { $0.clips.map(\.asset) } ?? []) }
     var selected: [MediaAsset] { table.selectedRowIndexes.compactMap { $0 < rows.count ? rows[$0] : nil } }
 
     func select(_ ids: [EntityID]) {
         table.selectRowIndexes(IndexSet(rows.indices.filter { ids.contains(rows[$0].id) }), byExtendingSelection: false)
+    }
+
+    override func layout() {
+        super.layout()
+        if bounds.width > 300 { table.sizeToFit() }
     }
 
     // MARK: table
@@ -98,11 +132,13 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         case "name": a.name
         case "kind": a.layer.map { $0.engine == .html ? "page" : $0.engine.rawValue } ?? (a.isImage ? "picture" : a.info.video != nil ? "video" : "sound")
         case "length": a.isImage ? "—" : MainWindowController.format(a.info.duration)
+        case "where": places[a.id]?.rawValue ?? ""
         default: used.contains(a.id) ? "✓" : ""
         }
         let f = NSTextField(labelWithString: text)
         f.lineBreakMode = .byTruncatingMiddle
-        if Self.missing(a) { f.textColor = .systemRed }
+        if places[a.id] == .missing { f.textColor = .systemRed }
+        if places[a.id] == .preview, col?.identifier.rawValue == "where" { f.textColor = .secondaryLabelColor }
         f.toolTip = a.layer == nil ? a.path + (a.credit?.licence.map { "\nLicence: \($0)" } ?? "") : "Made by code, kept in the project"
         return f
     }
@@ -120,6 +156,8 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
     // MARK: actions
 
     @objc private func importFiles() { (NSApp.delegate as? AppDelegate)?.importMedia(nil) }
+
+    @objc private func fromCard() { (NSApp.delegate as? AppDelegate)?.importFromCard(nil) }
 
     @objc func addAtPlayhead() {
         guard !selected.isEmpty, let owner, let project else { return }

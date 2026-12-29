@@ -21,11 +21,15 @@ public final class EditorRuntime {
         player = PlayerController(media: media)
         keymap = KeymapStore(settings: settings)
         EffectCatalog.shared.configure(userFolder: settings.directory.appendingPathComponent("effects", isDirectory: true))
+        let shown = Unchecked(player)
+        let footage: [Tool] = FootageTools.make(media, jobs: jobs) { () async -> Void in
+            await MainActor.run { _ = Task { await shown.value.rebuild() } }
+        }
         let base = ToolCatalog.all + MediaTools.make(media) + MediaTools.playerTools(player)
             + jobs.toolsSync() + AnalysisTools.make(media)
             + ColorTools.make(media) + LUTTools.make() + EffectTools.make(media) + ExportTools.make(media, jobs: jobs) + HyperFramesTools.make(media, jobs: jobs)
             + MatteTools.make(media, jobs: jobs) + LayerTools.make(media, jobs: jobs) + FaceTools.make(media, jobs: jobs)
-            + MediaTools.voiceTools(media, player: player, recorder: voice)
+            + MediaTools.voiceTools(media, player: player, recorder: voice) + footage
         let names = Set(base.map(\.name))
         // New HyperFrames slices: rebuild the player so it shows them.
         let (m, pl) = (media, Unchecked(player))

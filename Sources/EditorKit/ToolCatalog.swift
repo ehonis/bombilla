@@ -110,7 +110,7 @@ public enum ToolCatalog {
             p.name = try args.string("name") ?? url.deletingPathExtension().lastPathComponent
             let copy = try EditorSession.create(at: url, project: p)
             // What the project keeps itself: layers' code, LUTs, compositions.
-            let own = Set(["files"] + p.media.filter(\.isHyperFrames).map(\.path))
+            let own = Set(["files", "previews"] + p.media.filter(\.isHyperFrames).map(\.path))
             for name in own.sorted() {
                 let from = s.url.appendingPathComponent(name), to = url.appendingPathComponent(name)
                 guard FileManager.default.fileExists(atPath: from.path), !FileManager.default.fileExists(atPath: to.path) else { continue }

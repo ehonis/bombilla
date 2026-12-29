@@ -68,6 +68,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             // A new picture (or new look values): an exact still is made again.
             if let self, !self.previewShown { self.stillFor = nil }
             self?.refreshStatus()
+            self?.mediaPanel.lookAgain()
             self?.accentTab.skill.pictureChanged()
         }
         installKeys()
@@ -361,11 +362,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Starts an export through the export.start tool and follows the job in
     /// the status bar.
-    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true) async {
+    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async {
         guard let tool = runtime.tool("export.start") else { return }
         do {
-            let r = try await tool.call(runtime.editor, arguments: .object([
-                "path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite)]))
+            var args: [String: JSONValue] = ["path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite), "draft": .bool(draft)]
+            if let mac { args["on"] = .string(mac) }
+            let r = try await tool.call(runtime.editor, arguments: .object(args))
             guard let id = r["jobId"]?.stringValue else { return }
             exportJob = id
             while true {
@@ -918,6 +920,6 @@ final class PlayerView: NSView {
     }
 }
 
-private extension String {
+extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

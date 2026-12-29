@@ -12,13 +12,19 @@ public actor MediaContext {
         /// An HLG project handed over as SDR.
         public var sdr = false
 
-        public init(sdr: Bool = false) {
-            self.sdr = sdr
+        /// Small previews of footage, where there are any, even with the originals here.
+        public var small = false
+
+        /// Without the clips whose files are nowhere, so the rest can be seen.
+        public var partial = false
+
+        public init(sdr: Bool = false, small: Bool = false, partial: Bool = false) {
+            (self.sdr, self.small, self.partial) = (sdr, small, partial)
         }
 
         /// The mode that gives the same picture for a project in `range`, so equal pictures share one build.
         func effective(in range: DynamicRange) -> PreviewMode {
-            PreviewMode(sdr: sdr && range == .hlg)
+            PreviewMode(sdr: sdr && range == .hlg, small: small, partial: partial)
         }
     }
 
@@ -31,7 +37,7 @@ public actor MediaContext {
     /// Previews that differ build apart: a builder keeps state while it builds, and
     /// the player and a tool may ask for their compositions at once.
     private let previewBuilder = CompositionBuilder()
-    private var cached: [PreviewMode: (session: UUID, revision: Int, project: Project, renders: Int, built: BuiltComposition)] = [:]
+    private var cached: [PreviewMode: (session: UUID, revision: Int, project: Project, files: [String], renders: Int, built: BuiltComposition)] = [:]
 
     public init(editor: Editor) {
         self.editor = editor
@@ -47,20 +53,22 @@ public actor MediaContext {
         let (project, revision) = await (session.project, session.revision)
         let mode = preview.effective(in: project.settings.dynamicRange)
         let renders = await layers.renders
-        if let c = cached[mode], c.session == session.instanceID, c.renders == renders {
+        // Which files are read: a card may have been pulled out, a preview made.
+        let files = project.here(package: session.url, small: mode.small).media.map(\.path)
+        if let c = cached[mode], c.session == session.instanceID, c.renders == renders, c.files == files {
             if c.revision == revision { return c.built }
             // Only colours or covers changed: same composition, new
             // values in its table. The picture changes without a rebuild or a flash.
             if c.project.differsOnlyLive(from: project) {
                 c.built.setLive(project)
-                cached[mode] = (c.session, revision, project, renders, c.built)
+                cached[mode] = (c.session, revision, project, files, renders, c.built)
                 return c.built
             }
         }
         let built = try await (mode == PreviewMode() ? builder : previewBuilder).build(
-            project, package: session.url, hyperframes: hyperframes,
-            layers: layers, mattes: mattes, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr)
-        cached[mode] = (session.instanceID, revision, project, renders, built)
+            mode.partial ? project.withoutMissing(package: session.url) : project, package: session.url, hyperframes: hyperframes,
+            layers: layers, mattes: mattes, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
+        cached[mode] = (session.instanceID, revision, project, files, renders, built)
         return built
     }
 
@@ -103,10 +111,17 @@ public actor MediaContext {
     /// Drops the cached composition, for example after effect plug-ins reload.
     public func invalidate() { cached = [:] }
 
+    /// Closes the files it keeps open between builds.
+    public func letGo() async {
+        cached = [:]
+        await builder.letGo()
+        await previewBuilder.letGo()
+    }
+
     public func composition(for project: Project, preview: PreviewMode = PreviewMode()) async throws -> BuiltComposition {
         let mode = preview.effective(in: project.settings.dynamicRange)
         return try await (mode == PreviewMode() ? builder : previewBuilder).build(
             project, package: await editor.session?.url, hyperframes: hyperframes,
-            layers: layers, mattes: mattes, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr)
+            layers: layers, mattes: mattes, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
     }
 }

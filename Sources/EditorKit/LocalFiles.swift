@@ -1,0 +1,114 @@
+import EditorCore
+import Foundation
+import Synchronization
+
+/// The small stand-ins for footage, kept inside the project in `previews`.
+///
+/// A preview has the frames, times, sound, colours and orientation of its
+/// file at a smaller size, so edits made on it are right for the original.
+/// It is found by the file's name, size and date: nothing in the project
+/// names it, so previews can be made, deleted and copied around at any time.
+public enum Previews {
+    public static func folder(_ package: URL) -> URL { package.appendingPathComponent("previews", isDirectory: true) }
+
+    /// The name of a file's preview.
+    public static func name(_ file: String, fingerprint: String, picture: Bool) -> String {
+        let stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+        let safe = String(stem.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "_" ? Character($0) : "-" })
+        return "\(safe.prefix(60))-\(fingerprint)." + (picture ? "png" : "mov")
+    }
+
+    public static func url(_ a: MediaAsset, package: URL) -> URL {
+        folder(package).appendingPathComponent(name(a.path, fingerprint: a.fingerprint, picture: a.kind == .image))
+    }
+
+    /// Whether a file can have one: recorded footage, sound and pictures.
+    public static func fits(_ a: MediaAsset) -> Bool { a.kind == .file || a.kind == .image }
+
+    /// The preview of a file, when it was made.
+    public static func made(_ a: MediaAsset, package: URL) -> URL? {
+        guard fits(a) else { return nil }
+        let u = url(a, package: package)
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
+}
+
+/// Disks that are being ejected: their files count as gone already, so
+/// nothing opens them again.
+public enum Disks {
+    private static let going = Mutex<Set<String>>([])
+
+    public static func leaving(_ volume: String) { _ = going.withLock { $0.insert(volume) } }
+
+    /// It is out, or it was not ejected after all; whether it was leaving.
+    @discardableResult public static func stayed(_ volume: String) -> Bool { going.withLock { $0.remove(volume) != nil } }
+
+    public static func isLeaving(_ path: String) -> Bool { going.withLock { $0.contains { path == $0 || path.hasPrefix($0 + "/") } } }
+}
+
+extension MediaAsset {
+    /// Where the original is on this Mac; nil when it is not here.
+    public func original(package: URL?) -> String? {
+        if Disks.isLeaving(path) { return nil }
+        if FileManager.default.fileExists(atPath: path) { return path }
+        // A file kept in the project, such as a recorded voice, moves with it.
+        if let package, let r = path.range(of: ".\(Previews.packageExtension)/") {
+            let own = package.appendingPathComponent(String(path[r.upperBound...])).path
+            if FileManager.default.fileExists(atPath: own) { return own }
+        }
+        return nil
+    }
+
+    /// The asset with the file to read on this Mac: the original, or its
+    /// preview when the original is elsewhere. With `small`, the preview
+    /// whenever there is one. Unchanged when there is neither.
+    public func here(package: URL?, small: Bool = false) -> MediaAsset {
+        guard Previews.fits(self) else { return self }
+        var a = self
+        if small, let package, let p = Previews.made(self, package: package) { a.path = p.path; return a }
+        if let o = original(package: package) { a.path = o } else if let package, let p = Previews.made(self, package: package) { a.path = p.path }
+        return a
+    }
+}
+
+extension Previews { static var packageExtension: String { ProjectStore.packageExtension } }
+
+extension Project {
+    /// The project with the files to read on this Mac. For looking and
+    /// rendering only: what a command stores is the original's path.
+    public func here(package: URL?, small: Bool = false) -> Project {
+        var p = self
+        for i in p.media.indices { p.media[i] = p.media[i].here(package: package, small: small) }
+        return p
+    }
+
+    /// The project without the clips whose footage is nowhere on this Mac.
+    public func withoutMissing(package: URL?) -> Project {
+        let gone = Set(mediaOnTimeline.filter { a in
+            Previews.fits(a) && a.original(package: package) == nil && package.flatMap { Previews.made(a, package: $0) } == nil
+        }.map(\.id))
+        var p = self
+        for i in p.tracks.indices { p.tracks[i].clips.removeAll { gone.contains($0.asset) } }
+        return p
+    }
+
+    /// Media on the timeline as it is now.
+    public var mediaOnTimeline: [MediaAsset] {
+        let used = Set(tracks.flatMap { $0.clips.map(\.asset) })
+        return media.filter { used.contains($0.id) }
+    }
+
+    /// Media the film is made of: on the timeline of any version, or a take
+    /// attached to a card.
+    public var mediaInUse: Set<EntityID> {
+        var out = Set<EntityID>()
+        for t in tracks + otherStates.flatMap(\.tracks) { out.formUnion(t.clips.map(\.asset)) }
+        for card in plan { for take in card.takes where take.suggested == nil { out.insert(take.asset) } }
+        return out
+    }
+}
+
+extension EditorSession {
+    /// The project as it is now, with the files to read on this Mac.
+    public var local: Project { project.here(package: url) }
+}

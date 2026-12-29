@@ -59,6 +59,60 @@ public enum ExportTools {
         Parameter("container", .oneOf(ExportPreset.Container.allCases.map(\.rawValue)), "mp4 or mov"),
     ]
 
+    /// One export from the project to the finished file in its place: what
+    /// `export.start`, the command line and another Mac's request all do.
+    static func run(_ project: Project, revision: Int, preset: ExportPreset, options: ExportOptions, to target: URL, replace: Bool, draft: Bool,
+                    media: MediaContext, progress: @escaping @Sendable (Double, String) async throws -> Void) async throws -> ExportEngine.Report {
+        let package = await media.editor.session?.url
+        let small = project.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: package) == nil }
+        if !small.isEmpty, !draft { throw notHere(small, "on this Mac") }
+        var report = try await place(at: target, replace: replace) { tmp in
+            try await ExportEngine.run(project: project, revision: revision, preset: preset, options: options, to: tmp, media: media) { done, total, message in
+                try await progress(0.95 * Double(done) / Double(max(1, total)), message)
+            }
+        }
+        report.path = target.path
+        var warnings: [String] = []
+        if !small.isEmpty { warnings.append("a draft: made from the small previews of \(names(small))") }
+        // Someone's face is being covered: say where one still shows.
+        if !project.covers.isEmpty {
+            try await progress(0.95, "checking for faces")
+            do {
+                let open = try await FaceTools.uncovered(project.here(package: package), finder: media.faces) { try await progress(0.95 + 0.05 * $0, $1) }
+                if !open.isEmpty { warnings.append(FaceTools.summary(open)) }
+            } catch { warnings.append("the faces were not checked: \((error as? EditorError)?.message ?? error.localizedDescription)") }
+        }
+        if !warnings.isEmpty { report.warnings = warnings }
+        return report
+    }
+
+    /// Lets `make` write beside the target, then moves the file into place.
+    static func place<T>(at target: URL, replace: Bool, _ make: (URL) async throws -> T) async throws -> T {
+        let fm = FileManager.default
+        let tmp = target.deletingLastPathComponent().appendingPathComponent(".bombilla-out-\(UUID().uuidString).\(target.pathExtension)")
+        do {
+            let made = try await make(tmp)
+            if fm.fileExists(atPath: target.path) {
+                guard replace else { throw EditorError(.conflict, "\(target.path) appeared during the export; nothing was replaced") }
+                try fm.trashItem(at: target, resultingItemURL: nil)
+            }
+            try fm.moveItem(at: tmp, to: target)
+            return made
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+    }
+
+    static func notHere(_ list: [MediaAsset], _ place: String) -> EditorError {
+        let made = "Connect the card or disk with the originals, find them with footage.find, export on the Mac that has them (on), or pass draft true to use the small previews"
+        return EditorError(.notFound, "the originals of \(names(list)) are not \(place). \(made)")
+    }
+
+    static func names(_ list: [MediaAsset]) -> String {
+        list.prefix(5).map(\.name).joined(separator: ", ") + (list.count > 5 ? " and \(list.count - 5) more" : "")
+    }
+
     public static func make(_ media: MediaContext, jobs: JobCenter) -> [Tool] {
         [
             Tool("export.listPresets", .read, "Export presets: shipped delivery formats and saved ones. Size, frame rate or dynamic range left out mean the project's own.") { editor, _ in
@@ -85,6 +139,8 @@ public enum ExportTools {
                 Parameter("path", .string, "Output file; .mp4 or .mov to match the container", required: true),
                 Parameter("preset", .string, "Export preset (export_listPresets), for example reel or lesson", required: true),
                 Parameter("overwrite", .boolean, "Replace an existing file (it goes to the Trash)"),
+                Parameter("on", .string, "Export on another Mac (mac.set, mac.list), which has the originals; the finished file is fetched to path. Layers made by code are rendered here first and sent"),
+                Parameter("draft", .boolean, "Use the small preview of footage whose original is not there, instead of refusing"),
             ] + formatParameters) { editor, args in
                 let session = try await editor.requireSession()
                 let p = try preset(editor, args)
@@ -106,30 +162,22 @@ public enum ExportTools {
                 let (project, revision) = await (session.project, session.revision)
                 let options = editor.settings.current.export
                 let target = url
-                let replace = try args.bool("overwrite") == true
+                let replace = try args.bool("overwrite") == true, draft = try args.bool("draft") ?? false
+                let link = try args.string("on").map { try MacLink($0, settings: editor.settings.current) }
                 let id = await jobs.start("export") { ctx in
-                    let tmpTarget = target.deletingLastPathComponent().appendingPathComponent(".bombilla-out-\(UUID().uuidString).\(p.container.rawValue)")
-                    let report = try await ExportEngine.run(project: project, revision: revision, preset: p, options: options,
-                                                            to: tmpTarget, media: media) { done, total, message in
-                        try ctx.checkCancelled()
-                        await ctx.progress(0.95 * Double(done) / Double(max(1, total)), message)
+                    let report: ExportEngine.Report
+                    if let link {
+                        report = try await MacExporter.run(project, package: session.url, revision: revision, preset: p, to: target, replace: replace, draft: draft, on: link, media: media) {
+                            try ctx.checkCancelled()
+                            await ctx.progress($0, $1)
+                        }
+                    } else {
+                        report = try await run(project, revision: revision, preset: p, options: options, to: target, replace: replace, draft: draft, media: media) {
+                            try ctx.checkCancelled()
+                            await ctx.progress($0, $1)
+                        }
                     }
-                    if FileManager.default.fileExists(atPath: target.path) {
-                        guard replace else { throw EditorError(.conflict, "\(target.path) appeared during the export; nothing was replaced") }
-                        try FileManager.default.trashItem(at: target, resultingItemURL: nil)
-                    }
-                    try FileManager.default.moveItem(at: tmpTarget, to: target)
-                    var r = report
-                    r.path = target.path
-                    // Someone's face is being covered: say where one still shows.
-                    if !project.covers.isEmpty {
-                        await ctx.progress(0.95, "checking for faces")
-                        do {
-                            let open = try await FaceTools.uncovered(project, finder: media.faces) { await ctx.progress(0.95 + 0.05 * $0, $1) }
-                            if !open.isEmpty { r.warnings = [FaceTools.summary(open)] }
-                        } catch { r.warnings = ["the faces were not checked: \((error as? EditorError)?.message ?? error.localizedDescription)"] }
-                    }
-                    return try JSONValue(encoding: r)
+                    return try JSONValue(encoding: report)
                 }
                 return .object(["jobId": .string(id), "path": .string(url.path), "preset": try JSONValue(encoding: p)])
             },

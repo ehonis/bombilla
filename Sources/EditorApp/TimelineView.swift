@@ -191,12 +191,12 @@ final class TimelineView: NSView {
 
     private func loadWaveforms() {
         guard let p = project else { return }
-        let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) })
+        let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) }), package = owner?.window?.representedURL
         for a in p.media where used.contains(a.id) && a.layer != nil && a.info.audio != nil { loadLayerSound(a, in: p) }
         for a in p.media where a.layer == nil && used.contains(a.id) && a.info.audio != nil && waveforms[a.id] == nil && !loading.contains(a.id) {
             loading.insert(a.id)
             Task { [weak self] in
-                let e = try? await AnalysisTools.levels.envelope(for: a)
+                let e = try? await AnalysisTools.levels.envelope(for: a.here(package: package))
                 await MainActor.run {
                     self?.loading.remove(a.id)
                     if let e { self?.waveforms[a.id] = e.rmsDB; self?.needsDisplay = true }

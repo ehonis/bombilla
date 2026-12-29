@@ -28,7 +28,7 @@ public enum AnalysisTools {
 
         @Sendable func findCuts(_ args: Args) async throws -> (Project, Int, [SilenceCut], SilenceRules) {
             let session = try await editor.requireSession()
-            let p = await session.project
+            let p = await session.local
             let ti = try args.string("track").map { try p.trackIndex(EntityID($0)) } ?? p.mainTrackIndex()
             let r = try rules(args)
             var env: [EntityID: [Float]] = [:]
@@ -59,7 +59,7 @@ public enum AnalysisTools {
                 Parameter("sourceEnd", .seconds, "To this time in the file; default the end"),
                 Parameter("points", .integer, "Number of values to return, 10 to 5000; default 1000. Each is the loudest of its stretch"),
             ]) { _, args in
-                let p = await (try await editor.requireSession()).project
+                let p = await (try await editor.requireSession()).local
                 let a = try p.asset(EntityID(try args.requiredString("asset")))
                 let e = try await levels.envelope(for: a)
                 let hop = LevelEnvelope.hop
@@ -85,7 +85,7 @@ public enum AnalysisTools {
                 Parameter("end", .seconds, "End"),
             ]) { _, args in
                 let session = try await editor.requireSession()
-                let p = await session.project
+                let p = await session.local
                 let start = try args.time("start") ?? .zero
                 if let id = try args.string("asset") {
                     let a = try p.asset(EntityID(id))

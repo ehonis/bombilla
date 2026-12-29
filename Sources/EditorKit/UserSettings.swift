@@ -294,6 +294,52 @@ public struct UserSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// Small previews of footage, for when the originals are elsewhere.
+    public struct FootageSettings: Codable, Equatable, Sendable {
+        /// Longest side of a preview in pixels.
+        public var previewSize = 1280
+        public var previewMbps: Double = 5
+        /// Previews made at once.
+        public var parallel = 2
+        /// Play previews even where the originals are here. Export never does.
+        public var playPreviews = false
+
+        public init() {}
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = FootageSettings()
+            previewSize = try c.decodeIfPresent(Int.self, forKey: .previewSize) ?? d.previewSize
+            previewMbps = try c.decodeIfPresent(Double.self, forKey: .previewMbps) ?? d.previewMbps
+            parallel = try c.decodeIfPresent(Int.self, forKey: .parallel) ?? d.parallel
+            playPreviews = try c.decodeIfPresent(Bool.self, forKey: .playPreviews) ?? d.playPreviews
+        }
+    }
+
+    /// Another Mac with Bombilla on it, reached with ssh: it reads footage
+    /// that stays there and exports with its originals.
+    public struct OtherMac: Codable, Equatable, Sendable {
+        /// What ssh is given: a name from ~/.ssh/config or user@host.
+        public var ssh: String
+        /// Bombilla's command line there.
+        public var tool: String
+        /// Folders there to look in for footage a project names by another path.
+        public var footage: [String]
+
+        public static let installedTool = "/Applications/Bombilla.app/Contents/Helpers/bombilla"
+
+        public init(ssh: String, tool: String = installedTool, footage: [String] = []) {
+            (self.ssh, self.tool, self.footage) = (ssh, tool, footage)
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            ssh = try c.decode(String.self, forKey: .ssh)
+            tool = try c.decodeIfPresent(String.self, forKey: .tool) ?? Self.installedTool
+            footage = try c.decodeIfPresent([String].self, forKey: .footage) ?? []
+        }
+    }
+
     public var mcp: MCP
     public var undoDepth: Int
     public var recentProjects: [String]
@@ -306,6 +352,9 @@ public struct UserSettings: Codable, Equatable, Sendable {
     public var layers = LayerSettings()
     public var voice = VoiceSettings()
     public var preview = PreviewSettings()
+    public var footage = FootageSettings()
+    /// By the name used for them in tools and menus.
+    public var macs: [String: OtherMac] = [:]
 
     public init(mcp: MCP, undoDepth: Int, recentProjects: [String], projectPresets: [String: ProjectSettings],
                 cutRules: CutRules,
@@ -337,6 +386,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
         layers = try c.decodeIfPresent(LayerSettings.self, forKey: .layers) ?? d.layers
         voice = try c.decodeIfPresent(VoiceSettings.self, forKey: .voice) ?? d.voice
         preview = try c.decodeIfPresent(PreviewSettings.self, forKey: .preview) ?? d.preview
+        footage = try c.decodeIfPresent(FootageSettings.self, forKey: .footage) ?? d.footage
+        macs = try c.decodeIfPresent([String: OtherMac].self, forKey: .macs) ?? [:]
     }
 
     public static func defaults() -> UserSettings {
