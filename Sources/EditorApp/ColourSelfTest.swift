@@ -29,8 +29,8 @@ extension MainWindowController {
         let revision = await runtime.editor.session?.revision ?? 0
         view.mouseDown(with: mouse(.leftMouseDown, [0.5, 0.5]))
         for y in [0.55, 0.6, 0.65] { view.mouseDragged(with: mouse(.leftMouseDragged, [0.5, y])) }
-        _ = await until(1) { false }
-        let live = runtime.player.built?.live.current("look_selftest") != LookUniforms(Look(id: "look_selftest", name: ""))
+        let flat = LookUniforms(Look(id: "look_selftest", name: ""))
+        let live = await until { self.runtime.player.built?.live.current("look_selftest").map { $0 != flat } == true }
         view.mouseUp(with: mouse(.leftMouseUp, [0.5, 0.65]))
         var ok = await until { (await look()?.curves["all"]?.count ?? 0) == 3 }
         let points = await look()?.curves["all"] ?? []
