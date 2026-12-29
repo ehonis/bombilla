@@ -257,7 +257,10 @@ extension Cover {
                 throw EditorError.invalid("a cover's box is given in fractions of the picture: x and y near 0 to 1, width and height above 0")
             }
         }
-        guard ([start, step, from ?? .zero, to ?? .zero] + pins.flatMap { [$0.time, $0.blend ?? .zero] }).allSatisfy({ (0...(Int64(1) << 50)).contains($0.ticks) }) else {
+        var times: [Time] = [start, step, from ?? .zero, to ?? .zero]
+        for p in pins { times += [p.time, p.blend ?? .zero] }
+        let longest = Int64(1) << 50
+        guard times.allSatisfy({ $0.ticks >= 0 && $0.ticks <= longest }) else {
             throw EditorError.invalid("a cover's times are counted from the start of its file", parameter: "time")
         }
         for (a, b) in zip(pins, pins.dropFirst()) where a.time >= b.time { throw EditorError.invalid("a cover's pins must be in order of time") }
