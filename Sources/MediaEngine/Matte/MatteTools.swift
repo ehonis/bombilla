@@ -59,13 +59,20 @@ public enum MatteTools {
                 guard !list.isEmpty else {
                     throw EditorError(.notFound, "no masks in \(src.path); files must be PNGs named by source millisecond, for example 1234.png")
                 }
+                let set = SetMediaMatte(id: a.id, source: MatteSource.imported.rawValue)
+                let ifRevision = try args.int("ifRevision")
+                // Everything that can refuse comes before the files change.
+                let check = try await session.apply([set], ifRevision: ifRevision, dryRun: true)
+                if try args.bool("dryRun") ?? false {
+                    return .object(["masks": .number(Double(list.count)), "dryRun": .bool(true), "revision": .number(Double(check.revision))])
+                }
+                if ifRevision == nil { try await session.checkSeen() }
                 let dst = MatteStore.importFolder(package: session.url, asset: a.id)
                 let fm = FileManager.default
                 if fm.fileExists(atPath: dst.path) { try fm.trashItem(at: dst, resultingItemURL: nil) }
                 try fm.createDirectory(at: dst, withIntermediateDirectories: true)
                 for (_, u) in list { try fm.copyItem(at: u, to: dst.appendingPathComponent(u.lastPathComponent)) }
-                let r = try await session.apply([SetMediaMatte(id: a.id, source: MatteSource.imported.rawValue)],
-                                                ifRevision: try args.int("ifRevision"), dryRun: try args.bool("dryRun") ?? false)
+                let r = try await EditContext.recording { try await session.apply([set]) }
                 await media.invalidate()
                 return .object(["masks": .number(Double(list.count)), "from": .number(list.first!.ms / 1000), "to": .number(list.last!.ms / 1000),
                                 "folder": .string(dst.path), "revision": .number(Double(r.revision))])

@@ -113,7 +113,8 @@ extension MediaTools {
             }
             commands.append(StoredCommand(name: "clip.add", args: .object(["track": .string(trackID!.raw), "asset": .string(asset.id.raw),
                                                                            "id": .string(clipID.raw), "start": .number(take.at.seconds)])))
-            let r = try await session.applyStored(commands)
+            let edit = commands
+            let r = try await EditContext.recording { try await session.applyStored(edit) }
             await media.invalidate()
             return .object(["clip": .string(clipID.raw), "track": .string(trackID!.raw), "file": .string(take.file.path),
                             "seconds": .number(info.duration.seconds), "revision": .number(Double(r.revision))])

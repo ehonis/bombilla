@@ -77,14 +77,38 @@ try:
         print(f"running: port {PORT}, settings {settings}, pid {app.pid}", flush=True)
         os._exit(0)
 
+    # An agent on another machine: `ssh <mac> bombilla mcp` is this program.
+    bridge = subprocess.Popen([f"{APP}/Contents/Helpers/bombilla", "mcp", "--no-launch"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def ask(method, **params):
+        bridge.stdin.write((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
+        bridge.stdin.flush()
+        return json.loads(bridge.stdout.readline())["result"]
+
+    ask("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "check", "version": "1"})
+    under = ask("tools/call", name="ui_state", arguments={})["structuredContent"]["underPlayhead"][0]
+    r = ask("tools/call", name="clip_trim", arguments={"id": under["id"], "edge": "end", "by": 1, "mode": "ripple"})
+    longer = [c for c in call("timeline_get")["clips"] if c["id"] == under["id"]][0]
+    if r.get("isError") or abs(longer["end"] - under["end"] - 1) > 0.02:
+        failed.append({"check": "'make this longer' through bombilla mcp", "detail": str(r)[:300]})
+        print("FAIL", failed[-1])
+
     t = time.time()
     r = call("ui_selfTest", media=MEDIA)
     with open(os.path.join(OUT, "selftest.json"), "w") as f:
         json.dump(r, f, indent=1)
-    failed = [c for c in r["checks"] if not c["ok"]]
+    failed += [c for c in r["checks"] if not c["ok"]]
     print(f"self-test: {len(r['checks']) - len(failed)} of {len(r['checks'])} checks passed in {time.time() - t:.0f} s")
     for c in failed:
         print("FAIL", c["check"], c.get("detail", ""))
+
+    app.terminate()
+    app.wait(20)
+    r = ask("tools/call", name="project_get", arguments={})
+    if not r.get("isError") or "not open" not in r["content"][0]["text"]:
+        failed.append("bridge")
+        print("FAIL the bridge should say the app is closed:", r)
+    bridge.stdin.close()
 finally:
     if "--keep" not in sys.argv:
         app.terminate()

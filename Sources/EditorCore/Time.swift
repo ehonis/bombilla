@@ -67,7 +67,7 @@ public struct Time: Hashable, Comparable, Sendable, Codable {
     /// Nearest position on a frame grid. Ties go to the earlier frame.
     public func snapped(to rate: FrameRate) -> Time {
         let f = rate.frameDuration.ticks
-        let q = ticks / f, r = ticks % f
+        let r = ((ticks % f) + f) % f, q = (ticks - r) / f
         let frames = (r * 2 > f) ? q + 1 : q
         return Time(ticks: frames * f)
     }

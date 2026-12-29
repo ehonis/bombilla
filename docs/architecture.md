@@ -521,8 +521,8 @@ Default cut rules, stored in settings:
   player rebuilds.
 - Looks never apply to a composition. Export renders missing slices
   first; their hashes are part of the export segment hashes.
-- In the window the layer is an amber block marked view-only: it can be
-  selected but not dragged or trimmed by hand.
+- In the window the layer is an amber block. It is moved and trimmed like
+  any clip; what it shows is changed through its files.
 - A depth composition (elements `#back` and `#front`, hidden per pass by
   the classes `pass-back` / `pass-front` on `<html>`) renders each slice in
   two passes, stacked in one file: back on top, front below. Its
@@ -597,12 +597,30 @@ Default cut rules, stored in settings:
 - Tools and their schemas are generated from the tool catalog, which itself
   generates every write tool from the command registry. MCP tool names use
   `_` where the editor uses `.` (`timeline_split`), because MCP clients accept
-  only letters, digits, `_` and `-`. The full list is in
-  [mcp-tools.md](mcp-tools.md).
+  only letters, digits, `_` and `-`. `bombilla tools`
+  prints the full list.
 - Every tool is available at all times, whatever the UI shows.
 - Results are compact and paginated. Frames are returned as images.
 - Several clients may connect. Their commands are ordered by the command bus,
   and the UI shows agent edits as they happen.
+- `bombilla mcp` connects a client that talks over stdio to the running app,
+  so an agent on another machine needs ssh and nothing else: the app never
+  listens on the network.
+
+### Two editors, one project
+
+- Every call runs in an `EditContext`: who is editing (the person, or an agent
+  connection by name) and the last revision they have seen. The journal
+  records who made each step.
+- An agent's edit is refused when someone else changed the project after it
+  last looked (`stale_revision`). The check is on the whole project, not on
+  the clips an edit touches: an edit that is still valid can still be wrong
+  when what is around it changed, and looking again is cheap.
+- An agent's steps in a row are a run: one undo for the person, however many
+  steps it took. `edit.begin` starts a new run and names it; without it a run
+  ends when someone else edits or after 2 minutes.
+- The clips a run changed (`ProjectDiff`) are marked in the timeline until the
+  person edits, undoes or closes the mark. Clips that only slid along are not.
 
 ## UI
 
@@ -611,6 +629,16 @@ Default cut rules, stored in settings:
   on displays that have it (preview range, above). Panels added later may use SwiftUI.
 - The MCP server runs inside the app, on the same open project. The window
   follows every change, whoever made it.
+- Dragging works out a command (`HandEdit`, pure and tested by itself), applies
+  it to a copy of the project and draws that copy; letting go applies the same
+  command to the project. What is shown while dragging is what happens, and a
+  drag never ends in an error. An agent's edit in the middle of a drag is
+  taken into account, since the copy is made from the project as it is then.
+- On the main track the rest follows an edge and clips change places, so there
+  are no gaps to clean up. On other tracks clips stay where they are put. While
+  an edge is dragged the player shows the frame at that edge, from a
+  composition of that one clip made as long as its file, so no composition is
+  built per mouse move.
 - Menus follow the macOS layout: the app, File, Edit, Clip, Timeline,
   Playback, View, Window, Help. Help › Keyboard Shortcuts (⌘/) lists every
   key from the current keymap and the menus.

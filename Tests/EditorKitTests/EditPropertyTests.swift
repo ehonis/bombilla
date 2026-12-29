@@ -83,7 +83,7 @@ struct EditPropertyTests {
         func t(_ upTo: Double) -> Time { Time(seconds: Double.random(in: 0...upTo, using: &g)).snapped(to: .fps60) }
         func pick() -> EntityID? { clips.randomElement(using: &g)?.id }
         let video = ["main", "over"]
-        switch Int.random(in: 0..<20, using: &g) {
+        switch Int.random(in: 0..<23, using: &g) {
         case 0, 1:
             let tr = video.randomElement(using: &g)!
             return .cmd(AddClip(track: EntityID(tr), asset: "cam", start: t(end + 5), sourceStart: t(3000),
@@ -131,7 +131,14 @@ struct EditPropertyTests {
         case 17:
             guard let id = pick() else { return .undo }
             return .cmd(DuplicateClips(ids: [id]))
-        case 18:
+        case 18, 19:
+            guard let c = clips.randomElement(using: &g) else { return .undo }
+            return .cmd(TrimClip(id: c.id, edge: Bool.random(using: &g) ? .start : .end,
+                                 by: Time(seconds: Double.random(in: -3...3, using: &g)), mode: TrimMode.allCases.randomElement(using: &g)))
+        case 20:
+            guard let id = pick() else { return .undo }
+            return .cmd(ReorderClips(ids: [id], before: Bool.random(using: &g) ? pick() : nil))
+        case 21:
             return .undo
         default:
             return .redo
@@ -182,6 +189,34 @@ struct EditPropertyTests {
         let reopened = try await EditorSession.open(at: url)
         #expect(await reopened.project == final, "the journal does not rebuild the project (seed \(seed))")
         try await reopened.close()
+    }
+
+    /// What a drag of an edge works out always applies, wherever the mouse
+    /// is.
+    @Test(arguments: 0..<20)
+    func draggedEdgesAlwaysApply(_ seed: Int) async throws {
+        var g = SplitMix64(UInt64(seed) &* 104_729 &+ 3)
+        let s = try EditorSession.create(at: tempDir().appendingPathComponent("p"), project: Self.project())
+        for _ in 0..<40 { if case .cmd(let c) = Self.randomOp(await s.project, &g) { _ = try? await s.apply([c]) } }
+        for _ in 0..<60 {
+            let p = await s.project
+            guard let c = p.tracks.flatMap(\.clips).randomElement(using: &g) else { break }
+            let edge: TrimClip.Edge = Bool.random(using: &g) ? .start : .end
+            let t = try HandEdit.trim(c.id, edge, to: Time(seconds: Double.random(in: -10...80, using: &g)),
+                                      other: Bool.random(using: &g), roll: Bool.random(using: &g), in: p)
+            if t.by == .zero { continue }
+            try await s.apply([TrimClip(id: c.id, edge: edge, by: t.by, mode: t.mode)])
+            let bad = Self.problems(await s.project)
+            #expect(bad.isEmpty, "\(t) on \(c.id) \(edge): \(bad.prefix(3).joined(separator: "; "))")
+            // The limit is the furthest it goes: a frame more does not apply.
+            if t.limited, let (ti, ci) = try? p.locate(clip: c.id), t.mode != .place || p.tracks[ti].clips.count == ci + 1 {
+                var q = p
+                var more = TrimClip(id: c.id, edge: edge, by: t.by + (t.by > .zero ? Self.frame : .zero - Self.frame), mode: t.mode)
+                #expect(throws: EditorError.self) { try more.prepare(in: q); try more.apply(to: &q) }
+            }
+            if Bool.random(using: &g) { try await s.undo() }
+        }
+        try await s.close()
     }
 
     /// A cut keeps every frame: the pieces cover the clip exactly and read

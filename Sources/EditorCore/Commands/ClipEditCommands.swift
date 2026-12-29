@@ -93,6 +93,59 @@ public struct NudgeClips: EditorCommand {
     }
 }
 
+/// Puts clips somewhere else in the order of a track with no gap left behind.
+public struct ReorderClips: EditorCommand {
+    public static let name = "clip.reorder"
+    public static let spec = CommandSpec("Move clips to another place in a track's order: before a clip, or to the end. The gap they leave closes and later clips make room, so nothing overlaps.", [
+        Parameter("ids", .array(.id), "Clip ids; they keep their order among themselves", required: true),
+        Parameter("before", .id, "The clip they go in front of; default the end of the track"),
+        Parameter("track", .id, "Target track; default the track of before, else of the first clip"),
+    ])
+
+    public var ids: [EntityID]
+    public var before: EntityID?
+    public var track: EntityID?
+
+    public init(ids: [EntityID], before: EntityID? = nil, track: EntityID? = nil) {
+        self.ids = ids
+        self.before = before
+        self.track = track
+    }
+
+    public func apply(to p: inout Project) throws {
+        guard let first = ids.first else { throw EditorError.invalid("no clips to move", parameter: "ids") }
+        let moving = Set(ids)
+        if let before, moving.contains(before) { throw EditorError.invalid("before is one of the clips to move", parameter: "before") }
+        let beforeTrack = try before.map { try p.locate(clip: $0).track }
+        let target = try track.map { try p.trackIndex($0) } ?? beforeTrack ?? p.locate(clip: first).track
+        if let beforeTrack, beforeTrack != target { throw EditorError.invalid("clip \(before!) is not on that track", parameter: "before") }
+        var p2 = p
+        try p2.tracks[target].ensureUnlocked()
+        var clips: [(track: Int, clip: Clip)] = []
+        for id in moving {
+            let (t, c) = try p2.locate(clip: id)
+            try p2.tracks[t].ensureUnlocked()
+            try p2.checkAsset(try p2.asset(p2.tracks[t].clips[c].asset), fits: p2.tracks[target].kind)
+            clips.append((t, p2.tracks[t].clips[c]))
+        }
+        clips.sort { ($0.clip.start, $0.track, $0.clip.id.raw) < ($1.clip.start, $1.track, $1.clip.id.raw) }
+        // Other tracks than the main one keep their timing when clips leave them.
+        for t in Set(clips.map(\.track)) { p2.tracks[t].remove(moving, ripple: t == target || p2.tracks[t].kind == .main) }
+        var at = p2.tracks[target].end, i = p2.tracks[target].clips.count
+        if let before, let k = p2.tracks[target].clips.firstIndex(where: { $0.id == before }) { i = k; at = p2.tracks[target].clips[k].start }
+        let length = clips.reduce(Time.zero) { $0 + $1.clip.duration }
+        for j in i..<p2.tracks[target].clips.count { p2.tracks[target].clips[j].start = p2.tracks[target].clips[j].start + length }
+        for (_, c) in clips {
+            var c = c
+            c.start = at
+            at = c.end
+            p2.tracks[target].clips.insert(c, at: i)
+            i += 1
+        }
+        p = p2
+    }
+}
+
 /// Extract audio (CapCut): each clip's sound goes onto an audio track as its
 /// own clip with the same timing, and the original clip is muted, so the
 /// sound can be trimmed apart from the picture (J and L cuts).

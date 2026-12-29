@@ -124,7 +124,9 @@ public enum HyperFramesTools {
         let fresh = try HyperFramesHost.composition(c.asset, package: c.session.url)
         let i = info(fresh.root)
         guard i != c.asset.info else { return nil }
-        let r = try await c.session.apply([SetMediaPath(id: c.asset.id, path: c.asset.path, name: c.asset.name, fingerprint: c.asset.fingerprint, info: i)])
+        let set = SetMediaPath(id: c.asset.id, path: c.asset.path, name: c.asset.name, fingerprint: c.asset.fingerprint, info: i)
+        let session = c.session
+        let r = try await EditContext.recording { try await session.apply([set]) }
         return .number(Double(r.revision))
     }
 
@@ -147,6 +149,7 @@ public enum HyperFramesTools {
                 guard duration > 0 else { throw EditorError.invalid("duration must be above 0", parameter: "duration") }
                 let w = try args.int("width") ?? p.settings.width, h = try args.int("height") ?? p.settings.height
                 let fps = try args.int("fps") ?? p.settings.frameRate.fps
+                try await session.checkSeen()
                 let rel = "hyperframes/\(id.raw)"
                 let folder = session.url.appendingPathComponent(rel, isDirectory: true)
                 guard !FileManager.default.fileExists(atPath: folder.path) else { throw EditorError(.conflict, "folder \(rel) exists") }
@@ -320,7 +323,7 @@ public enum HyperFramesTools {
                 }
                 return try MediaTools.imageResult(img, time: Time(seconds: t), path: try args.string("path"))
             })
-        tools.append(Tool("hf.place", .write, "Put a composition on the timeline as a layer, usually on an overlay track above the footage. In the window the layer is view-only; change it through its files.", [
+        tools.append(Tool("hf.place", .write, "Put a composition on the timeline as a layer, usually on an overlay track above the footage. The person can move and trim it; what it shows is changed through its files.", [
                 Parameter("id", .id, "Composition id", required: true),
                 Parameter("track", .id, "Track id (an overlay track)", required: true),
                 Parameter("start", .seconds, "Timeline time; default the end of the track"),

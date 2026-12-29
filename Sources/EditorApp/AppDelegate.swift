@@ -429,8 +429,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
 
         menu("Edit", [
-            tool("Undo", "history.undo"),
-            tool("Redo", "history.redo"),
+            tool("Undo", "history.undo", ["whole": .bool(true)]),
+            tool("Redo", "history.redo", ["whole": .bool(true)]),
             item("History…", #selector(showHistory(_:)), "y"),
             .separator(),
             std("Cut", #selector(NSText.cut(_:)), "x"),

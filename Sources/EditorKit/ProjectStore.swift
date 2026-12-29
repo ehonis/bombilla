@@ -35,9 +35,20 @@ public struct JournalEntry: Codable, Equatable, Sendable {
     /// the revision the step made. Without them a reopen could not replay it.
     public var project: Project?
     public var stepRevision: Int?
+    /// Who made the change; absent: the person.
+    public var by: Author.Kind?
+    public var agent: String?
+    /// Steps with the same group were made in one go; it is the revision of the first.
+    public var group: Int?
+    public var title: String?
 
     public init(revision: Int, op: Op, commands: [StoredCommand]? = nil, at: Date = Date(),
-                project: Project? = nil, stepRevision: Int? = nil) {
+                project: Project? = nil, stepRevision: Int? = nil,
+                author: Author = .person, group: Int? = nil, title: String? = nil) {
+        by = author.kind == .person ? nil : author.kind
+        agent = author.name
+        self.group = group
+        self.title = title
         self.revision = revision
         self.op = op
         self.commands = commands

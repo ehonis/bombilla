@@ -6,7 +6,9 @@ import MediaEngine
 // Bombilla without a window: the MCP server.
 //
 //   bombilla serve [--port N]   MCP over HTTP on 127.0.0.1 (token in the settings file)
-//   bombilla stdio              MCP over standard input and output
+//   bombilla mcp                MCP over standard input and output, for the open app;
+//                               opens it when it is closed (--no-launch: does not)
+//   bombilla stdio              the same without the app: this process is the editor
 //   bombilla info               where settings live and how to connect a client
 //   bombilla tools              every tool with one line about it
 //   bombilla version
@@ -19,9 +21,9 @@ func option(_ name: String) -> String? {
     return args[i + 1]
 }
 
-let usage = "usage: bombilla serve [--port N] | stdio | info | tools | version"
+let usage = "usage: bombilla mcp [--no-launch] | serve [--port N] | stdio | info | tools | version"
 if command == "version" { print(Editor.version); exit(0) }
-if !["serve", "stdio", "info", "tools"].contains(command) {
+if !["mcp", "serve", "stdio", "info", "tools"].contains(command) {
     print(usage)
     exit(command == "help" ? 0 : 2)
 }
@@ -32,6 +34,11 @@ do {
 } catch {
     log("cannot read settings: \(error)")
     exit(1)
+}
+// The bridge passes messages on; it needs no editor of its own.
+if command == "mcp" {
+    await Bridge(settings: settings.directory, launch: !args.contains("--no-launch")).run()
+    exit(0)
 }
 let runtime = await MainActor.run { EditorRuntime(settings: settings) }
 let editor = runtime.editor
@@ -76,16 +83,19 @@ case "stdio":
 
 case "info":
     let s = settings.current
+    let tool = Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? "bombilla"
     print("""
     Bombilla \(Editor.version)
     settings: \(settings.fileURL.path)
-    HTTP:     http://127.0.0.1:\(s.mcp.port)/mcp   (start with: bombilla serve)
+    app:      http://127.0.0.1:\(s.mcp.port)/mcp   (this Mac only)
     tools:    \(await MainActor.run { runtime.tools.count })
 
-    Connect Claude Code over stdio:
-      claude mcp add bombilla -- \(CommandLine.arguments[0]) stdio
-    or over HTTP (the token is "mcp.token" in the settings file):
-      claude mcp add --transport http bombilla http://127.0.0.1:\(s.mcp.port)/mcp --header "Authorization: Bearer <token>"
+    Connect an agent on this Mac to the app:
+      claude mcp add bombilla -- \(tool) mcp
+    From another machine that can ssh here:
+      claude mcp add bombilla -- ssh <this Mac> \(tool) mcp
+    Without the app (no window; the agent has the project to itself):
+      claude mcp add bombilla -- \(tool) stdio
     """)
 
 case "tools":

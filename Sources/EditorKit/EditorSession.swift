@@ -11,11 +11,29 @@ public struct ApplyResult: Codable, Sendable {
 }
 
 /// One step in the history of the open session.
-public struct HistoryRecord: Codable, Sendable {
+public struct HistoryRecord: Encodable, Sendable {
     public var revision: Int
     public var op: JournalEntry.Op
     public var commands: [StoredCommand]?
     public var at: Date
+    public var by: Author.Kind
+    public var agent: String?
+    public var title: String?
+    /// The connection that made it, while the project stays open.
+    var authorID: String
+
+    enum CodingKeys: String, CodingKey { case revision, op, commands, at, by, agent, title }
+
+    init(revision: Int, op: JournalEntry.Op, commands: [StoredCommand]?, at: Date = Date(), author: Author, title: String? = nil) {
+        self.revision = revision
+        self.op = op
+        self.commands = commands
+        self.at = at
+        by = author.kind
+        agent = author.name
+        self.title = title
+        authorID = author.id
+    }
 }
 
 /// The command bus for one open project.
@@ -49,7 +67,19 @@ public actor EditorSession {
         /// snapshot. False for steps older than the snapshot: their undo and
         /// redo entries then carry the project themselves.
         var journaled = true
+        var author = Author.person
+        /// The first revision of the run of agent steps this belongs to.
+        var group: Int?
+        var title: String?
+        var at = Date()
     }
+    /// The revision the project had when it was opened: what is older has no records.
+    private var openedAt = 0
+    /// A run an agent announced (edit.begin) and has not added to yet.
+    private var announced: [String: String] = [:]
+    /// An agent's steps further apart than this are separate runs, unless it
+    /// announced them as one.
+    static let runGap: TimeInterval = 120
 
     private init(store: ProjectStore, project: Project, revision: Int, undoDepth: Int, compactEvery: Int) {
         self.url = store.url
@@ -98,6 +128,7 @@ public actor EditorSession {
         if let ifRevision, ifRevision != revision {
             throw EditorError(.staleRevision, "the project is at revision \(revision), not \(ifRevision); read it again and retry")
         }
+        if ifRevision == nil, !dryRun { try checkSeen() }
         guard !commands.isEmpty else { throw EditorError.invalid("no commands to apply") }
         var p = project
         var applied: [StoredCommand] = []
@@ -121,18 +152,78 @@ public actor EditorSession {
         try apply(stored.map { try $0.decoded() }, ifRevision: ifRevision, dryRun: dryRun)
     }
 
+    /// Refuses a caller whose picture of the project is out of date: someone
+    /// else changed it after they last looked. A tool that also writes files
+    /// asks before it touches them.
+    public func checkSeen() throws {
+        if let seen = EditContext.current.seen, seen < openedAt {
+            throw EditorError(.staleRevision, "look at the project first (project_get, timeline_get or agent_onboard); nothing was changed")
+        }
+        let news = unseen()
+        guard let last = news.last else { return }
+        let what = news.suffix(5).map { r in "\(r.op == .apply ? (r.commands ?? []).prefix(3).map(\.name).joined(separator: ", ") : r.op.rawValue)" }.joined(separator: "; ")
+        throw EditorError(.staleRevision, "\(last.by == .person ? "the person" : "another agent") changed the project since you last looked (\(what); now revision \(revision)). Nothing was changed. Read what your edit depends on again, then retry; or pass ifRevision \(revision) if it still holds")
+    }
+
+    /// Changes by others that the caller has not seen, oldest first.
+    public func unseen() -> [HistoryRecord] {
+        let me = EditContext.current
+        // Someone who has not looked yet gets the project itself, not its past.
+        guard let seen = me.seen, seen >= openedAt, seen < revision else { return [] }
+        return records.reversed().prefix { $0.revision > seen }.filter { $0.authorID != me.author.id }.reversed()
+    }
+
+    /// The newest change by `author` after a revision.
+    public func lastChange(by author: Author, after: Int) -> Int? {
+        records.reversed().prefix { $0.revision > after }.first { $0.authorID == author.id }?.revision
+    }
+
+    /// Undoes the last step; with `whole`, every step of the run it belongs
+    /// to, so what an agent did in one go goes back in one go.
+    @discardableResult
+    public func undo(whole: Bool) throws -> Int {
+        let group = undoStack.last?.group
+        try undo()
+        while whole, let group, undoStack.last?.group == group { try undo() }
+        return revision
+    }
+
+    @discardableResult
+    public func redo(whole: Bool) throws -> Int {
+        let group = redoStack.last?.group
+        try redo()
+        while whole, let group, redoStack.last?.group == group { try redo() }
+        return revision
+    }
+
+    /// The agent's next steps belong together under this title.
+    public func beginRun(_ title: String) { announced[EditContext.current.author.id] = title }
+
+    /// The run on top of the undo history, when an agent made it.
+    public func agentRun() -> AgentRun? {
+        guard let top = undoStack.last, top.author.kind == .agent, let group = top.group else { return nil }
+        var first = undoStack.count - 1
+        while first > 0, undoStack[first - 1].group == group { first -= 1 }
+        let d = ProjectDiff(from: undoStack[first].before, to: top.after)
+        return AgentRun(id: group, agent: top.author.name, title: top.title, steps: undoStack.count - first,
+                        clips: d.added.union(d.changed), removed: d.removed.count)
+    }
+
     @discardableResult
     public func undo() throws -> Int {
+        try checkSeen()
+        let author = EditContext.current.author
         guard var step = undoStack.last else { throw EditorError.invalid("nothing to undo") }
-        try store.append(step.journaled ? JournalEntry(revision: revision + 1, op: .undo)
+        try store.append(step.journaled ? JournalEntry(revision: revision + 1, op: .undo, author: author)
                                         : JournalEntry(revision: revision + 1, op: .undo, commands: step.commands,
-                                                       project: step.before, stepRevision: step.revision))
+                                                       project: step.before, stepRevision: step.revision,
+                                                       author: author, group: step.group, title: step.title))
         undoStack.removeLast()
         step.journaled = true
         redoStack.append(step)
         project = step.before
         revision += 1
-        records.append(HistoryRecord(revision: revision, op: .undo, commands: step.commands, at: Date()))
+        records.append(HistoryRecord(revision: revision, op: .undo, commands: step.commands, author: author, title: step.title))
         notify()
         try compactIfNeeded()
         return revision
@@ -140,16 +231,19 @@ public actor EditorSession {
 
     @discardableResult
     public func redo() throws -> Int {
+        try checkSeen()
+        let author = EditContext.current.author
         guard var step = redoStack.last else { throw EditorError.invalid("nothing to redo") }
-        try store.append(step.journaled ? JournalEntry(revision: revision + 1, op: .redo)
+        try store.append(step.journaled ? JournalEntry(revision: revision + 1, op: .redo, author: author)
                                         : JournalEntry(revision: revision + 1, op: .redo, commands: step.commands,
-                                                       project: step.after, stepRevision: step.revision))
+                                                       project: step.after, stepRevision: step.revision,
+                                                       author: author, group: step.group, title: step.title))
         redoStack.removeLast()
         step.journaled = true
         undoStack.append(step)
         project = step.after
         revision += 1
-        records.append(HistoryRecord(revision: revision, op: .redo, commands: step.commands, at: Date()))
+        records.append(HistoryRecord(revision: revision, op: .redo, commands: step.commands, author: author, title: step.title))
         notify()
         try compactIfNeeded()
         return revision
@@ -193,15 +287,34 @@ public actor EditorSession {
     // MARK: private
 
     private func commit(_ op: JournalEntry.Op, commands: [StoredCommand], before: Project, after: Project) throws {
-        try store.append(JournalEntry(revision: revision + 1, op: op, commands: commands))
+        let author = EditContext.current.author
+        var group: Int?, title: String?
+        if author.kind == .agent {
+            if let t = announced.removeValue(forKey: author.id) {
+                (group, title) = (revision + 1, t)
+            } else if let top = lastRunStep(of: author), let g = top.group, top.title != nil || Date().timeIntervalSince(top.at) < Self.runGap {
+                (group, title) = (g, top.title)
+            } else {
+                group = revision + 1
+            }
+        }
+        try store.append(JournalEntry(revision: revision + 1, op: op, commands: commands, author: author, group: group, title: title))
         revision += 1
         project = after
-        undoStack.append(Step(revision: revision, commands: commands, before: before, after: after))
+        undoStack.append(Step(revision: revision, commands: commands, before: before, after: after, author: author, group: group, title: title))
         if undoStack.count > undoDepth { undoStack.removeFirst(undoStack.count - undoDepth) }
         redoStack.removeAll()
-        records.append(HistoryRecord(revision: revision, op: op, commands: commands, at: Date()))
+        records.append(HistoryRecord(revision: revision, op: op, commands: commands, author: author, title: title))
         notify()
         try compactIfNeeded()
+    }
+
+    /// The step the author's next one goes on from. An agent that takes back
+    /// its own steps to try something else is still in the same run.
+    private func lastRunStep(of author: Author) -> Step? {
+        guard let undone = redoStack.last else { return undoStack.last.flatMap { $0.author == author ? $0 : nil } }
+        guard undone.author == author, undone.group == undoStack.last?.group || records.last?.authorID == author.id else { return nil }
+        return undone
     }
 
     /// A journal this large is folded into the snapshot whatever its length.
@@ -224,6 +337,7 @@ public actor EditorSession {
     /// Re-applies journal entries after a crash or a normal close.
     private func replay(_ entries: [JournalEntry]) throws {
         for e in entries {
+            let author = Author(kind: e.by ?? .person, name: e.agent, id: e.by == .agent ? "before-reopen" : Author.person.id)
             guard e.revision == revision + 1 else {
                 throw EditorError(.io, "journal skips from revision \(revision) to \(e.revision)")
             }
@@ -232,14 +346,16 @@ public actor EditorSession {
                 var p = project
                 for c in e.commands ?? [] { try c.decoded(stored: true).apply(to: &p) }
                 revision += 1
-                undoStack.append(Step(revision: revision, commands: e.commands ?? [], before: project, after: p))
+                undoStack.append(Step(revision: revision, commands: e.commands ?? [], before: project, after: p,
+                                      author: author, group: e.group, title: e.title, at: e.at))
                 if undoStack.count > undoDepth { undoStack.removeFirst() }
                 redoStack.removeAll()
                 project = p
             case .undo:
                 let s: Step
                 if let p = e.project {
-                    s = Step(revision: e.stepRevision ?? e.revision - 1, commands: e.commands ?? [], before: p, after: project)
+                    s = Step(revision: e.stepRevision ?? e.revision - 1, commands: e.commands ?? [], before: p, after: project,
+                             author: author, group: e.group, title: e.title)
                 } else {
                     guard let top = undoStack.popLast() else { throw EditorError(.io, "journal undo at revision \(e.revision) has nothing to undo") }
                     s = top
@@ -250,7 +366,8 @@ public actor EditorSession {
             case .redo:
                 let s: Step
                 if let p = e.project {
-                    s = Step(revision: e.stepRevision ?? e.revision - 1, commands: e.commands ?? [], before: project, after: p)
+                    s = Step(revision: e.stepRevision ?? e.revision - 1, commands: e.commands ?? [], before: project, after: p,
+                             author: author, group: e.group, title: e.title)
                 } else {
                     guard let top = redoStack.popLast() else { throw EditorError(.io, "journal redo at revision \(e.revision) has nothing to redo") }
                     s = top
@@ -259,8 +376,9 @@ public actor EditorSession {
                 project = s.after
                 revision += 1
             }
-            records.append(HistoryRecord(revision: revision, op: e.op, commands: e.commands, at: e.at))
+            records.append(HistoryRecord(revision: revision, op: e.op, commands: e.commands, at: e.at, author: author, title: e.title))
         }
+        openedAt = revision
         if !entries.isEmpty { try compact() }
     }
 }

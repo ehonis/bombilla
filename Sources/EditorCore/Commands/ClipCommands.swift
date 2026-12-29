@@ -98,15 +98,18 @@ public struct MoveClip: EditorCommand {
         Parameter("start", .seconds, "New timeline start", required: true),
         Parameter("track", .id, "Target track; default the clip's own track"),
         Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), "place (default) or insert"),
+        Parameter("ripple", .boolean, "Close the gap the clip leaves behind; default true when it leaves the main track for another, else false. To change the order of clips use clip.reorder"),
     ])
 
     public var id: EntityID
     public var start: Time
     public var track: EntityID?
     public var mode: PlacementMode?
+    public var ripple: Bool?
     public var idSeed: String?
 
-    public init(id: EntityID, start: Time, track: EntityID? = nil, mode: PlacementMode? = nil) {
+    public init(id: EntityID, start: Time, track: EntityID? = nil, mode: PlacementMode? = nil, ripple: Bool? = nil) {
+        self.ripple = ripple
         self.id = id
         self.start = start
         self.track = track
@@ -116,13 +119,16 @@ public struct MoveClip: EditorCommand {
     public mutating func prepare(in p: Project) throws {
         start = try p.snap(start, "start")
         idSeed = idSeed ?? IDGenerator.newSeed()
+        // Decided once and stored, so an older journal keeps its meaning.
+        if ripple == nil, let (ti, _) = try? p.locate(clip: id), p.tracks[ti].kind == .main, let track, track != p.tracks[ti].id { ripple = true }
     }
 
     public func apply(to p: inout Project) throws {
         let (ti, ci) = try p.locate(clip: id)
         try p.tracks[ti].ensureUnlocked()
-        var clip = p.tracks[ti].clips.remove(at: ci)
+        var clip = p.tracks[ti].clips[ci]
         let target = try track.map { try p.trackIndex($0) } ?? ti
+        p.tracks[ti].remove([id], ripple: ripple ?? false)
         try p.tracks[target].ensureUnlocked()
         try p.checkAsset(try p.asset(clip.asset), fits: p.tracks[target].kind)
         clip.start = start
@@ -135,55 +141,127 @@ public struct MoveClip: EditorCommand {
     }
 }
 
+/// How a trim treats the other clips on the track.
+public enum TrimMode: String, Codable, Sendable, CaseIterable {
+    /// Nothing else moves; the trim fails when it would run into a neighbour.
+    case place
+    /// The rest of the track follows, so a clip grows or shrinks with no gap
+    /// and no overlap. The clip keeps its start on the timeline.
+    case ripple
+    /// The cut between two clips that touch moves: one gets longer, the other shorter.
+    case roll
+}
+
 public struct TrimClip: EditorCommand {
     public enum Edge: String, Codable, Sendable, CaseIterable { case start, end }
 
     public static let name = "clip.trim"
-    public static let spec = CommandSpec("Move a clip's start or end edge. Speed is kept. Other clips do not move.", [
+    public static let spec = CommandSpec("Trim or extend a clip at its start or end, to a time or by an amount. Extending shows more of the file, when there is more. ripple pushes or pulls the later clips on the track, so use it to make a clip longer in a full track; roll moves the cut between two touching clips. Speed is kept.", [
         Parameter("id", .id, "Clip id", required: true),
         Parameter("edge", .oneOf(Edge.allCases.map(\.rawValue)), "start or end", required: true),
-        Parameter("time", .seconds, "Timeline time for that edge", required: true),
+        Parameter("time", .seconds, "Timeline time for that edge (as the timeline is now). Give time or by"),
+        Parameter("by", .seconds, "Move the edge by this much; negative is earlier. At the end positive makes the clip longer, at the start negative does"),
+        Parameter("mode", .oneOf(TrimMode.allCases.map(\.rawValue)), "place (default): other clips stay. ripple: later clips follow. roll: the touching clip gives or takes"),
     ])
 
     public var id: EntityID
     public var edge: Edge
-    public var time: Time
+    public var time: Time?
+    public var by: Time?
+    public var mode: TrimMode?
 
-    public init(id: EntityID, edge: Edge, time: Time) {
+    public init(id: EntityID, edge: Edge, time: Time? = nil, by: Time? = nil, mode: TrimMode? = nil) {
         self.id = id
         self.edge = edge
         self.time = time
+        self.by = by
+        self.mode = mode
     }
 
-    public mutating func prepare(in p: Project) throws { time = try p.snap(time, "time") }
+    public mutating func prepare(in p: Project) throws {
+        guard (time == nil) != (by == nil) else { throw EditorError.invalid("give time or by, one of them", parameter: "time") }
+        if let time { self.time = try p.snap(time, "time") }
+        if let by { self.by = by.snapped(to: p.settings.frameRate) }
+    }
 
     public func apply(to p: inout Project) throws {
         let (ti, ci) = try p.locate(clip: id)
         try p.tracks[ti].ensureUnlocked()
-        let a = try p.asset(p.tracks[ti].clips[ci].asset)
-        var c = p.tracks[ti].clips[ci]
+        let old = p.tracks[ti].clips[ci]
+        let was = edge == .start ? old.start : old.end
+        guard let delta = by ?? time.map({ $0 - was }) else { throw EditorError.invalid("give time or by", parameter: "time") }
+        var c = try Self.trimmed(old, edge, by: delta, in: p)
+        switch mode ?? .place {
+        case .place:
+            guard c.start.ticks >= 0 else { throw EditorError.invalid("the clip would start before 0 s; use mode \"ripple\" to extend it there", parameter: "time") }
+            if let h = p.tracks[ti].overlapping(c.range, ignoring: [c.id]).first {
+                throw EditorError(.conflict, "the trimmed clip would overlap clip \(h.id); use mode \"ripple\" to push it, or \"roll\" to move the cut")
+            }
+        case .ripple:
+            let shift = c.duration - old.duration
+            c.start = old.start
+            for j in (ci + 1)..<p.tracks[ti].clips.count { p.tracks[ti].clips[j].start = p.tracks[ti].clips[j].start + shift }
+        case .roll:
+            let n = edge == .start ? ci - 1 : ci + 1
+            guard p.tracks[ti].clips.indices.contains(n) else { throw EditorError.invalid("no clip touches that edge; use mode \"place\"", parameter: "mode") }
+            let other = p.tracks[ti].clips[n]
+            guard (edge == .start ? other.end : other.start) == was else {
+                throw EditorError.invalid("clip \(other.id) does not touch that edge; use mode \"place\"", parameter: "mode")
+            }
+            p.tracks[ti].clips[n] = try Self.trimmed(other, edge == .start ? .end : .start, by: delta, in: p)
+        }
+        p.tracks[ti].clips[ci] = c
+    }
+
+    /// A clip with one edge moved, its other edge and speed kept.
+    public static func trimmed(_ clip: Clip, _ edge: Edge, by delta: Time, in p: Project) throws -> Clip {
+        var c = clip
         let speed = c.speed
+        guard (edge == .start ? c.duration - delta : c.duration + delta).ticks > 0 else {
+            throw EditorError.invalid("nothing would be left of clip \(c.id) (\(c.start.seconds)-\(c.end.seconds) s)", parameter: "time")
+        }
         switch edge {
         case .start:
-            guard time < c.end else { throw EditorError.invalid("the start must be before the clip's end (\(c.end.seconds) s)", parameter: "time") }
             // At least one tick of the file stays, even on a very slow clip.
-            let moved = Int64((Double((time - c.start).ticks) * speed).rounded())
+            let moved = Int64((Double(delta.ticks) * speed).rounded())
             let newSourceStart = c.sourceStart + Time(ticks: Swift.min(moved, c.sourceDuration.ticks - 1))
             c.sourceDuration = c.sourceEnd - newSourceStart
             c.sourceStart = newSourceStart
-            c.duration = c.end - time
-            c.start = time
+            c.duration = c.duration - delta
+            c.start = c.start + delta
+            // A still picture has no beginning to run out of: move its place in
+            // the (endless) source on, and its keyframes with it.
+            if c.sourceStart < .zero, try p.asset(c.asset).isImage {
+                let on = Time.zero - c.sourceStart
+                c.sourceStart = .zero
+                c.keyframes = c.keyframes.mapValues { $0.map { k in var k = k; k.time = k.time + on; return k } }
+            }
         case .end:
-            guard time > c.start else { throw EditorError.invalid("the end must be after the clip's start (\(c.start.seconds) s)", parameter: "time") }
-            c.duration = time - c.start
+            c.duration = c.duration + delta
             c.sourceDuration = Time(ticks: Swift.max(1, Int64((Double(c.duration.ticks) * speed).rounded())))
         }
-        try p.checkSource(c.sourceStart, c.sourceDuration, in: a)
-        if let h = p.tracks[ti].overlapping(c.range, ignoring: [c.id]).first {
-            throw EditorError(.conflict, "the trimmed clip would overlap clip \(h.id)")
+        let room = try p.room(clip)
+        let most = edge == .start ? room.start : room.end
+        let asked = edge == .start ? Time.zero - delta : delta
+        if asked > .zero, asked > most {
+            throw EditorError.invalid("the file has only \(most.seconds) s more \(edge == .start ? "before" : "after") clip \(c.id)", parameter: "time")
         }
+        try p.checkSource(c.sourceStart, c.sourceDuration, in: try p.asset(c.asset))
         c.fitFades()
-        p.tracks[ti].clips[ci] = c
+        return c
+    }
+}
+
+extension Project {
+    /// How much longer a clip could get at each end, in timeline time and
+    /// whole frames: what the file still has before and after it.
+    public func room(_ c: Clip) throws -> (start: Time, end: Time) {
+        let a = try asset(c.asset), file = a.info.duration, frame = settings.frameRate.frameDuration.ticks
+        func whole(_ source: Time) -> Time {
+            // One tick over is within what checkSource accepts.
+            Time(ticks: Int64(((Double(Swift.max(0, source.ticks)) + 1) / c.speed / Double(frame)).rounded(.down)) * frame)
+        }
+        return (a.isImage ? MediaAsset.stillDuration : whole(c.sourceStart), whole(file - c.sourceEnd))
     }
 }
 

@@ -5,16 +5,32 @@ import Foundation
 public enum StdioTransport {
     public static func run(_ handler: MCPHandler) async {
         let out = FileHandle.standardOutput
-        do {
-            for try await line in FileHandle.standardInput.bytes.lines {
-                guard !line.isEmpty, let data = line.data(using: .utf8) else { continue }
-                if var reply = await handler.handle(data) {
-                    reply.append(0x0A)
-                    out.write(reply)
-                }
+        for await message in messages() {
+            if var reply = await handler.handle(message) {
+                reply.append(0x0A)
+                out.write(reply)
             }
-        } catch {
-            log("stdin closed: \(error)")
+        }
+    }
+
+    /// Standard input, one message per line, until it closes. Split at the
+    /// newline byte only: JSON may hold U+2028 and other line separators.
+    static func messages() -> AsyncStream<Data> {
+        AsyncStream { c in
+            Thread.detachNewThread {
+                var buffer = Data()
+                while case let chunk = FileHandle.standardInput.availableData, !chunk.isEmpty {
+                    buffer.append(chunk)
+                    guard chunk.contains(0x0A) else { continue }
+                    while let end = buffer.firstIndex(of: 0x0A) {
+                        let line = Data(buffer[buffer.startIndex..<end])
+                        buffer = Data(buffer[(end + 1)...])
+                        if line.contains(where: { $0 != 0x20 && $0 != 0x0D && $0 != 0x09 }) { c.yield(line) }
+                    }
+                }
+                if !buffer.isEmpty { c.yield(buffer) }
+                c.finish()
+            }
         }
     }
 }

@@ -55,7 +55,7 @@ if (($#)); then
     n=0
     for pattern in "$@"; do
         for m in EditorCoreTests EditorKitTests MCPServerTests MediaEngineTests; do
-            grep -rqlE "$pattern" "Tests/$m" 2>/dev/null || [[ "$m" == *"$pattern"* ]] || continue
+            grep -rqE "(func|struct|class) \w*($pattern)" "Tests/$m" 2>/dev/null || [[ "$m" == *"$pattern"* ]] || continue
             n=$((n + 1)); part "pick$n" "$m" --filter "^$m\..*$pattern"
         done
     done
