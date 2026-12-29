@@ -37,7 +37,10 @@ class Editor:
     def rpc(self, method, **params):
         self.p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
         self.p.stdin.flush()
-        r = json.loads(self.p.stdout.readline())
+        line = self.p.stdout.readline()
+        if not line:
+            raise SystemExit(f"{params.get('name', method)}: the editor stopped with status {self.p.wait(30)}")
+        r = json.loads(line)
         if "error" in r:
             raise SystemExit(f"{method}: {r['error']['message']}")
         return r["result"]

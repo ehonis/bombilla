@@ -20,7 +20,7 @@ jobs:
       - run: sw_vers && xcodebuild -version && swift --version
       - run: scripts/test.sh
       - if: failure()
-        run: tail -n 80 .build/test-logs/*.log
+        run: tail -n 80 .build/test-logs/*.log; scripts/crash-reports.py 1200
   install:
     runs-on: macos-26
     timeout-minutes: 25
@@ -37,6 +37,8 @@ jobs:
         run: scripts/check-app.py /Applications/Bombilla.app "$RUNNER_TEMP/test.mov" "$RUNNER_TEMP/app"
       - name: The sample project, made, changed and exported twice through the tools
         run: scripts/make-sample.py /Applications/Bombilla.app/Contents/Helpers/bombilla "$RUNNER_TEMP/Sample.bombilla" --check
+      - if: failure()
+        run: scripts/crash-reports.py 1200 "$RUNNER_TEMP/app"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
