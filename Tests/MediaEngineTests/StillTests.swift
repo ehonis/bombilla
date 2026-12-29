@@ -46,8 +46,8 @@ struct StillTests {
         let img = ColorTools.Pixels(try await FrameCapture.timelineFrame(built, at: OpenGOPTests().f(3), maxWidth: nil))
         let red = img.rgb(100, 60), hole = img.rgb(160, 120), outside = img.rgb(10, 120)
         #expect(red.0 > 0.9 && red.1 < 0.1 && red.2 < 0.1, "opaque part: red \(red)")
-        #expect(abs(hole.0 - hole.1) < 0.05 && abs(hole.1 - hole.2) < 0.05, "the hole shows the grey video under it: \(hole)")
-        #expect(abs(outside.0 - outside.1) < 0.05, "outside the picture: the grey video \(outside)")
+        #expect(abs(hole.0 - hole.1) < 0.05 && abs(hole.1 - hole.2) < 0.05, "the hole shows the gray video under it: \(hole)")
+        #expect(abs(outside.0 - outside.1) < 0.05, "outside the picture: the gray video \(outside)")
     }
 
     /// A picture that runs past the last video still plays and is reachable:

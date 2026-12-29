@@ -28,10 +28,10 @@ class ControlPanel: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.11, alpha: 1).cgColor
+        layer?.backgroundColor = Theme.pane.cgColor
         content.orientation = .vertical
         content.alignment = .leading
-        content.spacing = 12
+        content.spacing = 10
         content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         let doc = TopDownView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -107,14 +107,13 @@ class ControlPanel: NSView {
     func field(_ key: String, _ value: String, width: CGFloat, _ set: @escaping (String) -> Void) -> ParamField {
         let f = ParamField(string: value)
         f.given = value
-        f.font = .systemFont(ofSize: 12)
         f.cell?.sendsActionOnEndEditing = true
         register(f, key, width: width) { set($0.stringValue) }
         return f
     }
 
     func popup(_ key: String, _ items: [String], _ value: String?, _ set: @escaping (String) -> Void) -> NSPopUpButton {
-        let b = NSPopUpButton(frame: .zero, pullsDown: false)
+        let b = SoftPopUp(frame: .zero, pullsDown: false)
         // addItems would merge two of the same name.
         for i in items { b.menu?.addItem(NSMenuItem(title: i, action: nil, keyEquivalent: "")) }
         if let value { b.selectItem(withTitle: value) }
@@ -123,7 +122,7 @@ class ControlPanel: NSView {
     }
 
     func action(_ key: String, _ text: String, _ press: @escaping (NSControl) -> Void) -> NSButton {
-        let b = NSButton(title: text, target: nil, action: nil)
+        let b = SoftButton(title: text, target: nil, action: nil)
         b.bezelStyle = .rounded
         register(b, key, press)
         return b
@@ -139,23 +138,44 @@ class ControlPanel: NSView {
 
     func title(_ s: String) -> NSTextField {
         let l = NSTextField(labelWithString: s)
-        l.font = .systemFont(ofSize: 12, weight: .semibold)
+        l.font = Theme.heading
+        l.textColor = Theme.text
         l.lineBreakMode = .byTruncatingMiddle
-        l.widthAnchor.constraint(lessThanOrEqualToConstant: 300).isActive = true
+        l.widthAnchor.constraint(lessThanOrEqualToConstant: Theme.row).isActive = true
         return l
+    }
+
+    /// Starts a group of controls: its name, with room above it.
+    func section(_ s: String) {
+        if let last = content.arrangedSubviews.last { content.setCustomSpacing(26, after: last) }
+        content.addArrangedSubview(title(s))
+    }
+
+    /// A slider's row: name, slider, and its value, which can be typed.
+    func slide(_ name: String, _ s: NSSlider, _ v: ValueField, _ read: @escaping (String) -> Double? = ValueField.number) -> NSView {
+        s.widthAnchor.constraint(equalToConstant: Theme.rowSlider).isActive = true
+        v.follow(s, read)
+        if let key = s.identifier?.rawValue {
+            v.identifier = .init(key + ".value")
+            controls[key + ".value"] = v
+        }
+        let row = NSStackView(views: [fixed(label(name), Theme.rowName), s, v])
+        row.spacing = 8
+        return row
     }
 
     func label(_ s: String) -> NSTextField {
         let l = NSTextField(labelWithString: s)
-        l.textColor = .secondaryLabelColor
+        l.font = Theme.body
+        l.textColor = Theme.quiet
         return l
     }
 
     func note(_ s: String) -> NSTextField {
         let l = NSTextField(wrappingLabelWithString: s)
-        l.textColor = .secondaryLabelColor
-        l.font = .systemFont(ofSize: 11)
-        l.preferredMaxLayoutWidth = 300
+        l.textColor = Theme.quiet
+        l.font = Theme.small
+        l.preferredMaxLayoutWidth = Theme.row
         return l
     }
 
@@ -165,9 +185,11 @@ class ControlPanel: NSView {
     }
 
     func separator() -> NSView {
-        let b = NSBox()
-        b.boxType = .separator
-        b.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        let b = NSView()
+        b.wantsLayer = true
+        b.layer?.backgroundColor = Theme.line.cgColor
+        b.widthAnchor.constraint(equalToConstant: Theme.row).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 1).isActive = true
         return b
     }
 
@@ -199,7 +221,7 @@ class ControlPanel: NSView {
 }
 
 /// A text field that also tells what is in it while someone types.
-final class ParamField: NSTextField {
+final class ParamField: SoftField {
     /// What it showed when it was made.
     var given = ""
     var onType: ((String) -> Void)?

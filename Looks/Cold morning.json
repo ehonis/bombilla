@@ -1,0 +1,13 @@
+{
+  "id": "look_cold_morning",
+  "name": "Cold morning",
+  "temperature": -28,
+  "tint": -4,
+  "contrast": 8,
+  "highlights": -10,
+  "shadows": 12,
+  "saturation": -16,
+  "fade": 14,
+  "clarity": 8,
+  "vignette": 12
+}

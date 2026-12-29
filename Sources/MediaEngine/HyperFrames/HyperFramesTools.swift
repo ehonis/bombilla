@@ -261,12 +261,12 @@ public enum HyperFramesTools {
                 await media.invalidate()
                 return .object(["revision": try await refresh(c) ?? .null])
             })
-        tools.append(Tool("accent.get", .read, "The project's accent colour for motion graphics as the owner picked it (project.setAccent, or the Accent panel in the app): mode, stops, angle, the derived --acc, --acc2, --acc-hi (mixed or picked by hand), --acc-ink and --c1 --c2 --c3, contrast of the ink and on the dark glass (4.5 or more reads well), and the CSS block. Never choose a colour yourself; when there is none, ask the owner to pick one in the Accent panel.") { editor, _ in
+        tools.append(Tool("accent.get", .read, "The project's accent color for motion graphics as the owner picked it (project.setAccent, or the Accent panel in the app): mode, stops, angle, the derived --acc, --acc2, --acc-hi (mixed or picked by hand), --acc-ink and --c1 --c2 --c3, contrast of the ink and on the dark glass (4.5 or more reads well), and the CSS block. Never choose a color yourself; when there is none, ask the owner to pick one in the Accent panel.") { editor, _ in
                 let p = await (try await editor.requireSession()).project
                 guard let a = p.accent else { return .object(["accent": .null]) }
                 return Self.accentJSON(a)
             })
-        tools.append(Tool("accent.writeCSS", .manage, "Write the project's accent as CSS variables into a composition: accent.css with :root { --acc ... } (and --c1 --c2 --c3 for three colours) (link it from index.html, or the kit css can import it). Slices that use it render again.", [
+        tools.append(Tool("accent.writeCSS", .manage, "Write the project's accent as CSS variables into a composition: accent.css with :root { --acc ... } (and --c1 --c2 --c3 for three colors) (link it from index.html, or the kit css can import it). Slices that use it render again.", [
                 Parameter("id", .id, "Composition id", required: true),
                 Parameter("path", .string, "File inside the composition; default accent.css"),
             ]) { editor, args in
@@ -376,7 +376,7 @@ public enum HyperFramesTools {
         return tools
     }
 
-    /// Command output without terminal colour codes.
+    /// Command output without terminal color codes.
     static func plain(_ s: String) -> String {
         s.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
     }

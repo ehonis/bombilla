@@ -161,7 +161,7 @@ public enum FaceTools {
                 Parameter("everyone", .boolean, "A box for each person"),
                 Parameter("cover", .id, "Track this cover again instead of making one; changes made by hand stay"),
                 Parameter("scale", .number, "Side of the square, in faces; default 1.6"),
-                Parameter("raise", .number, "How far its centre sits above the face's, in faces; default 0.12"),
+                Parameter("raise", .number, "How far its center sits above the face's, in faces; default 0.12"),
                 Parameter("color", .string, "#RRGGBB; default black"),
                 Parameter("name", .string, "Name"),
             ]) { editor, args in
@@ -256,7 +256,7 @@ public enum FaceTools {
     }
 }
 
-/// Where a point of a clip's picture is on the canvas. The same maths as
+/// Where a point of a clip's picture is on the canvas. The same math as
 /// `RenderGraph.quad`, for the picture as shown.
 public struct PicturePlace: Sendable {
     /// Canvas size in pixels, and the picture's drawn size before the crop.

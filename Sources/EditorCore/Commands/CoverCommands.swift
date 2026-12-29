@@ -31,8 +31,8 @@ public struct AddCover: EditorCommand {
     public static let name = "cover.add"
     public static let spec = CommandSpec("Cover part of a clip's picture with a solid box that stays in place, for example over a face the tracker cannot see or over an empty spot. It belongs to the media file, so every clip showing the same moment has it. To follow a face use face_track. Move it over time with cover_pin.", [
         Parameter("clip", .id, "Clip whose picture it is on", required: true),
-        Parameter("x", .number, "Centre, as a fraction of the clip's own picture (0.5 is the middle); default 0.5"),
-        Parameter("y", .number, "Centre, 0 is the top; default 0.5"),
+        Parameter("x", .number, "Center, as a fraction of the clip's own picture (0.5 is the middle); default 0.5"),
+        Parameter("y", .number, "Center, 0 is the top; default 0.5"),
         Parameter("width", .number, "Width as a fraction of the picture's; default a quarter of the shorter side"),
         Parameter("height", .number, "Height as a fraction of the picture's; default a square"),
         Parameter("from", .seconds, "Timeline time it appears; default always there"),
@@ -83,8 +83,8 @@ public struct PinCover: EditorCommand {
     public static let spec = CommandSpec("Put a cover somewhere at one moment. The frames around it follow: the change fades out over `blend` seconds on each side, or runs smoothly into the next pin. Values left out stay as the box is at that moment.", [
         Parameter("id", .id, "Cover id", required: true),
         Parameter("time", .seconds, "Timeline time (seconds into the file when timeBase is source)", required: true),
-        Parameter("x", .number, "Centre, as a fraction of the clip's own picture"),
-        Parameter("y", .number, "Centre, 0 is the top"),
+        Parameter("x", .number, "Center, as a fraction of the clip's own picture"),
+        Parameter("y", .number, "Center, 0 is the top"),
         Parameter("width", .number, "Width as a fraction of the picture's"),
         Parameter("height", .number, "Height as a fraction of the picture's"),
         Parameter("blend", .number, "Seconds the change reaches before and after; default 0.5"),
@@ -169,7 +169,7 @@ public struct UnpinCover: EditorCommand {
 
 public struct UpdateCover: EditorCommand {
     public static let name = "cover.update"
-    public static let spec = CommandSpec("Change a cover's name, colour or when it shows. By default a cover shows all the time, also after the face has left.", [
+    public static let spec = CommandSpec("Change a cover's name, color or when it shows. By default a cover shows all the time, also after the face has left.", [
         Parameter("id", .id, "Cover id", required: true),
         Parameter("name", .string, "Name"),
         Parameter("color", .string, "#RRGGBB"),

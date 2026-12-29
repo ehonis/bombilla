@@ -5,7 +5,7 @@
 A native Mac video editor you and your AI agent edit together, in the same
 project, at the same time. Built for personal use.
 
-![The sample project: a counter that lands on a marker, with its controls beside the picture](docs/images/editor.png)
+![The sample project: a counter over a mountain, looks to pick from beside the picture, and a plan above the timeline with two shots still to film](docs/images/editor.png)
 
 - **Everything is a tool.** Every capability of the editor is an MCP tool, a
   menu item or key runs the same tool, and all of it shares one undo history.
@@ -14,19 +14,19 @@ project, at the same time. Built for personal use.
   and copied only when you ask.
 - **Graphics are code you can both change.** Titles, counters, wipes and sounds
   come from HTML or any program, with their source in the project and a slider,
-  field or colour well for everything worth changing. Code in a project from
+  field or color well for everything worth changing. Code in a project from
   someone else never runs until you allow it.
 - **Faces stay private.** One click puts a black box on a face and keeps it
   there through the clip. Drag it wherever it is wrong. A check lists every
   moment a face still shows, and an export says so too.
-- **Colour like film.** Curves, `.cube` LUTs, glow, grain and vignette in saved
+- **Color like film.** Curves, `.cube` LUTs, glow, grain and vignette in saved
   looks, on 10-bit footage from decode to export. Log footage goes through
   your camera's LUT, or a built-in curve for DJI D-Log M.
 - **Start from a plan.** Write the shots the film needs before there is any
   footage, take the checklist to the shoot on your phone, and see above the
   timeline what is missing and where the cut drifted. Pin comments to a moment;
   you and the agent answer and resolve them.
-- **The card can go back in the camera.** See every clip on a card, tick what
+- **The card can go back in the camera.** See every clip on a card, pick what
   you want, and edit from small previews inside the project. Copy only what
   the film uses. Or leave the originals on another Mac: edit on the laptop and
   export there.

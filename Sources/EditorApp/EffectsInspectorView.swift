@@ -17,7 +17,7 @@ final class EffectsInspectorView: NSView {
     private var clearButtons: [KeyframeProperty: NSButton] = [:]
     /// Easing for new keyframes, and set on keyframes at the playhead.
     private(set) var easing: Keyframe.Easing = .ease
-    private let easingPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let easingPopup = SoftPopUp(frame: .zero, pullsDown: false)
     private var playhead = Time.zero
 
     private static let transformRanges: [(KeyframeProperty, ClosedRange<Double>, String)] = [
@@ -28,10 +28,10 @@ final class EffectsInspectorView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.11, alpha: 1).cgColor
+        layer?.backgroundColor = Theme.pane.cgColor
         content.orientation = .vertical
         content.alignment = .leading
-        content.spacing = 12
+        content.spacing = 10
         content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -96,11 +96,11 @@ final class EffectsInspectorView: NSView {
         transformRows = [:]
         clearButtons = [:]
         guard let clip else {
-            content.addArrangedSubview(note("Put the playhead over a clip or select one to add effects and animate its transform."))
+            content.addArrangedSubview(note("Select a clip to add effects to it, or to move, scale and turn it over time."))
             return
         }
         let title = label("Effects", bold: true)
-        let add = NSPopUpButton(frame: .zero, pullsDown: true)
+        let add = SoftPopUp(frame: .zero, pullsDown: true)
         add.addItem(withTitle: "Add effect")
         for e in EffectCatalog.shared.all {
             add.addItem(withTitle: "\(e.manifest.name)  (\(e.manifest.kind.rawValue))")
@@ -116,33 +116,35 @@ final class EffectsInspectorView: NSView {
         let bad = EffectCatalog.shared.currentProblems
         if !bad.isEmpty {
             let why = bad.prefix(3).map { "\(($0.folder as NSString).lastPathComponent): \($0.message)" }.joined(separator: "\n")
-            content.addArrangedSubview(note("\(bad.count) plug-in folder(s) failed to load:\n\(why)"))
+            content.addArrangedSubview(note("\(bad.count) effect\(bad.count == 1 ? "" : "s") could not be read:\n\(why)"))
         }
-        content.addArrangedSubview(button("Reload plug-ins", #selector(reloadEffects)))
-
-        content.addArrangedSubview(separator())
+        let again = button("Look for new effects", #selector(reloadEffects))
+        content.addArrangedSubview(again)
+        content.setCustomSpacing(26, after: again)
         if easingPopup.numberOfItems == 0 {
-            easingPopup.addItems(withTitles: Keyframe.Easing.allCases.map(\.rawValue))
+            easingPopup.addItems(withTitles: Keyframe.Easing.allCases.map(\.rawValue.capitalized))
             easingPopup.controlSize = .small
             easingPopup.target = self
             easingPopup.action = #selector(easingChanged(_:))
-            easingPopup.toolTip = "Easing of new keyframes; also changes keyframes at the playhead"
+            easingPopup.toolTip = "How a value moves to the next one: Linear is steady, Ease is slow at both ends, Hold jumps"
         }
-        easingPopup.selectItem(withTitle: easing.rawValue)
-        content.addArrangedSubview(NSStackView(views: [label("Transform", bold: true), easingPopup, button("Clear all", #selector(clearKeyframes))]))
+        easingPopup.selectItem(withTitle: easing.rawValue.capitalized)
+        content.addArrangedSubview(NSStackView(views: [label("Move and scale", bold: true), easingPopup, button("Clear all", #selector(clearKeyframes))]))
         for (prop, range, name) in Self.transformRanges { content.addArrangedSubview(transformRow(prop, range, name)) }
-        content.addArrangedSubview(note("◆ sets a keyframe at the playhead. With keyframes, a slider change sets one at the playhead; without, it changes the whole clip."))
+        content.addArrangedSubview(note("◆ remembers a value at the playhead. Set another one later and the clip moves between them."))
         refreshTransform()
     }
 
     private func effectBox(_ fx: EffectInstance, index: Int, count: Int) -> NSView {
         let m = EffectCatalog.shared.entry(fx.effect)?.manifest
-        let on = NSButton(checkboxWithTitle: "On", target: self, action: #selector(toggleEffect(_:)))
+        let on = Toggle(checkboxWithTitle: "On", target: self, action: #selector(toggleEffect(_:)))
         on.state = fx.enabled ? .on : .off
         on.identifier = .init(fx.id.raw)
         var head: [NSView] = [label("\(m?.name ?? fx.effect) · \(fx.kind.rawValue)", bold: true), NSView(), on]
         for (t, a, enabled) in [("↑", #selector(effectUp(_:)), index > 0), ("↓", #selector(effectDown(_:)), index < count - 1), ("✕", #selector(removeEffect(_:)), true)] {
             let b = button(t, a)
+            b.look = .bare
+            b.side = 24
             b.identifier = .init(fx.id.raw)
             b.isEnabled = enabled
             head.append(b)
@@ -152,7 +154,7 @@ final class EffectsInspectorView: NSView {
         box.alignment = .leading
         box.spacing = 8
         guard let m else {
-            box.addArrangedSubview(note("Plug-in \(fx.effect) is not installed; the clip renders without it."))
+            box.addArrangedSubview(note("\(fx.effect) is not on this Mac, so the clip is shown without it."))
             return box
         }
         if fx.kind != .filter, let d = m.duration {
@@ -166,20 +168,20 @@ final class EffectsInspectorView: NSView {
                 box.addArrangedSubview(paramSlider(fx, name: p.name, label: p.label ?? p.name, value: value,
                                                    range: (p.min ?? 0)...(p.max ?? 100), unit: p.unit))
             case .boolean:
-                let c = NSButton(checkboxWithTitle: p.label ?? p.name, target: self, action: #selector(paramChanged(_:)))
+                let c = Toggle(checkboxWithTitle: p.label ?? p.name, target: self, action: #selector(paramChanged(_:)))
                 c.state = value == 1 ? .on : .off
                 c.identifier = .init("\(fx.id.raw)|\(p.name)")
                 c.toolTip = p.summary
                 box.addArrangedSubview(c)
             case .choice:
-                let pop = NSPopUpButton(frame: .zero, pullsDown: false)
+                let pop = SoftPopUp(frame: .zero, pullsDown: false)
                 pop.addItems(withTitles: p.choices ?? [])
                 pop.selectItem(at: Int(value))
                 pop.controlSize = .small
                 pop.identifier = .init("\(fx.id.raw)|\(p.name)")
                 pop.target = self
                 pop.action = #selector(paramChanged(_:))
-                box.addArrangedSubview(NSStackView(views: [fixed(label(p.label ?? p.name), 92), pop]))
+                box.addArrangedSubview(NSStackView(views: [fixed(label(p.label ?? p.name), Theme.rowName), pop]))
             }
         }
         return box
@@ -189,29 +191,33 @@ final class EffectsInspectorView: NSView {
                              range: ClosedRange<Double>, unit: String?) -> NSView {
         let s = CommitSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(paramChanged(_:)))
         s.identifier = .init("\(fx.id.raw)|\(name)")
-        s.widthAnchor.constraint(equalToConstant: 150).isActive = true
-        let v = label(Self.format(value) + (unit.map { " \($0)" } ?? ""))
-        v.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        return NSStackView(views: [fixed(label(text), 92), s, v])
+        s.widthAnchor.constraint(equalToConstant: Theme.rowSlider).isActive = true
+        let v = ValueField(string: Self.format(value) + (unit.map { " \($0)" } ?? ""))
+        v.follow(s)
+        return NSStackView(views: [fixed(label(text), Theme.rowName), s, v])
     }
 
     private func transformRow(_ prop: KeyframeProperty, _ range: ClosedRange<Double>, _ name: String) -> NSView {
         let s = CommitSlider(value: 0, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(transformChanged(_:)))
         s.identifier = .init(prop.rawValue)
         switch prop { case .scale: s.origin = 1; case .x, .y: s.origin = 0.5; default: break }
-        s.widthAnchor.constraint(equalToConstant: 140).isActive = true
-        let v = label("")
-        v.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        v.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        s.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        let v = ValueField(string: "")
+        v.follow(s)
         let k = button("◆", #selector(toggleKeyframe(_:)))
+        k.look = .bare
+        k.side = 24
+        k.toolTip = "Remember this value at the playhead"
         k.identifier = .init(prop.rawValue)
         k.setButtonType(.pushOnPushOff)
         transformRows[prop] = (s, v, k)
         let x = button("✕", #selector(clearProperty(_:)))
+        x.look = .bare
+        x.side = 24
         x.identifier = .init(prop.rawValue)
         x.toolTip = "Remove this property's keyframes"
         clearButtons[prop] = x
-        return NSStackView(views: [fixed(label(name), 92), s, v, k, x])
+        return NSStackView(views: [fixed(label(name), Theme.rowName), s, v, k, x])
     }
 
     private func refreshTransform() {
@@ -231,7 +237,7 @@ final class EffectsInspectorView: NSView {
             v.stringValue = Self.format(value)
             let ks = clip.keyframes[prop.rawValue] ?? []
             k.state = ks.contains { abs(($0.time - src).seconds) < 0.5 / 60 } ? .on : .off
-            k.contentTintColor = ks.isEmpty ? nil : .systemYellow
+            k.contentTintColor = ks.isEmpty ? nil : Theme.you
             clearButtons[prop]?.isHidden = ks.isEmpty
         }
     }
@@ -349,7 +355,7 @@ final class EffectsInspectorView: NSView {
 
     /// Sets the easing for new keyframes and on every keyframe at the playhead.
     @objc private func easingChanged(_ p: NSPopUpButton) {
-        guard let e = Keyframe.Easing(rawValue: p.titleOfSelectedItem ?? "") else { return }
+        guard let e = Keyframe.Easing(rawValue: (p.titleOfSelectedItem ?? "").lowercased()) else { return }
         easing = e
         guard let clip else { return }
         let t = Time.max(clip.start, Time.min(playhead, clip.end))
@@ -372,20 +378,21 @@ final class EffectsInspectorView: NSView {
     // MARK: small views
 
     static func format(_ v: Double) -> String {
-        abs(v) >= 10 ? String(Int(v.rounded())) : String(format: "%.2f", v)
+        abs(v) >= 10 ? String(Int(v.rounded())) : ControlPanel.number((v * 100).rounded() / 100)
     }
 
     private func label(_ s: String, bold: Bool = false) -> NSTextField {
         let l = NSTextField(labelWithString: s)
-        if bold { l.font = .systemFont(ofSize: 12, weight: .semibold) } else { l.textColor = .secondaryLabelColor }
+        l.font = bold ? Theme.heading : Theme.body
+        l.textColor = bold ? Theme.text : Theme.quiet
         return l
     }
 
     private func note(_ s: String) -> NSTextField {
         let l = NSTextField(wrappingLabelWithString: s)
-        l.textColor = .secondaryLabelColor
-        l.font = .systemFont(ofSize: 11)
-        l.preferredMaxLayoutWidth = 300
+        l.textColor = Theme.quiet
+        l.font = Theme.small
+        l.preferredMaxLayoutWidth = Theme.row
         return l
     }
 
@@ -394,17 +401,10 @@ final class EffectsInspectorView: NSView {
         return v
     }
 
-    private func button(_ t: String, _ a: Selector) -> NSButton {
-        let b = NSButton(title: t, target: self, action: a)
+    private func button(_ t: String, _ a: Selector) -> SoftButton {
+        let b = SoftButton(title: t, target: self, action: a)
         b.bezelStyle = .rounded
         b.controlSize = .small
-        return b
-    }
-
-    private func separator() -> NSView {
-        let b = NSBox()
-        b.boxType = .separator
-        b.widthAnchor.constraint(equalToConstant: 300).isActive = true
         return b
     }
 }

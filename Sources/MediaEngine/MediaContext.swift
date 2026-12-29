@@ -57,7 +57,7 @@ public actor MediaContext {
         let files = project.here(package: session.url, small: mode.small).media.map(\.path)
         if let c = cached[mode], c.session == session.instanceID, c.renders == renders, c.files == files {
             if c.revision == revision { return c.built }
-            // Only colours or covers changed: same composition, new
+            // Only colors or covers changed: same composition, new
             // values in its table. The picture changes without a rebuild or a flash.
             if c.project.differsOnlyLive(from: project) {
                 c.built.setLive(project)

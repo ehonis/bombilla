@@ -5,7 +5,7 @@ import EditorKit
 import Foundation
 import ImageIO
 
-/// Numbers an agent needs to judge and match colour: a colour at a
+/// Numbers an agent needs to judge and match color: a color at a
 /// point, statistics of a frame or region, and a comparison with a reference.
 public enum ColorTools {
     /// 8-bit sRGB pixels of an image, row by row.
@@ -92,7 +92,7 @@ public enum ColorTools {
 
     public static func make(_ media: MediaContext) -> [Tool] {
         [
-            Tool("color.sample", .read, "The colour at a point of the timeline frame, as #RRGGBB, averaged over a small square. Without a look by default, so a picked colour (skin, eyes) matches the camera picture.", [
+            Tool("color.sample", .read, "The color at a point of the timeline frame, as #RRGGBB, averaged over a small square. Without a look by default, so a picked color (skin, eyes) matches the camera picture.", [
                 Parameter("time", .seconds, "Timeline time", required: true),
                 Parameter("x", .number, "Across the frame, 0 left to 1 right", required: true),
                 Parameter("y", .number, "Down the frame, 0 top to 1 bottom", required: true),
@@ -110,7 +110,7 @@ public enum ColorTools {
                 let s = stats(px, reg)
                 return .object(["color": s["meanHex"]!, "rgb": s["meanRGB"]!])
             },
-            Tool("color.stats", .read, "Colour and light statistics of the timeline frame or a region of it: mean colour, luma percentiles, saturation, clipped blacks and whites, luma histogram.", [
+            Tool("color.stats", .read, "Color and light statistics of the timeline frame or a region of it: mean color, luma percentiles, saturation, clipped blacks and whites, luma histogram.", [
                 Parameter("time", .seconds, "Timeline time", required: true),
                 Parameter("region", .object, "{\"x\", \"y\", \"w\", \"h\"} as fractions of the frame; default the whole frame"),
                 Parameter("withLook", .boolean, "With looks applied; default true"),

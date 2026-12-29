@@ -3,7 +3,7 @@ import Foundation
 /// A rectangle in a picture, as fractions of the picture as it is shown:
 /// upright, before the clip's crop, zoom and place on the canvas.
 public struct Box: Codable, Equatable, Sendable {
-    /// The centre.
+    /// The center.
     public var x: Double
     public var y: Double
     public var width: Double
@@ -37,7 +37,7 @@ public struct CoverPin: Codable, Equatable, Sendable {
 }
 
 /// A solid box over part of a picture, such as a face. It is drawn after the
-/// clip's grade, so its colour is exact, and before the clip's effects, so
+/// clip's grade, so its color is exact, and before the clip's effects, so
 /// nothing under it can leak into them.
 ///
 /// It belongs to a media file and follows its source time: cutting, moving
@@ -229,12 +229,12 @@ public enum FaceTracker {
     }
 
     /// The boxes that cover a person: a square `scale` times the face, its
-    /// centre raised by `raise` of the face's size, steady in place and size.
+    /// center raised by `raise` of the face's size, steady in place and size.
     /// Where the person was not found, the nearest frame's face is used.
     public static func path(_ who: Person, aspect: Double, scale: Double = 1.6, raise: Double = 0.12) -> [Box] {
         let found = who.frames.indices.filter { who.frames[$0] != nil }
         guard !found.isEmpty else { return [] }
-        // Centre and size in heights of the picture.
+        // Center and size in heights of the picture.
         var x: [Double] = [], y: [Double] = [], s: [Double] = []
         var k = 0
         for i in who.frames.indices {

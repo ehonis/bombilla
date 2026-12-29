@@ -11,10 +11,13 @@ import MediaEngine
 final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
     weak var owner: MainWindowController?
 
-    private let picker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let picker = SoftPopUp(frame: .zero, pullsDown: false)
     let search = NSSearchField()
     let text = NSTextView()
     let status = NSTextField(labelWithString: "")
+    /// Shown in place of the words while there are none.
+    private let empty = NSStackView()
+    private weak var filled: NSView?
     private var project: Project?
     /// The shown words: timeline start and end, and their range in the text.
     private(set) var words: [(start: Double, end: Double, range: NSRange)] = []
@@ -27,7 +30,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.11, alpha: 1).cgColor
+        layer?.backgroundColor = Theme.pane.cgColor
         picker.controlSize = .small
         picker.target = self
         picker.action = #selector(pick)
@@ -51,29 +54,47 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
         scroll.drawsBackground = false
 
         func b(_ t: String, _ a: Selector) -> NSButton {
-            let x = NSButton(title: t, target: self, action: a)
+            let x = SoftButton(title: t, target: self, action: a)
             x.bezelStyle = .rounded
             x.controlSize = .small
             return x
         }
-        status.textColor = .secondaryLabelColor
-        status.font = .systemFont(ofSize: 11)
+        status.textColor = Theme.quiet
+        status.font = Theme.small
         status.lineBreakMode = .byTruncatingTail
+        picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let top = NSStackView(views: [picker, b("Import…", #selector(importJSON)), b("Remove", #selector(remove))])
+        let title = NSTextField(labelWithString: "Find a moment by what was said")
+        title.font = Theme.heading
+        title.textColor = Theme.text
+        let how = NSTextField(wrappingLabelWithString: "Ask your agent to transcribe a clip, and every word shows here at its place in the cut. Click a word to go to it.")
+        how.font = Theme.body
+        how.textColor = Theme.quiet
+        empty.setViews([title, how, b("Import a transcript…", #selector(importJSON))], in: .top)
+        empty.orientation = .vertical
+        empty.alignment = .leading
+        empty.spacing = 10
+        empty.setCustomSpacing(14, after: how)
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(empty)
         let stack = NSStackView(views: [top, search, scroll, status])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        filled = stack
         NSLayoutConstraint.activate([
+            empty.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16), empty.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            empty.topAnchor.constraint(equalTo: topAnchor, constant: 18),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -16),
-            search.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -16),
-            status.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -16),
+            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            search.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            status.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
         ])
+        stack.isHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -84,18 +105,19 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
         guard changed else { return }
         picker.removeAllItems()
         let ts = p?.transcripts ?? []
+        empty.isHidden = !ts.isEmpty
+        filled?.isHidden = ts.isEmpty
         for t in ts {
             let name = (try? p?.asset(t.asset).name) ?? t.asset.raw
             picker.addItem(withTitle: "\(name) · \(t.words.count) words · \(t.language)")
             picker.lastItem?.representedObject = t.id.raw
         }
         if ts.isEmpty {
-            picker.addItem(withTitle: "No transcripts")
             words = []
             replacing = true
             text.string = ""
             replacing = false
-            status.stringValue = "Transcribe a file from the Media tab, or import a JSON transcript."
+            status.stringValue = ""
             shownID = nil
             return
         }
@@ -116,7 +138,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
             let list = r["words"]?.arrayValue ?? []
             let out = NSMutableAttributedString()
             var ws: [(Double, Double, NSRange)] = []
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor]
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: Theme.text]
             for w in list {
                 guard let s = w["text"]?.stringValue, let a = w["start"]?.doubleValue, let e = w["end"]?.doubleValue else { continue }
                 if out.length > 0 { out.append(NSAttributedString(string: " ", attributes: attrs)) }
@@ -154,7 +176,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
         guard i != highlighted else { return }
         if let h = highlighted, h < words.count { storage.removeAttribute(.backgroundColor, range: words[h].range) }
         highlighted = i
-        if let i { storage.addAttribute(.backgroundColor, value: NSColor.systemPurple.withAlphaComponent(0.45), range: words[i].range) }
+        if let i { storage.addAttribute(.backgroundColor, value: Theme.you.withAlphaComponent(0.35), range: words[i].range) }
     }
 
     @objc func find() {
@@ -180,7 +202,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.message = "A transcript JSON: {\"words\": [...]} or Edits' {\"segments\": [...]}; times in the media file"
-        let pop = NSPopUpButton(frame: .zero, pullsDown: false)
+        let pop = SoftPopUp(frame: .zero, pullsDown: false)
         for f in files { pop.addItem(withTitle: f.name); pop.lastItem?.representedObject = f.id.raw }
         let row = NSStackView(views: [NSTextField(labelWithString: "Words of:"), pop])
         row.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)

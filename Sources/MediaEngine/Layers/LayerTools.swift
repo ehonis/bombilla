@@ -417,7 +417,7 @@ public enum LayerTools {
             }
             return .object(["jobId": .string(id)])
         })
-        tools.append(Tool("media.credits", .read, "Where music, sounds and stock clips came from and their licences (media.setCredit), and which files on the timeline have none written down.") { editor, _ in
+        tools.append(Tool("media.credits", .read, "Where music, sounds and stock clips came from and their licenses (media.setCredit), and which files on the timeline have none written down.") { editor, _ in
             let p = await (try await editor.requireSession()).project
             let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) })
             func row(_ a: MediaAsset) throws -> JSONValue {
@@ -479,8 +479,8 @@ public enum LayerTools {
                 Parameter("time", .seconds, "Timeline time", required: true),
                 Parameter("path", .string, "File to write, .png or .jpg", required: true),
                 Parameter("aspect", .string, "Width:height, for example 4:5, 3:4, 9:16 or 1:1; default the whole canvas"),
-                Parameter("x", .number, "Centre of the cut across the canvas, 0 to 1; default 0.5"),
-                Parameter("y", .number, "Centre of the cut down the canvas, 0 to 1; default 0.5"),
+                Parameter("x", .number, "Center of the cut across the canvas, 0 to 1; default 0.5"),
+                Parameter("y", .number, "Center of the cut down the canvas, 0 to 1; default 0.5"),
                 Parameter("width", .integer, "Scale to this width in pixels"),
                 Parameter("quality", .number, "JPG quality, 0 to 1; default 0.95"),
                 Parameter("overwrite", .boolean, "Replace an existing file (it goes to the Trash)"),

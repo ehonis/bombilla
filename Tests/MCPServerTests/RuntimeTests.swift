@@ -48,7 +48,7 @@ import Testing
         #expect(none["time"]?.doubleValue == 1)
     }
 
-    @Test func keyNamesNormalise() {
+    @Test func keyNamesNormalize() {
         #expect(Keymap.normalize("Shift+Cmd+Z") == "shift+cmd+z")
         #expect(Keymap.normalize("command+option+b") == "alt+cmd+b")
     }

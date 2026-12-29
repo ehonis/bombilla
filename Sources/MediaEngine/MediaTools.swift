@@ -18,7 +18,7 @@ public enum MediaTools {
                 let img = try await FrameCapture.timelineFrame(built, at: t, maxWidth: try args.int("maxWidth") ?? 720)
                 return try imageResult(img, time: t, path: try args.string("path"), problems: problems)
             },
-            Tool("frame.sheet", .read, "Frames over a time range in one grid image, each labelled with its time.", [
+            Tool("frame.sheet", .read, "Frames over a time range in one grid image, each labeled with its time.", [
                 Parameter("start", .seconds, "Range start; default 0"),
                 Parameter("end", .seconds, "Range end; default the end of the project"),
                 Parameter("count", .integer, "Number of frames, 1 to 48; default 12"),
@@ -45,7 +45,7 @@ public enum MediaTools {
                 }
                 return try imageResult(sheet, time: nil, path: try args.string("path"), problems: problems)
             },
-            Tool("frame.captureSource", .read, "A frame of a media file as stored, before cuts, speed, transform or colour.", [
+            Tool("frame.captureSource", .read, "A frame of a media file as stored, before cuts, speed, transform or color.", [
                 Parameter("asset", .id, "Media asset id", required: true),
                 Parameter("time", .seconds, "Time in the file", required: true),
                 Parameter("maxWidth", .integer, "Largest width in pixels; default 720"),

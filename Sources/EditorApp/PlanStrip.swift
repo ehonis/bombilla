@@ -18,8 +18,8 @@ final class PlanStrip: NSView {
     private var drag: (card: EntityID, from: CGFloat, x: CGFloat)?
     private var target: EntityID?
 
-    static let height: CGFloat = 62
-    private let top: CGFloat = 5, cardHeight: CGFloat = 36, header: CGFloat = 96
+    static let height: CGFloat = 70
+    private let top: CGFloat = 4, cardHeight: CGFloat = 42, header = TimelineView.headerWidth
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -30,13 +30,6 @@ final class PlanStrip: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-
-    /// Neighbours look different, and a card has one colour everywhere.
-    static func color(_ index: Int) -> NSColor {
-        NSColor(hue: (0.55 + CGFloat(index) * 0.381966).truncatingRemainder(dividingBy: 1), saturation: 0.55, brightness: 0.82, alpha: 1)
-    }
-
-    static let missing = NSColor.systemOrange
 
     func update(_ p: Project?, _ c: PlanComparison) {
         plan = c
@@ -79,8 +72,6 @@ final class PlanStrip: NSView {
     // MARK: drawing
 
     override func draw(_ dirty: NSRect) {
-        NSColor(white: 0.095, alpha: 1).setFill()
-        bounds.fill()
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: header, y: 0, width: bounds.width - header, height: bounds.height).clip()
         for (i, r) in plan.rows.enumerated() { drawSpans(i, r) }
@@ -88,70 +79,71 @@ final class PlanStrip: NSView {
         for (i, r) in plan.rows.enumerated() where r.state == .suggested { drawCard(i, r) }
         if let d = drag, abs(d.x - d.from) > 4 {
             let at = place(d.x, moving: d.card)
-            NSColor.white.setFill()
-            NSRect(x: at.line - 1, y: 1, width: 2, height: cardHeight + 8).fill()
+            Theme.you.setFill()
+            NSBezierPath(roundedRect: NSRect(x: at.line - 1.5, y: 1, width: 3, height: cardHeight + 8), xRadius: 1.5, yRadius: 1.5).fill()
         }
         NSGraphicsContext.restoreGraphicsState()
         let missing = plan.missing.count
-        NSAttributedString(string: "Plan", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 11, weight: .medium)]).draw(at: NSPoint(x: 8, y: 7))
-        NSAttributedString(string: missing > 0 ? "\(missing) missing" : "all there", attributes: [
-            .foregroundColor: missing > 0 ? Self.missing : NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 11)]).draw(at: NSPoint(x: 8, y: 23))
-        NSAttributedString(string: "in the cut", attributes: [.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)]).draw(at: NSPoint(x: 8, y: Self.height - 14))
+        NSAttributedString(string: "Plan", attributes: [.foregroundColor: Theme.text, .font: Theme.font(12, .medium)]).draw(at: NSPoint(x: 14, y: 8))
+        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "All shot", attributes: [
+            .foregroundColor: missing > 0 ? Theme.you : Theme.faint, .font: Theme.font(11, .medium)]).draw(at: NSPoint(x: 14, y: 25))
     }
 
     private func drawCard(_ i: Int, _ r: PlanComparison.Row) {
         let rect = rect(of: r)
         guard rect.maxX > header, rect.minX < bounds.width else { return }
-        let color = r.state == .missing ? Self.missing : r.state == .suggested ? TimelineView.agentColor : Self.color(i)
-        let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: 4, yRadius: 4)
-        (r.state == .suggested ? NSColor(white: 0.095, alpha: 1) : color.withAlphaComponent(r.state == .inCut ? 0.5 : r.state == .footage ? 0.16 : 0.06)).setFill()
+        let picked = selected == r.card.id || target == r.card.id, empty = r.state == .missing || r.state == .suggested
+        let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
+        (r.state == .suggested ? Theme.pane : empty ? Theme.you.withAlphaComponent(0.05) : Theme.control).setFill()
         shape.fill()
-        shape.lineWidth = selected == r.card.id || target == r.card.id ? 2.5 : 1.25
-        if r.state == .missing || r.state == .suggested { shape.setLineDash([4, 3], count: 2, phase: 0) }
-        (selected == r.card.id || target == r.card.id ? NSColor.white : color).setStroke()
-        shape.stroke()
+        if picked || empty {
+            shape.lineWidth = picked ? 2 : 1.25
+            if empty { shape.setLineDash([4, 3], count: 2, phase: 0) }
+            (r.state == .suggested ? Theme.agent : picked ? Theme.you : Theme.you.withAlphaComponent(0.6)).setStroke()
+            shape.stroke()
+        }
         if r.state == .suggested {
-            NSAttributedString(string: "✦", attributes: [.foregroundColor: color, .font: NSFont.systemFont(ofSize: 11)]).draw(at: NSPoint(x: rect.minX + 3, y: rect.minY + 10))
+            NSAttributedString(string: "✦", attributes: [.foregroundColor: Theme.agent, .font: Theme.font(11)]).draw(at: NSPoint(x: rect.minX + 3, y: rect.minY + 13))
             return
         }
         // Text starts where the card does, or at the edge it is scrolled past.
-        let left = max(rect.minX, header) + 6, room = rect.maxX - left - 4
+        let left = max(rect.minX, header) + 9, room = rect.maxX - left - 6
         guard room > 8 else { return }
         let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
-        let title = (r.card.mustHave ? "★ " : "") + "\(i + 1)" + (room > 34 ? "  " + r.card.what : "")
-        NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 11, weight: .semibold)])
-            .draw(with: NSRect(x: left, y: rect.minY + 4, width: room, height: 14), options: options)
+        let title = NSMutableAttributedString(string: "\(i + 1)", attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(11, .semibold)])
+        if room > 34 { title.append(NSAttributedString(string: "  " + (r.card.mustHave ? "★ " : "") + r.card.what, attributes: [.foregroundColor: Theme.text, .font: Theme.font(11.5, .semibold)])) }
+        title.draw(with: NSRect(x: left, y: rect.minY + 6, width: room, height: 15), options: options)
         guard room > 40 else { return }
         let below: String = switch r.state {
-        case .missing: r.card.takes.isEmpty ? "no footage" + (r.card.shot.isEmpty ? "" : " · " + r.card.shot) : "no footage · ✦ suggestion"
-        case .footage: "not in the cut"
+        case .missing: "To shoot" + (r.card.takes.isEmpty ? (r.card.shot.isEmpty ? "" : " · " + r.card.shot) : " · ✦ suggestion")
+        case .footage: "Shot, not in the cut"
         default: r.difference.map { Self.difference($0) } ?? r.card.shot
         }
-        let off = r.state == .inCut && (r.difference.map { abs($0.seconds) >= 1 } ?? false)
-        NSAttributedString(string: below, attributes: [.foregroundColor: r.state == .missing ? Self.missing : off ? NSColor.systemYellow : NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 10)])
-            .draw(with: NSRect(x: left, y: rect.minY + 19, width: room, height: 13), options: options)
+        NSAttributedString(string: below, attributes: [.foregroundColor: r.state == .missing ? Theme.you : Theme.quiet, .font: Theme.font(10.5)])
+            .draw(with: NSRect(x: left, y: rect.minY + 22, width: room, height: 14), options: options)
     }
 
-    /// "+1.2 s", "as planned"
+    /// "1.2 s longer than planned"
     static func difference(_ d: Time) -> String {
-        abs(d.seconds) < 0.1 ? "as planned" : String(format: "%+.1f s", d.seconds)
+        abs(d.seconds) < 0.1 ? "As long as planned" : String(format: "%.1f s %@ than planned", abs(d.seconds), d.seconds > 0 ? "longer" : "shorter")
     }
 
     /// Where the card's clips are, and the way there from its planned place.
     private func drawSpans(_ i: Int, _ r: PlanComparison.Row) {
         guard let own = spans[r.card.id], let first = own.first else { return }
-        let color = Self.color(i), y = Self.height - 8, from = rect(of: r)
-        color.setFill()
+        let on = selected == r.card.id, y = Self.height - 9, from = rect(of: r)
+        // A card whose clips are elsewhere is joined to them by a stronger line.
+        let line = NSBezierPath(), a = NSPoint(x: from.minX + 12, y: from.maxY), b = NSPoint(x: x(first.start) + 12, y: y)
+        line.move(to: a)
+        line.curve(to: b, controlPoint1: NSPoint(x: a.x, y: a.y + 8), controlPoint2: NSPoint(x: b.x, y: b.y - 8))
+        line.lineWidth = r.moved ? 2 : 1.5
+        (on ? Theme.you : r.moved ? Theme.quiet : Theme.controlHover).setStroke()
+        line.stroke()
+        (on ? Theme.you : r.moved ? Theme.quiet : Theme.controlHover).setFill()
         for s in own {
             let a = x(s.start), b = x(s.end)
-            if b > header, a < bounds.width { NSBezierPath(roundedRect: NSRect(x: a + 0.5, y: y, width: max(2, b - a - 1), height: 5), xRadius: 2, yRadius: 2).fill() }
+            if b > header, a < bounds.width { NSBezierPath(roundedRect: NSRect(x: a + 2, y: y, width: max(2, b - a - 4), height: 4), xRadius: 2, yRadius: 2).fill() }
         }
-        let line = NSBezierPath()
-        line.move(to: NSPoint(x: from.minX + 4, y: from.maxY))
-        line.line(to: NSPoint(x: x(first.start) + 4, y: y))
-        line.lineWidth = r.moved ? 2 : 1
-        color.withAlphaComponent(r.moved ? 1 : 0.6).setStroke()
-        line.stroke()
     }
 
     // MARK: mouse

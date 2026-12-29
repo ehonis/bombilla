@@ -72,7 +72,7 @@ public struct LayerParam: Codable, Equatable, Sendable {
             if let min, n < min { throw fail("at least \(min)") }
             if let max, n > max { throw fail("at most \(max)") }
         case .color:
-            guard let s = v.string, let c = RGBA(s) else { throw fail("a colour: #RRGGBB or #RRGGBBAA") }
+            guard let s = v.string, let c = RGBA(s) else { throw fail("a color: #RRGGBB or #RRGGBBAA") }
             return .text(c.hex)
         case .choice:
             guard let s = v.string, choices?.contains(s) == true else { throw fail("one of \((choices ?? []).joined(separator: ", "))") }
@@ -90,7 +90,7 @@ public struct LayerParam: Codable, Equatable, Sendable {
     }
 }
 
-/// A colour with opacity, written #RRGGBB or #RRGGBBAA.
+/// A color with opacity, written #RRGGBB or #RRGGBBAA.
 public struct RGBA: Equatable, Sendable {
     public var r, g, b, a: Double
 
@@ -243,9 +243,9 @@ public struct CodeLayer: Codable, Equatable, Sendable {
         LayerParam("padding", .number, .number(0), min: 0, max: 2000),
         LayerParam("radius", .number, .number(0), label: "Corner radius", min: 0, max: 4000),
         LayerParam("outline", .number, .number(0), min: 0, max: 400),
-        LayerParam("outlineColor", .color, .text("#000000"), label: "Outline colour"),
+        LayerParam("outlineColor", .color, .text("#000000"), label: "Outline color"),
         LayerParam("shadow", .number, .number(0), min: 0, max: 400),
-        LayerParam("shadowColor", .color, .text("#00000099"), label: "Shadow colour"),
+        LayerParam("shadowColor", .color, .text("#00000099"), label: "Shadow color"),
     ]
 
     public static let shapeParams: [LayerParam] = [
@@ -255,9 +255,9 @@ public struct CodeLayer: Codable, Equatable, Sendable {
         LayerParam("radius", .number, .number(0), label: "Corner radius", min: 0, max: 8192),
         LayerParam("fill", .color, .text("#FFFFFF")),
         LayerParam("stroke", .number, .number(0), label: "Line thickness", min: 0, max: 2000),
-        LayerParam("strokeColor", .color, .text("#000000"), label: "Line colour"),
+        LayerParam("strokeColor", .color, .text("#000000"), label: "Line color"),
         LayerParam("shadow", .number, .number(0), min: 0, max: 400),
-        LayerParam("shadowColor", .color, .text("#00000099"), label: "Shadow colour"),
+        LayerParam("shadowColor", .color, .text("#00000099"), label: "Shadow color"),
     ]
 }
 
@@ -267,19 +267,32 @@ public struct Credit: Codable, Equatable, Sendable {
     public var author: String?
     /// Where it was found, usually a link.
     public var source: String?
-    /// For example "CC BY 4.0" or the name of a paid licence.
-    public var licence: String?
+    /// For example "CC BY 4.0" or the name of a paid license.
+    public var license: String?
     public var note: String?
 
-    public init(title: String? = nil, author: String? = nil, source: String? = nil, licence: String? = nil, note: String? = nil) {
+    public init(title: String? = nil, author: String? = nil, source: String? = nil, license: String? = nil, note: String? = nil) {
         self.title = title
         self.author = author
         self.source = source
-        self.licence = licence
+        self.license = license
         self.note = note
     }
 
     public var isEmpty: Bool { self == Credit() }
+
+    private enum CodingKeys: String, CodingKey { case title, author, source, license, note }
+    private enum OldKeys: String, CodingKey { case licence }
+
+    /// The first projects spell the key `licence`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        author = try c.decodeIfPresent(String.self, forKey: .author)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        license = try c.decodeIfPresent(String.self, forKey: .license) ?? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(String.self, forKey: .licence)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+    }
 }
 
 /// The part of a clip's picture that shows. In fractions of the canvas, so
@@ -288,7 +301,7 @@ public struct Mask: Codable, Equatable, Sendable {
     public enum Shape: String, Codable, Sendable, CaseIterable { case rectangle, ellipse }
 
     public var shape: Shape = .rectangle
-    /// Its centre.
+    /// Its center.
     public var x = 0.5
     public var y = 0.5
     public var width = 1.0

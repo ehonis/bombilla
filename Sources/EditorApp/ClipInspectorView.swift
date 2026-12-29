@@ -3,7 +3,7 @@ import EditorCore
 import EditorKit
 import MediaEngine
 
-/// The Clip panel: what a selected clip is made of besides colour and
+/// The Clip panel: what a selected clip is made of besides color and
 /// effects. Speed, sound (gain, mute, fades), fit and crop, slip, replacing
 /// the file, the person matte of its footage and, for a HyperFrames layer,
 /// its render. A layer made by code shows the controls its code declares
@@ -15,13 +15,13 @@ final class ClipInspectorView: ControlPanel {
     let resultLabel = NSTextField(wrappingLabelWithString: "")
 
     /// Slider rows: identifier → (slider, value label, unit).
-    private var valueLabels: [String: (NSTextField, String)] = [:]
+    private var valueLabels: [String: (ValueField, String)] = [:]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        resultLabel.font = .systemFont(ofSize: 11)
-        resultLabel.textColor = .secondaryLabelColor
-        resultLabel.preferredMaxLayoutWidth = 300
+        resultLabel.font = Theme.small
+        resultLabel.textColor = Theme.quiet
+        resultLabel.preferredMaxLayoutWidth = Theme.row
         rebuild()
     }
 
@@ -33,7 +33,7 @@ final class ClipInspectorView: ControlPanel {
         refresh()
     }
 
-    /// The file whose source and licence are being written down.
+    /// The file whose source and license are being written down.
     var writingCredit: EntityID?
     /// Says whether the layer's render is ready.
     weak var stateLabel: NSStackView?
@@ -70,24 +70,22 @@ final class ClipInspectorView: ControlPanel {
             buildAnchor(clip)
             if asset.layer == nil, !asset.isHyperFrames { buildCredit(asset) }
         } else {
-            content.addArrangedSubview(note("Put the playhead over a clip or select one to change its speed, sound, crop and matte."))
+            content.addArrangedSubview(note("Select a clip to change its speed, sound and crop, or to cover a face in it."))
         }
-        content.addArrangedSubview(separator())
         buildTrackSound()
         content.addArrangedSubview(resultLabel)
     }
 
     private func buildClip(_ clip: Clip, _ asset: MediaAsset) {
         let count = selection.count
-        content.addArrangedSubview(title(count > 1 ? "\(count) clips" : asset.name))
+        section(count > 1 ? "\(count) clips" : asset.name)
         if count == 1, asset.layer != nil { buildLayer(asset) }
 
         // Speed
         if !asset.isImage {
-            content.addArrangedSubview(title("Speed"))
             content.addArrangedSubview(sliderRow("speed", "Speed", clip.speed, 0.1...4, "×"))
             let presets = NSStackView(views: [0.5, 1, 1.22, 1.5, 2].map { v in
-                let b = button(v == 1 ? "1×" : "\(EffectsInspectorView.format(v))×", #selector(speedPreset(_:)))
+                let b = button("\(EffectsInspectorView.format(v))×", #selector(speedPreset(_:)))
                 b.tag = Int(v * 100)
                 return b
             })
@@ -98,11 +96,11 @@ final class ClipInspectorView: ControlPanel {
 
         // Sound
         if asset.info.audio != nil {
-            content.addArrangedSubview(title("Sound"))
+            section("Sound")
             content.addArrangedSubview(volumeRow(clip.gainDB))
             content.addArrangedSubview(sliderRow("fadeIn", "Fade in", clip.fadeIn.seconds, 0...5, "s"))
             content.addArrangedSubview(sliderRow("fadeOut", "Fade out", clip.fadeOut.seconds, 0...5, "s"))
-            let mute = NSButton(checkboxWithTitle: "Mute this clip", target: self, action: #selector(muteChanged(_:)))
+            let mute = Toggle(checkboxWithTitle: "Mute this clip", target: self, action: #selector(muteChanged(_:)))
             mute.state = clip.muted ? .on : .off
             controls["muted"] = mute
             content.addArrangedSubview(mute)
@@ -110,15 +108,15 @@ final class ClipInspectorView: ControlPanel {
 
         // Picture: fit and crop
         if asset.info.video != nil, asset.layer?.isNative != true {
-            content.addArrangedSubview(title("Fit and crop"))
-            let fit = NSPopUpButton(frame: .zero, pullsDown: false)
+            section("Fit and crop")
+            let fit = SoftPopUp(frame: .zero, pullsDown: false)
             fit.addItems(withTitles: ["Fit (whole picture)", "Fill (cover the canvas)"])
             fit.selectItem(at: clip.transform.fit == .fit ? 0 : 1)
             fit.controlSize = .small
             fit.target = self
             fit.action = #selector(fitChanged(_:))
             controls["fit"] = fit
-            content.addArrangedSubview(NSStackView(views: [fixed(label("Fit"), 80), fit]))
+            content.addArrangedSubview(NSStackView(views: [fixed(label("Fit"), Theme.rowName), fit]))
             content.addArrangedSubview(sliderRow("cropLeft", "Crop left", clip.transform.cropLeft, 0...0.9, ""))
             content.addArrangedSubview(sliderRow("cropRight", "Crop right", clip.transform.cropRight, 0...0.9, ""))
             content.addArrangedSubview(sliderRow("cropTop", "Crop top", clip.transform.cropTop, 0...0.9, ""))
@@ -127,8 +125,9 @@ final class ClipInspectorView: ControlPanel {
 
         // Slip and replace (one clip)
         if count == 1, !asset.isImage {
-            content.addArrangedSubview(title("Slip (which part of the file shows)"))
-            content.addArrangedSubview(NSStackView(views: [(-1.0, "−1 s"), (-1.0 / 30, "−1 f"), (1.0 / 30, "+1 f"), (1.0, "+1 s")].map { by, t in
+            section("Show another moment")
+            content.addArrangedSubview(note("The clip keeps its place and length; the footage inside it moves."))
+            content.addArrangedSubview(NSStackView(views: [(-1.0, "1 s earlier"), (-1.0 / 30, "−1 frame"), (1.0 / 30, "+1 frame"), (1.0, "1 s later")].map { by, t in
                 let b = button(t, #selector(slip(_:)))
                 b.identifier = .init(String(by))
                 return b
@@ -137,7 +136,7 @@ final class ClipInspectorView: ControlPanel {
         if count == 1, let p = project {
             let others = p.media.filter { $0.id != asset.id && !$0.isHyperFrames && ($0.info.video != nil) == (asset.info.video != nil) }
             if !others.isEmpty {
-                let pop = NSPopUpButton(frame: .zero, pullsDown: true)
+                let pop = SoftPopUp(frame: .zero, pullsDown: true)
                 pop.addItem(withTitle: "Replace with…")
                 for m in others {
                     pop.addItem(withTitle: m.name)
@@ -153,15 +152,15 @@ final class ClipInspectorView: ControlPanel {
 
         // Person matte of the footage
         if asset.info.video != nil, !asset.isImage, asset.layer == nil {
-            content.addArrangedSubview(title("Person matte (depth)"))
-            let pop = NSPopUpButton(frame: .zero, pullsDown: false)
-            pop.addItems(withTitles: ["Off", "Vision (made here)", "Imported masks"])
+            section("Person cut-out")
+            let pop = SoftPopUp(frame: .zero, pullsDown: false)
+            pop.addItems(withTitles: ["Off", "Found on this Mac", "Imported masks"])
             pop.selectItem(at: asset.matte == .vision ? 1 : asset.matte == .imported ? 2 : 0)
             pop.controlSize = .small
             pop.target = self
             pop.action = #selector(matteChanged(_:))
             controls["matte"] = pop
-            var row: [NSView] = [fixed(label("Matte"), 80), pop]
+            var row: [NSView] = [fixed(label("Cut-out"), Theme.rowName), pop]
             if asset.matte != nil {
                 row.append(button("Make", #selector(matteGenerate)))
                 row.append(button("Status", #selector(matteStatus)))
@@ -171,18 +170,17 @@ final class ClipInspectorView: ControlPanel {
     }
 
     private func buildHyperFrames(_ asset: MediaAsset) {
-        content.addArrangedSubview(title("HyperFrames · \(asset.name)"))
-        content.addArrangedSubview(note("A motion-graphics layer: change it through its files (an agent's hf.* tools). From here: render the parts that are out of date, see their state, or lint it."))
+        section(asset.name)
+        content.addArrangedSubview(note("A HyperFrames page. Your agent changes it through its files; here you can render what is out of date and check it."))
         content.addArrangedSubview(NSStackView(views: [button("Render", #selector(hfRender)), button("Status", #selector(hfStatus)),
                                                        button("Check", #selector(hfCheck))]))
     }
 
     private func buildTrackSound() {
         let name = track?.name ?? "main track"
-        content.addArrangedSubview(title("Sound of the \(track?.kind == .audio ? "track \(name)" : "main track")"))
-        content.addArrangedSubview(NSStackView(views: [button("Find pauses", #selector(findSilence)), button("Remove pauses", #selector(applySilence))]))
-        content.addArrangedSubview(NSStackView(views: [button("Normalise", #selector(normalize)), button("Measure loudness", #selector(loudness))]))
-        content.addArrangedSubview(NSStackView(views: [button("Close gaps", #selector(closeGaps)), button("Join fades 0.05 s", #selector(joinFades))]))
+        section(track?.kind == .audio ? "Sound on \(name)" : "Sound on the main track")
+        content.addArrangedSubview(NSStackView(views: [button("Find pauses", #selector(findSilence)), button("Remove pauses", #selector(applySilence)), button("Close gaps", #selector(closeGaps))]))
+        content.addArrangedSubview(NSStackView(views: [button("Even out loudness", #selector(normalize)), button("Measure", #selector(loudness)), button("Soften cuts", #selector(joinFades))]))
     }
 
     // MARK: actions
@@ -344,19 +342,19 @@ final class ClipInspectorView: ControlPanel {
         let s = CommitSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(sliderChanged(_:)))
         s.identifier = .init(key)
         if key == "speed" { s.origin = 1 }
-        s.widthAnchor.constraint(equalToConstant: 170).isActive = true
-        let u = unit.isEmpty ? "" : " \(unit)"
-        let v = label(EffectsInspectorView.format(value) + u)
-        v.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        let u = unit.isEmpty ? "" : unit == "×" ? unit : " \(unit)"
+        let v = ValueField(string: EffectsInspectorView.format(value) + u)
         valueLabels[key] = (v, u)
         controls[key] = s
-        let row = NSStackView(views: [fixed(label(text), 88), s, v])
-        row.spacing = 10
-        return row
+        // The volume slider holds a position; what is typed is dB.
+        return slide(text, s, v) { [weak self] t in
+            guard let n = ValueField.number(t) else { return nil }
+            return key == "gainDB" ? self?.fader.position(of: n) : n
+        }
     }
 
     func button(_ t: String, _ a: Selector) -> NSButton {
-        let b = NSButton(title: t, target: self, action: a)
+        let b = SoftButton(title: t, target: self, action: a)
         b.bezelStyle = .rounded
         b.controlSize = .small
         return b

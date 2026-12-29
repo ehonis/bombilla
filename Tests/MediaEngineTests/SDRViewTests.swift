@@ -7,11 +7,11 @@ import Testing
 
 @Suite("An HLG project shown in SDR", .serialized)
 struct SDRViewTests {
-    typealias Files = SourceColourTests
+    typealias Files = SourceColorTests
 
     /// A raw frame alone has no reason to pass through HLG and back, which
-    /// in half float lifts the empty channels of pure colours.
-    @Test(arguments: [RGB(1, 0, 0), RGB(0, 1, 0), RGB(0, 0, 1), RGB(1, 1, 0)]) func pureColoursStayPure(_ c: RGB) async throws {
+    /// in half float lifts the empty channels of pure colors.
+    @Test(arguments: [RGB(1, 0, 0), RGB(0, 1, 0), RGB(0, 0, 1), RGB(1, 1, 0)]) func pureColorsStayPure(_ c: RGB) async throws {
         let url = try await Files.file(c, hlg: false)
         let sdr = try await Files.frames(try await CompositionBuilder().build(try await Files.project([url], in: .sdr)))
         let seen = try await Files.frames(try await CompositionBuilder().build(try await Files.project([url], in: .hlg), sdrPreview: true))

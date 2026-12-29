@@ -5,7 +5,7 @@ import MediaEngine
 import QuickLookThumbnailing
 
 /// File › Import from Card: everything a camera recorded, oldest first, on a
-/// card, in a folder or on another Mac. What is ticked goes to the media
+/// card, in a folder or on another Mac. What is chosen goes to the media
 /// pool, with a small preview so the card can be taken out.
 @MainActor
 final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
@@ -25,11 +25,11 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
     }
 
     weak var mainWindow: MainWindowController?
-    let places = NSPopUpButton(frame: .zero, pullsDown: false)
+    let places = SoftPopUp(frame: .zero, pullsDown: false)
     let table = NSTableView()
-    let importButton = NSButton(title: "Import", target: nil, action: nil)
-    let withPreviews = NSButton(checkboxWithTitle: "Make small previews, so the card can be taken out", target: nil, action: nil)
-    private let ejectButton = NSButton(title: "Eject", target: nil, action: nil)
+    let importButton = SoftButton(title: "Import", target: nil, action: nil)
+    let withPreviews = Toggle(checkboxWithTitle: "Make small previews, so the card can be taken out", target: nil, action: nil)
+    private let ejectButton = SoftButton(title: "Eject", target: nil, action: nil)
     private let progress = NSProgressIndicator()
     private let note = NSTextField(wrappingLabelWithString: "")
     private(set) var found: [Place] = []
@@ -45,7 +45,7 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         self.mainWindow = mainWindow
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = "Import from Card"
-        w.appearance = NSAppearance(named: .darkAqua)
+        Theme.dress(w)
         w.minSize = NSSize(width: 640, height: 360)
         w.isReleasedWhenClosed = false
         super.init(window: w)
@@ -63,10 +63,10 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         table.dataSource = self
         table.delegate = self
         table.allowsMultipleSelection = true
-        table.usesAlternatingRowBackgroundColors = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         let scroll = NSScrollView()
         scroll.documentView = table
+        Theme.dress(table)
         scroll.hasVerticalScroller = true
         scroll.setContentHuggingPriority(.init(1), for: .vertical)
 
@@ -76,16 +76,17 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         ejectButton.target = self
         ejectButton.action = #selector(eject)
         ejectButton.toolTip = "Take the card out; the film goes on with the previews"
+        importButton.look = .main
         importButton.target = self
         importButton.action = #selector(importTicked)
         importButton.keyEquivalent = "\r"
         withPreviews.state = .on
-        let all = NSButton(title: "All", target: self, action: #selector(tickAll)), none = NSButton(title: "None", target: self, action: #selector(tickNone))
-        all.toolTip = "Tick every file that is not in the project"
+        let all = SoftButton(title: "All", target: self, action: #selector(tickAll)), none = SoftButton(title: "None", target: self, action: #selector(tickNone))
+        all.toolTip = "Choose every file that is not in the project"
         progress.isIndeterminate = false
         progress.maxValue = 1
         progress.isHidden = true
-        note.textColor = .secondaryLabelColor
+        note.textColor = Theme.quiet
         note.font = .systemFont(ofSize: 11)
         note.maximumNumberOfLines = 2
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -241,7 +242,7 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
             return "\(r.count) file\(r.count == 1 ? "" : "s")" + (s > 0 ? ", \(MainWindowController.format(Time(seconds: s)))" : "") + ", " + Self.size(mb)
         }
         let in_ = rows.filter(\.inProject).count
-        return total(rows) + (in_ > 0 ? " · \(in_) in the project" : "") + (ticked.isEmpty ? "" : " · ticked: " + total(rows.filter { ticked.contains($0.path) }))
+        return total(rows) + (in_ > 0 ? " · \(in_) in the project" : "") + (ticked.isEmpty ? "" : " · taking " + total(rows.filter { ticked.contains($0.path) }))
     }
 
     static func size(_ mb: Double) -> String { mb >= 1000 ? String(format: "%.1f GB", mb / 1000) : mb >= 10 ? "\(Int(mb.rounded())) MB" : String(format: "%.1f MB", mb) }
@@ -319,7 +320,7 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         let r = rows[row]
         switch col?.identifier.rawValue {
         case "on":
-            let b = NSButton(checkboxWithTitle: "", target: self, action: #selector(tick(_:)))
+            let b = Toggle(checkboxWithTitle: "", target: self, action: #selector(tick(_:)))
             b.tag = row
             b.state = ticked.contains(r.path) ? .on : .off
             b.isEnabled = !r.inProject && r.problem == nil
@@ -329,7 +330,7 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
             let v = NSImageView()
             v.imageScaling = .scaleProportionallyDown
             v.image = pictures[r.path] ?? NSImage(systemSymbolName: r.picture ? "film" : "waveform", accessibilityDescription: nil)
-            v.contentTintColor = .tertiaryLabelColor
+            v.contentTintColor = Theme.faint
             if pictures[r.path] == nil, r.picture, r.problem == nil, place?.mac == nil { thumbnail(r.path) }
             return v
         default: break
@@ -343,7 +344,7 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         }
         let f = NSTextField(labelWithString: text)
         f.lineBreakMode = .byTruncatingMiddle
-        f.textColor = r.problem != nil && col?.identifier.rawValue == "format" ? .systemOrange : r.inProject ? .secondaryLabelColor : .labelColor
+        f.textColor = r.problem != nil && col?.identifier.rawValue == "format" ? Theme.you : r.inProject ? Theme.quiet : Theme.text
         f.toolTip = col?.identifier.rawValue == "name" ? r.path : text
         // Labels sit in the middle of the tall rows.
         let box = NSView()

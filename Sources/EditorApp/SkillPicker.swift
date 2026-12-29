@@ -7,7 +7,7 @@ import MediaEngine
 import UniformTypeIdentifiers
 import WebKit
 
-/// The Accent tab: the hyperframes skill's own colour picker page when the
+/// The Accent tab: the hyperframes skill's own color picker page when the
 /// setting `hyperframes.pickerPage` names it, else the built-in panel.
 @MainActor
 final class AccentTab: NSView {
@@ -52,7 +52,7 @@ final class AccentTab: NSView {
     }
 }
 
-/// The hyperframes skill's colour picker page (colour_picker.html), read
+/// The hyperframes skill's color picker page (colour_picker.html), read
 /// from the skill every time it loads, so a redesign of the picker shows
 /// here without a change to the editor. The editor gives the page what the
 /// skill's own script gives it: frames of the timeline (the editor's own
@@ -73,7 +73,7 @@ final class SkillPickerView: NSView, WKScriptMessageHandlerWithReply, WKNavigati
     /// The page finished loading.
     private(set) var ready = false
     /// After a save: whether the CSS the page wrote is the editor's own for
-    /// that accent. A difference means the picker's maths changed and
+    /// that accent. A difference means the picker's math changed and
     /// Accent must follow it.
     private(set) var lastCheck: (same: Bool, page: String, editor: String)?
 
@@ -90,11 +90,11 @@ final class SkillPickerView: NSView, WKScriptMessageHandlerWithReply, WKNavigati
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
 
-        let reload = NSButton(title: "Reload", target: self, action: #selector(reloadPressed))
+        let reload = SoftButton(title: "Reload", target: self, action: #selector(reloadPressed))
         reload.controlSize = .small
         reload.toolTip = "Read the picker page again and take new frames"
         note.font = .systemFont(ofSize: 11)
-        note.textColor = .secondaryLabelColor
+        note.textColor = Theme.quiet
         let bar = NSStackView(views: [note, reload])
         bar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -246,7 +246,7 @@ final class SkillPickerView: NSView, WKScriptMessageHandlerWithReply, WKNavigati
             let page = body["css"]?.stringValue ?? ""
             lastCheck = (page == a.css, page, a.css)
             if page != a.css {
-                note.stringValue = "Saved. The picker's CSS differs from the editor's for this accent, so the picker's maths changed: the editor's Accent must follow it."
+                note.stringValue = "Saved. The picker's CSS differs from the editor's for this accent, so the picker's math changed: the editor's Accent must follow it."
             }
             var row = body
             let f = DateFormatter()

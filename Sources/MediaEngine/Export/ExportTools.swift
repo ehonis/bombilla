@@ -186,7 +186,7 @@ public enum ExportTools {
             ]) { _, args in
                 try JSONValue(encoding: try await jobs.info(try args.requiredString("jobId")))
             },
-            Tool("export.verify", .read, "Check a finished file: container, codec, size, frame rate, frame count, duration, colour tags, bit depth and sound, and how it compares with the open project.", [
+            Tool("export.verify", .read, "Check a finished file: container, codec, size, frame rate, frame count, duration, color tags, bit depth and sound, and how it compares with the open project.", [
                 Parameter("path", .string, "File to check", required: true),
             ]) { editor, args in
                 let url = URL(fileURLWithPath: (try args.requiredString("path") as NSString).expandingTildeInPath)

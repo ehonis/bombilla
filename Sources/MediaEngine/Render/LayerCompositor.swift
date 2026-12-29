@@ -71,7 +71,7 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         var still: CVPixelBuffer? = nil
         /// The clip's look, read from the composition's table at each frame.
         var lookID: EntityID? = nil
-        /// The file it comes from, whose own colours the table may say how to read.
+        /// The file it comes from, whose own colors the table may say how to read.
         var asset: EntityID? = nil
         /// The clip, when covers of its file show on it.
         var covered: Clip? = nil
@@ -207,7 +207,7 @@ final class LayerCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
 
     /// Rec.709 as macOS shows video files in it (gamma 1.961). It has to be
     /// attached: from the three tags alone the player reads a compositor's
-    /// frames with the camera curve (grey 8 showed as 20 where a plain player
+    /// frames with the camera curve (gray 8 showed as 20 where a plain player
     /// and CapCut show 4 to 7, measured on screen).
     private static let videoSpace: CGColorSpace? = CVImageBufferCreateColorSpaceFromAttachments([
         kCVImageBufferColorPrimariesKey: kCVImageBufferColorPrimaries_ITU_R_709_2,

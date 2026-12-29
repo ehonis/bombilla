@@ -6,7 +6,7 @@ import MediaEngine
 
 /// The editor window: player on top, transport bar, timeline below.
 @MainActor
-final class MainWindowController: NSWindowController, NSWindowDelegate {
+final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabViewDelegate {
     let runtime: EditorRuntime
     let playerView = PlayerView()
     let timeline = TimelineView()
@@ -19,9 +19,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let wordsPanel = TranscriptPanel()
     let planPanel = PlanPanel()
     let planStrip = PlanStrip()
-    private let timeLabel = NSTextField(labelWithString: "--:--.--")
-    private let statusLabel = NSTextField(labelWithString: "")
-    private let playButton = NSButton()
+    private let timeLabel = NSTextField(labelWithString: "")
+    private let lengthLabel = NSTextField(labelWithString: "")
+    private let playButton = PlayButton()
+    private(set) lazy var topBar = TopBar(versions: versionTabs, agent: agentPill)
+    let timelineBar = TimelineBar()
+    let rail = Rail(zip(MainWindowController.tabLabels, ["film.stack", "slider.horizontal.3", "camera.filters", "wand.and.rays", "paintpalette", "text.quote", "checklist"]).map { (title: $0, symbol: $1) })
+    private let toast = Toast()
+    private let welcome = Welcome()
     /// What an agent just did, with a button that takes it back.
     let agentPill = AgentPill()
     private(set) var agentRun: AgentRun?
@@ -29,8 +34,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var closedRun: Int?
     let versionTabs = VersionTabs()
     let allowBar = AllowBar()
-    let loopButton = NSButton()
-    let guideButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    let loopButton = SoftButton()
+    let guideButton = SoftPopUp(frame: .zero, pullsDown: true)
     /// How far each layer's render is.
     var layerStates: [EntityID: LayerHost.State] = [:]
     /// Code of the project this Mac may not run yet.
@@ -40,7 +45,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var projectWatch: Task<Void, Never>?
     private var keyMonitor: Any?
     private(set) var message: (String, Date)?
-    var statusProvider: (() -> String)?
+    /// Something that stays wrong until it is put right, like an agent port that is taken.
+    var trouble: String? { didSet { refreshStatus() } }
 
     private(set) var project: Project?
     private(set) var revision = 0
@@ -48,11 +54,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     init(runtime: EditorRuntime) {
         self.runtime = runtime
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
-                         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "Bombilla"
-        w.minSize = NSSize(width: 720, height: 480)
+        w.minSize = NSSize(width: 960, height: 640)
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.backgroundColor = Theme.ground
         w.appearance = NSAppearance(named: .darkAqua)
-        // Opens centred on the screen, sized to it, every time.
+        // Opens centered on the screen, sized to it, every time.
         if let screen = NSScreen.main?.visibleFrame {
             let size = NSSize(width: min(1600, screen.width * 0.88), height: min(1000, screen.height * 0.9))
             w.setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2, width: size.width, height: size.height), display: false)
@@ -60,6 +69,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: w)
         w.delegate = self
         layout()
+        followOtherExports()
         playerView.player = runtime.player.player
         playerView.overlay.owner = self
         playerView.onDrop = { [weak self] urls in Task { await self?.importAndAppend(urls) } }
@@ -84,48 +94,54 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func layout() {
         guard let content = window?.contentView else { return }
         content.wantsLayer = true
-        content.layer?.backgroundColor = NSColor(white: 0.09, alpha: 1).cgColor
+        content.layer?.backgroundColor = Theme.ground.cgColor
 
-        playButton.bezelStyle = .texturedRounded
-        playButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
+        let pictureSide = Pane(Theme.stage)
+        playButton.isBordered = false
+        playButton.toolTip = "Play or pause (Space)"
         playButton.target = self
         playButton.action = #selector(togglePlay)
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
-        timeLabel.textColor = .labelColor
-        statusLabel.font = .systemFont(ofSize: 11)
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        func transport(_ symbol: String, _ tip: String, _ tool: String, _ args: [String: JSONValue]) -> NSButton {
-            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: #selector(transportPressed(_:)))
-            b.bezelStyle = .texturedRounded
+        func transport(_ symbol: String, _ tip: String, _ tool: String, _ args: [String: JSONValue]) -> SoftButton {
+            let b = SoftButton(image: Theme.symbol(symbol, 14, .semibold, tip)!, target: self, action: #selector(transportPressed(_:)))
+            b.look = .bare
+            b.side = 34
             b.toolTip = tip
             transportActions[ObjectIdentifier(b)] = (tool, args)
             return b
         }
-        let bar = NSStackView(views: [
-            transport("backward.end.fill", "Go to start", "player.jump", ["to": .string("start")]),
-            transport("chevron.backward", "Back one frame", "player.step", ["frames": .number(-1)]),
-            playButton,
-            transport("chevron.forward", "Forward one frame", "player.step", ["frames": .number(1)]),
-            transport("forward.end.fill", "Go to end", "player.jump", ["to": .string("end")]),
-            loopButton, timeLabel, versionTabs, guideButton, NSView(), agentPill, statusLabel])
-        loopButton.image = NSImage(systemSymbolName: "repeat", accessibilityDescription: "Loop")
-        loopButton.bezelStyle = .texturedRounded
+        loopButton.look = .bare
+        loopButton.side = 34
+        loopButton.image = Theme.symbol("repeat", 14, .semibold, "Loop")
         loopButton.setButtonType(.pushOnPushOff)
         loopButton.toolTip = "Repeat the marked range, the selected clips or everything (⌘L)"
         loopButton.target = self
         loopButton.action = #selector(loopPressed)
         versionTabs.owner = self
-        guideButton.controlSize = .small
-        guideButton.bezelStyle = .texturedRounded
         guideButton.toolTip = "Show what a crop keeps. Only on screen, never in the export"
         guideButton.addItem(withTitle: "")
-        guideButton.item(at: 0)?.image = NSImage(systemSymbolName: "crop", accessibilityDescription: "Crop guide")
-        guideButton.imagePosition = .imageOnly
+        guideButton.item(at: 0)?.image = Theme.symbol("crop", 13, .medium, "Crop guide")
         for g in Guide.allCases { guideButton.addItem(withTitle: g.title) }
         guideButton.target = self
         guideButton.action = #selector(guidePicked)
+        let controls = NSStackView(views: [
+            loopButton,
+            transport("backward.end.fill", "Go to the start (Home)", "player.jump", ["to": .string("start")]),
+            transport("chevron.backward", "Back one frame (←)", "player.step", ["frames": .number(-1)]),
+            playButton,
+            transport("chevron.forward", "Forward one frame (→)", "player.step", ["frames": .number(1)]),
+            transport("forward.end.fill", "Go to the end (End)", "player.jump", ["to": .string("end")]), guideButton])
+        controls.spacing = 6
+        controls.setCustomSpacing(12, after: playButton)
+        controls.setCustomSpacing(12, after: controls.arrangedSubviews[2])
+        for v in [playerView, timeLabel, lengthLabel, controls, toast] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            pictureSide.addSubview(v)
+        }
+        timeLabel.font = Theme.digits(17, .semibold)
+        timeLabel.textColor = Theme.text
+        lengthLabel.font = Theme.digits(12)
+        lengthLabel.textColor = Theme.faint
+
         allowBar.isHidden = true
         allowBar.onLook = { [weak self] in self?.askToAllow() }
         agentPill.isHidden = true
@@ -139,35 +155,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             guard let self, let clips = agentRun?.clips else { return }
             timeline.reveal(clips)
         }
-        bar.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
-        bar.spacing = 10
+        topBar.export.target = self
+        topBar.export.action = #selector(exportPressed)
+        topBar.export.toolTip = "Make the finished film (⌘E)"
 
-        let scroll = NSScrollView()
-        scroll.documentView = timeline
-        scroll.hasHorizontalScroller = true
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = true
-        scroll.backgroundColor = NSColor(white: 0.12, alpha: 1)
-        timeline.scrollView = scroll
-
-        let playerArea = NSStackView(views: [playerView, bar])
-        playerArea.orientation = .vertical
-        playerArea.spacing = 0
-        playerView.setContentHuggingPriority(.defaultLow, for: .vertical)
-        let top = NSSplitView()
-        top.isVertical = true
-        top.dividerStyle = .thin
-        top.addArrangedSubview(playerArea)
-        // Right column: colour and effects, one tab each.
+        // The panels, one at a time; the rail at the right edge picks which.
         let side = NSTabView()
+        side.tabViewType = .noTabsNoBorder
         for (label, view) in zip(Self.tabLabels, [mediaPanel as NSView, clipPanel, inspector, effectsPanel, accentTab, wordsPanel, planPanel]) {
             let item = NSTabViewItem(identifier: label)
             item.label = label
             item.view = view
             side.addTabViewItem(item)
         }
-        top.addArrangedSubview(side)
-        side.widthAnchor.constraint(greaterThanOrEqualToConstant: 380).isActive = true
+        side.delegate = self
+        rail.onPick = { [weak side] i in side?.selectTabViewItem(at: i) }
+        let panels = Pane()
+        panels.fill(side)
+        panels.widthAnchor.constraint(greaterThanOrEqualToConstant: Theme.panel).isActive = true
         inspector.owner = self
         effectsPanel.owner = self
         accentPanel.owner = self
@@ -178,39 +183,131 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         planPanel.owner = self
         planStrip.owner = self
         planStrip.isHidden = true
+        timelineBar.owner = self
         side.selectTabViewItem(at: 2)
         sideTabs = side
+
+        let top = GapSplitView()
+        top.isVertical = true
+        top.addArrangedSubview(pictureSide)
+        top.addArrangedSubview(panels)
         top.setHoldingPriority(.init(260), forSubviewAt: 1)
         topSplit = top
+        let upper = NSView()
+        for v in [top, rail] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            upper.addSubview(v)
+        }
 
-        let split = NSSplitView()
+        let scroll = NSScrollView()
+        scroll.documentView = timeline
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Theme.pane
+        timeline.scrollView = scroll
+        let lower = Pane(), rows = NSStackView(views: [timelineBar, planStrip, scroll])
+        rows.orientation = .vertical
+        rows.spacing = 0
+        lower.fill(rows)
+
+        let split = GapSplitView()
         split.isVertical = false
-        split.dividerStyle = .thin
-        split.addArrangedSubview(top)
-        let lower = NSStackView(views: [planStrip, scroll])
-        lower.orientation = .vertical
-        lower.spacing = 0
+        split.addArrangedSubview(upper)
         split.addArrangedSubview(lower)
-        let all = NSStackView(views: [allowBar, split])
-        all.orientation = .vertical
-        all.spacing = 0
-        all.distribution = .fill
-        all.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(all)
-        NSLayoutConstraint.activate([
-            all.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            all.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            all.topAnchor.constraint(equalTo: content.topAnchor),
-            all.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            split.widthAnchor.constraint(equalTo: all.widthAnchor), allowBar.widthAnchor.constraint(equalTo: all.widthAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 34),
-            planStrip.widthAnchor.constraint(equalTo: lower.widthAnchor), scroll.widthAnchor.constraint(equalTo: lower.widthAnchor),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
-            playerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 200),
-        ])
         // The timeline keeps its height; the picture gets what a larger window adds.
         split.setHoldingPriority(.init(251), forSubviewAt: 1)
         mainSplit = split
+
+        let all = NSStackView(views: [topBar, allowBar, split])
+        all.orientation = .vertical
+        all.spacing = 0
+        all.distribution = .fill
+        all.setCustomSpacing(Theme.gap, after: allowBar)
+        welcome.isHidden = true
+        welcome.onNew = { (NSApp.delegate as? AppDelegate)?.newProject(nil) }
+        welcome.onOpen = { (NSApp.delegate as? AppDelegate)?.openProject(nil) }
+        welcome.onPick = { [weak self] p in Task { await self?.runTool("project.open", .object(["path": .string(p)])) } }
+        for v in [all, welcome] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(v)
+        }
+        let quiet = pictureSide.widthAnchor.constraint(greaterThanOrEqualToConstant: 440)
+        quiet.priority = .init(490)
+        NSLayoutConstraint.activate([
+            all.leadingAnchor.constraint(equalTo: content.leadingAnchor), all.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            all.topAnchor.constraint(equalTo: content.topAnchor), all.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Theme.gap),
+            welcome.leadingAnchor.constraint(equalTo: content.leadingAnchor), welcome.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            welcome.topAnchor.constraint(equalTo: content.topAnchor), welcome.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            topBar.widthAnchor.constraint(equalTo: all.widthAnchor), allowBar.widthAnchor.constraint(equalTo: all.widthAnchor, constant: -2 * Theme.gap),
+            split.widthAnchor.constraint(equalTo: all.widthAnchor, constant: -2 * Theme.gap),
+
+            top.leadingAnchor.constraint(equalTo: upper.leadingAnchor), top.topAnchor.constraint(equalTo: upper.topAnchor), top.bottomAnchor.constraint(equalTo: upper.bottomAnchor),
+            rail.leadingAnchor.constraint(equalTo: top.trailingAnchor, constant: 4), rail.trailingAnchor.constraint(equalTo: upper.trailingAnchor, constant: 4),
+            rail.topAnchor.constraint(equalTo: upper.topAnchor), rail.bottomAnchor.constraint(equalTo: upper.bottomAnchor),
+
+            playerView.leadingAnchor.constraint(equalTo: pictureSide.leadingAnchor, constant: 14), playerView.trailingAnchor.constraint(equalTo: pictureSide.trailingAnchor, constant: -14),
+            playerView.topAnchor.constraint(equalTo: pictureSide.topAnchor, constant: 14), playerView.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -10),
+            playerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
+            controls.centerXAnchor.constraint(equalTo: pictureSide.centerXAnchor), controls.bottomAnchor.constraint(equalTo: pictureSide.bottomAnchor, constant: -10),
+            controls.heightAnchor.constraint(equalToConstant: 44),
+            timeLabel.leadingAnchor.constraint(equalTo: pictureSide.leadingAnchor, constant: 18), timeLabel.centerYAnchor.constraint(equalTo: controls.centerYAnchor, constant: -7),
+            lengthLabel.leadingAnchor.constraint(equalTo: timeLabel.leadingAnchor), lengthLabel.topAnchor.constraint(equalTo: timeLabel.bottomAnchor, constant: -1),
+            toast.centerXAnchor.constraint(equalTo: playerView.centerXAnchor), toast.bottomAnchor.constraint(equalTo: playerView.bottomAnchor, constant: -12),
+            toast.widthAnchor.constraint(lessThanOrEqualTo: playerView.widthAnchor, constant: -24), toast.widthAnchor.constraint(lessThanOrEqualToConstant: 620),
+
+            timelineBar.widthAnchor.constraint(equalTo: rows.widthAnchor), planStrip.widthAnchor.constraint(equalTo: rows.widthAnchor), scroll.widthAnchor.constraint(equalTo: rows.widthAnchor),
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 150), quiet,
+        ])
+    }
+
+    // MARK: the window's own buttons
+
+    /// An empty toolbar makes the system's own title bar taller, which puts the
+    /// window's buttons on the same line as the project's name.
+    private func makeRoomForWindowButtons() {
+        guard let window else { return }
+        let bar = NSToolbar(identifier: "Top")
+        bar.allowsUserCustomization = false
+        window.toolbar = bar
+        window.toolbarStyle = .unifiedCompact
+        window.titlebarSeparatorStyle = .none
+    }
+
+    func windowWillEnterFullScreen(_ n: Notification) { window?.toolbar?.isVisible = false }
+    func windowDidEnterFullScreen(_ n: Notification) { topBar.fullScreen = true }
+    func windowDidExitFullScreen(_ n: Notification) {
+        window?.toolbar?.isVisible = true
+        topBar.fullScreen = false
+    }
+
+    @objc private func exportPressed() {
+        guard exportJob != nil else { (NSApp.delegate as? AppDelegate)?.exportFile(nil); return }
+        let m = NSMenu()
+        m.addItem(withTitle: "Stop exporting", action: #selector(stopExport), keyEquivalent: "").target = self
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: topBar.export.bounds.height + 4), in: topBar.export)
+    }
+
+    @objc private func stopExport() { cancelExport() }
+
+    /// The Export button fills while a film is made.
+    private func showExport(_ progress: Double?, _ says: String = "") {
+        topBar.export.progress = progress
+        topBar.export.title = progress.map { "Exporting \(Int($0 * 100))%" } ?? "Export"
+        topBar.export.toolTip = progress == nil ? "Make the finished film (⌘E)" : says
+        topBar.export.invalidateIntrinsicContentSize()
+    }
+
+    /// With no project there is nothing to cut: a way in instead.
+    private func showWelcome() {
+        guard project == nil else { welcome.isHidden = true; return }
+        Task { [weak self] in
+            // At launch the last project is on its way; do not flash.
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard let self, project == nil else { return }
+            welcome.show(runtime.editor.settings.current.recentProjects.filter { FileManager.default.fileExists(atPath: $0) })
+            welcome.isHidden = false
+        }
     }
 
     private weak var topSplit: NSSplitView?
@@ -223,8 +320,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard !placed, let split = mainSplit else { return }
         placed = true
         window?.contentView?.layoutSubtreeIfNeeded()
-        split.setPosition(max(320, split.bounds.height - 330), ofDividerAt: 0)
-        if let top = topSplit { top.setPosition(top.bounds.width - 380, ofDividerAt: 0) }
+        split.setPosition(max(300, split.bounds.height - (split.bounds.height > 850 ? 408 : 366)), ofDividerAt: 0)
+        if let top = topSplit { top.setPosition(top.bounds.width - Theme.panel - Theme.gap, ofDividerAt: 0) }
+        makeRoomForWindowButtons()
+        topBar.titleBar = (window?.frame.height ?? 0) - (window?.contentLayoutRect.height ?? 0)
     }
 
     @objc private func loopPressed() { runBinding(tool: "ui.loop", args: nil) }
@@ -253,7 +352,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 runtime.player.setLoop(nil)
                 selectionChanged()
                 window?.title = "Bombilla"
+                topBar.name.stringValue = ""
                 refreshStatus()
+                showWelcome()
                 continue
             }
             // Subscribe before loading, so an edit made in between (an agent
@@ -261,6 +362,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let changes = await session.changes()
             await load(session)
             timeline.zoomToFit()
+            // Nothing to work on yet: start with the footage.
+            if project?.media.isEmpty == true { showTab("Media") }
             projectWatch = Task { [weak self] in
                 for await _ in changes {
                     await self?.load(session)
@@ -276,6 +379,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         revision = rev
         window?.title = "\(p.name) — Bombilla"
         window?.representedURL = session.url
+        // The icon beside the title is the title bar's; ours has none.
+        window?.standardWindowButton(.documentIconButton)?.isHidden = true
+        topBar.name.stringValue = p.name
+        welcome.isHidden = true
         if codeMayDiffer { checkCode(p, session.url) }
         versionTabs.update(p)
         playerView.canvas = CGSize(width: p.settings.width, height: p.settings.height)
@@ -292,6 +399,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         planStrip.update(p, c)
         planStrip.isHidden = c.rows.isEmpty
         planPanel.update(project: p, plan: c)
+        rail.badge(Self.tabLabels.count - 1, c.missing.count)
     }
 
     private func showAgentRun(_ run: AgentRun?) {
@@ -327,8 +435,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private(set) var lastPanelTarget: [EntityID] = []
     /// The right-hand tabs, in order.
-    nonisolated static let tabLabels = ["Media", "Clip", "Colour", "Effects", "Accent", "Words", "Plan"]
+    nonisolated static let tabLabels = ["Media", "Clip", "Color", "Effects", "Accent", "Words", "Plan"]
     private(set) weak var sideTabs: NSTabView?
+
+    func tabView(_ v: NSTabView, didSelect item: NSTabViewItem?) {
+        rail.selected = item.map { v.indexOfTabViewItem($0) } ?? -1
+    }
 
     /// Brings a right-hand tab to the front by its label.
     func showTab(_ label: String) {
@@ -340,7 +452,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = appTools() + [perfTool()]
 
-    /// What the colour and effects panels act on: the selected clips, or with
+    /// What the color and effects panels act on: the selected clips, or with
     /// nothing selected the footage clip under the playhead on the topmost
     /// visible picture track, so the sliders are never dead.
     private func inspectorTarget() -> [EntityID] {
@@ -360,10 +472,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var exportJob: String?
     private(set) var exportWarnings: [String] = []
 
+    /// True while an export the person started is followed below.
+    private var ownExport = false
+
+    /// An export an agent started fills the Export button too, and can be
+    /// stopped from it.
+    private func followOtherExports() {
+        Task { [weak self] in
+            while let self {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !ownExport, let job = await runtime.jobs.list().last(where: { $0.kind == "export" && $0.state == .running }), !ownExport else { continue }
+                exportJob = job.id
+                while let now = try? await runtime.jobs.info(job.id), now.state == .running {
+                    showExport(now.progress, now.message)
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                }
+                if exportJob == job.id { exportJob = nil; showExport(nil) }
+                if (try? await runtime.jobs.info(job.id))?.state == .done { show("Your agent exported the film") }
+            }
+        }
+    }
+
     /// Starts an export through the export.start tool and follows the job in
     /// the status bar.
     func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async {
         guard let tool = runtime.tool("export.start") else { return }
+        ownExport = true
+        defer { ownExport = false }
         do {
             var args: [String: JSONValue] = ["path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite), "draft": .bool(draft)]
             if let mac { args["on"] = .string(mac) }
@@ -373,19 +508,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             while true {
                 let info = try await runtime.jobs.info(id)
                 if info.state == .running {
-                    show("Export \(Int(info.progress * 100))%  \(info.message)")
+                    showExport(info.progress, info.message)
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     continue
                 }
                 exportJob = nil
+                showExport(nil)
                 switch info.state {
                 case .done:
                     let rendered = info.result?["rendered"]?.doubleValue ?? 0, reused = info.result?["reused"]?.doubleValue ?? 0
                     let secs = info.result?["totalSeconds"]?.doubleValue ?? 0
-                    show("Exported \((path as NSString).lastPathComponent) in \(Int(secs.rounded())) s (\(Int(rendered)) segments rendered, \(Int(reused)) reused)")
+                    show("Exported \((path as NSString).lastPathComponent) in \(Int(secs.rounded())) s" + (reused > 0 ? ". \(Int(reused)) of \(Int(rendered + reused)) parts had not changed" : ""))
                     if let w = info.result?["warnings"]?.arrayValue?.compactMap(\.stringValue), !w.isEmpty { warnAfterExport(w, path) }
                     if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                case .cancelled: show("Export cancelled; finished segments are kept for next time")
+                case .cancelled: show("Export stopped. What was finished is kept for next time")
                 default: show("Export failed: \(info.error ?? "")"); NSSound.beep()
                 }
                 return
@@ -567,7 +703,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Runs the binding of a normalised key string; false when none.
+    /// Runs the binding of a normalized key string; false when none.
     @discardableResult
     func handleKey(_ key: String) -> Bool {
         guard let b = runtime.keymap.current.bindings.first(where: { Keymap.normalize($0.key) == Keymap.normalize(key) }) else { return false }
@@ -617,10 +753,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func refreshStatus() {
         var parts: [String] = []
         if let m = message, Date().timeIntervalSince(m.1) < 6 { parts.append(m.0) }
-        if let e = runtime.player.lastError { parts.append("playback: \(e)") }
-        if project != nil { parts.append("rev \(revision)") }
-        if let s = statusProvider?() { parts.append(s) }
-        statusLabel.stringValue = parts.joined(separator: "   ·   ")
+        if let e = runtime.player.lastError { parts.append("Cannot play this: \(e)") }
+        if parts.isEmpty, let trouble { parts.append(trouble) }
+        toast.text = parts.joined(separator: "\n")
     }
 
     private func tick() {
@@ -630,14 +765,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let t = p.currentTime
         if (p.loop != nil) != (loopButton.state == .on) {
             loopButton.state = p.loop == nil ? .off : .on
-            loopButton.contentTintColor = p.loop == nil ? nil : .systemGreen
         }
         timeline.loop = p.loop
-        let time = project == nil ? "No project — File › New or Open" : "\(Self.format(t)) / \(Self.format(p.duration))"
+        let time = Self.format(t), length = "of " + Self.format(p.duration)
         if timeLabel.stringValue != time { timeLabel.stringValue = time }
+        if lengthLabel.stringValue != length { lengthLabel.stringValue = length }
+        timeline.playing = p.isPlaying
+        timelineBar.show(timeline.pixelsPerSecond)
         if p.isPlaying != playButtonShowsPause {
             playButtonShowsPause = p.isPlaying
-            playButton.image = NSImage(systemSymbolName: p.isPlaying ? "pause.fill" : "play.fill", accessibilityDescription: nil)
+            playButton.playing = p.isPlaying
         }
         // While a seek from scrubbing is on its way the player is behind.
         if timeline.pendingSeek == nil || p.isPlaying { timeline.playhead = t }
@@ -862,9 +999,9 @@ final class PlayerView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer = CALayer()
-        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.backgroundColor = Theme.stage.cgColor
         playerLayer.videoGravity = .resizeAspect
-        playerLayer.backgroundColor = NSColor.black.cgColor
+        playerLayer.backgroundColor = Theme.stage.cgColor
         layer?.addSublayer(playerLayer)
         still.contentsGravity = .resizeAspect
         still.isHidden = true

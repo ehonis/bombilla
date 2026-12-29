@@ -81,7 +81,7 @@ struct OpenGOPTests {
 
     /// Frame capture jumps straight to a frame; on leading frames that gives
     /// another frame of the file unless it decodes in order. Captures go
-    /// through colour management, so frames are checked by their steps: one
+    /// through color management, so frames are checked by their steps: one
     /// frame of the fixture is one even step of brightness.
     @Test func frameCaptureGetsLeadingFrames() async throws {
         let p = try await project()

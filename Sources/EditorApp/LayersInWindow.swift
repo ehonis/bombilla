@@ -108,7 +108,7 @@ extension MainWindowController {
     func setGuide(_ g: Guide) {
         playerView.guide = g
         guideButton.selectItem(at: Guide.allCases.firstIndex(of: g)! + 1)
-        guideButton.contentTintColor = g == .none ? nil : .controlAccentColor
+        guideButton.contentTintColor = g == .none ? nil : Theme.you
     }
 
     func compareVersions() async {
@@ -127,10 +127,10 @@ extension MainWindowController {
         panel.title = "Save Frame"
         panel.nameFieldStringValue = "\(p.name).png"
         panel.allowedContentTypes = [.png, .jpeg]
-        let shape = NSPopUpButton(frame: .zero, pullsDown: false)
+        let shape = SoftPopUp(frame: .zero, pullsDown: false)
         shape.addItems(withTitles: ["Whole picture", "4:5", "3:4", "9:16", "1:1"])
         if let g = playerView.guide.ratio.map({ _ in playerView.guide.rawValue }) { shape.selectItem(withTitle: g) }
-        let kind = NSPopUpButton(frame: .zero, pullsDown: false)
+        let kind = SoftPopUp(frame: .zero, pullsDown: false)
         kind.addItems(withTitles: ["PNG", "JPG"])
         let target = PopupTarget { [weak panel] in
             guard let panel else { return }

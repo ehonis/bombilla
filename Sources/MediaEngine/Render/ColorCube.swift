@@ -4,9 +4,9 @@ import Foundation
 import Metal
 import simd
 
-/// A colour table read from a `.cube` file (Adobe's format, 1D or 3D), ready
+/// A color table read from a `.cube` file (Adobe's format, 1D or 3D), ready
 /// for the shader. Its values are kept as they are written, in 32 bits.
-public final class ColourCube: Sendable {
+public final class ColorCube: Sendable {
     /// Points along each side; a 1D table has `width` points and nothing else.
     public let size: Int
     public let is1D: Bool
@@ -112,7 +112,7 @@ public final class ColourCube: Sendable {
         texture = t
     }
 
-    /// The table at a colour, as the shader reads it: between the four
+    /// The table at a color, as the shader reads it: between the four
     /// nearest points of a tetrahedron (3D) or the two nearest (1D).
     static func sample(_ v: [SIMD4<Float>], _ n: Int, _ is1D: Bool, _ c: SIMD3<Float>) -> SIMD4<Float> {
         let p = simd_clamp(c, .zero, .one) * Float(n - 1)
@@ -144,12 +144,12 @@ public final class ColourCube: Sendable {
 final class CubeCache: @unchecked Sendable {
     static let shared = CubeCache()
     private let lock = NSLock()
-    private var cubes: [String: ColourCube] = [:]
+    private var cubes: [String: ColorCube] = [:]
 
-    func cube(_ f: LUTFile?, package: URL?) -> ColourCube? {
+    func cube(_ f: LUTFile?, package: URL?) -> ColorCube? {
         guard let f, let package else { return nil }
         if let c = lock.withLock({ cubes[f.file] }) { return c }
-        guard let data = try? ProjectFiles(package: package).read(f.file), let c = try? ColourCube(data) else { return nil }
+        guard let data = try? ProjectFiles(package: package).read(f.file), let c = try? ColorCube(data) else { return nil }
         lock.withLock {
             if cubes.count >= 24 { cubes.removeAll() }
             cubes[f.file] = c

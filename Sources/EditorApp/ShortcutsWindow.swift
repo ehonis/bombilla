@@ -18,6 +18,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 620), styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Keyboard Shortcuts"
+        Theme.dress(w)
         super.init(window: w)
         for (id, title, width) in [("group", "", 110.0), ("key", "Key", 110.0), ("action", "Does", 300.0)] {
             let c = NSTableColumn(identifier: .init(id))
@@ -28,16 +29,16 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         table.dataSource = self
         table.delegate = self
         table.rowHeight = 24
-        table.usesAlternatingRowBackgroundColors = true
         let scroll = NSScrollView()
         scroll.documentView = table
+        Theme.dress(table)
         scroll.hasVerticalScroller = true
         filter.placeholderString = "Find a key or an action"
         filter.delegate = self
-        let change = NSButton(title: "Change Keys…", target: self, action: #selector(changeKeys))
+        let change = SoftButton(title: "Change Keys…", target: self, action: #selector(changeKeys))
         change.bezelStyle = .rounded
         let note = NSTextField(labelWithString: "Timeline keys work when no text field is being edited.")
-        note.textColor = .secondaryLabelColor
+        note.textColor = Theme.quiet
         note.font = .systemFont(ofSize: 11)
         let bar = NSStackView(views: [note, NSView(), change])
         let stack = NSStackView(views: [filter, scroll, bar])

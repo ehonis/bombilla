@@ -14,7 +14,7 @@ struct FaceTests {
     static func rgb(_ r: Double, _ g: Double, _ b: Double) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: 1) }
 
     /// A drawn head, neck and shoulders; `s` is the height of the face in
-    /// pixels, `x` and `y` its centre from the bottom left.
+    /// pixels, `x` and `y` its center from the bottom left.
     static func draw(_ ctx: CGContext, x cx: Double, y cy: Double, size s: Double) {
         func oval(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ c: CGColor) {
             ctx.setFillColor(c)

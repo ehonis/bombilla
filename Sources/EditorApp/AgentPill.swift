@@ -16,8 +16,8 @@ final class AgentPill: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 11
-        layer?.backgroundColor = TimelineView.agentColor.withAlphaComponent(0.18).cgColor
+        layer?.cornerRadius = 14
+        layer?.backgroundColor = Theme.agent.withAlphaComponent(0.14).cgColor
         text.isBordered = false
         text.lineBreakMode = .byTruncatingTail
         text.toolTip = "Show the clips on the timeline"
@@ -25,11 +25,11 @@ final class AgentPill: NSView {
         undo.isBordered = false
         undo.toolTip = "Take back everything it did in one go (⌘Z)"
         undo.attributedTitle = NSAttributedString(string: "Undo", attributes: [
-            .foregroundColor: TimelineView.agentColor, .font: NSFont.systemFont(ofSize: 11, weight: .semibold)])
+            .foregroundColor: Theme.agent, .font: Theme.font(12, .semibold)])
         close.isBordered = false
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Hide the marks")?
             .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
-        close.contentTintColor = .secondaryLabelColor
+        close.contentTintColor = Theme.agent
         close.toolTip = "Hide the marks and keep the edits"
         for (b, action) in [(text, #selector(shown)), (undo, #selector(undone)), (close, #selector(closed))] {
             b.target = self
@@ -43,7 +43,7 @@ final class AgentPill: NSView {
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 22),
+            heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 
@@ -53,7 +53,7 @@ final class AgentPill: NSView {
         isHidden = run == nil
         guard let run else { return }
         text.attributedTitle = NSAttributedString(string: "✦ " + Self.describe(run), attributes: [
-            .foregroundColor: TimelineView.agentColor, .font: NSFont.systemFont(ofSize: 11, weight: .medium)])
+            .foregroundColor: Theme.agent, .font: Theme.font(12, .medium)])
     }
 
     static func describe(_ run: AgentRun) -> String {

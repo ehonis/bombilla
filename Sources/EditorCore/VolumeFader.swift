@@ -2,9 +2,9 @@ import Foundation
 
 /// How a volume slider's position (0 at the left end, 1 at the right) maps
 /// to gain in dB, as on a mixing desk: an audio taper, where the amplitude
-/// follows the position to the power `curve`, so every millimetre near 0 dB
+/// follows the position to the power `curve`, so every millimeter near 0 dB
 /// moves the level by a fraction of a decibel and only the left end of the
-/// travel drops towards silence. The slider reaches `top` dB at the right end
+/// travel drops toward silence. The slider reaches `top` dB at the right end
 /// and holds `floor` dB over the part of the travel below it. Values a
 /// command sets outside this range (up to the command's own limits) are
 /// still shown; the slider then puts its right end at that value.

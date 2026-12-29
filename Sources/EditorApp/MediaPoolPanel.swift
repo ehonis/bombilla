@@ -7,10 +7,13 @@ import MediaEngine
 /// the timeline to place it there, double-click to add it at the playhead;
 /// relink a moved file or remove unused ones.
 @MainActor
-final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
+final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     weak var owner: MainWindowController?
 
     private let table = NSTableView()
+    private let films = Filmstrips()
+    private weak var unused: NSView?
+    private let empty = NSTextField(wrappingLabelWithString: "Everything you import or an agent makes is listed here. Drop files on the window, or press Import.")
     private var project: Project?
     private(set) var rows: [MediaAsset] = []
     private let info = NSTextField(labelWithString: "")
@@ -21,56 +24,75 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.11, alpha: 1).cgColor
-        for (id, title, w) in [("name", "Name", 100.0), ("kind", "Kind", 44.0), ("length", "Length", 60.0), ("used", "Used", 36.0), ("where", "Original", 92.0)] {
-            let c = NSTableColumn(identifier: .init(id))
-            c.title = title
-            (c.width, c.minWidth) = (w, id == "name" ? 60 : w)
-            table.addTableColumn(c)
-        }
-        // All of them fit the panel: the name gives way.
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        table.intercellSpacing.width = 8
+        layer?.backgroundColor = Theme.pane.cgColor
+        table.addTableColumn(NSTableColumn(identifier: .init("file")))
+        table.headerView = nil
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.rowHeight = 60
+        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.dataSource = self
         table.delegate = self
         table.allowsMultipleSelection = true
-        table.usesAlternatingRowBackgroundColors = true
         table.target = self
         table.doubleAction = #selector(addAtPlayhead)
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
+        table.menu = rowMenu()
+        films.onNew = { [weak self] in self?.showPictures() }
         let scroll = NSScrollView()
         scroll.documentView = table
+        scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(showPictures), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
-        func b(_ t: String, _ a: Selector, _ tip: String) -> NSButton {
-            let x = NSButton(title: t, target: self, action: a)
-            x.bezelStyle = .rounded
-            x.controlSize = .small
+        func b(_ t: String, _ a: Selector, _ tip: String) -> SoftButton {
+            let x = SoftButton(title: t, target: self, action: a)
             x.toolTip = tip
             return x
         }
-        let bar1 = NSStackView(views: [b("Import…", #selector(importFiles), "Add files to the pool and the timeline"),
-                                       b("From card…", #selector(fromCard), "See everything on a card and add it with small previews"),
-                                       b("Add at playhead", #selector(addAtPlayhead), "Place the selected files at the playhead"),
-                                       b("Relink…", #selector(relink), "Point the selected file at a moved or replaced file")])
-        let bar2 = NSStackView(views: [b("Remove unused", #selector(removeUnused), "Take files no clip uses out of the pool (the files stay on disk)"),
-                                       b("Show in Finder", #selector(reveal), "")])
-        info.textColor = .secondaryLabelColor
-        info.font = .systemFont(ofSize: 11)
+        let add = b("Import…", #selector(importFiles), "Add files to the project and the timeline (⌘I)")
+        add.image = Theme.symbol("plus", 11, .semibold)
+        add.imagePosition = .imageLeading
+        let spare = b("Remove unused", #selector(removeUnused), "Take files no clip uses out of the project. They stay on disk")
+        unused = spare
+        let bar = NSStackView(views: [add, b("From a card…", #selector(fromCard), "See everything on a camera card and take what you want (⇧⌘I)"), spare])
+        info.textColor = Theme.quiet
+        info.font = Theme.small
         info.lineBreakMode = .byTruncatingMiddle
-        let stack = NSStackView(views: [bar1, bar2, scroll, info])
+        info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        empty.font = Theme.body
+        empty.textColor = Theme.quiet
+        let stack = NSStackView(views: [bar, empty, scroll, info])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -16),
-            info.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -16),
+            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20), empty.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            info.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
         ])
+    }
+
+    /// What can be done with a file, on a right-click.
+    private func rowMenu() -> NSMenu {
+        let m = NSMenu()
+        for (t, a) in [("Add at the playhead", #selector(addAtPlayhead)), ("Point at another file…", #selector(relink)), ("Show in Finder", #selector(reveal)), ("Remove from the project", #selector(removeUnused))] {
+            m.addItem(withTitle: t, action: a, keyEquivalent: "").target = self
+        }
+        m.delegate = self
+        return m
+    }
+
+    /// A right-click acts on the row under the mouse, as in Finder.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let r = table.clickedRow
+        if r >= 0, !table.selectedRowIndexes.contains(r) { table.selectRowIndexes([r], byExtendingSelection: false) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -88,7 +110,9 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     private func summary() {
         let missing = rows.filter { places[$0.id] == .missing }.count, away = rows.filter { places[$0.id] == .preview }.count
-        info.stringValue = "\(rows.count) items" + (away > 0 ? " · \(away) edited from previews" : "") + (missing > 0 ? " · \(missing) missing: File › Footage › Find Missing Files" : "")
+        empty.isHidden = !rows.isEmpty
+        unused?.isHidden = rows.isEmpty
+        info.stringValue = rows.isEmpty ? "" : "\(rows.count) \(rows.count == 1 ? "file" : "files")" + (away > 0 ? " · \(away) edited from previews" : "") + (missing > 0 ? " · \(missing) missing: File › Footage › Find Missing Files" : "")
     }
 
     /// Checks which files are here, off the main thread: a disk may be slow to answer.
@@ -96,19 +120,27 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let files = rows.filter { $0.layer == nil }, package = owner?.window?.representedURL
         looking?.cancel()
         looking = Task { [weak self] in
-            let now = await Task.detached {
-                Dictionary(files.map { a -> (EntityID, Place) in
+            let (now, paths) = await Task.detached { () -> ([EntityID: Place], [EntityID: String]) in
+                let places = files.map { a -> (EntityID, Place) in
                     (a.id, a.original(package: package) != nil ? .here : package.flatMap { Previews.made(a, package: $0) } != nil ? .preview : .missing)
-                }, uniquingKeysWith: { a, _ in a })
+                }
+                let paths = files.map { a in (a.id, a.here(package: package, small: true).path) }
+                return (Dictionary(places, uniquingKeysWith: { a, _ in a }), Dictionary(paths, uniquingKeysWith: { a, _ in a }))
             }.value
-            guard let self, !Task.isCancelled, now != places else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.files = paths
+            defer { showPictures() }
+            guard now != places else { return }
             places = now
+            films.lookAgain()
             table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: IndexSet(table.tableColumns.indices))
             summary()
         }
     }
 
     private var looking: Task<Void, Never>?
+    /// The file each picture is read from.
+    private var files: [EntityID: String] = [:]
 
     private var used: Set<EntityID> { Set(project?.tracks.flatMap { $0.clips.map(\.asset) } ?? []) }
     var selected: [MediaAsset] { table.selectedRowIndexes.compactMap { $0 < rows.count ? rows[$0] : nil } }
@@ -117,30 +149,45 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.selectRowIndexes(IndexSet(rows.indices.filter { ids.contains(rows[$0].id) }), byExtendingSelection: false)
     }
 
-    override func layout() {
-        super.layout()
-        if bounds.width > 300 { table.sizeToFit() }
-    }
-
     // MARK: table
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { MediaRow() }
+
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
-        let a = rows[row]
-        let text: String = switch col?.identifier.rawValue {
-        case "name": a.name
-        case "kind": a.layer.map { $0.engine == .html ? "page" : $0.engine.rawValue } ?? (a.isImage ? "picture" : a.info.video != nil ? "video" : "sound")
-        case "length": a.isImage ? "—" : MainWindowController.format(a.info.duration)
-        case "where": places[a.id]?.rawValue ?? ""
-        default: used.contains(a.id) ? "✓" : ""
+        let a = rows[row], v = MediaCell()
+        let kind = a.layer.map { $0.isNative ? "Text or shape" : $0.output == .audio ? "Sound made by code" : "Made by code" } ?? (a.isImage ? "Picture" : a.info.video != nil ? "Video" : "Sound")
+        let uses = project?.tracks.reduce(0) { $0 + $1.clips.filter { $0.asset == a.id }.count } ?? 0
+        v.name = a.layer == nil ? (a.name as NSString).deletingPathExtension : a.name
+        v.about = kind + (a.isImage ? "" : " · " + MainWindowController.format(a.info.duration)) + (uses == 0 ? " · not used" : uses == 1 ? "" : " · \(uses) times")
+        v.symbol = a.layer != nil ? "curlybraces" : a.info.video == nil ? "waveform" : "film"
+        v.tint = a.info.video == nil ? Theme.soundLight : a.layer != nil ? Theme.layerLight : Theme.footageLight
+        switch places[a.id] {
+        case .missing: v.warning = "Missing"
+        case .preview: v.warning = "From its preview"
+        default: break
         }
-        let f = NSTextField(labelWithString: text)
-        f.lineBreakMode = .byTruncatingMiddle
-        if places[a.id] == .missing { f.textColor = .systemRed }
-        if places[a.id] == .preview, col?.identifier.rawValue == "where" { f.textColor = .secondaryLabelColor }
-        f.toolTip = a.layer == nil ? a.path + (a.credit?.licence.map { "\nLicence: \($0)" } ?? "") : "Made by code, kept in the project"
-        return f
+        v.toolTip = a.layer == nil ? a.path + (a.credit?.license.map { "\nLicense: \($0)" } ?? "") : "Made by code, kept in the project"
+        v.picture = picture(a)
+        return v
+    }
+
+    private func picture(_ a: MediaAsset) -> CGImage? {
+        guard a.layer == nil, a.info.video != nil, let path = files[a.id] else { return nil }
+        let middle = a.isImage ? 0 : a.info.duration.seconds / 2
+        return films.picture(URL(fileURLWithPath: path), at: middle, level: max(0, Filmstrips.level(middle)), still: a.isImage)
+    }
+
+    /// Asks for the pictures of the rows in sight, and puts in those that came.
+    @objc private func showPictures() {
+        films.begin()
+        let seen = table.rows(in: table.visibleRect)
+        for i in seen.location..<min(rows.count, seen.location + seen.length) {
+            guard let v = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? MediaCell, let p = picture(rows[i]) else { continue }
+            if v.picture !== p { v.picture = p }
+        }
+        films.end()
     }
 
     /// Files drag out as file URLs, so they can also go to other programs; layers by their id.
@@ -181,5 +228,47 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
     @objc private func reveal() {
         let urls = selected.filter { $0.layer == nil }.map { URL(fileURLWithPath: $0.path) }
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+    }
+}
+
+/// A chosen row is a soft plate, not a bar of color.
+private final class MediaRow: NSTableRowView {
+    override var isEmphasized: Bool { get { false } set {} }
+    override func drawSelection(in dirty: NSRect) {
+        Theme.control.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+    }
+}
+
+/// A file in the list: its picture, its name and what it is.
+private final class MediaCell: NSView {
+    var name = "", about = "", symbol = "film", warning: String?
+    var tint = Theme.quiet
+    var picture: CGImage? { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirty: NSRect) {
+        let box = NSRect(x: 7, y: 7, width: 78, height: bounds.height - 14), shape = NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6)
+        Theme.raised.setFill()
+        shape.fill()
+        if let picture, let c = NSGraphicsContext.current?.cgContext {
+            c.saveGState()
+            shape.addClip()
+            c.translateBy(x: box.midX, y: box.midY)
+            c.scaleBy(x: 1, y: -1)
+            let own = CGFloat(picture.width) / CGFloat(max(1, picture.height)), fit = own > box.width / box.height ? NSSize(width: box.height * own, height: box.height) : NSSize(width: box.width, height: box.width / own)
+            c.draw(picture, in: CGRect(x: -fit.width / 2, y: -fit.height / 2, width: fit.width, height: fit.height))
+            c.restoreGState()
+        } else if let i = Theme.symbol(symbol, 16, tint) {
+            i.draw(in: NSRect(x: box.midX - i.size.width / 2, y: box.midY - i.size.height / 2, width: i.size.width, height: i.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        let left = box.maxX + 12, room = max(0, bounds.width - left - 10), options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+        NSAttributedString(string: name, attributes: [.font: Theme.font(12.5, .medium), .foregroundColor: Theme.text])
+            .draw(with: NSRect(x: left, y: bounds.midY - 17, width: room, height: 17), options: options)
+        let line = NSMutableAttributedString()
+        if let warning { line.append(NSAttributedString(string: warning + " · ", attributes: [.font: Theme.font(11, .medium), .foregroundColor: warning == "Missing" ? Theme.wrong : Theme.you])) }
+        line.append(NSAttributedString(string: about, attributes: [.font: Theme.small, .foregroundColor: Theme.quiet]))
+        line.draw(with: NSRect(x: left, y: bounds.midY + 1, width: room, height: 15), options: options)
     }
 }

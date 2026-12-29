@@ -8,10 +8,10 @@ import Testing
 import VideoToolbox
 
 @Suite("Curves, tables, glow and film", .serialized)
-struct ColourTests {
+struct ColorTests {
     static let w = 270, h = 480
 
-    /// Ramps of grey, skin, blue and green, and a lamp.
+    /// Ramps of gray, skin, blue and green, and a lamp.
     static func scene(_ x: Int, _ y: Int) -> RGB {
         if (x - 190) * (x - 190) + (y - 120) * (y - 120) < 900 { return RGB(255, 236, 200) / 255 }
         let t = Double(x) / Double(w - 1)
@@ -65,17 +65,17 @@ struct ColourTests {
 
     /// Its noise has the strength ffmpeg's `noise=alls=16` measures: 8.8 of 255.
     @Test func grainHasItsStrengthAtAnySize() async throws {
-        let grey = { (_: Int, _: Int) in RGB(repeating: 0.5) }
-        for (size, colour) in [(0.0, 100.0), (0, 0), (50, 0), (100, 100)] {
-            let l = LookRender.look { $0.grain = 58; $0.grainSize = size; $0.grainColor = colour }
-            let p = try await LookRender.render(l, width: 1080, height: 400, pixel: grey)
+        let gray = { (_: Int, _: Int) in RGB(repeating: 0.5) }
+        for (size, color) in [(0.0, 100.0), (0, 0), (50, 0), (100, 100)] {
+            let l = LookRender.look { $0.grain = 58; $0.grainSize = size; $0.grainColor = color }
+            let p = try await LookRender.render(l, width: 1080, height: 400, pixel: gray)
             let n = Double(p.px.count), mean = p.px.reduce(RGB(repeating: 0), +) / n
             let v = p.px.reduce(RGB(repeating: 0)) { $0 + ($1 - mean) * ($1 - mean) } / n
             for c in 0..<3 {
                 #expect(abs(mean[c] - 0.5) < 0.003, "size \(size): brightness kept")
                 #expect((0.030...0.038).contains(v[c].squareRoot()), "size \(size): spread \(v[c].squareRoot() * 255)")
             }
-            if colour == 0 { #expect(p.px.allSatisfy { abs($0.x - $0.y) < 0.002 }, "grey grain") }
+            if color == 0 { #expect(p.px.allSatisfy { abs($0.x - $0.y) < 0.002 }, "gray grain") }
         }
     }
 
@@ -116,9 +116,9 @@ struct ColourTests {
         return Data(s.utf8)
     }
 
-    @Test func aTableIsReadAsColourProgramsReadIt() async throws {
+    @Test func aTableIsReadAsColorProgramsReadIt() async throws {
         let f = { (c: RGB) in RGB(pow(c.x, 1.4) * 0.8 + 0.1 * c.y, 1 - c.y * c.z, c.z * c.x) }
-        let cube = try ColourCube(Self.cube(9, f))
+        let cube = try ColorCube(Self.cube(9, f))
         #expect(cube.size == 9 && !cube.is1D)
         let l = LookRender.look { _ in }
         let n = try await LookRender.render(nil), p = try await LookRender.render(l, lut: cube)
@@ -129,7 +129,7 @@ struct ColourTests {
         // On its points the table is exact.
         #expect(close(RGB(cube[[0.5, 0.25, 0.75]]), f(RGB(0.5, 0.25, 0.75)), 1e-5))
         // A table that changes nothing changes nothing, and half of one is half way.
-        let same = try ColourCube(Self.cube(17) { $0 })
+        let same = try ColorCube(Self.cube(17) { $0 })
         let q = try await LookRender.render(l, lut: same)
         for i in q.px.indices where !close(q.px[i], n.px[i], 0.002) { Issue.record("pixel \(i) changed"); break }
         let half = try await LookRender.render(LookRender.look { $0.lutAmount = 50 }, lut: cube)
@@ -141,15 +141,15 @@ struct ColourTests {
         let count = 4096
         var s = "LUT_1D_SIZE \(count)\n"
         for i in 0..<count { let v = pow(Double(i) / Double(count - 1), 2.2); s += "\(v) \(v / 2) 0.25\n" }
-        let one = try ColourCube(Data(s.utf8))
-        #expect(one.is1D && one.size == ColourCube.longest)
+        let one = try ColorCube(Data(s.utf8))
+        #expect(one.is1D && one.size == ColorCube.longest)
         let p = try await LookRender.render(LookRender.look { _ in }, width: 256, height: 4, pixel: { x, _ in RGB(repeating: Double(x) / 255) }, lut: one)
         for x in stride(from: 0, to: 256, by: 15) {
             let v = pow(Double(x) / 255, 2.2)
             #expect(close(p.at(x, 2), RGB(v, v / 2, 0.25), 0.002), "at \(x)")
         }
         // Written for other values than 0 to 1.
-        let wide = try ColourCube(Self.cube(33, header: "DOMAIN_MIN -1 -1 -1\nDOMAIN_MAX 1 1 1\n") { $0 })
+        let wide = try ColorCube(Self.cube(33, header: "DOMAIN_MIN -1 -1 -1\nDOMAIN_MAX 1 1 1\n") { $0 })
         #expect(close(RGB(wide[[0.5, 0, 1]]), RGB(0.75, 0.5, 1), 1e-4))
     }
 
@@ -157,18 +157,18 @@ struct ColourTests {
                       "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n2 2 2\n", "LUT_1D_SIZE 2\n0 0 nan\n1 1 1\n", "LUT_1D_SIZE 2\nLUT_3D_SIZE 2\n0 0 0\n1 1 1\n",
                       "LUT_1D_SIZE 2\nDOMAIN_MIN 1 1 1\nDOMAIN_MAX 0 0 0\n0 0 0\n1 1 1\n"])
     func aBrokenTableIsRefused(_ text: String) {
-        #expect(throws: EditorError.self) { try ColourCube(Data(text.utf8)) }
+        #expect(throws: EditorError.self) { try ColorCube(Data(text.utf8)) }
     }
 
     // MARK: flat footage
 
-    /// D-Log M by the published fit: 18 % grey is recorded at 0.41 and comes
-    /// out as mid grey, black and white stay in reach, and nothing turns over.
+    /// D-Log M by the published fit: 18 % gray is recorded at 0.41 and comes
+    /// out as mid gray, black and white stay in reach, and nothing turns over.
     @Test func dLogMBecomesANormalPicture() async throws {
         let ramp = { (x: Int, _: Int) in RGB(repeating: Double(x) / 255) }
         let p = try await LookRender.render(nil, width: 256, height: 4, pixel: ramp) { $0.input = InputUniforms(kind: 1) }
         let g = (0..<256).map { p.at($0, 2).x }
-        #expect(abs(g[104] - 0.41) < 0.02, "mid grey \(g[104])")
+        #expect(abs(g[104] - 0.41) < 0.02, "mid gray \(g[104])")
         #expect(g[10] < 0.01 && g[255] > 0.97, "black \(g[10]), white \(g[255])")
         for x in 1..<256 where g[x] < g[x - 1] - 0.0005 { Issue.record("darker at \(x)"); break }
         // Under a look too, and sharpening works on the picture, not the log.
@@ -313,7 +313,7 @@ struct ColourTests {
             l.curves = ["red": [[0, 0.1], [1, 0.9]], "all": [[0, 0], [0.5, 0.6], [1, 1]]]
         }
         let pair = Unchecked((LookRender.buffer(w, h, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange), LookRender.buffer(w, h, kCVPixelFormatType_64RGBAHalf)))
-        var layer = RenderLayer(transform: .identity, opacity: 1, sourceRotation: 0, look: LookUniforms(look, lut: try ColourCube(Self.cube(33) { $0 })))
+        var layer = RenderLayer(transform: .identity, opacity: 1, sourceRotation: 0, look: LookUniforms(look, lut: try ColorCube(Self.cube(33) { $0 })))
         layer.input = InputUniforms(kind: 1)
         let made = layer
         func once() async throws {

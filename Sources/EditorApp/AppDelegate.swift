@@ -10,7 +10,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var runtime: EditorRuntime!
     var server: HTTPTransport?
     var window: MainWindowController!
-    var serverStatus = "MCP: starting"
     private var disks: DiskWatch?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -24,7 +23,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         runtime = EditorRuntime(settings: settings)
         window = MainWindowController(runtime: runtime)
-        window.statusProvider = { [weak self] in self?.serverStatus ?? "" }
         NSApp.mainMenu = buildMenu()
         window.showWindow(nil)
         NSApp.activate()
@@ -78,11 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             do {
                 try await s.start()
-                serverStatus = "MCP: 127.0.0.1:\(port)"
             } catch {
-                serverStatus = "MCP: port \(port) busy (is bombilla serve running?)"
+                window.trouble = "Agents cannot connect: port \(port) is in use. Quit the other Bombilla or `bombilla serve`, then open this one again."
             }
-            window.refreshStatus()
         }
     }
 
@@ -99,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.title = "New Project"
         panel.nameFieldStringValue = "Untitled.bombilla"
         let presets = runtime.editor.settings.current.projectPresets.keys.sorted()
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let popup = SoftPopUp(frame: .zero, pullsDown: false)
         popup.addItems(withTitles: presets)
         popup.selectItem(withTitle: "reel")
         popup.sizeToFit()
@@ -146,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let a = NSAlert()
         a.messageText = "Other Macs"
         a.informativeText = "A Mac that keeps the footage and can export the film. It needs Bombilla and Remote Login, and ssh to it must work without a password."
-        let which = NSPopUpButton(frame: .zero, pullsDown: false), name = NSTextField(string: ""), ssh = NSTextField(string: ""), folders = NSTextField(string: "")
+        let which = SoftPopUp(frame: .zero, pullsDown: false), name = NSTextField(string: ""), ssh = NSTextField(string: ""), folders = NSTextField(string: "")
         which.addItems(withTitles: ["New Mac"] + names)
         (name.placeholderString, ssh.placeholderString, folders.placeholderString) = ("Studio", "studio or user@studio.local", "/Volumes/Footage, /Users/me/Movies")
         let fill = PopupTarget {
@@ -209,11 +205,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = NSSavePanel()
         panel.title = "Export"
         panel.nameFieldStringValue = (window.window?.title.components(separatedBy: " — ").first ?? "Export")
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let popup = SoftPopUp(frame: .zero, pullsDown: false)
         popup.addItems(withTitles: names)
         popup.selectItem(withTitle: names.contains("reel") ? "reel" : names[0])
         let summary = NSTextField(labelWithString: "")
-        summary.textColor = .secondaryLabelColor
+        summary.textColor = Theme.quiet
         let update = { [weak panel] in
             let p = presets[popup.titleOfSelectedItem ?? ""]
             summary.stringValue = p?.summary ?? ""
@@ -224,9 +220,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popup.target = target
         popup.action = #selector(PopupTarget.changed)
         // Other Macs that were set up can do it, with the originals they have.
-        let macs = runtime.editor.settings.current.macs.keys.sorted(), on = NSPopUpButton(frame: .zero, pullsDown: false)
+        let macs = runtime.editor.settings.current.macs.keys.sorted(), on = SoftPopUp(frame: .zero, pullsDown: false)
         on.addItems(withTitles: ["This Mac"] + macs)
-        let draft = NSButton(checkboxWithTitle: "Draft from previews", target: nil, action: nil)
+        let draft = Toggle(checkboxWithTitle: "Draft from previews", target: nil, action: nil)
         draft.toolTip = "Use the small previews where the originals are not connected"
         let missing = window.mediaPanel.rows.contains { Previews.fits($0) && $0.original(package: window.window?.representedURL) == nil }
         let stack = NSStackView(views: [NSTextField(labelWithString: "Preset:"), popup] + (macs.isEmpty ? [] : [NSTextField(labelWithString: "On:"), on]) + (missing ? [draft] : []) + [summary])
@@ -283,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let a = NSAlert()
         a.messageText = "Save Export Preset"
         a.informativeText = "Starts from the chosen preset; empty fields keep its values."
-        let from = NSPopUpButton(frame: .zero, pullsDown: false)
+        let from = SoftPopUp(frame: .zero, pullsDown: false)
         from.addItems(withTitles: presets)
         let name = NSTextField(string: ""), w = NSTextField(string: ""), h = NSTextField(string: ""), fps = NSTextField(string: ""), mbps = NSTextField(string: "")
         name.placeholderString = "name"; w.placeholderString = "width"; h.placeholderString = "height"; fps.placeholderString = "fps"; mbps.placeholderString = "Mbps"
@@ -325,7 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         a.informativeText = "Frame rate can change only while the timeline is empty."
         let name = NSTextField(string: p.name), w = NSTextField(string: String(p.settings.width)), h = NSTextField(string: String(p.settings.height))
         let fps = NSTextField(string: String(p.settings.frameRate.fps))
-        let hdr = NSPopUpButton(frame: .zero, pullsDown: false)
+        let hdr = SoftPopUp(frame: .zero, pullsDown: false)
         hdr.addItems(withTitles: ["sdr", "hlg"])
         hdr.selectItem(withTitle: p.settings.dynamicRange.rawValue)
         let grid = NSGridView(views: [[NSTextField(labelWithString: "Name"), name], [NSTextField(labelWithString: "Canvas"), NSStackView(views: [w, h])],
@@ -581,7 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             tool("Close Gaps on Main Track", "timeline.closeGaps"),
             tool("Remove Pauses on Main Track", "audio.applySilenceCuts"),
-            tool("Normalise Main Track", "audio.normalize"),
+            tool("Normalize Main Track", "audio.normalize"),
             .separator(),
             tool("Record Voice-over", "audio.record", ["action": .string("toggle")]),
         ])

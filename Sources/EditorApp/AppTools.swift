@@ -22,7 +22,7 @@ extension MainWindowController {
                 let title = try args.string("window")
                 return try MediaTools.imageResult(try await w.value.picture(of: title), time: nil, path: path)
             },
-            Tool("ui.select", .manage, "Select clips on the timeline, as the owner would by clicking (an empty list clears). The colour and effects panels then act on them.", [
+            Tool("ui.select", .manage, "Select clips on the timeline, as the owner would by clicking (an empty list clears). The color and effects panels then act on them.", [
                 Parameter("ids", .array(.id), "Clip ids", required: true),
             ]) { _, args in
                 let ids = (try args.strings("ids") ?? []).map { EntityID($0) }
@@ -78,7 +78,7 @@ extension MainWindowController {
             },
             Tool("ui.panel", .manage, "Bring one of the panels on the right to the front. Clip holds the controls of a selected layer.", [
                 Parameter("panel", .oneOf(MainWindowController.tabLabels), "Panel", required: true),
-                Parameter("tab", .oneOf(InspectorView.tabLabels + ["Cards", "Comments"]), "Tab of the Colour panel, or Cards or Comments of the Plan panel"),
+                Parameter("tab", .oneOf(InspectorView.tabLabels + ["Cards", "Comments"]), "Tab of the Color panel, or Cards or Comments of the Plan panel"),
                 Parameter("card", .id, "Card of the plan to open"),
             ]) { _, args in
                 let name = try args.requiredString("panel")
@@ -91,7 +91,7 @@ extension MainWindowController {
                     return w.value.uiState()
                 }
             },
-            Tool("ui.footage", .manage, "Open the window that shows a card or folder with pictures of its clips, for the person to tick what to import. Without a path it shows the first card.", [
+            Tool("ui.footage", .manage, "Open the window that shows a card or folder with pictures of its clips, for the person to choose what to import. Without a path it shows the first card.", [
                 Parameter("path", .string, "Card or folder"),
                 Parameter("on", .string, "Another Mac (mac.set) it is on"),
             ]) { _, args in
@@ -101,6 +101,23 @@ extension MainWindowController {
                     if let path { (NSApp.delegate as? AppDelegate)?.footageWindow?.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
                     return .object(["window": .string("Import from Card")])
                 }
+            },
+            Tool("ui.window", .manage, "Open one of the app's other windows for the person: history (every change, and going back to one), settings, keys, shortcuts or notes (what agents wrote down).", [
+                Parameter("window", .oneOf(["history", "settings", "keys", "shortcuts", "notes"]), "Window", required: true),
+            ]) { _, args in
+                let name = try args.requiredString("window")
+                try await MainActor.run {
+                    guard let app = NSApp.delegate as? AppDelegate else { return }
+                    switch name {
+                    case "history": app.showHistory(nil)
+                    case "settings": app.showSettings(keys: false)
+                    case "keys": app.showSettings(keys: true)
+                    case "shortcuts": app.showShortcuts(nil)
+                    case "notes": app.showNotes(nil)
+                    default: throw EditorError.invalid("window is one of history, settings, keys, shortcuts, notes", parameter: "window")
+                    }
+                }
+                return .object(["window": .string(name)])
             },
             Tool("ui.comment", .manage, "Ask the person for a comment on the playhead or the marked range, as ⇧M does. To write one yourself use comment_add.") { _, _ in
                 await MainActor.run { DispatchQueue.main.async { w.value.askForComment() }; return .object(["asked": .bool(true)]) }
@@ -131,7 +148,7 @@ extension MainWindowController {
                 try await Task.sleep(nanoseconds: 300_000_000)
                 return await MainActor.run { w.value.uiState() }
             },
-            Tool("ui.selfTest", .manage, "Work the app window like a person, on a scratch project made from the given video: clicks, drags and trims on the timeline, snapping, scrubbing, every shortcut (play, steps, jumps, split, delete to edge, delete, undo, redo), the colour, effect and transform sliders and the Accent panel. Reports each check. The open project is closed first and opened again at the end.", [
+            Tool("ui.selfTest", .manage, "Work the app window like a person, on a scratch project made from the given video: clicks, drags and trims on the timeline, snapping, scrubbing, every shortcut (play, steps, jumps, split, delete to edge, delete, undo, redo), the color, effect and transform sliders and the Accent panel. Reports each check. The open project is closed first and opened again at the end.", [
                 Parameter("media", .string, "A video file to build the scratch project from", required: true),
             ]) { _, args in
                 let path = (try args.requiredString("media") as NSString).expandingTildeInPath
@@ -459,7 +476,7 @@ extension MainWindowController {
                           let l = p.effectiveLook(c, on: t) else { return false }
                     return l[slider: name] == value
                 }
-                check("colour slider \(name) sets the clip's look", good)
+                check("color slider \(name) sets the clip's look", good)
             }
             // A drag shows a live picture without changing the project, then applies once.
             if let s = slider("contrast", in: inspector) {
@@ -735,10 +752,10 @@ extension MainWindowController {
             _ = try await call("player.seek", ["time": .number(1)])
             let seeked = await until(5) { abs(self.runtime.player.currentTime.seconds - 1) < frame }
             let stepFrom = runtime.player.currentTime.seconds
-            if let b = window?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "Forward one frame" }) { b.performClick(nil) }
+            if let b = window?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip?.hasPrefix("Forward one frame") == true }) { b.performClick(nil) }
             ok = await until { abs(self.runtime.player.currentTime.seconds - (1 + frame)) < frame / 2 }
             check("transport: forward one frame button", ok, "seek landed \(seeked), before \(stepFrom), after \(runtime.player.currentTime.seconds)")
-            if let b = window?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "Go to start" }) { b.performClick(nil) }
+            if let b = window?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip?.hasPrefix("Go to the start") == true }) { b.performClick(nil) }
             ok = await until { self.runtime.player.currentTime.seconds == 0 }
             check("transport: go to start button", ok)
 
@@ -754,8 +771,8 @@ extension MainWindowController {
                 showTab("Effects")
                 effectsPanel.update(project: project, selection: [c.id])
                 effectsPanel.playheadMoved(runtime.player.currentTime)
-                if let pop = effectsPanel.allSubviews.compactMap({ $0 as? NSPopUpButton }).first(where: { $0.toolTip?.hasPrefix("Easing") == true }) {
-                    pop.selectItem(withTitle: "hold")
+                if let pop = effectsPanel.allSubviews.compactMap({ $0 as? NSPopUpButton }).first(where: { $0.toolTip?.hasPrefix("How a value moves") == true }) {
+                    pop.selectItem(withTitle: "Hold")
                     pop.sendAction(pop.action, to: pop.target)
                 }
                 ok = await until { await current(c.id)?.keyframes["scale"]?.first?.easing == .hold }
@@ -766,7 +783,7 @@ extension MainWindowController {
             if let sp = slider("exposure", in: inspector) { check("a two-sided slider fills from 0", sp.neutral == 0) }
             if let sc = slider("scale", in: effectsPanel) { check("the scale slider fills from 1", sc.neutral == 1) }
 
-            // Colour presets: save, update, rename, apply, delete.
+            // Color presets: save, update, rename, apply, delete.
             if let c = await currentProject()?.tracks.first?.clips.first {
                 timeline.select([c.id])
                 _ = await until { self.lastPanelTarget == [c.id] }
@@ -774,20 +791,20 @@ extension MainWindowController {
                 _ = await until { (await self.currentProject()).flatMap { p in p.tracks.first.flatMap { t in self.clip(p, c.id).flatMap { p.effectiveLook($0, on: t) } } }?[slider: "exposure"] == 25 }
                 let name = "self-test \(UUID().uuidString.prefix(6))"
                 await inspector.savePreset(name, replace: false)
-                ok = await until { self.inspector.presetPopup.itemTitles.contains(name) && self.inspector.selectedPreset == name }
-                check("Colour preset: save as new", ok, inspector.presetPopup.itemTitles.joined(separator: ","))
-                check("Colour preset: the last one used is remembered", UserDefaults.standard.string(forKey: InspectorView.lastPresetKey) == name)
+                ok = await until { self.inspector.gallery.names.contains(name) && self.inspector.selectedPreset == name }
+                check("Color preset: save as new", ok, inspector.gallery.names.joined(separator: ","))
+                check("Color preset: the last one used is remembered", UserDefaults.standard.string(forKey: InspectorView.lastPresetKey) == name)
                 _ = try? await call("look.renameProfile", ["name": .string(name), "newName": .string(name + " b")])
                 inspector.refreshPresets(select: name + " b")
                 ok = await until { self.inspector.selectedPreset == name + " b" }
-                check("Colour preset: rename", ok)
+                check("Color preset: rename", ok)
                 let looks = await currentProject()?.looks.count ?? 0
                 inspector.loadProfile()
                 ok = await until { (await self.currentProject()?.looks.count ?? 0) == looks + 1 }
-                check("Colour preset: apply to the clip", ok)
+                check("Color preset: apply to the clip", ok)
                 await inspector.deletePreset(name + " b")
-                ok = await until { !self.inspector.presetPopup.itemTitles.contains(name + " b") }
-                check("Colour preset: delete (to the Trash)", ok)
+                ok = await until { !self.inspector.gallery.names.contains(name + " b") }
+                check("Color preset: delete (to the Trash)", ok)
             }
 
             // Agent notes in the window.
@@ -834,7 +851,7 @@ extension MainWindowController {
             let verified = exported ? (try? await call("export.verify", ["path": .string(out.path)])) : nil
             check("export from the window writes a playable file", exported && (verified?["frames"]?.doubleValue ?? 0) > 0,
                   "\(message?.0 ?? "") frames \(verified?["frames"]?.doubleValue ?? 0)")
-            // The Accent panel: pick a colour in the well and save.
+            // The Accent panel: pick a color in the well and save.
             if let well = accentPanel.allSubviews.compactMap({ $0 as? NSColorWell }).first,
                let save = accentPanel.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Save pick" }) {
                 well.color = NSColor(srgbRed: 0x12 / 255.0, green: 0xAB / 255.0, blue: 0x34 / 255.0, alpha: 1)
@@ -842,11 +859,11 @@ extension MainWindowController {
                 save.performClick(nil)
             }
             ok = await until { await self.currentProject()?.accent?.acc == "#12AB34" }
-            check("Accent panel saves the picked colour", ok, await currentProject()?.accent?.css ?? "none")
+            check("Accent panel saves the picked color", ok, await currentProject()?.accent?.css ?? "none")
 
             try await testLayers { check($0, $1, $2) }
             try await testPicture { check($0, $1, $2) }
-            try await testColour { check($0, $1, $2) }
+            try await testColor { check($0, $1, $2) }
             try await testPlan { check($0, $1, $2) }
             try await testFootage(out) { check($0, $1, $2) }
             // Only now: the picture is on the timeline that was exported and played.
@@ -855,10 +872,10 @@ extension MainWindowController {
             check("a lost file is named and the rest still plays", runtime.player.built?.duration == (await currentProject()?.duration) && runtime.player.lastError?.contains(png.lastPathComponent) == true,
                   runtime.player.lastError ?? "")
 
-            // The skill's own picker page, when the setting names it: a colour
+            // The skill's own picker page, when the setting names it: a color
             // set in the page and its save button (by id) set the accent, and
             // the page's CSS is the editor's for it (a redesign that changes
-            // the maths shows here).
+            // the math shows here).
             if accentTab.usesSkill {
                 showTab("Accent")
                 accentTab.refresh()
@@ -868,7 +885,7 @@ extension MainWindowController {
                 let js = "(typeof S !== 'undefined' && typeof render === 'function' && document.getElementById('save')) ? (S.mode = 'grad', S.stops[0] = '#C0FFEE', S.stops[1] = '#7A3CFF', S.angle = 45, render(), document.getElementById('save').click(), 'clicked') : 'the page has no S, render or #save: update this check'"
                 let said = await accentTab.skill.run(js)
                 ok = await until { await self.currentProject()?.accent?.acc == "#C0FFEE" }
-                check("the skill's picker page saves the picked colour", ok, "\(said) \(await currentProject()?.accent?.css ?? "none")")
+                check("the skill's picker page saves the picked color", ok, "\(said) \(await currentProject()?.accent?.css ?? "none")")
                 let same = accentTab.skill.lastCheck
                 check("the page's CSS is the editor's for the same accent", same?.same == true,
                       same.map { "page: \($0.page) | editor: \($0.editor)" } ?? "nothing saved")

@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 import VideoToolbox
 
 /// Makes the small stand-in for a file (see `Previews`): the same frames at
-/// the same times, in the same colours and the same way up, with a keyframe
+/// the same times, in the same colors and the same way up, with a keyframe
 /// twice a second and no frame that needs a later one, so it scrubs well.
 public enum PreviewMaker {
     /// Longest side of a picture's preview.

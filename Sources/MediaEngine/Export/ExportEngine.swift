@@ -201,7 +201,7 @@ public enum ExportEngine {
 
     // MARK: encoding settings
 
-    static func colour(_ range: DynamicRange) -> [String: Any] {
+    static func color(_ range: DynamicRange) -> [String: Any] {
         range == .hlg ? [
             AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
             AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
@@ -216,7 +216,7 @@ public enum ExportEngine {
     static func videoSettings(_ preset: ExportPreset, _ s: ProjectSettings, speedOverQuality: Bool = false) -> [String: Any] {
         var out: [String: Any] = [
             AVVideoWidthKey: s.width, AVVideoHeightKey: s.height,
-            AVVideoColorPropertiesKey: colour(s.dynamicRange),
+            AVVideoColorPropertiesKey: color(s.dynamicRange),
         ]
         let bitrate = Int((preset.videoBitrateMbps ?? 20) * 1_000_000)
         switch preset.videoCodec {

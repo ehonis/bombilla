@@ -7,7 +7,7 @@ https://github.com/danialrp/danial-mcp-editor
 
 Most of the engine in this repository (timeline model, commands, journal and
 undo, playback, Metal rendering, export, MCP server) comes from that project
-and remains under its licence:
+and remains under its license:
 
 ----------------------------------------------------------------------------
 

@@ -82,7 +82,7 @@ public struct Keymap: Codable, Equatable, Sendable {
         return fill(b.args ?? .object([:]))
     }
 
-    /// Normalises a key string: lower case, modifiers in a fixed order.
+    /// Normalizes a key string: lower case, modifiers in a fixed order.
     public static func normalize(_ key: String) -> String {
         let parts = key.lowercased().split(separator: "+").map(String.init)
         guard let last = parts.last else { return key }

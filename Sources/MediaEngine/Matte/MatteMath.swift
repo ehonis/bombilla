@@ -95,8 +95,8 @@ enum MatteMath {
     /// from both frame i - 1 and frame i + 1 (so the wall a hand has just
     /// left is not taken). Moving pixels are kept when they are connected to
     /// the mask, at most `reach` matte pixels from it. Ends of the list,
-    /// with one neighbour only, are left as they are. Each frame depends on
-    /// its two neighbours only.
+    /// with one neighbor only, are left as they are. Each frame depends on
+    /// its two neighbors only.
     static func motionFill(_ masks: [BitMask], _ luma: [Luma], threshold: Int, reach: Double) -> [BitMask] {
         precondition(masks.count == luma.count)
         guard masks.count > 2, let l0 = luma.first, l0.width > 0, l0.height > 0 else { return masks }
@@ -113,8 +113,8 @@ enum MatteMath {
             guard a.count == n, b.count == n, c.count == n else { continue }
             let m = masks[i]
             var any = false
-            // Moving now: differs from both neighbours. The mask is read at
-            // the centre of each luma cell.
+            // Moving now: differs from both neighbors. The mask is read at
+            // the center of each luma cell.
             a.withUnsafeBufferPointer { pa in b.withUnsafeBufferPointer { pb in c.withUnsafeBufferPointer { pc in
                 moving.withUnsafeMutableBufferPointer { mv in
                     for k in 0..<n {
@@ -139,7 +139,7 @@ enum MatteMath {
                     }
                 }
             }
-            // Drop single noisy pixels (fewer than 2 moving neighbours), and
+            // Drop single noisy pixels (fewer than 2 moving neighbors), and
             // seed the search with body cells next to moving ones.
             queue.removeAll(keepingCapacity: true)
             var added: [Int] = []
@@ -182,7 +182,7 @@ enum MatteMath {
     static let maxDistance: Float = 31.75
     static let codesPerPixel: Float = 4
 
-    /// Signed distance from each pixel centre to the mask's edge, in pixels:
+    /// Signed distance from each pixel center to the mask's edge, in pixels:
     /// positive inside, negative outside, the edge itself half way between
     /// an inside and an outside pixel. Exact (Felzenszwalb and Huttenlocher),
     /// clamped to `maxDistance`, written as 8-bit codes 128 + 4 d into `out`.

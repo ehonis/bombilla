@@ -1,4 +1,4 @@
-/// The eight colour bands of the HSL panel, by centre hue in degrees.
+/// The eight color bands of the HSL panel, by center hue in degrees.
 public enum HSLBand: String, Codable, Sendable, CaseIterable {
     case red, orange, yellow, green, cyan, blue, purple, magenta
 
@@ -16,7 +16,7 @@ public enum HSLBand: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// Hue, saturation and luminance changes for one colour, each -100 to 100.
+/// Hue, saturation and luminance changes for one color, each -100 to 100.
 public struct HSLAdjust: Codable, Equatable, Sendable {
     public var hue: Double = 0
     public var saturation: Double = 0
@@ -31,7 +31,7 @@ public struct HSLAdjust: Codable, Equatable, Sendable {
     public var isZero: Bool { hue == 0 && saturation == 0 && luminance == 0 }
 }
 
-/// A colour chosen by the user (for example skin), changed on its own.
+/// A color chosen by the user (for example skin), changed on its own.
 public struct PickedColor: Codable, Equatable, Sendable, Identifiable {
     public var id: EntityID
     /// "#RRGGBB" as seen in the picture.
@@ -73,9 +73,9 @@ public struct LUTFile: Codable, Equatable, Sendable {
     }
 }
 
-/// What a camera file's colours are before any look: how a picture recorded
+/// What a camera file's colors are before any look: how a picture recorded
 /// flat (log) is turned into a normal one.
-public struct InputColour: Codable, Equatable, Sendable {
+public struct InputColor: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
         /// DJI's D-Log M, by a published fit of its curve: DJI gives no formula.
         case dlogm
@@ -151,8 +151,8 @@ public enum ToneCurve: String, CaseIterable, Sendable {
     }
 }
 
-/// A colour and light setting: the Adjust, White Balance, HSL and Style tabs
-/// of a usual editor's colour panel. Stored once in the project and used by
+/// A color and light setting: the Adjust, White Balance, HSL and Style tabs
+/// of a usual editor's color panel. Stored once in the project and used by
 /// clips or whole tracks.
 public struct Look: Codable, Equatable, Sendable, Identifiable {
     public var id: EntityID
@@ -182,11 +182,11 @@ public struct Look: Codable, Equatable, Sendable, Identifiable {
     public var fade = 0.0
     public var vignette = 0.0
     public var grain = 0.0
-    /// How coarse the grain is, and how much its colours differ.
+    /// How coarse the grain is, and how much its colors differ.
     public var grainSize = 0.0
     public var grainColor = 0.0
     /// Light that spills from the bright parts: how much, from which
-    /// brightness, how far (thousandths of the picture's shorter side), and its colour.
+    /// brightness, how far (thousandths of the picture's shorter side), and its color.
     public var glow = 0.0
     public var glowThreshold = 65.0
     public var glowSize = 20.0

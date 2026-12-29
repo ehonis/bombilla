@@ -1,6 +1,6 @@
 # Working on Bombilla
 
-A fast-iteration personal project: check that the UI and the behaviour work
+A fast-iteration personal project: check that the UI and the behavior work
 (run it, look at it), then ship. For using the editor through MCP, read
 [docs/agent-guide.md](docs/agent-guide.md).
 
@@ -33,7 +33,7 @@ scripts/install.sh              # the same, into /Applications
   changing a command, run it longer: `FP_STEPS=300 FP_SALT=<any number>`.
   Each bug it finds also gets a plain case in `FoundByPropertyTests`.
 - `RealFootageTests` runs only when `BOMBILLA_REAL_FOOTAGE` names a camera file
-  (keep it in `local/`). Run it after changing colour, the compositor or export.
+  (keep it in `local/`). Run it after changing color, the compositor or export.
 - `ui.selfTest` works the app window like a person, and `ui.perfTest` times its
   redraws. Run both on the app after changing the timeline or the player.
 - The HyperFrames render test needs `BOMBILLA_HF_COMMAND`, for example
@@ -43,7 +43,7 @@ scripts/install.sh              # the same, into /Applications
 
 | Path | What lives there |
 |---|---|
-| `Sources/EditorCore` | Data model, time maths, commands. Pure Swift, no media frameworks |
+| `Sources/EditorCore` | Data model, time math, commands. Pure Swift, no media frameworks |
 | `Sources/EditorKit` | Command bus, journal, undo, user settings, tool catalog |
 | `Sources/MediaEngine` | AVFoundation and Metal: playback, rendering, export |
 | `Sources/MCPServer` | MCP protocol and transports |
@@ -71,5 +71,5 @@ scripts/install.sh              # the same, into /Applications
 8. **The repository is public.** No personal paths, names of machines, tokens,
    footage, faces or client material in code, docs, tests, screenshots or
    commits. Test with generated media.
-9. **Licences.** MIT code may be borrowed with credit in `NOTICE`. No GPL or
+9. **Licenses.** MIT code may be borrowed with credit in `NOTICE`. No GPL or
    AGPL code.

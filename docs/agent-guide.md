@@ -115,7 +115,7 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 
 - `footage_cards` lists what is connected; `footage_list` with `path` lists
   every clip on it. `ui_footage` opens the same list with pictures, for the
-  person to tick.
+  person to choose from.
 - `footage_import` with `paths` adds them and makes small previews, as a job.
   Then the card can be taken out: editing goes on with the previews.
   `footage_status` says for every file whether the original is here.
@@ -148,7 +148,7 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   track where recording starts (the person talks; you start and stop it only
   when they ask).
 
-## Colour and light
+## Color and light
 
 - A look holds the Adjust, White Balance, HSL, Style, Film (grain, glow) and
   Curves values, and may have a LUT. Create it with
@@ -157,17 +157,19 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 - To match a reference (a film still, another clip): `color_compare` gives the
   frame's and the reference's statistics and their difference; change the
   look, check again, repeat. `frame_capture` shows the result.
-- `color_sample` reads a colour (for example skin) from the camera picture;
-  `look_addPickedColor` then changes only that colour.
+- `color_sample` reads a color (for example skin) from the camera picture;
+  `look_addPickedColor` then changes only that color.
 - `look_update` with `curves` draws tone curves: `{"all": [[0, 0.05], [0.5, 0.5],
   [1, 0.95]]}`. `look_setLUT` gives a look a `.cube` file; `lutAmount` sets how
   much of it shows. Order: sliders, LUT, curves, glow, fade, grain, vignette.
-- Flat, grey-looking footage is log. Say so once per file with
+- Flat, gray-looking footage is log. Say so once per file with
   `media_setInput` before grading: `lut` with the camera maker's own `.cube`
   is exact; `dlogm` (DJI D-Log M) is close, not exact.
 - `look_saveProfile` keeps a finished look for later projects;
   `look_loadProfile` brings it back. `look_listProfiles` also lists the looks
-  that come with the app ("Last light": warm, dark, grainy, with glowing lamps).
+  that come with the app (`Last light`, `Golden hour`, `Cold morning`, `Night drive`, `Faded print`,
+  `Silver`). The person sees them as pictures of the frame under the playhead,
+  so a look you save shows up there too: give it a name that says how it feels.
 
 ## Effects and zoom
 
@@ -180,7 +182,7 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   split or sped up later.
 - Check with `frame_sheet` over the clip, or `frame_capture` at a moment.
 - `clip_freezeFrame` holds the frame at a time for a while (one source
-  frame stretched: same look, matte and colour, silent).
+  frame stretched: same look, matte and color, silent).
 - Pictures (PNG, JPEG, HEIC) import like video (`media_import`) and go on
   any picture track; give `sourceDuration` for their length.
 
@@ -203,8 +205,8 @@ the person can change it later without you.
     `{from}` and `{to}` in the command it is asked for short stretches, so a
     change shows sooner.
 - **Declare controls** (`params`) for everything the person may want to change:
-  headline, colours, numbers, when something happens. They get a field, slider
-  or colour well for each, and you both change them with `layer_setParams`
+  headline, colors, numbers, when something happens. They get a field, slider
+  or color well for each, and you both change them with `layer_setParams`
   without touching the code.
 - With `start` it is placed on a free track. Look at it with `frame_capture`, or
   alone with `layer_snapshot`; `layer_list` says what is rendered, being
@@ -232,7 +234,7 @@ the person can change it later without you.
   changes leave it in place. `cover_show` leaves covers out on one clip.
 - `cover_pin` corrects it at one moment; the frames around it follow.
   `cover_add` puts a box by hand where the tracker sees nothing. `cover_update`
-  sets when it shows and its colour, `cover_unpin` takes corrections back.
+  sets when it shows and its color, `cover_unpin` takes corrections back.
 - Finish with `face_check`: the stretches where a face shows and is not covered.
   Export runs it too and puts a `warnings` entry in its report. Look at the
   frames yourself as well (`frame_capture`), the check can miss a face. Tell the
@@ -310,14 +312,14 @@ you did, and `resolve` it. Ask your own questions the same way with
   `matte.motionReach`, lower `matte.motionThreshold`, or set
   `matte.cutWith` to `wide`.
 
-## Accent colour for motion graphics
+## Accent color for motion graphics
 
 - The person picks the accent in the app's Accent panel, on the
-  video's own frame (colour wells and an eyedropper; solid, gradient or three
-  colours; the light variant mixed or picked by hand; a live preview of the
+  video's own frame (color wells and an eyedropper; solid, gradient or three
+  colors; the light variant mixed or picked by hand; a live preview of the
   kit on the frame, in a cinematic scene and in a full-screen cutaway;
   contrast shown). `project_setAccent`
-  sets it when asked for a colour; `accent_get` reads it.
+  sets it when asked for a color; `accent_get` reads it.
 - `accent_writeCSS` puts it into a composition as `accent.css`; link it from
   `index.html`. `accent_export` writes the skill's `accent_pick.json`.
 
@@ -329,7 +331,7 @@ you did, and `resolve` it. Ask your own questions the same way with
 - Follow it with `job_wait` or `export_status`. If it stops, run the same
   export again: finished segments are reused. After a small edit, exporting
   again renders only what changed.
-- `export_verify` checks the file: frames, duration, codec, colour tags,
+- `export_verify` checks the file: frames, duration, codec, color tags,
   sound, and whether the duration matches the project.
 
 ## Many edits at once

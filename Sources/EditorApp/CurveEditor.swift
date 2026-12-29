@@ -19,7 +19,7 @@ final class CurveEditor: NSView {
     var shown: [[Double]] { held != nil ? points : curves[channel.rawValue] ?? Self.straight }
     var isDragging: Bool { held != nil }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: 292, height: 176) }
+    override var intrinsicContentSize: NSSize { NSSize(width: Theme.row, height: 190) }
     override func accessibilityLabel() -> String? { "Tone curve, \(channel.rawValue)" }
     override func isAccessibilityElement() -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -39,9 +39,9 @@ final class CurveEditor: NSView {
 
     override func draw(_ dirty: NSRect) {
         let r = square
-        NSColor(white: 0.07, alpha: 1).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
-        NSColor(white: 1, alpha: 0.08).setStroke()
+        Theme.ground.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+        Theme.line.setStroke()
         for i in 1..<4 {
             let f = CGFloat(i) / 4, p = NSBezierPath()
             p.move(to: NSPoint(x: r.minX + f * r.width, y: r.minY)); p.line(to: NSPoint(x: r.minX + f * r.width, y: r.maxY))
@@ -56,7 +56,7 @@ final class CurveEditor: NSView {
         stroke(shown, color, 1.8)
         for (i, p) in shown.enumerated() {
             let q = place(p), dot = NSBezierPath(ovalIn: NSRect(x: q.x - 4, y: q.y - 4, width: 8, height: 8))
-            (i == held ? color : NSColor(white: 0.07, alpha: 1)).setFill()
+            (i == held ? color : Theme.ground).setFill()
             dot.fill()
             color.setStroke()
             dot.lineWidth = 1.5

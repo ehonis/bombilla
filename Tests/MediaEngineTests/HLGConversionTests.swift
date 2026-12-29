@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// SDR footage in an HLG project must look on an HLG display as it did in
-/// SDR (BT.2408): not darker, not harsher, colours unchanged. Checked against
+/// SDR (BT.2408): not darker, not harsher, colors unchanged. Checked against
 /// the BT.2100 reference display (1000 cd/m², system gamma 1.2, SDR white at
 /// 203 cd/m²), written out here independently of the shader.
 @Suite("SDR in HLG")

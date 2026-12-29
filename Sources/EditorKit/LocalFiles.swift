@@ -4,7 +4,7 @@ import Synchronization
 
 /// The small stand-ins for footage, kept inside the project in `previews`.
 ///
-/// A preview has the frames, times, sound, colours and orientation of its
+/// A preview has the frames, times, sound, colors and orientation of its
 /// file at a smaller size, so edits made on it are right for the original.
 /// It is found by the file's name, size and date: nothing in the project
 /// names it, so previews can be made, deleted and copied around at any time.

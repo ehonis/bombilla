@@ -59,7 +59,7 @@ extension MainWindowController {
         let masked = await until { self.clip(await self.currentProject(), text ?? "")?.mask?.x == 0.25 }
         check("mask: a shape and a slider", ok && masked, "\(String(describing: clip(await currentProject(), text ?? "")?.mask))")
 
-        // A page with controls: a colour, a time on a marker, and its code.
+        // A page with controls: a color, a time on a marker, and its code.
         let html = "<!DOCTYPE html><div id=a style='position:absolute;inset:0;background:var(--tint)'></div>"
         let made = try await call("layer.create", [
             "engine": .string("html"), "name": .string("Wipe"), "files": .object(["index.html": .string(html)]), "duration": .number(1),
@@ -74,7 +74,7 @@ extension MainWindowController {
         set("param.tint.field", "#00FF00")
         ok = await until { await layer(wipe)?.layer?["tint"] == .text("#00FF00") }
         let again = await until(20) { self.timeline.layerStates[wipe] == .ready }
-        check("a colour of a page is set in the panel and it renders again", ok && again, "")
+        check("a color of a page is set in the panel and it renders again", ok && again, "")
         _ = await until { self.project?.value(of: wipe, "tint") == .text("#00FF00") }
         // A field that only has the focus shows what an agent made of it.
         let tint = clipPanel.controls["param.tint.field"] as? NSTextField

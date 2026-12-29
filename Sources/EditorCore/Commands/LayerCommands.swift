@@ -39,7 +39,7 @@ public struct PutLayer: EditorCommand {
 
 public struct SetLayerParams: EditorCommand {
     public static let name = "layer.setParams"
-    public static let spec = CommandSpec("Set controls of a layer: text, numbers, colours, times, choices and files. Only this layer renders again.", [
+    public static let spec = CommandSpec("Set controls of a layer: text, numbers, colors, times, choices and files. Only this layer renders again.", [
         Parameter("id", .id, "Layer id", required: true),
         Parameter("values", .object, "New values by control name, for example {\"headline\": \"Hello\", \"size\": 120}", required: true),
     ])
@@ -170,8 +170,8 @@ public struct SetClipMask: EditorCommand {
     public static let spec = CommandSpec("Show only part of clips' pictures through a shape on the canvas. Omitted values stay as they are; the first mask of a clip starts as the whole canvas.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("shape", .oneOf(Mask.Shape.allCases.map(\.rawValue)), "rectangle or ellipse"),
-        Parameter("x", .number, "Centre across the canvas, 0 to 1"),
-        Parameter("y", .number, "Centre down the canvas, 0 to 1"),
+        Parameter("x", .number, "Center across the canvas, 0 to 1"),
+        Parameter("y", .number, "Center down the canvas, 0 to 1"),
         Parameter("width", .number, "Fraction of the canvas width"),
         Parameter("height", .number, "Fraction of the canvas height"),
         Parameter("radius", .number, "Corner radius, as a fraction of the shorter side, 0 to 0.5"),
@@ -220,12 +220,12 @@ public struct SetClipMask: EditorCommand {
 
 public struct SetMediaCredit: EditorCommand {
     public static let name = "media.setCredit"
-    public static let spec = CommandSpec("Write down where a music track, sound or stock clip came from and its licence. Omitted values stay; an empty text clears one.", [
+    public static let spec = CommandSpec("Write down where a music track, sound or stock clip came from and its license. Omitted values stay; an empty text clears one.", [
         Parameter("id", .id, "Media asset id", required: true),
         Parameter("title", .string, "Title of the work"),
         Parameter("author", .string, "Who made it"),
         Parameter("source", .string, "Where it was found, usually a link"),
-        Parameter("licence", .string, "For example CC BY 4.0, or the plan it is licensed under"),
+        Parameter("license", .string, "For example CC BY 4.0, or the plan it is licensed under"),
         Parameter("note", .string, "Anything else, for example the text that must appear in the post"),
     ])
 
@@ -233,15 +233,15 @@ public struct SetMediaCredit: EditorCommand {
     public var title: String?
     public var author: String?
     public var source: String?
-    public var licence: String?
+    public var license: String?
     public var note: String?
 
-    public init(id: EntityID, title: String? = nil, author: String? = nil, source: String? = nil, licence: String? = nil, note: String? = nil) {
+    public init(id: EntityID, title: String? = nil, author: String? = nil, source: String? = nil, license: String? = nil, note: String? = nil) {
         self.id = id
         self.title = title
         self.author = author
         self.source = source
-        self.licence = licence
+        self.license = license
         self.note = note
     }
 
@@ -249,7 +249,7 @@ public struct SetMediaCredit: EditorCommand {
         guard let i = p.media.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("media asset", id) }
         var c = p.media[i].credit ?? Credit()
         func set(_ key: WritableKeyPath<Credit, String?>, _ v: String?) { if let v { c[keyPath: key] = v.isEmpty ? nil : v } }
-        set(\.title, title); set(\.author, author); set(\.source, source); set(\.licence, licence); set(\.note, note)
+        set(\.title, title); set(\.author, author); set(\.source, source); set(\.license, license); set(\.note, note)
         p.media[i].credit = c.isEmpty ? nil : c
     }
 }
