@@ -45,8 +45,8 @@ part() {
     printf '%-22s %4ss  %s\n' "$name" $((SECONDS - start)) "$(grep -E 'Test run with' "$logs/$name.log" | tail -1 || true)"
     if ((status == 142)); then
         echo "stopped after $limit s; still running:"
-        comm -23 <(grep -oE '◇ Test .* started' "$logs/$name.log" | sed 's/^◇ Test //; s/ started$//' | sort -u) \
-                 <(grep -oE '[✔✘] Test .* (passed|failed) after' "$logs/$name.log" | sed 's/^[✔✘] Test //; s/ \(passed\|failed\) after$//; s/ with [0-9]* test cases*$//' | sort -u)
+        comm -23 <(sed -nE 's/^◇ (Test .*) started\.$/\1/p' "$logs/$name.log" | grep -vE '^Test (case|run)' | sort -u) \
+                 <(sed -nE 's/^(✔|✘) (Test .*) (passed|failed) after .*$/\2/p' "$logs/$name.log" | sed -E 's/ with [0-9]+ test cases?$//' | sort -u)
     fi
     if ((status != 0)); then grep -E -A3 '✘ Test .*recorded|error:|Fatal' "$logs/$name.log" | head -60; fi
 }
@@ -63,14 +63,16 @@ else
     timed='timed[A-Z]'
     sweep='^MediaEngineTests\.LookSweep'
     pictures='^MediaEngineTests\.(Look|Accent|HLG|SDR|Preview|Source|Still|Effect)'
-    # A small machine runs the parts that render one after another.
-    turn() { if (($(sysctl -n hw.ncpu) < 6)); then wait; fi; }
+    # A small machine renders one thing at a time: the tests block a thread
+    # while they read and write video, and with three threads they all wait.
+    small=(); if (($(sysctl -n hw.ncpu) < ${BOMBILLA_SMALL:-6})); then small=(--no-parallel); fi
+    turn() { if ((${#small[@]})); then wait; fi; }
     part core EditorCoreTests --filter '^EditorCoreTests\.' --skip "$timed" &
     part kit EditorKitTests --filter '^EditorKitTests\.' --skip "$timed" &
     part mcp MCPServerTests --filter '^MCPServerTests\.' --skip "$timed" &
-    turn; part sweep MediaEngineTests --filter "$sweep" --skip "$timed" &
-    turn; part pictures MediaEngineTests --filter "$pictures" --skip "$sweep" --skip "$timed" &
-    turn; part media MediaEngineTests --filter '^MediaEngineTests\.' --skip "$pictures" --skip "$timed" &
+    turn; part sweep MediaEngineTests --filter "$sweep" --skip "$timed" ${small[@]+"${small[@]}"} &
+    turn; part pictures MediaEngineTests --filter "$pictures" --skip "$sweep" --skip "$timed" ${small[@]+"${small[@]}"} &
+    turn; part media MediaEngineTests --filter '^MediaEngineTests\.' --skip "$pictures" --skip "$timed" ${small[@]+"${small[@]}"} &
     wait
     # Wall-clock limits: beside other suites they would measure the queue.
     for m in EditorKitTests MediaEngineTests; do
