@@ -20,6 +20,8 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
     public var by: String?
     /// What the agent wants the person to know before sending.
     public var note: String?
+    /// Its place in the queue: a draft that is looked over and sent together with the others there.
+    public var queue: Int?
 
     public init(id: String = Post.newID(), title: String = "", caption: String = "", parts: [Part] = [], created: Date = Date(), by: String? = nil, note: String? = nil) {
         (self.id, self.title, self.caption, self.parts, self.by, self.note) = (id, title, caption, parts, by, note)
@@ -29,13 +31,44 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
 
     public static func newID() -> String { "post_" + IDGenerator.newSeed() }
     public var isDraft: Bool { parts.allSatisfy { $0.state == .draft } }
+    /// The order in which posts were sent: by the click, and by their place in the queue.
+    public static func earlier(_ a: Post, _ b: Post) -> Bool {
+        let x = a.parts.compactMap(\.sent).min() ?? a.created, y = b.parts.compactMap(\.sent).min() ?? b.created
+        return x == y ? (a.queue ?? 0) < (b.queue ?? 0) : x < y
+    }
+    public var isQueued: Bool { isDraft && queue != nil }
     public func caption(_ p: Part) -> String { p.caption ?? caption }
+    public func title(_ p: Part) -> String { p.title ?? title }
+
+    /// Who can see one part, and from when. One change, so that no half of it is ever kept.
+    public mutating func show(_ part: String, to privacy: Privacy?, from at: Date?) {
+        guard let i = parts.firstIndex(where: { $0.id == part }) else { return }
+        (parts[i].privacy, parts[i].publishAt) = (privacy, at)
+    }
+
+    /// The account that another post sends the same file to as well.
+    public func twice(in others: [Post]) -> Part? {
+        let there = Set(others.filter { $0.id != id }.flatMap(\.parts).compactMap(\.target))
+        return parts.first { $0.target.map(there.contains) == true }
+    }
 
     /// Everything the person approves, as one digest.
     var content: String {
-        let all = [title] + parts.flatMap { [$0.id, $0.platform.rawValue, $0.account ?? "", $0.accountName ?? "", $0.file, $0.fingerprint ?? "", caption($0), $0.privacy?.rawValue ?? "", $0.bytes.map(String.init) ?? ""] }
+        var all = [title]
+        for p in parts {
+            let what: [String?] = [p.id, p.platform.rawValue, p.account, p.accountName, p.file, p.fingerprint, caption(p), p.privacy?.rawValue, p.bytes.map(String.init)]
+            all += what.map { $0 ?? "" }
+        }
         // As a list, so no text can pass for two.
-        return Nonce.sha256((try? JSONEncoder().encode(all)).map { String(decoding: $0, as: UTF8.self) } ?? "").map { String(format: "%02x", $0) }.joined()
+        func digest(_ list: [String]) -> String { Nonce.sha256((try? JSONEncoder().encode(list)).map { String(decoding: $0, as: UTF8.self) } ?? "").map { String(format: "%02x", $0) }.joined() }
+        // What came later is added only where it is used, so posts approved before it still go on.
+        guard parts.contains(where: { $0.title != nil || $0.publishAt != nil }) else { return digest(all) }
+        var more = [digest(all)]
+        for p in parts {
+            more.append(p.title.map { "=" + $0 } ?? "")
+            more.append(p.publishAt.map { String(Int($0.timeIntervalSince1970)) } ?? "")
+        }
+        return digest(more)
     }
 }
 
@@ -71,8 +104,12 @@ public struct Part: Codable, Equatable, Sendable, Identifiable {
     public var fingerprint: String?
     /// Its size when it was sent.
     public var bytes: Int64?
+    /// YouTube: its own title, such as a Short's beside the long video.
+    public var title: String?
     public var caption: String?
     public var privacy: Privacy?
+    /// YouTube: private until then, and public from then on. YouTube does it, not this Mac.
+    public var publishAt: Date?
     public var state = State.draft
     public var progress: Double?
     /// What went wrong, or what the person has to do.
@@ -89,6 +126,33 @@ public struct Part: Codable, Equatable, Sendable, Identifiable {
 
     public init(id: String = "part_" + IDGenerator.newSeed(), platform: Platform, account: String? = nil, file: String, caption: String? = nil, privacy: Privacy? = nil) {
         (self.id, self.platform, self.account, self.file, self.caption, self.privacy) = (id, platform, account, file, caption, privacy ?? platform.privacies.first)
+    }
+
+    /// It failed for a reason that passes, such as no connection: it can go again as it is.
+    public var passes: Bool?
+    /// Approved, and waiting until the uploads before it are through.
+    public var isInLine: Bool { state == .sending && progress == nil }
+    /// This file to this account.
+    var target: String? { account.flatMap { a in fingerprint.map { "\(platform.rawValue) \(a) \($0)" } } }
+}
+
+extension [Post] {
+    /// What one click may go on with, of what was sent since `then`: what was stopped, and what failed for
+    /// a reason that passes. Not what a platform turned down or the person deleted
+    /// there, nor what has gone out from another post since.
+    public func goOn(since then: Date) -> [(post: Post, part: Part)] {
+        let sent = filter { !$0.isDraft }
+        var all: [(post: Post, part: Part)] = []
+        for p in sent {
+            let others = sent.filter { $0.id != p.id }.flatMap(\.parts)
+            let elsewhere = Set(others.filter { $0.state != .failed && $0.state != .stopped }.compactMap(\.target))
+            for part in p.parts where part.state == .stopped || (part.state == .failed && part.passes == true) {
+                guard let at = part.sent, at > then else { continue }
+                if let t = part.target, elsewhere.contains(t) { continue }
+                all.append((p, part))
+            }
+        }
+        return all.sorted { Post.earlier($0.post, $1.post) }
     }
 }
 
@@ -149,6 +213,21 @@ public final class PostBook: Sendable {
             if let there, !there.isDraft { throw EditorError(.conflict, "\(draft.id) was sent already; prepare a new post") }
             try write(draft)
             return there == known ? nil : there
+        }
+    }
+
+    /// The drafts in the queue, in its order.
+    public func queue() -> [Post] { all().filter(\.isQueued).sorted { ($0.queue ?? 0, $0.created, $0.id) < ($1.queue ?? 0, $1.created, $1.id) } }
+    /// The place after the last one.
+    public var end: Int { (queue().last?.queue ?? 0) + 1 }
+
+    /// Changes a draft as it is on disk now.
+    public func edit(draft id: String, _ edit: (inout Post) -> Void) throws {
+        try locked {
+            var p = try post(id)
+            guard p.isDraft else { throw EditorError(.conflict, "\(id) was sent already; prepare a new post") }
+            edit(&p)
+            try write(p)
         }
     }
 

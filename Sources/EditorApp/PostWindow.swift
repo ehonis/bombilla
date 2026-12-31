@@ -7,9 +7,9 @@ import UniformTypeIdentifiers
 
 /// What the last sheet shows. Nothing that changes under it changes the sheet.
 struct LastSight: Identifiable {
-    struct Row { var part: Part, account: String, file: VideoFile, picture: NSImage? }
-    let post: Post, rows: [Row]
-    var id: String { post.id }
+    struct Row { var post: Post, part: Part, account: String, file: VideoFile, picture: NSImage? }
+    let posts: [Post], rows: [Row]
+    var id: String { posts.map(\.id).joined() }
 }
 
 /// What the Post window shows and does.
@@ -24,6 +24,10 @@ final class PostModel {
     /// The draft being written, which may not be on disk yet; nil while a sent post is shown.
     var draft: Post? { didSet { if draft != oldValue { save() } } }
     private(set) var shown: String?
+    /// The page with the queue is open.
+    private(set) var showsQueue = false
+    /// The files of the queue as they are now; nil: it cannot be read.
+    private(set) var known: [String: VideoFile?] = [:]
     /// Videos to choose from in this draft, in the order they were added.
     private(set) var files: [VideoFile] = []
     private(set) var pictures: [String: NSImage] = [:]
@@ -53,6 +57,7 @@ final class PostModel {
     func watch() async {
         while !Task.isCancelled {
             if book.stamp != stamp { reload(); accounts.reload() }
+            if showsQueue { await readQueue() }
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
     }
@@ -67,18 +72,27 @@ final class PostModel {
     // MARK: choosing
 
     func new(_ paths: [String] = []) {
-        flush()
+        guard leave() else { return }
         var p = Post()
-        p.parts = Platform.allCases.filter(\.canPost).compactMap { f in accounts.list.first { $0.platform == f && $0.state == .connected }.map { Part(platform: f, account: $0.id, file: "") } }
-        (saved, files, notice, trouble) = (p, [], nil, nil)
+        p.parts = parts()
+        (saved, files, notice, trouble, showsQueue) = (p, [], nil, nil, false)
         (draft, shown) = (p, p.id)
         if !paths.isEmpty { Task { await add(paths) } }
     }
 
+    /// Whether the open draft is on disk, so that another page can take its place.
+    private func leave() -> Bool { flush(); return draft == nil || draft == saved }
+
+    /// One for each account that works.
+    private func parts() -> [Part] {
+        Platform.allCases.filter(\.canPost).compactMap { f in accounts.list.first { $0.platform == f && $0.state == .connected }.map { Part(platform: f, account: $0.id, file: "") } }
+    }
+
     func open(_ id: String) {
         // What saving had to say is about this draft, so it stays only with it.
-        if draft?.id != id { flush(); (notice, trouble) = (nil, nil) } else { flush() }
+        if draft?.id != id { guard leave() else { return }; (notice, trouble) = (nil, nil) } else { flush() }
         guard let p = try? book.post(id) else { return }
+        showsQueue = false
         show(p)
     }
 
@@ -93,7 +107,11 @@ final class PostModel {
     func again(_ p: Post) {
         flush()
         var d = Post(title: p.title, caption: p.caption)
-        d.parts = p.parts.map { Part(platform: $0.platform, account: $0.account, file: $0.file, caption: $0.caption, privacy: $0.privacy) }
+        d.parts = p.parts.map {
+            var n = Part(platform: $0.platform, account: $0.account, file: $0.file, caption: $0.caption, privacy: $0.privacy)
+            (n.title, n.publishAt) = ($0.title, $0.publishAt)
+            return n
+        }
         saved = nil
         (draft, shown, files) = (d, d.id, [])
         Task { await add(d.parts.map(\.file), choose: false) }
@@ -102,7 +120,7 @@ final class PostModel {
     func discard() {
         saving?.cancel()
         saving = nil
-        if let d = draft { try? book.discard(d.id) }
+        if let d = draft { try? book.discard(d.id); showsQueue = d.isQueued }
         (draft, saved, shown, files) = (nil, nil, nil, [])
         reload()
     }
@@ -142,11 +160,13 @@ final class PostModel {
         }
         guard draft?.id == id, var d = draft else { return }
         for i in d.parts.indices {
-            if (choose && !picked.contains(d.parts[i].id)) || d.parts[i].file.isEmpty { d.parts[i].file = d.parts[i].platform.pick(files)?.path ?? "" }
+            // Two cards of one channel each keep the video their title and caption are about.
+            let alone = !d.parts.contains { $0.id != d.parts[i].id && $0.platform == d.parts[i].platform && $0.account == d.parts[i].account }
+            if (choose && alone && !picked.contains(d.parts[i].id)) || d.parts[i].file.isEmpty { d.parts[i].file = d.parts[i].platform.pick(files, for: d.parts[i], of: d)?.path ?? "" }
             // The person is looking at the file as it is now.
             d.parts[i].fingerprint = file(d.parts[i])?.fingerprint
         }
-        if d.title.isEmpty, let f = files.first { d.title = (f.name as NSString).deletingPathExtension }
+        if d.title.isEmpty, let f = files.first { d.title = f.title }
         draft = d
     }
 
@@ -161,15 +181,17 @@ final class PostModel {
         files.removeAll { $0.path == f.path }
         guard var d = draft else { return }
         for i in d.parts.indices where d.parts[i].file == f.path {
-            let other = d.parts[i].platform.pick(files)
+            let other = d.parts[i].platform.pick(files, for: d.parts[i], of: d)
             (d.parts[i].file, d.parts[i].fingerprint) = (other?.path ?? "", other?.fingerprint)
         }
         draft = d
     }
 
+    private static let kinds: [UTType] = [.mpeg4Movie, .quickTimeMovie, .movie]
+
     func choose() {
         let panel = NSOpenPanel()
-        (panel.allowsMultipleSelection, panel.allowedContentTypes) = (true, [.mpeg4Movie, .quickTimeMovie, .movie])
+        (panel.allowsMultipleSelection, panel.allowedContentTypes) = (true, Self.kinds)
         panel.message = "Choose the finished video. Add a vertical and a horizontal version to give each platform its own"
         guard panel.runModal() == .OK else { return }
         Task { await add(panel.urls.map(\.path)) }
@@ -188,19 +210,48 @@ final class PostModel {
         }
     }
 
-    func add(_ p: Platform, _ a: Account?) {
-        let f = p.pick(files)
-        var part = Part(platform: p, account: a?.id, file: f?.path ?? "")
-        part.fingerprint = f?.fingerprint
-        draft?.parts.append(part)
+    func add(_ m: More) {
+        guard let d = draft else { return }
+        var part = Part(platform: m.platform, account: m.account?.id, file: "")
+        guard m.asks else {
+            let f = m.platform.pick(files, for: part, of: d)
+            (part.file, part.fingerprint) = (f?.path ?? "", f?.fingerprint)
+            draft?.parts.append(part)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.kinds
+        panel.message = "Choose the other video. A vertical one of up to 3 minutes becomes a Short"
+        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        Task {
+            await add([path], choose: false)
+            guard draft?.id == d.id, let f = files.first(where: { $0.path == path }) else { return }
+            (part.file, part.fingerprint) = (f.path, f.fingerprint)
+            picked.insert(part.id)
+            draft?.parts.append(part)
+        }
     }
 
-    /// Accounts the draft does not go to yet; a platform without one is there once.
-    var more: [(platform: Platform, account: Account?)] {
-        Platform.allCases.filter(\.canPost).flatMap { p -> [(platform: Platform, account: Account?)] in
+    /// One more place the draft can go to.
+    struct More {
+        var platform: Platform, account: Account?, name: String
+        /// It needs a video first.
+        var asks = false
+    }
+
+    /// Accounts the draft does not go to yet; a platform without one is there
+    /// once. A YouTube channel takes a Short and a long video in one post.
+    var more: [More] {
+        Platform.allCases.filter(\.canPost).flatMap { p -> [More] in
             let used = draft?.parts.filter { $0.platform == p } ?? [], there = accounts.list.filter { $0.platform == p }
-            if there.isEmpty { return used.isEmpty ? [(p, nil)] : [] }
-            return there.filter { a in !used.contains { $0.account == a.id } }.map { (p, $0) }
+            if there.isEmpty { return used.isEmpty ? [More(platform: p, account: nil, name: p.name)] : [] }
+            return there.compactMap { a in
+                let mine = used.filter { $0.account == a.id }, name = there.count > 1 ? " \(a.handle ?? a.name)" : ""
+                if mine.isEmpty { return More(platform: p, account: a, name: "\(p.name) \(a.handle ?? a.name)") }
+                guard p == .youtube, mine.allSatisfy({ !$0.file.isEmpty }) else { return nil }
+                if let f = p.pick(files.filter { f in !mine.contains { $0.file == f.path } }) { return More(platform: p, account: a, name: f.kind(p) + name) }
+                return More(platform: p, account: a, name: "Another YouTube video\(name)…", asks: true)
+            }
         }
     }
 
@@ -218,7 +269,7 @@ final class PostModel {
     var hurdle: String? {
         guard let d = draft, !d.parts.isEmpty else { return "Choose where it goes" }
         if d.parts.allSatisfy(\.file.isEmpty) { return "Choose a video" }
-        return d.parts.compactMap { p in self.checks(p).first(where: \.stops).map { "\(p.platform.name): \($0.text)" } }.first
+        return d.parts.compactMap { p in self.checks(p).first(where: \.stops).map { p.platform.says($0.text) } }.first
     }
     var ready: Bool { hurdle == nil }
 
@@ -236,20 +287,146 @@ final class PostModel {
             guard draft?.id == id else { return }
             await add(draft?.parts.map(\.file) ?? [], choose: false)
             if ready, let d = draft {
-                confirming = LastSight(post: d, rows: d.parts.compactMap { p in file(p).map { .init(part: p, account: account(p)?.label ?? "?", file: $0, picture: picture(p)) } })
+                confirming = LastSight(posts: [d], rows: d.parts.compactMap { p in file(p).map { .init(post: d, part: p, account: account(p)?.label ?? "?", file: $0, picture: picture(p)) } })
             }
         }
     }
 
+    // MARK: the queue
+
+    var queue: [Post] { posts.filter(\.isQueued).sorted { ($0.queue ?? 0, $0.created, $0.id) < ($1.queue ?? 0, $1.created, $1.id) } }
+    /// Sent today and not all there: on its way, or stopped somewhere.
+    var moving: [Post] {
+        posts.filter { p in !p.isDraft && p.parts.contains { [.sending, .processing].contains($0.state) || ($0.state.canRetry && ($0.sent ?? .distantPast).timeIntervalSinceNow > -86_400) } }
+            .sorted(by: Post.earlier)
+    }
+    var halted: [(post: Post, part: Part)] { posts.goOn(since: Date().addingTimeInterval(-86_400)) }
+
+    func openQueue() {
+        // Only what saving has to say now is about more than the draft that closes.
+        notice = nil
+        guard leave() else { return }
+        (draft, saved, shown, files, trouble, showsQueue) = (nil, nil, nil, [], nil, true)
+        reload()
+        Task { await readQueue() }
+    }
+
+    /// Into the queue or out of it, for the draft that is open.
+    func queueDraft(_ on: Bool) {
+        draft?.queue = on ? book.end : nil
+        if on { openQueue() }
+    }
+
+    func leaveQueue(_ p: Post) { change(p) { $0.queue = nil } }
+
+    func change(_ p: Post, _ edit: (inout Post) -> Void) {
+        do { try book.edit(draft: p.id, edit); trouble = nil } catch { trouble = "\(error)".capitalizedFirst }
+        reload()
+    }
+
+    /// One place up or down.
+    func move(_ p: Post, _ by: Int) {
+        var all = queue
+        guard let i = all.firstIndex(where: { $0.id == p.id }), all.indices.contains(i + by) else { return }
+        all.swapAt(i, i + by)
+        // Counted anew, since two can have the same number.
+        for (n, q) in all.enumerated() where q.queue != n + 1 { change(q) { $0.queue = n + 1 } }
+    }
+
+    func chooseMany() {
+        let panel = NSOpenPanel()
+        (panel.allowsMultipleSelection, panel.allowedContentTypes) = (true, Self.kinds)
+        panel.message = "Choose finished videos. Each becomes a post of its own in the queue"
+        guard panel.runModal() == .OK else { return }
+        Task { await queue(panel.urls.map(\.path)) }
+    }
+
+    /// Each video as a post of its own at the end of the queue.
+    func queue(_ paths: [String]) async {
+        var wrong: [String] = []
+        for path in paths {
+            do {
+                let f = try await VideoFile.read(path)
+                // Only tall ones go to the platforms that show nothing else.
+                var p = Post(title: f.title, parts: parts().filter { $0.platform == .youtube || f.isTall })
+                for i in p.parts.indices { (p.parts[i].file, p.parts[i].fingerprint) = (f.path, f.fingerprint) }
+                if p.parts.isEmpty { p.parts = [Part(platform: .youtube, file: f.path)] }
+                p.queue = book.end
+                try book.save(draft: p)
+            } catch { wrong.append("\(error)") }
+        }
+        trouble = wrong.isEmpty ? nil : wrong.joined(separator: "\n").capitalizedFirst
+        reload()
+    }
+
+    /// Reads what is new or changed: an export under the same name, or a disk that is back.
+    private func readQueue() async {
+        for path in Set(queue.flatMap(\.parts).map(\.file)) where !path.isEmpty {
+            if let there = known[path], there?.fingerprint == (try? VideoFile.mark(URL(fileURLWithPath: path))) { continue }
+            let f = try? await VideoFile.read(path)
+            known[path] = .some(f)
+            if let f, pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
+        }
+    }
+
+    func queued(_ p: Part) -> VideoFile? { known[p.file] ?? nil }
+    func queuedPicture(_ p: Part) -> NSImage? { queued(p).flatMap { pictures[$0.fingerprint + $0.path] } }
+
+    /// What keeps a post of the queue from going, or nil.
+    func hurdle(_ p: Post, in all: [Post]) -> String? {
+        if p.parts.isEmpty { return "Choose where it goes" }
+        // The first of two stays, so only what is before it counts.
+        if let t = p.twice(in: Array(all.prefix { $0.id != p.id })) { return "\(t.platform.name) gets the same video from another post in the queue" }
+        let before = all.prefix { $0.id != p.id }.flatMap(\.parts).map(\.id)
+        if p.parts.contains(where: { before.contains($0.id) }) { return "It is a copy of another post's file. Make it as a new post" }
+        for part in p.parts {
+            if part.file.isEmpty { return "\(part.platform.name): Choose a video" }
+            if known[part.file] == nil { return "Reading the video…" }
+            if part.fingerprint == nil, queued(part) != nil { return "\(part.platform.name): The video could not be read before. Open the post and look at it again" }
+            if let c = part.platform.checks(part, of: p, file: queued(part), account: account(part)).first(where: \.stops) { return part.platform.says(c.text) }
+        }
+        return nil
+    }
+
+    /// Those that can go, in their order.
+    var sendable: [Post] { let q = queue; return q.filter { hurdle($0, in: q) == nil } }
+
+    func askToSendQueue() {
+        guard !asking else { return }
+        (asking, notice) = (true, nil)
+        Task {
+            defer { asking = false }
+            await accounts.accounts.check()
+            accounts.reload()
+            reload()
+            await readQueue()
+            let all = sendable
+            guard showsQueue, !all.isEmpty else { return }
+            confirming = LastSight(posts: all, rows: all.flatMap { d in d.parts.compactMap { p in queued(p).map { .init(post: d, part: p, account: account(p)?.label ?? "?", file: $0, picture: queuedPicture(p)) } } })
+        }
+    }
+
+    func stopAll() { for p in moving { for part in p.parts where part.state == .sending { stop(part) } } }
+
+    func goOnWithAll() {
+        let all = halted
+        Task {
+            var wrong: [String] = []
+            for h in all { do { try await poster.retry(h.post.id, h.part.id) } catch { wrong.append("\(h.post.title): \(error)") } }
+            trouble = wrong.isEmpty ? nil : wrong.joined(separator: "\n")
+            reload()
+        }
+    }
+
     /// The click. Sends what stood on the sheet, whatever the draft says by now.
-    func send(_ seen: Post) {
+    func send(_ seen: [Post]) {
         confirming = nil
         saving?.cancel()
         saving = nil
         Task {
             do {
                 try await poster.send(seen)
-                if draft == nil || draft?.id == seen.id { (draft, saved, shown) = (nil, nil, seen.id) }
+                if !showsQueue, let one = seen.first, draft == nil || draft?.id == one.id { (draft, saved, shown) = (nil, nil, one.id) }
             } catch { trouble = "\(error)".capitalizedFirst }
             reload()
         }
@@ -290,6 +467,7 @@ struct PostView: View {
             PostList(model: model).frame(width: 210)
             Group {
                 if model.draft != nil { DraftView(model: model, showAccounts: showAccounts).id(model.shown) }
+                else if model.showsQueue { QueueView(model: model) }
                 else if let p = model.sent { SentView(model: model, post: p).id(p.id) }
                 else { Text("Make a new post, or choose one on the left.").quiet().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
@@ -299,7 +477,9 @@ struct PostView: View {
         .font(.system(size: 12))
         .foregroundStyle(Color(Theme.text))
         .task { await model.watch() }
-        .sheet(item: $model.confirming) { ConfirmView(model: model, sight: $0) }
+        .sheet(item: $model.confirming) { s in
+            if s.posts.count == 1, let p = s.posts.first { ConfirmView(model: model, sight: s, post: p) } else { ConfirmAllView(model: model, sight: s) }
+        }
     }
 }
 
@@ -309,9 +489,21 @@ private struct PostList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { model.new() } label: { Label("New post", systemImage: "plus").frame(maxWidth: .infinity) }.soft()
+            Button { model.openQueue() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "list.number").foregroundStyle(Color(Theme.quiet))
+                    Text("Queue")
+                    Spacer()
+                    if !model.queue.isEmpty { Text("\(model.queue.count)").font(Font(Theme.digits(11))).foregroundStyle(Color(Theme.quiet)) }
+                }
+                .padding(8)
+                .background(Color(Theme.control).opacity(model.showsQueue ? 1 : 0), in: .rect(cornerRadius: Theme.controlRadius, style: .continuous))
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    section("Drafts", model.posts.filter(\.isDraft))
+                    section("Drafts", model.posts.filter { $0.isDraft && !$0.isQueued })
                     section("Sent", model.posts.filter { !$0.isDraft })
                 }
             }
@@ -358,6 +550,7 @@ private struct DraftView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if model.draft?.isQueued == true { Button { model.openQueue() } label: { Label("Queue", systemImage: "chevron.left") }.soft(.bare) }
                     if let n = model.notice { Text(n).foregroundStyle(Color(Theme.agent)) }
                     if let n = model.draft?.note {
                         VStack(alignment: .leading, spacing: 3) {
@@ -374,7 +567,7 @@ private struct DraftView: View {
                         if !model.more.isEmpty {
                             HStack(spacing: 6) {
                                 ForEach(Array(model.more.enumerated()), id: \.offset) { _, m in
-                                    Button { model.add(m.platform, m.account) } label: { Label([m.platform.name, m.account?.handle ?? m.account?.name].compactMap(\.self).joined(separator: " "), systemImage: "plus") }.soft()
+                                    Button { model.add(m) } label: { Label(m.name, systemImage: "plus") }.soft()
                                 }
                             }
                         }
@@ -388,7 +581,13 @@ private struct DraftView: View {
                 Button("Discard") { discarding = true }.soft(.bare)
                 Spacer()
                 if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(2) } else if let h = model.hurdle { Text(h).quiet(11).lineLimit(2).multilineTextAlignment(.trailing) }
-                Button(model.asking ? "Checking…" : "Look over and post…") { model.askToSend() }.soft(.main).disabled(!model.ready || model.asking)
+                if model.draft?.isQueued == true {
+                    Button("Take out of the queue") { model.queueDraft(false) }.soft()
+                    Button("Done") { model.openQueue() }.soft(.main)
+                } else {
+                    Button("Add to the queue") { model.queueDraft(true) }.soft().disabled(!model.ready || model.asking)
+                    Button(model.asking ? "Checking…" : "Look over and post…") { model.askToSend() }.soft(.main).disabled(!model.ready || model.asking)
+                }
             }
             .padding(12)
             .background(Color(Theme.pane))
@@ -431,10 +630,12 @@ private struct PartCard: View {
     @Binding var part: Part
     let showAccounts: () -> Void
 
+    private func show(_ who: Privacy?, _ at: Date?) { model.draft?.show(part.id, to: who, from: at) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text(part.platform.name).font(.system(size: 13, weight: .semibold))
+                Text(model.file(part)?.kind(part.platform) ?? part.platform.name).font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Button { model.draft?.parts.removeAll { $0.id == part.id } } label: { Image(systemName: "xmark") }.soft(.bare).help("Do not post to \(part.platform.name)").accessibilityLabel("Do not post to \(part.platform.name)")
             }
@@ -452,19 +653,29 @@ private struct PartCard: View {
                         if model.file(part) == nil { Text(part.file.isEmpty ? "Choose a video" : (part.file as NSString).lastPathComponent).tag(part.file) }
                     }
                 }
-                if !part.platform.privacies.isEmpty {
-                    Picker("Who can see it", selection: $part.privacy) { ForEach(part.platform.privacies, id: \.self) { Text($0.words).tag(Privacy?.some($0)) } }
-                }
+                if !part.platform.privacies.isEmpty { WhoSees(part: part) { show($0, $1) } }
                 Spacer(minLength: 0)
             }
             .labelsHidden()
             .fixedSize(horizontal: false, vertical: true)
+            if part.publishAt != nil {
+                HStack(spacing: 8) {
+                    Text("Goes public").quiet(11)
+                    GoesPublic(part: part) { show($0, $1) }
+                    Text("YouTube does it, even if this Mac is off").quiet(11)
+                }
+            }
+            if part.title != nil { TextField("Its title on YouTube", text: Binding { part.title ?? "" } set: { part.title = $0 }).softInput() }
             if part.caption != nil {
                 CaptionField(text: Binding { part.caption ?? "" } set: { part.caption = $0 })
-                Button("Use the shared caption") { part.caption = nil }.buttonStyle(.plain).quiet(11)
-            } else {
-                Button("Its own caption") { part.caption = model.draft?.caption ?? "" }.buttonStyle(.plain).quiet(11)
             }
+            HStack(spacing: 14) {
+                if part.platform == .youtube {
+                    Button(part.title == nil ? "Its own title" : "Use the shared title") { part.title = part.title == nil ? model.draft?.title ?? "" : nil }
+                }
+                Button(part.caption == nil ? "Its own caption" : "Use the shared caption") { part.caption = part.caption == nil ? model.draft?.caption ?? "" : nil }
+            }
+            .buttonStyle(.plain).quiet(11)
             Checks(list: model.checks(part))
         }
         .padding(14)
@@ -493,7 +704,7 @@ private struct CaptionField: View {
     var body: some View { TextField("What to say with it", text: $text, axis: .vertical).lineLimit(3...10).softInput() }
 }
 
-private struct Thumbnail: View {
+struct Thumbnail: View {
     let image: NSImage?
     let tall: Bool
     var body: some View {
@@ -513,8 +724,7 @@ private struct Thumbnail: View {
 /// button has no shortcut: sending takes the person's click.
 private struct ConfirmView: View {
     var model: PostModel
-    let sight: LastSight
-    private var post: Post { sight.post }
+    let sight: LastSight, post: Post
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -528,10 +738,10 @@ private struct ConfirmView: View {
                         Thumbnail(image: row.picture, tall: row.file.isTall).frame(width: sight.rows.contains { !$0.file.isTall } ? 80 : 45)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                Text(p.platform.name).fontWeight(.semibold)
+                                Text(row.file.kind(p.platform)).fontWeight(.semibold)
                                 Text(row.account).lineLimit(1)
                             }
-                            Text(p.audience).foregroundStyle(Color(p.privacy == .private || p.platform == .tiktok ? Theme.soundLight : Theme.you))
+                            Text(p.audience).foregroundStyle(p.audienceColor)
                             Text("\(row.file.name), \(row.file.facts)").quiet(11).lineLimit(2).truncationMode(.middle)
                             if let l = LastLook.length(post.caption(p)) { Text(l).font(.system(size: 11)).foregroundStyle(Color(Theme.you)) }
                         }
@@ -543,8 +753,8 @@ private struct ConfirmView: View {
                     ForEach(sight.rows, id: \.part.id) { row in
                         let p = row.part
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("On \(p.platform.name), \(row.account)").quiet(11)
-                            if p.platform == .youtube { Text(post.title).fontWeight(.medium) }
+                            Text("On \(p.platform.name), \(row.account)\(row.file.kind(p.platform) == "YouTube Short" ? ", the Short" : "")").quiet(11)
+                            if p.platform == .youtube { Text(post.title(p)).fontWeight(.medium) }
                             Text(post.caption(p).isEmpty ? "No caption" : LastLook.shown(post.caption(p))).foregroundStyle(Color(post.caption(p).isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled)
                         }
                         .fixedSize(horizontal: false, vertical: true)
@@ -558,7 +768,7 @@ private struct ConfirmView: View {
             HStack {
                 Spacer()
                 Button("Go back") { model.confirming = nil }.soft().keyboardShortcut(.cancelAction)
-                Button(post.parts.allSatisfy { $0.platform == .tiktok } ? "Send the draft" : "Post") { model.send(post) }.soft(.main)
+                Button(post.parts.allSatisfy { $0.platform == .tiktok } ? "Send the draft" : "Post") { model.send([post]) }.soft(.main)
             }
         }
         .padding(20)
@@ -611,12 +821,15 @@ private struct SentPart: View {
                 Text(part.platform.name).font(.system(size: 13, weight: .semibold))
                 Text(part.accountName ?? "").quiet()
                 Spacer()
-                Text(part.state.words(part.platform)).foregroundStyle(part.state.color)
+                Text(part.words).foregroundStyle(part.state.color)
             }
+            if let t = part.title { Text(t).fontWeight(.medium) }
             if part.state == .sending {
                 HStack(spacing: 10) {
-                    ProgressView(value: part.progress ?? 0)
-                    Text("\(Int((part.progress ?? 0) * 100))%").font(Font(Theme.digits(11))).foregroundStyle(Color(Theme.quiet))
+                    if let n = part.progress {
+                        ProgressView(value: n)
+                        Text("\(Int(n * 100))%").font(Font(Theme.digits(11))).foregroundStyle(Color(Theme.quiet))
+                    } else { Text("It goes up when the videos before it are through."); Spacer() }
                     Button("Stop") { model.stop(part) }.soft()
                 }
             }
@@ -663,7 +876,7 @@ private extension String {
     var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }
 
-private extension Privacy {
+extension Privacy {
     var words: String {
         switch self {
         case .private: "Only you"
@@ -673,18 +886,28 @@ private extension Privacy {
     }
 }
 
-private extension Part {
+extension Part {
     /// Who will see it, in a few words.
     var audience: String {
         switch platform {
+        case .youtube where publishAt != nil: "Public on \(publishAt!.formatted(date: .abbreviated, time: .shortened)), private until then"
         case .youtube: "Seen by \(privacy?.words.lowercasedFirst ?? "?") (\(privacy?.rawValue ?? "?"))"
         case .instagram: "Public at once, as a Reel"
         case .tiktok: "A draft for your TikTok inbox. You post it on your phone"
         }
     }
+
+    /// Calm only where nobody else gets to see it.
+    var audienceColor: Color { Color(privacy == .private || platform == .tiktok ? Theme.soundLight : Theme.you) }
+
+    var words: String {
+        if isInLine { return "In line" }
+        if state == .posted, message == nil, let at = publishAt, at > Date() { return "Goes public \(at.formatted(date: .abbreviated, time: .shortened))" }
+        return state.words(platform)
+    }
 }
 
-private extension Part.State {
+extension Part.State {
     var symbol: String {
         switch self {
         case .draft: "pencil"
@@ -728,6 +951,15 @@ private extension Post {
     }
 }
 
-private extension VideoFile {
+extension Platform {
+    /// What stops a card, away from the card: with its platform's name, once.
+    func says(_ s: String) -> String { s.contains(name) ? s : "\(name): \(s)" }
+}
+
+extension VideoFile {
+    /// A title to start from.
+    var title: String { (name as NSString).deletingPathExtension.replacingOccurrences(of: "_", with: " ") }
+    /// What becomes of it there.
+    func kind(_ p: Platform) -> String { p == .youtube ? isShort ? "YouTube Short" : "YouTube video" : p.name }
     var facts: String { "\(width)×\(height), \(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))), \(bytes.formatted(.byteCount(style: .file)))" }
 }

@@ -48,6 +48,31 @@ When a sign-in ends or a permission is missing, the account says so and has a
 
 You can go on editing while it goes up. The Mac stays awake for it.
 
+### A Short and a long video together
+
+Add both files to one post. Below the YouTube card a button offers the second one,
+such as **YouTube Short**. Each card has its own video, who can see it, and if you like
+its own title and caption. YouTube decides by the file: vertical or square and up to
+3 minutes is a Short.
+
+### Several at once: the queue
+
+**Queue**, at the top left, takes any number of videos. **Add videos…** (or dropping files there)
+makes a post of each with the file's name as its title; **Edit** opens one to write its
+title and caption. **Add to the queue** puts a draft there too. **Look over and post all…**
+shows every upload with its account, file, caption and who can see it, and one click on
+that sheet sends them.
+
+They go up one after the other, in the order of the queue, so keep Bombilla open. When it
+closes, or the connection is gone for long, **Go on with all** takes it from there. A post that cannot go
+yet says why and stays in the queue; the others go.
+
+### Going public later
+
+For YouTube, **Everyone, at a set time** uploads the video as private, and YouTube makes it
+public at that time, even if this Mac is off. To change the time afterwards use YouTube Studio.
+Instagram and TikTok have no such thing for an app like this one.
+
 - **YouTube** starts as *Only you*. A vertical video of up to 3 minutes becomes a Short.
 - **Instagram** posts a Reel that is public at once: Instagram has no private posts to try
   with. It takes a few minutes to prepare the video before it is out.

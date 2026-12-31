@@ -49,6 +49,21 @@ struct Desk {
         #expect(try await d.connect(p).state == .connected)
     }
 
+    /// Facebook asks for Pages only the first time, so a sign-in without one is taken back.
+    @Test func aSignInWithoutAPageIsAskedAgain() async throws {
+        let d = try Desk(), back = "DELETE /\(InstagramSignIn.version)/me/permissions"
+        await d.fake.set { $0.linked = [] }
+        await #expect(throws: PostProblem.self) { try await d.connect(.instagram) }
+        #expect(await d.fake.calls.filter { $0 == back }.count == 1)
+        await d.fake.set { $0.linked = ["lantern"] }
+        #expect(try await d.connect(.instagram).state == .connected)
+        // One that works would end with it.
+        await d.fake.set { $0.linked = [] }
+        await #expect(throws: PostProblem.self) { try await d.connect(.instagram) }
+        #expect(await d.fake.calls.filter { $0 == back }.count == 1)
+        #expect(try d.book.accounts().map(\.state) == [.connected])
+    }
+
     @Test(arguments: Platform.allCases) func aPermissionLeftOutIsNamed(_ p: Platform) async throws {
         let d = try Desk()
         await d.fake.set { $0.refuses = [p.scopes[1]] }

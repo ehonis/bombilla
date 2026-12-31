@@ -348,6 +348,11 @@ say that something is posted before `post_get` does.
    Only YouTube has a `privacy`: an Instagram post is public at once, and TikTok gets
    a draft that the person posts on the phone.
    To change the draft, call it again with its `id`.
+   A Short and a long video go in one post as two entries for `youtube`, each with its `file` and
+   if needed its own `title`. `publishAt` (`"2027-01-31T18:00:00Z"`) keeps a YouTube video
+   private until then.
+   For several videos, prepare each with `"queue": true` and show them together with
+   `ui_post` and `"queue": true`: the person sends them with one click.
 4. `ui_post` with the `id` shows it to the person. Put what they should know in `note`.
 5. `post_get` tells what became of each platform, with links; `post_list` is the
    history. `processing` means the platform has it.

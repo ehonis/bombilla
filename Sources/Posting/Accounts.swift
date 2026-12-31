@@ -174,6 +174,11 @@ public actor Accounts {
         let people: [(remote: String, name: String, handle: String?, tokens: Tokens)]
         do { people = try await p.signIn.who(tokens, web) } catch let e as PostProblem where !missing.isEmpty && e.kind != .network {
             throw PostProblem(.permission, "\(p.name) signed you in without all permissions. Connect again and leave every box ticked. Missing: \(Self.short(missing))")
+        } catch let e as PostProblem where e.kind == .refused {
+            // Facebook asks which Pages only the first time an app is allowed. Left in
+            // place, a sign-in without one would come back the same every time.
+            if try !book.accounts().contains(where: { $0.platform == p }) { try? await p.signIn.revoke(tokens, app, web) }
+            throw e
         }
         guard !Task.isCancelled, signOuts[p] == before else { throw CancellationError() }
         return try add(p, people, missing: missing)
