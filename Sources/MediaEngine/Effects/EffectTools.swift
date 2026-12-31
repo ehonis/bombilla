@@ -50,6 +50,30 @@ public enum EffectTools {
         return .object(o)
     }
 
+    /// The command `effect.set` runs. The app asks for it too, to show a value
+    /// while it is dragged and to leave out a change that changes nothing.
+    public static func setting(_ args: Args, in p: Project) throws -> PutEffect {
+        let clip = EntityID(try args.requiredString("clip"))
+        let (ti, ci) = try p.locate(clip: clip)
+        let fxID = EntityID(try args.requiredString("effect"))
+        guard var fx = p.tracks[ti].clips[ci].effects.first(where: { $0.id == fxID }) else {
+            throw EditorError.invalid("clip \(clip) has no effect \(fxID)", parameter: "effect")
+        }
+        let m = try manifest(try args.string("swapTo") ?? fx.effect)
+        if let to = try args.string("swapTo") {
+            guard m.kind == fx.kind else { throw EditorError.invalid("\(to) is a \(m.kind.rawValue) effect; \(fx.effect) is \(fx.kind.rawValue)", parameter: "swapTo") }
+            let names = Set(m.parameters.map(\.name))
+            fx.params = fx.params.filter { names.contains($0.key) }
+            fx.effect = to
+        }
+        var given = try params(args)
+        try choices(args, m, into: &given)
+        fx.params = try m.resolve(given, over: fx.params)
+        if let d = try args.double("duration") { fx.duration = try m.checkDuration(d) }
+        if let e = try args.bool("enabled") { fx.enabled = e }
+        return PutEffect(clip: clip, instance: fx)
+    }
+
     public static func make(_ media: MediaContext) -> [Tool] {
         [
             Tool("effect.catalog", .read, "Installed effects with their kinds and parameters, plus plug-in folders that failed to load and why.") { _, _ in
@@ -100,29 +124,9 @@ public enum EffectTools {
                 Parameter("swapTo", .string, "Another effect id of the same kind; parameters with the same name are kept"),
             ] + ToolCatalog.writeOptions) { editor, args in
                 let session = try await editor.requireSession()
-                let p = await session.project
-                let clip = EntityID(try args.requiredString("clip"))
-                let (ti, ci) = try p.locate(clip: clip)
-                let fxID = EntityID(try args.requiredString("effect"))
-                guard var fx = p.tracks[ti].clips[ci].effects.first(where: { $0.id == fxID }) else {
-                    throw EditorError.invalid("clip \(clip) has no effect \(fxID)", parameter: "effect")
-                }
-                var m = try manifest(try args.string("swapTo") ?? fx.effect)
-                if let to = try args.string("swapTo") {
-                    m = try manifest(to)
-                    guard m.kind == fx.kind else { throw EditorError.invalid("\(to) is a \(m.kind.rawValue) effect; \(fx.effect) is \(fx.kind.rawValue)", parameter: "swapTo") }
-                    let names = Set(m.parameters.map(\.name))
-                    fx.params = fx.params.filter { names.contains($0.key) }
-                    fx.effect = to
-                }
-                var given = try params(args)
-                try choices(args, m, into: &given)
-                fx.params = try m.resolve(given, over: fx.params)
-                if let d = try args.double("duration") { fx.duration = try m.checkDuration(d) }
-                if let e = try args.bool("enabled") { fx.enabled = e }
-                let r = try await session.apply([PutEffect(clip: clip, instance: fx)], ifRevision: try args.int("ifRevision"),
-                                                dryRun: try args.bool("dryRun") ?? false)
-                return .object(["effect": try JSONValue(encoding: fx), "revision": .number(Double(r.revision))])
+                let put = try setting(args, in: await session.project)
+                let r = try await session.apply([put], ifRevision: try args.int("ifRevision"), dryRun: try args.bool("dryRun") ?? false)
+                return .object(["effect": try JSONValue(encoding: put.instance), "revision": .number(Double(r.revision))])
             },
         ]
     }

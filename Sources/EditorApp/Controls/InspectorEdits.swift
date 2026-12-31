@@ -1,6 +1,7 @@
 import AppKit
 import EditorCore
 import EditorKit
+import MediaEngine
 
 /// The one way a control's value reaches the project. Edits run one after the
 /// other, each against the project as it is by then, and one that would change
@@ -55,8 +56,9 @@ enum InspectorEdits {
         owner.endPreview()
     }
 
-    /// The project as the command `tool` would leave it, or nil when it would
-    /// be refused or is not a plain command.
+    /// The project as `tool` would leave it, or nil when it would be refused or
+    /// is neither a command nor `effect.set`, the one tool around a command
+    /// that a control sets its value with.
     static func result(of tool: String, _ args: [String: JSONValue], on p: Project) -> Project? {
         var next = p
         do {
@@ -64,7 +66,8 @@ enum InspectorEdits {
                 ? (args["commands"]?.arrayValue ?? []).compactMap { c in c["name"]?.stringValue.map { ($0, c["args"] ?? .object([:])) } }
                 : [(tool, .object(args))]
             for (name, a) in steps {
-                var command = try CommandRegistry.decode(name: name, arguments: JSONEncoder().encode(a))
+                var command: any EditorCommand = name == "effect.set" ? try EffectTools.setting(Args(a.objectValue ?? [:]), in: next)
+                    : try CommandRegistry.decode(name: name, arguments: JSONEncoder().encode(a))
                 try command.prepare(in: next)
                 try command.apply(to: &next)
             }
