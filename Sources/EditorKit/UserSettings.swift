@@ -294,6 +294,23 @@ public struct UserSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// How dragging on the timeline behaves. The buttons on the timeline's bar set these.
+    public struct TimelineSettings: Codable, Equatable, Sendable {
+        /// What a dropped clip does with the ones already there: makeRoom or
+        /// overwrite. Holding ⌘ does the other one for a drag.
+        public var landing = Landing.Mode.makeRoom
+        /// Dragged clips and edges catch on edges, markers and the playhead.
+        public var snapping = true
+
+        public init() {}
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self), d = TimelineSettings()
+            landing = try c.decodeIfPresent(Landing.Mode.self, forKey: .landing) ?? d.landing
+            snapping = try c.decodeIfPresent(Bool.self, forKey: .snapping) ?? d.snapping
+        }
+    }
+
     /// Small previews of footage, for when the originals are elsewhere.
     public struct FootageSettings: Codable, Equatable, Sendable {
         /// Longest side of a preview in pixels.
@@ -353,6 +370,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
     public var voice = VoiceSettings()
     public var preview = PreviewSettings()
     public var footage = FootageSettings()
+    public var timeline = TimelineSettings()
     /// By the name used for them in tools and menus.
     public var macs: [String: OtherMac] = [:]
 
@@ -389,6 +407,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         voice = try c.decodeIfPresent(VoiceSettings.self, forKey: .voice) ?? d.voice
         preview = try c.decodeIfPresent(PreviewSettings.self, forKey: .preview) ?? d.preview
         footage = try c.decodeIfPresent(FootageSettings.self, forKey: .footage) ?? d.footage
+        timeline = try c.decodeIfPresent(TimelineSettings.self, forKey: .timeline) ?? d.timeline
         macs = try c.decodeIfPresent([String: OtherMac].self, forKey: .macs) ?? [:]
     }
 

@@ -408,14 +408,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         agentPill.show(run)
     }
 
-    /// Applies a command from the window itself and shows the project as it is then.
-    func perform(_ command: any EditorCommand) async {
+    /// Applies commands from the window itself as one step and shows the project as it is then.
+    func perform(_ commands: [any EditorCommand]) async {
         guard let session = await runtime.editor.session else { return }
         do {
-            try await session.apply([command])
+            try await session.apply(commands)
             await load(session)
         } catch {
-            show("\(command.name): \(error)")
+            show("\(commands.first?.name ?? ""): \(error)")
             NSSound.beep()
         }
     }
@@ -450,7 +450,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     /// Clips copied with Cmd+C, pasted with Cmd+V.
     var copiedClips: [EntityID] = []
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
-    private(set) lazy var uiTools: [Tool] = appTools() + [perfTool()]
+    private(set) lazy var uiTools: [Tool] = appTools() + timelineTools() + [perfTool()]
 
     /// What the color and effects panels act on: the selected clips, or with
     /// nothing selected the footage clip under the playhead on the topmost
@@ -609,85 +609,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         Task { await runTool(tool, filled) }
     }
 
-    /// Imports files and puts them on the timeline, the way a person expects:
-    /// footage at the end of the main track (or where it was dropped),
-    /// pictures on a free overlay track and sound on a free audio track at
-    /// the playhead (or where dropped). Files already in the pool are placed
-    /// again. One undo step for the placing.
-    func importAndAppend(_ urls: [URL], at: Time? = nil, track dropTrack: EntityID? = nil) async {
-        guard let session = await runtime.editor.session else {
-            show("open or create a project first")
-            return
-        }
-        guard let r = await callTool("media.import", .object(["paths": .array(urls.map { .string($0.path) })])) else { return }
-        for f in r["failed"]?.arrayValue ?? [] { show("cannot import \(f["path"]?.stringValue ?? ""): \(f["error"]?.stringValue ?? "")") }
-        let p = await session.project
-        var ids = (r["added"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
-        ids += (r["alreadyInPool"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
-        await place(ids.compactMap { try? p.asset(EntityID($0)) }, in: p, at: at, track: dropTrack)
-    }
-
-    /// Puts files and layers of the pool on the timeline.
-    func place(_ assets: [MediaAsset], in p: Project, at: Time?, track dropTrack: EntityID?) async {
-        let commands = Self.placement(assets, in: p, at: at, playhead: timeline.pendingSeek ?? runtime.player.currentTime, dropTrack: dropTrack)
-        if !commands.isEmpty { await runTool("batch.apply", .object(["commands": .array(commands)])) }
-        if at == nil { timeline.zoomToFit() }
-    }
-
-    /// clip.add (and track.add) commands that place `assets`; pure, so the
-    /// self-test can check it.
-    static func placement(_ assets: [MediaAsset], in p: Project, at: Time?, playhead: Time, dropTrack: EntityID?) -> [JSONValue] {
-        var commands: [JSONValue] = []
-        var tracks = p.tracks
-        var made = 0
-        // Ranges taken by clips placed in this same drop, per track.
-        var taken: [EntityID: [TimeRange]] = [:]
-        func free(_ t: Track, _ r: TimeRange) -> Bool {
-            !t.locked && t.overlapping(r).isEmpty && !(taken[t.id] ?? []).contains { $0.start < r.end && r.start < $0.end }
-        }
-        func add(_ asset: MediaAsset, track: EntityID, start: Time?) {
-            var a: [String: JSONValue] = ["track": .string(track.raw), "asset": .string(asset.id.raw)]
-            if let start { a["start"] = .number(start.seconds) }
-            commands.append(.object(["name": .string("clip.add"), "args": .object(a)]))
-        }
-        var cursor = at ?? playhead
-        for asset in assets where !asset.isHyperFrames {
-            let length = asset.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : asset.info.duration
-            let footage = asset.info.video != nil && !asset.isImage && asset.layer == nil
-            let wanted: TrackKind = footage ? .main : asset.info.video != nil ? .overlay : .audio
-            let range = TimeRange(start: cursor, duration: length)
-            // Dropped on a track that can hold it.
-            if let d = dropTrack, let t = tracks.first(where: { $0.id == d }),
-               (t.kind == .audio) == (wanted == .audio), !t.locked {
-                add(asset, track: t.id, start: t.kind == .main && at == nil ? nil : cursor)
-                taken[t.id, default: []].append(range)
-                cursor = cursor + length
-                continue
-            }
-            // Footage: the end of the main track, or at a given time on the
-            // main track when it is free there, else on a free overlay track.
-            if wanted == .main, let main = tracks.first(where: { $0.kind == .main }), at == nil || free(main, range) {
-                add(asset, track: main.id, start: at.map { _ in cursor })
-                if at != nil { taken[main.id, default: []].append(range); cursor = cursor + length }
-                continue
-            }
-            let kind: TrackKind = wanted == .main ? .overlay : wanted
-            if let t = tracks.first(where: { $0.kind == kind && free($0, range) }) {
-                add(asset, track: t.id, start: cursor)
-                taken[t.id, default: []].append(range)
-            } else {
-                made += 1
-                let id = EntityID("track_\(kind.rawValue)_\(Int(Date().timeIntervalSince1970))_\(made)")
-                let name = kind == .audio ? "Audio \(tracks.filter { $0.kind == .audio }.count + 1)" : "Overlay \(tracks.filter { $0.kind == .overlay }.count + 1)"
-                commands.append(.object(["name": .string("track.add"), "args": .object(["kind": .string(kind.rawValue), "id": .string(id.raw), "name": .string(name)])]))
-                tracks.append(Track(id: id, kind: kind, name: name))
-                add(asset, track: id, start: cursor)
-                taken[id, default: []].append(range)
-            }
-        }
-        return commands
-    }
-
     // MARK: keys
 
     private func installKeys() {
@@ -699,6 +620,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
                 guard let self, windowNumber == self.window?.windowNumber,
                       !(self.window?.firstResponder is NSText) else { return false }
                 if key == "escape", self.timeline.cancelDrag() { return true }
+                if key == "return", self.mediaPanel.isListFocused { self.mediaPanel.addAtPlayhead(); return true }
                 if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
                 return self.handleKey(key)
             }
@@ -775,6 +697,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         if lengthLabel.stringValue != length { lengthLabel.stringValue = length }
         timeline.playing = p.isPlaying
         timelineBar.show(timeline.pixelsPerSecond)
+        // An agent may have changed them through settings.set.
+        dragSettingsChanged(updating: false)
         if p.isPlaying != playButtonShowsPause {
             playButtonShowsPause = p.isPlaying
             playButton.playing = p.isPlaying

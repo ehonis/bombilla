@@ -694,7 +694,7 @@ extension MainWindowController {
                 return p.tracks.contains { t in t.kind == .overlay && t.clips.contains { $0.asset == a.id && abs($0.start.seconds - 1) < frame } }
             }
             check("import a picture: on an overlay track at the playhead", ok)
-            await importAndAppend([URL(fileURLWithPath: path)], at: Time(seconds: 20), track: ov)
+            await drop([URL(fileURLWithPath: path)], at: Time(seconds: 20), track: ov)
             ok = await until { await self.currentProject()?.tracks.first { $0.id == ov }?.clips.contains { abs($0.start.seconds - 20) < frame } == true }
             check("a file dropped on a track goes there at the drop time", ok)
 
