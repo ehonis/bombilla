@@ -217,6 +217,8 @@ final class PictureOverlay: NSView, TakesKeys {
         let up = CGVector(dx: (cs[1].y - cs[0].y) / length, dy: -(cs[1].x - cs[0].x) / length)
         func at(_ d: CGFloat) -> CGPoint { CGPoint(x: top.x + up.dx * d, y: top.y + up.dy * d) }
         let safe = bounds.insetBy(dx: 14, dy: 14)
+        // A player still without a size, or too small for a handle.
+        guard !safe.isEmpty else { return }
         rotateAnchorPoint = top
         if safe.contains(at(22)) { rotateHandlePoint = at(22); return }
         if safe.contains(at(-18)) { rotateHandlePoint = at(-18); return }
@@ -614,23 +616,29 @@ final class PictureOverlay: NSView, TakesKeys {
             for i in 0..<4 {
                 let a = cs[i], b = cs[(i + 1) % 4]
                 let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)).insetBy(dx: -8, dy: -8)
-                addCursorRect(r.intersection(bounds), cursor: abs(a.x - b.x) > abs(a.y - b.y) ? .resizeUpDown : .resizeLeftRight)
+                addCursor(r, abs(a.x - b.x) > abs(a.y - b.y) ? .resizeUpDown : .resizeLeftRight)
             }
             return
         }
         if mode == .mask {
             guard let m = clip?.mask else { return }
-            addCursorRect(maskGeometry(m).rect.intersection(bounds), cursor: .openHand)
+            addCursor(maskGeometry(m).rect, .openHand)
             return
         }
         for o in outlines where o.part != .clip {
             let xs = o.corners.map(\.x), ys = o.corners.map(\.y)
-            let r = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!).intersection(bounds)
-            if !r.isNull && !r.isEmpty { addCursorRect(r, cursor: .openHand) }
+            let r = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+            addCursor(r, .openHand)
         }
         if let rh = rotateHandlePoint {
-            let r = CGRect(x: rh.x - 10, y: rh.y - 10, width: 20, height: 20).intersection(bounds)
-            if !r.isNull && !r.isEmpty { addCursorRect(r, cursor: .pointingHand) }
+            addCursor(CGRect(x: rh.x - 10, y: rh.y - 10, width: 20, height: 20), .pointingHand)
         }
+    }
+
+    /// The cursor over the part of `r` that is in view. Nothing is in view of a
+    /// shape outside the player, and AppKit ends the app for a null rect.
+    private func addCursor(_ r: CGRect, _ cursor: NSCursor) {
+        let seen = r.intersection(bounds)
+        if !seen.isEmpty { addCursorRect(seen, cursor: cursor) }
     }
 }
