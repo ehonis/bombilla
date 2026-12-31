@@ -382,6 +382,14 @@ settings folder, a draft first and the history afterwards.
 - **YouTube** takes the file in pieces of 8 MB (resumable upload). The video exists
   once the last byte is there. `privacyStatus` is always sent, since a video
   without it is public, and starts as private.
+- **Instagram** gets the file from this Mac too: a container that nobody sees
+  (`upload_type=resumable`), the file in one request that goes on where it broke off, a
+  wait until Meta says `FINISHED`, and then `media_publish`. Only that last request puts it out. A container
+  can say that it was published, so after a lost answer it is asked. Anything but
+  "published", "error" or "expired" is not a no: the part is `unsure`, and the person
+  looks. Sending again starts by asking the same
+  container, so a late "published" still counts. A caption
+  Meta dropped is told. Nothing is ever put on a public address.
 
 ## Color engine
 

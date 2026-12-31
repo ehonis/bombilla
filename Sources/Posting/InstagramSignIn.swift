@@ -70,12 +70,14 @@ struct InstagramSignIn: SignIn {
     static func problem(_ r: Reply) -> PostProblem {
         let e = r.json["error"], code = e?["code"]?.intValue ?? 0
         let why = [e?["error_user_title"]?.stringValue, e?["error_user_msg"]?.stringValue ?? e?["message"]?.stringValue].compactMap(\.self).joined(separator: ": ")
+        // The same code 4 also says "too many calls".
+        if e?["error_subcode"]?.intValue == 2_207_051 { return PostProblem(.refused, "Instagram stopped this as possible spam: \(why)") }
         switch code {
         case 190, 102, 463, 467: return PostProblem(.signIn, "Meta ended the sign-in. Connect again")
         case 10, 200...299: return PostProblem(.permission, "Meta says a permission is missing. Connect again and allow everything. \(why)")
         case 101, 1 where why.contains("client secret"): return PostProblem(.signIn, "Meta does not know this App ID and secret. Check them under Accounts")
-        case 1, 2, 4, 17, 32, 613: return PostProblem(.busy, "Instagram is busy: \(why)")
-        case 9: return PostProblem(.refused, "Instagram allows 100 posts in 24 hours through apps, and that is used up")
+        case -1, 1, 2, 4, 17, 32, 613: return PostProblem(.busy, "Instagram is busy: \(why)")
+        case 9: return PostProblem(.refused, "this account has made as many posts through apps as Instagram allows in 24 hours. Try again tomorrow")
         default: return PostProblem(r.status >= 500 ? .busy : .refused, "Instagram said: \(why.isEmpty ? "status \(r.status)" : why)")
         }
     }
