@@ -2,6 +2,7 @@ import AppKit
 import EditorCore
 import EditorKit
 import MediaEngine
+import Posting
 
 /// Tools only the app has, for what the owner sees: the timeline's
 /// selection and zoom, and a self-test that works the real window with
@@ -120,7 +121,7 @@ extension MainWindowController {
                 }
                 return .object(["window": .string(name)])
             },
-            Tool("ui.post", .manage, "Show the person a draft from post_prepare in the Post window, or the window itself. They look at account, video, caption and privacy, and send it themselves: nothing else can.", [
+            Tool("ui.post", .manage, "Show the person a draft from post_prepare in the Post window, or the window itself. They look at account, video, caption and privacy, and send it, or tell you to (post_send).", [
                 Parameter("id", .string, "Post id"),
                 Parameter("queue", .boolean, "Show the queue, where they send several with one click"),
             ]) { _, args in
@@ -131,6 +132,11 @@ extension MainWindowController {
                     app.showPost(nil)
                     return .object(["window": .string("Post"), "post": id.map { .string($0) } ?? .null])
                 }
+            },
+            PostTools.send((NSApp.delegate as! AppDelegate).posting.poster) {
+                await MainActor.run { (NSApp.delegate as? AppDelegate)?.posting.flush() }
+            } after: { posts, who in
+                await MainActor.run { for p in posts { Notices.posted(p, by: who) } }
             },
             Tool("ui.comment", .manage, "Ask the person for a comment on the playhead or the marked range, as ⇧M does. To write one yourself use comment_add.") { _, _ in
                 await MainActor.run { DispatchQueue.main.async { w.value.askForComment() }; return .object(["asked": .bool(true)]) }

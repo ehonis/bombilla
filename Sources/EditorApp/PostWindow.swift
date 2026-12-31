@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 struct LastSight: Identifiable {
     struct Row { var post: Post, part: Part, account: String, file: VideoFile, picture: NSImage? }
     let posts: [Post], rows: [Row]
-    var id: String { posts.map(\.id).joined() }
+    var id: String { "sheet " + posts.map(\.id).joined() }
 }
 
 /// What the Post window shows and does.
@@ -18,6 +18,11 @@ final class PostModel {
     @ObservationIgnored let poster: Poster
     let accounts: AccountsModel
     /// Asks how to export the open project; the export it returns gives the finished file.
+    /// The Post window is the one the person has in front.
+    @ObservationIgnored var inFront: () -> Bool = { false }
+    @ObservationIgnored private let onlooker: Onlooker
+    /// Whether an agent could post the open draft now, where agents may.
+    private(set) var forAgents: String?
     @ObservationIgnored var export: () -> (@MainActor () async -> String?)? = { nil }
 
     private(set) var posts: [Post] = []
@@ -29,7 +34,7 @@ final class PostModel {
     /// The files of the queue as they are now; nil: it cannot be read.
     private(set) var known: [String: VideoFile?] = [:]
     /// Videos to choose from in this draft, in the order they were added.
-    private(set) var files: [VideoFile] = []
+    private(set) var files: [VideoFile] = [] { didSet { if files != oldValue { startReading() } } }
     private(set) var pictures: [String: NSImage] = [:]
     /// An agent changed the draft that is open.
     private(set) var notice: String?
@@ -39,7 +44,14 @@ final class PostModel {
     private(set) var trouble: String?
     private(set) var exporting = false
     /// Exactly what the person is asked to confirm, and what then goes out.
-    var confirming: LastSight?
+    var confirming: LastSight? { didSet { startReading() } }
+    /// Beginnings and ends of pages that are in sight, and those that were since the page came up.
+    @ObservationIgnored var inSight: Set<Edge> = []
+    @ObservationIgnored private var read: Set<Edge> = []
+    @ObservationIgnored private var lastInSight: Set<Edge> = []
+    /// The page is another one, or longer, before the edges in sight say so.
+    private func startReading() { (read, lastInSight) = ([], []) }
+    struct Edge: Hashable { var page: String, end: Bool }
 
     private var saved: Post?
     private var saving: Task<Void, Never>?
@@ -47,7 +59,7 @@ final class PostModel {
     private var book: PostBook { poster.book }
 
     init(_ poster: Poster, accounts: AccountsModel) {
-        (self.poster, self.accounts) = (poster, accounts)
+        (self.poster, self.accounts, onlooker) = (poster, accounts, Onlooker(accounts.accounts))
         reload()
     }
 
@@ -58,8 +70,26 @@ final class PostModel {
         while !Task.isCancelled {
             if book.stamp != stamp { reload(); accounts.reload() }
             if showsQueue { await readQueue() }
+            look()
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
+    }
+
+    /// What is in full before the person: the sheet, or the open draft as it is on disk.
+    private func look() {
+        let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
+        let any = CGEventType(rawValue: ~0)!, front = inFront(), page = confirming?.id ?? draft?.id ?? ""
+        // Twice in a row: the first time can still be the page as it was before a change.
+        if front { read.formUnion(inSight.intersection(lastInSight)) }
+        lastInSight = inSight
+        let whole = read.isSuperset(of: [Edge(page: page, end: false), Edge(page: page, end: true)])
+        onlooker.look(at: there.filter(accounts.letsAgents), inFront: front, inFull: whole, input: Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)))
+        let say: String? = draft.flatMap { d in
+            guard accounts.letsAgents(d), !d.parts.contains(where: posts.sent) else { return nil }
+            if d == saved, onlooker.has(d) { return "You have seen it, so an agent can post it when you say so" }
+            return whole || accounts.letsUnseen(d) ? nil : "Scroll to its end, and an agent can post it when you say so"
+        }
+        if say != forAgents { forAgents = say }
     }
 
     private func reload() {
@@ -98,6 +128,7 @@ final class PostModel {
 
     private func show(_ p: Post) {
         shown = p.id
+        startReading()
         guard p.isDraft else { draft = nil; return }
         (saved, draft, files) = (p, p, [])
         Task { await add(p.parts.map(\.file).filter { !$0.isEmpty }, choose: false) }
@@ -120,7 +151,7 @@ final class PostModel {
     func discard() {
         saving?.cancel()
         saving = nil
-        if let d = draft { try? book.discard(d.id); showsQueue = d.isQueued }
+        if let d = draft { try? book.discard(d.id); accounts.accounts.forgetSeen(d.id); showsQueue = d.isQueued }
         (draft, saved, shown, files) = (nil, nil, nil, [])
         reload()
     }
@@ -457,7 +488,7 @@ final class PostModel {
     }
 }
 
-/// File › Post: drafts, what was sent, and the one button that sends.
+/// File › Post: drafts, what was sent, and the button that sends.
 struct PostView: View {
     @Bindable var model: PostModel
     let showAccounts: () -> Void
@@ -573,6 +604,7 @@ private struct DraftView: View {
                         }
                     }
                 }
+                .edges(of: model.shown ?? "", model)
                 .padding(20)
                 .frame(maxWidth: 640, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -581,6 +613,7 @@ private struct DraftView: View {
                 Button("Discard") { discarding = true }.soft(.bare)
                 Spacer()
                 if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(2) } else if let h = model.hurdle { Text(h).quiet(11).lineLimit(2).multilineTextAlignment(.trailing) }
+                else if let s = model.forAgents { Text(s).font(.system(size: 11)).foregroundStyle(Color(Theme.agent)).lineLimit(2).multilineTextAlignment(.trailing) }
                 if model.draft?.isQueued == true {
                     Button("Take out of the queue") { model.queueDraft(false) }.soft()
                     Button("Done") { model.openQueue() }.soft(.main)
@@ -701,7 +734,20 @@ private struct Checks: View {
 
 private struct CaptionField: View {
     @Binding var text: String
-    var body: some View { TextField("What to say with it", text: $text, axis: .vertical).lineLimit(3...10).softInput() }
+    var body: some View { TextField("What to say with it", text: $text, axis: .vertical).lineLimit(3...).softInput() }
+}
+
+extension View {
+    /// Tells the model when the beginning and the end of this page are in sight.
+    func edges(of page: String, _ model: PostModel) -> some View {
+        func mark(_ end: Bool) -> some View {
+            let e = PostModel.Edge(page: page, end: end)
+            return Color.clear.frame(height: 1)
+                .onScrollVisibilityChange(threshold: 0.5) { if $0 { model.inSight.insert(e) } else { model.inSight.remove(e) } }
+                .onDisappear { model.inSight.remove(e) }
+        }
+        return overlay(alignment: .top) { mark(false) }.overlay(alignment: .bottom) { mark(true) }
+    }
 }
 
 struct Thumbnail: View {
@@ -760,6 +806,7 @@ private struct ConfirmView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .edges(of: sight.id, model)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -795,6 +842,12 @@ private struct SentView: View {
                     }
                     Spacer()
                     Button("Use for a new post") { model.again(post) }.soft(.bare)
+                }
+                if let who = post.sentBy {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Sent by \(who)").font(.system(size: 11)).foregroundStyle(Color(Theme.agent))
+                        if let a = post.asked { Text("You said: \(a)").textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+                    }
                 }
                 if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)) }
                 ForEach(post.parts) { SentPart(model: model, post: post, part: $0) }

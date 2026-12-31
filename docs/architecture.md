@@ -352,10 +352,26 @@ A post is one title and caption with a part for each platform: account, file, it
 own caption, privacy, and what became of it. Each is a file in `posts` in the
 settings folder, a draft first and the history afterwards.
 
-- **Only the person sends.** Tools get `PostBook`: they write drafts and read
-  what happened. `Poster` sends. Only the app makes one, and only a button in the
-  Post window calls `send` or `retry`. There is no tool, command, setting or key for it, so
-  a batch or a key binding cannot reach one either.
+- **The person decides what goes out.** Tools get `PostBook`: they write drafts and read
+  what happened. `Poster` sends, and only the app makes one. A button in the
+  Post window calls `send` or `retry`; for agents there is one tool, `post.send`, which only the
+  app has. `post.prepare` never sends, whatever it is given.
+- **An agent posts only within the person's rule** (`Agents.swift`). Each account has one: never
+  (the default), what the person has looked at, or also unseen when they say so; up to which
+  privacy, where a time to go public counts as public; and how many in 24 hours. It is set in the
+  Accounts window and nowhere else. What counts is in the Keychain, with a copy in `accounts.json` for
+  `account.list`. `Poster.allow` asks for all of it before the files are read and again right
+  before the first one goes, with the draft as it is on disk by then, and the count is written before
+  sending. An agent cannot send a file to an account that was sent there before (the same file, or one of the
+  same size), whatever became of it: going on with one that failed or was stopped is the person's. A new export of the same
+  film is another file, and is not noticed.
+- **A look is a digest.** When a draft has been in the front window for two seconds, from its
+  beginning to its end, and somebody has used the mouse or keyboard since it came up, the digest of its content is kept in the Keychain
+  (`Onlooker`). Any change makes another digest, so it needs another look. An agent can open the
+  window with `ui.post`, which is why that alone does not count.
+- **What the app cannot know** is whether the person really said it. `asked` holds their words as the
+  agent gives them, shown with the post, and the Mac tells them at once that an agent posts. A program that
+  can click on the Mac's screen, or write to the person's Keychain, can do all that the person can.
 - **What was on the screen goes out.** The button hands over the post the person
   was shown, not the one on disk, so a draft an agent changes meanwhile changes
   nothing. Any program can write the files of posts, so a digest of what was
@@ -366,8 +382,7 @@ settings folder, a draft first and the history afterwards.
 - **The queue is drafts with a number.** `Post.queue` is a place in it, so an agent can
   fill it and nothing else changes: the person looks over all of them on one sheet, and
   `Poster.send` takes what stood there. It checks every post first, and when one cannot go
-  none does. Sending from a list without that sheet, or a queue that sends by
-  itself, would break the rule above.
+  none does. A queue that sends by itself would break the rule above.
 - **One upload at a time to each platform**, in the order of the clicks (`Poster.turn`). Ten at once would
   share the line until every one is slow. A part without `progress` waits for its turn. One that
   fails or is stopped leaves the line, and one that may be out is asked about

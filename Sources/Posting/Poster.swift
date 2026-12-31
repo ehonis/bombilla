@@ -107,13 +107,13 @@ private final class Meter: @unchecked Sendable {
 }
 
 /// Sends posts and follows them. The app has the only one and gives it to the
-/// Post window; tools get a `PostBook`.
+/// Post window and to `post.send`, which asks `allow` first; other tools get a `PostBook`.
 ///
 /// The files of posts can be written by any program, so what the person
 /// approved is sealed in the Keychain, and a part goes on only as it was then.
 public actor Poster {
     public nonisolated let book: PostBook
-    private nonisolated let accounts: Accounts
+    nonisolated let accounts: Accounts
     private let pace: Double
     private var running: [String: Task<Void, Never>] = [:]
     /// Parts that go up or wait to: each platform takes one after the other, so
@@ -145,7 +145,10 @@ public actor Poster {
     public func send(_ seen: Post) async throws { try await send([seen]) }
 
     /// Several at once, as the person was shown them. When one cannot go, none does.
-    public func send(_ seen: [Post]) async throws {
+    public func send(_ seen: [Post]) async throws { try await send(seen) { _ in } }
+
+    /// `last` can still say no, right before the first one goes; `before` is waited for ahead of it.
+    func send(_ seen: [Post], before: @Sendable () async -> Void = {}, last: ([Post]) throws -> Void) async throws {
         try own()
         guard !seen.isEmpty, Set(seen.map(\.id)).count == seen.count else { throw EditorError(.invalid, "a post is there twice") }
         // What is on its way, and its upload, goes by the part's id.
@@ -160,12 +163,15 @@ public actor Poster {
                 posts.append(try await checked(p))
             } catch let e as EditorError where seen.count > 1 { throw EditorError(e.code, "\(p.title): \(e.message)") }
         }
+        await before()
         // Another click can have sent one while the files were read. Nothing waits from here on.
         for p in posts { if let there = try? book.post(p.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") } }
         // All of what can go wrong for one goes first.
+        try last(posts)
         for post in posts { try approve(post) }
         for post in posts {
             try book.send(post)
+            accounts.forgetSeen(post.id)
             for p in post.parts { start(post, p) }
         }
     }
@@ -183,6 +189,8 @@ public actor Poster {
             if let c = p.platform.checks(p, of: post, file: file, account: account).first(where: \.stops) { throw EditorError(.invalid, "\(p.platform.name): \(c.text)") }
             (post.parts[i].state, post.parts[i].sent, post.parts[i].accountName, post.parts[i].progress) = (.sending, Date(), account?.label, nil)
             post.parts[i].bytes = file?.bytes
+            // A draft has got nowhere yet, whatever its file says.
+            (post.parts[i].remote, post.parts[i].link, post.parts[i].committed, post.parts[i].arrived, post.parts[i].finished) = (nil, nil, false, nil, nil)
         }
         return post
     }

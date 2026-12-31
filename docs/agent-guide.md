@@ -336,11 +336,13 @@ you did, and `resolve` it. Ask your own questions the same way with
 
 ## Posting a finished video
 
-You prepare a post, and the person sends it. Nothing you can call sends one, so never
+Staging and posting are two steps. Stage a post, show it, and stop there: the person
+sends it, or tells you to. "Get this ready for YouTube" asks for the first step only. Never
 say that something is posted before `post_get` does.
 
-1. `account_list` says which accounts there are and whether they work. Only the
-   person signs in: `ui_window` with `accounts` opens the place for it.
+1. `account_list` says which accounts there are, whether they work, and in `agents` what you
+   may do there. Only the person signs in and changes that: `ui_window` with `accounts` opens the
+   place for it.
 2. Export with the `social` preset, one file for each shape the platforms need.
 3. `post_prepare` with a `title`, a `caption` and one entry in `platforms` for each:
    `{"platform": "youtube", "file": "/path/film.mp4", "privacy": "private"}`. Each can have
@@ -354,7 +356,13 @@ say that something is posted before `post_get` does.
    For several videos, prepare each with `"queue": true` and show them together with
    `ui_post` and `"queue": true`: the person sends them with one click.
 4. `ui_post` with the `id` shows it to the person. Put what they should know in `note`.
-5. `post_get` tells what became of each platform, with links; `post_list` is the
+5. When the person says to post it, `post_send` with its `ids` and in `asked` what they said. It
+   works where `agents` is `afterLook` or `whenAsked`, for the exact version they looked at in
+   the Post window, to its end: after any change, show it again. Show each one with its own `id`; the list of
+   the queue is not a look, only the sheet behind *Look over and post all…* is. Otherwise they send it themselves. `withoutLook` is for one
+   case: they told you to stage and post in one go, and the account has `whenAsked`. A refusal says
+   what to do. Do not look for a way around one.
+6. `post_get` tells what became of each platform, with links; `post_list` is the
    history. `processing` means the platform has it.
    `waiting` means a TikTok draft is in the person's inbox, not posted yet. `unsure` means nobody knows whether
    it arrived: ask the person to look, and do not prepare it again before they have.

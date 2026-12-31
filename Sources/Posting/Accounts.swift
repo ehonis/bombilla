@@ -23,6 +23,8 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
     /// Why it cannot post, and what to do.
     public var problem: String?
     public var connected: Date
+    /// What agents may do there, for them to read. What counts is in the Keychain.
+    public var agents: AgentRule?
 
     public var label: String { handle.map { "\(name) (\($0))" } ?? name }
 }
@@ -189,7 +191,7 @@ public actor Accounts {
         for who in people {
             let old = try book.accounts().first { $0.platform == p && $0.remote == who.remote }
             // The same after a sign-out and back, so posts it sent can still be asked about.
-            var a = Account(id: old?.id ?? "\(p.rawValue)_\(Nonce.base64url(Nonce.sha256(who.remote)).prefix(8))", platform: p, remote: who.remote, name: who.name, handle: who.handle, connected: Date())
+            var a = Account(id: old?.id ?? "\(p.rawValue)_\(Nonce.base64url(Nonce.sha256(who.remote)).prefix(8))", platform: p, remote: who.remote, name: who.name, handle: who.handle, connected: Date(), agents: old?.agents)
             if !missing.isEmpty { (a.state, a.problem) = (.missingPermission, "Connect again and leave every box ticked. Missing: \(Self.short(missing))") }
             try secrets.set(Self.key(a.id), who.tokens)
             try book.change { f in
@@ -210,6 +212,7 @@ public actor Accounts {
         signOuts[a.platform, default: 0] += 1
         let tokens = try secrets.value(Self.key(id), Tokens.self)
         try secrets.remove(Self.key(id))
+        try forgetAgents(id)
         try book.change { $0.accounts.removeAll { $0.id == id } }
         guard var tokens else { return nil }
         if let person = tokens.person {
