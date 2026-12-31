@@ -91,6 +91,13 @@ final class HandDrag {
         }
     }
 
+    /// One move of the mouse, with a file.
+    func hold(at time: Time, _ track: EntityID) {
+        guard let drop, let p = t.point(at: time, track: track) else { return }
+        drop.draggingLocation = t.convert(p, to: nil)
+        _ = t.draggingUpdated(drop)
+    }
+
     /// Whether letting go here would do anything.
     var takes: Bool { t.plan?.commands.isEmpty == false }
 
