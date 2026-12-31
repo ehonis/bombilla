@@ -102,8 +102,8 @@ extension MainWindowController {
                     return .object(["window": .string("Import from Card")])
                 }
             },
-            Tool("ui.window", .manage, "Open one of the app's other windows for the person: history (every change, and going back to one), settings, keys, shortcuts or notes (what agents wrote down).", [
-                Parameter("window", .oneOf(["history", "settings", "keys", "shortcuts", "notes"]), "Window", required: true),
+            Tool("ui.window", .manage, "Open one of the app's other windows for the person: history (every change, and going back to one), settings, keys, shortcuts, notes (what agents wrote down) or accounts (where the person signs in to YouTube, Instagram and TikTok).", [
+                Parameter("window", .oneOf(["history", "settings", "keys", "shortcuts", "notes", "accounts"]), "Window", required: true),
             ]) { _, args in
                 let name = try args.requiredString("window")
                 try await MainActor.run {
@@ -114,7 +114,8 @@ extension MainWindowController {
                     case "keys": app.showSettings(keys: true)
                     case "shortcuts": app.showShortcuts(nil)
                     case "notes": app.showNotes(nil)
-                    default: throw EditorError.invalid("window is one of history, settings, keys, shortcuts, notes", parameter: "window")
+                    case "accounts": app.showAccounts(nil)
+                    default: throw EditorError.invalid("window is one of history, settings, keys, shortcuts, notes, accounts", parameter: "window")
                     }
                 }
                 return .object(["window": .string(name)])

@@ -45,6 +45,7 @@ scripts/install.sh              # the same, into /Applications
 |---|---|
 | `Sources/EditorCore` | Data model, time math, commands. Pure Swift, no media frameworks |
 | `Sources/EditorKit` | Command bus, journal, undo, user settings, tool catalog |
+| `Sources/Posting` | Accounts on YouTube, Instagram and TikTok, their sign-ins, and posting |
 | `Sources/MediaEngine` | AVFoundation and Metal: playback, rendering, export |
 | `Sources/MCPServer` | MCP protocol and transports |
 | `Sources/EditorApp` | The app (AppKit) |
@@ -71,5 +72,9 @@ scripts/install.sh              # the same, into /Applications
 8. **The repository is public.** No personal paths, names of machines, tokens,
    footage, faces or client material in code, docs, tests, screenshots or
    commits. Test with generated media.
-9. **Licenses.** MIT code may be borrowed with credit in `NOTICE`. No GPL or
+9. **Keys stay in the Keychain, and only the person posts.** No tool, setting,
+   file or log holds a key of the person's YouTube, Instagram or TikTok
+   accounts, and nothing an agent can call signs in or sends a post. A debug build with `BOMBILLA_FAKE_PLATFORMS=1` (or
+   `connected`) and a `BOMBILLA_HOME` of its own shows both without an account.
+10. **Licenses.** MIT code may be borrowed with credit in `NOTICE`. No GPL or
    AGPL code.

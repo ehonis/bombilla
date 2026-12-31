@@ -1,0 +1,46 @@
+# Accounts
+
+Bombilla signs in to your own YouTube, Instagram and TikTok accounts. Open
+**Bombilla › Accounts**.
+
+## Once for each platform: a developer app
+
+Each platform wants a free developer app that belongs to you. Press **Set up**
+beside a platform: the steps are there, with buttons that open each page and
+copy what to paste. At the end you put the app's two keys in Bombilla. They go into this
+Mac's Keychain.
+
+| | What you make | Redirect address | Permissions |
+|---|---|---|---|
+| YouTube | A Google Cloud project with YouTube Data API v3 and a **Desktop app** client | none | `youtube.upload`, `youtube.readonly` |
+| Instagram | A Meta app with *Manage messaging & content on Instagram*, set up with **Facebook login** | none, while the app is in Development mode | `instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement` |
+| TikTok | A TikTok app in **Sandbox**, with Login Kit and Content Posting API | `http://127.0.0.1:*/callback/` | `user.info.basic`, `video.upload` |
+
+Good to know:
+
+- **YouTube:** use the Google account that owns the channel. A project left in
+  *Testing* ends your sign-in every 7 days: choose the *Personal* audience, or press
+  *Publish app*.
+- **Instagram:** needs a Creator or Business account linked to a Facebook Page. The
+  Page can be empty. Meta takes a video straight from a Mac only that way.
+- **TikTok:** add your account as a target user of the sandbox. It can take an hour
+  to show.
+
+## Signing in
+
+**Connect** opens the platform's own page in your browser. Bombilla never sees
+your password. Leave every permission ticked. Afterwards the account is listed with
+its name, and stays signed in through restarts and updates.
+
+When a sign-in ends or a permission is missing, the account says so and has a
+**Reconnect** button. **Sign out** removes it from this Mac and tells the platform.
+
+## What is kept where
+
+Tokens and client secrets are in the macOS Keychain and nowhere else. The
+names you see are in `accounts.json` in the settings folder. Agents can see
+those names and whether an account works (`account_list`), and can neither sign
+in nor read a key.
+
+If macOS asks whether Bombilla may use its Keychain item after an update, the
+app was built without a certificate. See `scripts/build-app.sh`.

@@ -1,6 +1,7 @@
 import EditorCore
 import EditorKit
 import Foundation
+import Posting
 
 /// Everything one editor process runs, wired once: the editor, the media
 /// engine, the player, the keymap and the full tool list. The app and the
@@ -29,7 +30,7 @@ public final class EditorRuntime {
             + jobs.toolsSync() + AnalysisTools.make(media)
             + ColorTools.make(media) + LUTTools.make() + EffectTools.make(media) + ExportTools.make(media, jobs: jobs) + HyperFramesTools.make(media, jobs: jobs)
             + MatteTools.make(media, jobs: jobs) + LayerTools.make(media, jobs: jobs) + FaceTools.make(media, jobs: jobs)
-            + MediaTools.voiceTools(media, player: player, recorder: voice) + footage
+            + MediaTools.voiceTools(media, player: player, recorder: voice) + footage + PostTools.make(settings: settings.directory)
         let names = Set(base.map(\.name))
         // New HyperFrames slices: rebuild the player so it shows them.
         let (m, pl) = (media, Unchecked(player))

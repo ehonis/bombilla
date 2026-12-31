@@ -71,15 +71,25 @@ cat > "$entitlements" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>
 PLIST
-# A stable identity keeps macOS privacy grants (folders, the microphone)
-# across rebuilds; to macOS an ad-hoc signature is a new app each time. Make a
-# local certificate once (Keychain Access > Certificate Assistant > Create a
-# Certificate, type Code Signing) and name it here with BOMBILLA_SIGN_IDENTITY.
-identity="${BOMBILLA_SIGN_IDENTITY:-Bombilla Local Signing}"
-if ! security find-identity -p codesigning 2>/dev/null | grep -q "\"$identity\""; then
-    echo "signing ad hoc (no \"$identity\" certificate): macOS asks for permissions again after each rebuild"
-    identity=-
+# macOS knows a program by its signature. A stable one keeps privacy grants
+# (folders, the microphone) and the Keychain items with the sign-ins across
+# rebuilds; an ad-hoc signature is a new app each time. The certificate Xcode
+# makes for an Apple account is best. One made in Keychain Access, named "Bombilla
+# Local Signing" (type Code Signing), keeps the grants, but has no team, so macOS may
+# still ask about the Keychain. BOMBILLA_SIGN_IDENTITY names another, or - for none.
+certificate() { security find-identity -p codesigning 2>/dev/null | grep -F "\"$1" | head -1 | awk '{print $2}'; }
+if [[ -n "${BOMBILLA_SIGN_IDENTITY:-}" ]]; then
+    identity="$BOMBILLA_SIGN_IDENTITY"
+    if [[ "$identity" != - ]]; then
+        identity="$(certificate "$identity\"" || true)"
+        [[ -n "$identity" ]] || { echo "error: no code signing certificate named as in BOMBILLA_SIGN_IDENTITY" >&2; exit 1; }
+    fi
+else
+    identity="$(certificate "Apple Development: " || true)"
+    identity="${identity:-$(certificate 'Bombilla Local Signing"' || true)}"
+    identity="${identity:--}"
 fi
+if [[ "$identity" == - ]]; then echo "signing ad hoc (no certificate): after each rebuild macOS asks for permissions again, and about the sign-ins in the Keychain"; fi
 sign() { codesign --force --sign "$identity" --options runtime --entitlements "$entitlements" "$@"; }
 sign --identifier app.bombilla.cli "$app/Contents/Helpers/bombilla"
 sign "$app"

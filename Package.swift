@@ -19,8 +19,12 @@ let package = Package(
         .target(name: "EditorKit", dependencies: ["EditorCore"]),
         .testTarget(name: "EditorKitTests", dependencies: ["EditorKit"]),
 
+        // The person's accounts on YouTube, Instagram and TikTok, and posting to them.
+        .target(name: "Posting", dependencies: ["EditorCore", "EditorKit"]),
+        .testTarget(name: "PostingTests", dependencies: ["Posting", "MCPServer", "MediaEngine"]),
+
         // AVFoundation and Metal: probing, playback, rendering, export.
-        .target(name: "MediaEngine", dependencies: ["EditorCore", "EditorKit"]),
+        .target(name: "MediaEngine", dependencies: ["EditorCore", "EditorKit", "Posting"]),
         .testTarget(name: "MediaEngineTests", dependencies: ["MediaEngine"], exclude: ["Fixtures"]),
 
         // Model Context Protocol: JSON-RPC handler, HTTP and stdio transports.
@@ -31,7 +35,7 @@ let package = Package(
         .executableTarget(name: "bombilla", dependencies: ["EditorKit", "MediaEngine", "MCPServer"]),
 
         // The app: window, player, timeline, keymap, with the MCP server inside.
-        .executableTarget(name: "EditorApp", dependencies: ["EditorKit", "MediaEngine", "MCPServer"]),
+        .executableTarget(name: "EditorApp", dependencies: ["EditorKit", "MediaEngine", "MCPServer", "Posting"]),
     ],
     swiftLanguageModes: [.v6]
 )
