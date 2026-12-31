@@ -51,7 +51,10 @@ You can go on editing while it goes up. The Mac stays awake for it.
 - **YouTube** starts as *Only you*. A vertical video of up to 3 minutes becomes a Short.
 - **Instagram** posts a Reel that is public at once: Instagram has no private posts to try
   with. It takes a few minutes to prepare the video before it is out.
-- TikTok can be connected already. Posting to it comes next.
+- **TikTok** gets a draft. Your phone says that a video is in your inbox: open it there,
+  paste the caption (*Copy caption* on the post's card) and post it. TikTok lets an app
+  hand over the video but not its caption, and takes five drafts in 24 hours that were not
+  posted yet. The card says *Posted* once you have. TikTok gives no link to it.
 
 **If something goes wrong**, only that platform stops, and its card says why. *Try
 again* goes on where it stopped. When the last answer was lost, the card says *Not

@@ -345,11 +345,13 @@ say that something is posted before `post_get` does.
 3. `post_prepare` with a `title`, a `caption` and one entry in `platforms` for each:
    `{"platform": "youtube", "file": "/path/film.mp4", "privacy": "private"}`. Each can have
    its own `caption`. It answers with `stops` (what has to change first) and `notes`.
-   Only YouTube has a `privacy`: an Instagram post is public at once.
+   Only YouTube has a `privacy`: an Instagram post is public at once, and TikTok gets
+   a draft that the person posts on the phone.
    To change the draft, call it again with its `id`.
 4. `ui_post` with the `id` shows it to the person. Put what they should know in `note`.
 5. `post_get` tells what became of each platform, with links; `post_list` is the
-   history. `processing` means the platform has it. `unsure` means nobody knows whether
+   history. `processing` means the platform has it.
+   `waiting` means a TikTok draft is in the person's inbox, not posted yet. `unsure` means nobody knows whether
    it arrived: ask the person to look, and do not prepare it again before they have.
 
 ## Many edits at once

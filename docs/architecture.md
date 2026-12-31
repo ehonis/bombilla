@@ -390,6 +390,11 @@ settings folder, a draft first and the history afterwards.
   looks. Sending again starts by asking the same
   container, so a late "published" still counts. A caption
   Meta dropped is told. Nothing is ever put on a public address.
+- **TikTok** gets a draft (`inbox/video/init`), not a post: posting directly takes an
+  audit of the app by TikTok, and before that everything it posts stays private. The
+  file goes in pieces of 32 MB, or whole up to 64 MB, to an address that lasts an hour.
+  `SEND_TO_USER_INBOX` is `waiting`; only `PUBLISH_COMPLETE` is `posted`. The API takes
+  no caption for a draft, so the person copies it.
 
 ## Color engine
 

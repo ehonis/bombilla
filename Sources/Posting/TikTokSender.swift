@@ -57,7 +57,6 @@ struct TikTokSender: Sender {
         var lost = 0
         while offset < job.bytes {
             let n = min(offset / size, count - 1), end = n == count - 1 ? job.bytes : (n + 1) * size
-            if end == job.bytes { try job.keep { $0.committed = true } }
             job.progress(offset)
             do {
                 let start = offset, r = try await put(to, start, end - start, job)
@@ -106,6 +105,8 @@ struct TikTokSender: Sender {
             struct Source: Encodable { var source = "FILE_UPLOAD", video_size: Int64, chunk_size: Int64, total_chunk_count: Int64 }
             var source_info: Source
         }
+        // TikTok takes five drafts a day, so none for a file that is gone.
+        _ = try job.piece(0, 1)
         let (size, count) = Self.pieces(job.bytes)
         let d = try await post("inbox/video/init", Ask(source_info: .init(video_size: job.bytes, chunk_size: size, total_chunk_count: count)), job)
         guard let id = d["publish_id"]?.stringValue, let to = d["upload_url"]?.stringValue else { throw PostProblem(.refused, "TikTok gave no place for the video") }
@@ -120,7 +121,9 @@ struct TikTokSender: Sender {
         r.timeoutInterval = 300
         r.setValue(["mov": "video/quicktime", "webm": "video/webm"][(job.part.file as NSString).pathExtension.lowercased()] ?? "video/mp4", forHTTPHeaderField: "Content-Type")
         r.setValue("bytes \(start)-\(start + count - 1)/\(job.bytes)", forHTTPHeaderField: "Content-Range")
-        return try await job.web.send(r, body: try job.piece(start, count)) { job.progress(start + $0) }
+        let data = try job.piece(start, count)
+        if start + count == job.bytes { try job.keep { $0.committed = true } }
+        return try await job.web.send(r, body: data) { job.progress(start + $0) }
     }
 
     private func ask(_ job: Job) async throws -> Draft {
