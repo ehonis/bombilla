@@ -235,7 +235,11 @@ extension Desk {
         await #expect(throws: EditorError.self) { try await second.send(try await d.draft(file: post.parts[0].file)) }
         #expect(try await d.settled(first!, post.id).parts[0].state == .posted)
         first = nil
+        // What the first left behind is not stuck in the second.
+        try d.posts.update(post.id, post.parts[0].id) { ($0.state, $0.committed) = (.sending, false) }
         for _ in 0..<200 where d.posts.hold().map({ close($0) }) == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        await second.stop(post.parts[0].id)
+        #expect(try d.posts.post(post.id).parts[0].state == .stopped)
         try await second.send(try await d.draft(file: post.parts[0].file))
         for _ in 0..<1000 where await second.isSending { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(await d.fake.out.count == 2)

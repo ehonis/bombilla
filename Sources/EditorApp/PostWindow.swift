@@ -524,7 +524,8 @@ private struct ConfirmView: View {
                 ForEach(sight.rows, id: \.part.id) { row in
                     let p = row.part
                     HStack(alignment: .top, spacing: 12) {
-                        Thumbnail(image: row.picture, tall: row.file.isTall)
+                        // One column for the words, whatever the shapes.
+                        Thumbnail(image: row.picture, tall: row.file.isTall).frame(width: sight.rows.contains { !$0.file.isTall } ? 80 : 45)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Text(p.platform.name).fontWeight(.semibold)

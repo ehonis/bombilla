@@ -192,7 +192,11 @@ public actor Poster {
         start(post, post.parts[i])
     }
 
-    public func stop(_ part: String) { running[part]?.cancel() }
+    public func stop(_ part: String) {
+        if let t = running[part] { return t.cancel() }
+        // Another Bombilla was sending it and is gone.
+        if (try? own()) != nil { settle() }
+    }
 
     /// After a start: what was on its way is not any more, and nothing goes on
     /// by itself. What the platforms have is asked about.

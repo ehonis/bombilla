@@ -180,7 +180,9 @@ struct YouTubeSender: Sender {
         guard !ids.isEmpty else { return (nil, false) }
         // Another cut can have the same title. The file's size tells them apart; only the owner sees it.
         let v = try await job.web.get("\(Self.api)/videos", ["part": "fileDetails", "id": ids.joined(separator: ",")], bearer: token)
-        let same = (v.json["items"]?.arrayValue ?? []).filter { $0["fileDetails"]?["fileSize"]?.stringValue == "\(job.bytes)" }.compactMap { $0["id"]?.stringValue }
-        return (same.first ?? ids.first, same.count == 1)
+        let sizes = (v.json["items"]?.arrayValue ?? []).compactMap { i in i["fileDetails"]?["fileSize"]?.stringValue.map { (id: i["id"]?.stringValue, size: $0) } }
+        let same = sizes.filter { $0.size == "\(job.bytes)" }.compactMap(\.id)
+        // One whose size is not told could be it as well.
+        return (same.first ?? ids.first, same.count == 1 && sizes.count == ids.count)
     }
 }
