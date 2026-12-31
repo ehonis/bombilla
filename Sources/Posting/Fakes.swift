@@ -17,8 +17,32 @@ public actor FakePlatforms: Transport {
     var loginEnded = false
     /// Who is on Facebook, and the Instagram accounts linked to their Pages.
     var person = "fb_1", linked = ["lantern"]
-    /// How long an answer to a renewal takes.
-    var slow = 0.0
+    /// What is out there: every post that got through.
+    public private(set) var out: [Out] = []
+    public struct Out: Equatable, Sendable { public var platform: Platform, title: String, caption: String, privacy: String, bytes: Data }
+    /// A request whose name has this in it arrives, but its answer is lost, this many times.
+    var lose: (what: String, times: Int) = ("", 0)
+    /// A request whose name has this in it never arrives, this many times.
+    var block: (what: String, times: Int) = ("", 0)
+    /// A platform that refuses every video.
+    var refusing: Set<Platform> = []
+    /// Uploads under way are forgotten.
+    var forgetful = false
+    /// The channel's list does not show a new video yet.
+    var unlisted = false
+    /// The Google project has no calls left for asking about videos.
+    var overQuota = false
+    /// YouTube answers with something that is not an answer.
+    var garbled = false
+    /// What YouTube says of a video it has.
+    var state = "processed"
+    /// How long every answer takes, so there is something to see in the app.
+    public var delay = 0.0
+    private var uploads: [String: Upload] = [:]
+    private struct Upload { var title = "", caption = "", privacy = "", total = 0, data = Data(), id: String? }
+    /// Requests with this in their name wait until it is cleared, and are counted. "renewal" is one for a new token.
+    var hold = ""
+    private(set) var held = 0
     private var codes: [String: (challenge: String, redirect: String)] = [:]
     private var made = 0
 
@@ -44,8 +68,27 @@ public actor FakePlatforms: Transport {
     }
 
     func send(_ r: URLRequest, body: Data?, sent: (@Sendable (Int64) -> Void)?) async throws -> Reply {
+        let what = Self.name(r), full = what + (body.map { String(decoding: $0.prefix(2000), as: UTF8.self).contains("grant_type=refresh_token") } == true ? " renewal" : "")
+        func waits() -> Bool { !hold.isEmpty && full.contains(hold) }
+        if waits() { held += 1 }
+        while waits() { try await Task.sleep(nanoseconds: 2_000_000) }
+        if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
+        if block.times > 0, what.contains(block.what) { block.times -= 1; throw PostProblem(.network, "the connection was lost") }
+        let reply = try await answer(r, body: body)
+        sent?(Int64(body?.count ?? 0))
+        if lose.times > 0, what.contains(lose.what) { lose.times -= 1; throw PostProblem(.network, "the connection was lost") }
+        return reply
+    }
+
+    /// "PUT last /path": the request that carries the end of a file says so.
+    private static func name(_ r: URLRequest) -> String {
+        let range = r.value(forHTTPHeaderField: "Content-Range") ?? "", n = range.split { !$0.isNumber }.compactMap { Int($0) }
+        return "\(r.httpMethod ?? "GET") \(range.contains("*") ? "ask " : n.count == 3 && n[1] + 1 == n[2] ? "last " : n.count == 3 ? "piece " : "")\(r.url!.path)"
+    }
+
+    private func answer(_ r: URLRequest, body: Data?) async throws -> Reply {
         let url = r.url!, host = url.host ?? "", method = r.httpMethod ?? "GET"
-        calls.append("\(method) \(url.path)")
+        calls.append(Self.name(r))
         var q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
         if r.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded", let body {
             q.merge((URLComponents(string: "?" + String(decoding: body, as: UTF8.self))?.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
@@ -55,7 +98,6 @@ public actor FakePlatforms: Transport {
         case ("oauth2.googleapis.com", "/token"), ("open.tiktokapis.com", "/v2/oauth/token"):
             let google = host.hasPrefix("oauth2")
             if q["grant_type"] == "refresh_token" {
-                try await Task.sleep(nanoseconds: UInt64(slow * 1e9))
                 guard !ended, keys.contains(q["refresh_token"] ?? "") else { return Self.json(400, ["error": "invalid_grant", "error_description": "gone"]) }
             } else {
                 guard let c = codes.removeValue(forKey: q["code"] ?? ""), c.redirect == q["redirect_uri"] else { return Self.json(400, ["error": "invalid_grant", "error_description": "bad code"]) }
@@ -68,7 +110,18 @@ public actor FakePlatforms: Transport {
             return Self.json(200, ["access_token": key("access"), "refresh_token": key("refresh"), "expires_in": 3600, "scope": scopes])
         case ("oauth2.googleapis.com", "/revoke"), ("open.tiktokapis.com", "/v2/oauth/revoke"): return Self.json(200, [:])
         case ("www.googleapis.com", "/youtube/v3/channels"):
-            return Self.json(200, ["items": [["id": "UC_lantern", "snippet": ["title": "Lantern Street Films", "customUrl": "@lanternstreet"]]]])
+            return Self.json(200, ["items": [["id": "UC_lantern", "contentDetails": ["relatedPlaylists": ["uploads": "UU_lantern"]], "snippet": ["title": "Lantern Street Films", "customUrl": "@lanternstreet"]]]])
+        case ("www.googleapis.com", "/upload/youtube/v3/videos"): return youtube(r, q, body ?? Data())
+        case ("www.googleapis.com", "/youtube/v3/videos"):
+            if overQuota { return Self.json(403, ["error": ["message": "quota", "errors": [["reason": "quotaExceeded"]]]]) }
+            if garbled { return Reply(status: 200, body: Data("<html>".utf8)) }
+            let asked = (q["id"] ?? "").split(separator: ",").map(String.init)
+            return Self.json(200, ["items": uploads.values.filter { $0.id.map(asked.contains) == true }.map { u -> [String: Any] in
+                ["id": u.id!, "status": ["uploadStatus": state, "privacyStatus": u.privacy], "fileDetails": ["fileSize": "\(u.data.count)"]]
+            }])
+        case ("www.googleapis.com", "/youtube/v3/playlistItems"):
+            let now = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: "Z", with: ".123Z")
+            return Self.json(200, ["items": unlisted ? [] : uploads.values.filter { $0.id != nil }.map { ["snippet": ["title": $0.title, "publishedAt": now, "resourceId": ["videoId": $0.id!]]] }])
         case ("open.tiktokapis.com", "/v2/user/info"):
             return Self.json(200, ["data": ["user": ["open_id": "tt_lantern", "display_name": "Lantern Street"]], "error": ["code": "ok"]])
         case ("graph.facebook.com", "/\(InstagramSignIn.version)/oauth/access_token"):
@@ -91,6 +144,31 @@ public actor FakePlatforms: Transport {
             }])
         default: return Self.json(404, ["error": ["message": "the fake has no \(url.path)"]])
         }
+    }
+
+    private func youtube(_ r: URLRequest, _ q: [String: String], _ body: Data) -> Reply {
+        guard keys.contains(String((r.value(forHTTPHeaderField: "Authorization") ?? "").dropFirst(7))) else { return Self.json(401, ["error": ["message": "Invalid Credentials"]]) }
+        if r.httpMethod == "POST" {
+            if refusing.contains(.youtube) { return Self.json(403, ["error": ["message": "no", "errors": [["reason": "uploadLimitExceeded"]]]]) }
+            let v = (try? JSONSerialization.jsonObject(with: body)) as? [String: [String: Any]] ?? [:], id = key("upload")
+            uploads[id] = Upload(title: v["snippet"]?["title"] as? String ?? "", caption: v["snippet"]?["description"] as? String ?? "",
+                                 // As YouTube has it since November 2026.
+                                 privacy: v["status"]?["privacyStatus"] as? String ?? "public", total: Int(r.value(forHTTPHeaderField: "X-Upload-Content-Length") ?? "") ?? 0)
+            return Reply(status: 200, headers: ["location": "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=\(id)"])
+        }
+        guard !forgetful, let id = q["upload_id"], var u = uploads[id] else { return Reply(status: 404) }
+        let n = (r.value(forHTTPHeaderField: "Content-Range") ?? "").split { !$0.isNumber }.compactMap { Int($0) }
+        if n.count == 3, u.id == nil {
+            guard n[0] == u.data.count, n[1] - n[0] + 1 == body.count, body.count % (256 << 10) == 0 || n[1] + 1 == n[2] else { return Self.json(400, ["error": ["message": "wrong range"]]) }
+            u.data += body
+            if u.data.count == u.total {
+                u.id = "yt\(out.count + 1)"
+                out.append(Out(platform: .youtube, title: u.title, caption: u.caption, privacy: u.privacy, bytes: u.data))
+            }
+            uploads[id] = u
+        }
+        if let v = u.id { return Self.json(200, ["id": v]) }
+        return Reply(status: 308, headers: u.data.isEmpty ? [:] : ["range": "bytes=0-\(u.data.count - 1)"])
     }
 
     /// Refresh tokens a renewal ended.

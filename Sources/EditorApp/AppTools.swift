@@ -120,6 +120,17 @@ extension MainWindowController {
                 }
                 return .object(["window": .string(name)])
             },
+            Tool("ui.post", .manage, "Show the person a draft from post_prepare in the Post window, or the window itself. They look at account, video, caption and privacy, and send it themselves: nothing else can.", [
+                Parameter("id", .string, "Post id"),
+            ]) { _, args in
+                let id = try args.string("id")
+                return try await MainActor.run {
+                    guard let app = NSApp.delegate as? AppDelegate else { return .null }
+                    if let id { _ = try app.posting.poster.book.post(id); app.posting.open(id) }
+                    app.showPost(nil)
+                    return .object(["window": .string("Post"), "post": id.map { .string($0) } ?? .null])
+                }
+            },
             Tool("ui.comment", .manage, "Ask the person for a comment on the playhead or the marked range, as ⇧M does. To write one yourself use comment_add.") { _, _ in
                 await MainActor.run { DispatchQueue.main.async { w.value.askForComment() }; return .object(["asked": .bool(true)]) }
             },

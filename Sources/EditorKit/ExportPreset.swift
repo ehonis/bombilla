@@ -89,6 +89,8 @@ public struct ExportPreset: Codable, Equatable, Sendable {
                              frameRate: .fps60, dynamicRange: .hlg, videoCodec: .hevc, videoBitrateMbps: 40),
         "story": ExportPreset(summary: "Story or ad: 2160x3840, 60 fps, H.264, Rec.709", width: 2160, height: 3840,
                               frameRate: .fps60, dynamicRange: .sdr, videoCodec: .h264, videoBitrateMbps: 60),
+        "social": ExportPreset(summary: "Instagram, TikTok and Shorts: 1080x1920, 60 fps, HEVC 10-bit, within their limits", width: 1080, height: 1920,
+                               frameRate: .fps60, videoCodec: .hevc, videoBitrateMbps: 20, audioBitrateKbps: 192),
         "lesson": ExportPreset(summary: "Course lesson: 1920x1080, 30 fps, H.264, Rec.709", width: 1920, height: 1080,
                                frameRate: .fps30, dynamicRange: .sdr, videoCodec: .h264, videoBitrateMbps: 16),
         "youtube": ExportPreset(summary: "YouTube 4K: 3840x2160, 60 fps, HEVC 10-bit", width: 3840, height: 2160,

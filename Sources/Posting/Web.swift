@@ -15,6 +15,8 @@ public struct PostProblem: Error, Codable, Equatable, Sendable, CustomStringConv
         case busy
         /// The platform said no.
         case refused
+        /// No more for today. Nothing is wrong with the sign-in.
+        case spent
         case keychain
         case cancelled
     }

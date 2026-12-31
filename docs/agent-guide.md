@@ -334,6 +334,23 @@ you did, and `resolve` it. Ask your own questions the same way with
 - `export_verify` checks the file: frames, duration, codec, color tags,
   sound, and whether the duration matches the project.
 
+## Posting a finished video
+
+You prepare a post, and the person sends it. Nothing you can call sends one, so never
+say that something is posted before `post_get` does.
+
+1. `account_list` says which accounts there are and whether they work. Only the
+   person signs in: `ui_window` with `accounts` opens the place for it.
+2. Export with the `social` preset, one file for each shape the platforms need.
+3. `post_prepare` with a `title`, a `caption` and one entry in `platforms` for each:
+   `{"platform": "youtube", "file": "/path/film.mp4", "privacy": "private"}`. Each can have
+   its own `caption`. It answers with `stops` (what has to change first) and `notes`.
+   To change the draft, call it again with its `id`.
+4. `ui_post` with the `id` shows it to the person. Put what they should know in `note`.
+5. `post_get` tells what became of each platform, with links; `post_list` is the
+   history. `processing` means the platform has it. `unsure` means nobody knows whether
+   it arrived: ask the person to look, and do not prepare it again before they have.
+
 ## Many edits at once
 
 `batch_apply` takes a list of `{"name": "clip_add", "args": {...}}` and applies

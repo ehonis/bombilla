@@ -510,6 +510,8 @@ public enum ExportEngine {
         guard let session = AVAssetExportSession(asset: joined, presetName: AVAssetExportPresetPassthrough) else {
             throw EditorError(.io, "cannot join the segments")
         }
+        // The index in front: Instagram asks for it, and any player on the web starts sooner.
+        session.shouldOptimizeForNetworkUse = true
         try await session.export(to: tmp, as: container == .mp4 ? .mp4 : .mov)
         try FileManager.default.moveItem(at: tmp, to: output)
     }

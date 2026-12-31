@@ -344,6 +344,45 @@ and there is no server, so no client id or secret can come with the app.
 - `FakePlatforms` stands in for all three in tests and debug builds. It is not
   compiled into a release, so nothing can point the installed app elsewhere.
 
+## Posting
+
+A post is one title and caption with a part for each platform: account, file, its
+own caption, privacy, and what became of it. Each is a file in `posts` in the
+settings folder, a draft first and the history afterwards.
+
+- **Only the person sends.** Tools get `PostBook`: they write drafts and read
+  what happened. `Poster` sends. Only the app makes one, and only a button in the
+  Post window calls `send` or `retry`. There is no tool, command, setting or key for it, so
+  a batch or a key binding cannot reach one either.
+- **What was on the screen goes out.** The button hands over the post the person
+  was shown, not the one on disk, so a draft an agent changes meanwhile changes
+  nothing. Any program can write the files of posts, so a digest of what was
+  approved is kept in the Keychain, and *Try again* goes on only with that. A video is
+  known by its file, size and time from the check to the last byte. Someone who puts
+  other content in the same file and sets its time back is not caught: that takes a
+  program running as the person.
+- **Never twice.** Before the step after which a video can be out, the part is
+  marked `committed` on disk. From then on it is never called "not posted" unless the
+  platform says so. `Sender.look` asks what arrived and sends nothing; only when the answer
+  is no does a click send it again. When nobody can say, the part is `unsure` and
+  waits for the person to look. A video of the same title counts as this one only if it
+  is the only one with the same number of bytes and no other post is known to be it.
+- **One change at a time.** The window, the tools and other programs each have a
+  `PostBook`, so every change holds a lock file across reading and writing. The app
+  that sends holds a second one until it quits, so of two open Bombillas only one sends.
+- **Nothing goes on by itself.** After a restart an upload stands still until the
+  person goes on with it. Only its state is asked for.
+- **Apart from each other.** Every part runs in a task of its own, so one that
+  fails leaves the others alone.
+- **Upload addresses are secrets.** Whoever has one can write to the upload, so it is
+  in the Keychain until the video is through.
+- **Limits** are checked before sending, from the platforms' pages as of December
+  2026 (`Platform.checks`). The `social` export preset is within all of them, and
+  exports have their index in front, as Instagram asks.
+- **YouTube** takes the file in pieces of 8 MB (resumable upload). The video exists
+  once the last byte is there. `privacyStatus` is always sent, since a video
+  without it is public, and starts as private.
+
 ## Color engine
 
 A look holds the parameters below:

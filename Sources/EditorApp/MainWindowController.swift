@@ -495,15 +495,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
 
     /// Starts an export through the export.start tool and follows the job in
     /// the status bar.
-    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async {
-        guard let tool = runtime.tool("export.start") else { return }
+    /// Whether the file was finished.
+    @discardableResult
+    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async -> Bool {
+        guard let tool = runtime.tool("export.start") else { return false }
         ownExport = true
         defer { ownExport = false }
         do {
             var args: [String: JSONValue] = ["path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite), "draft": .bool(draft)]
             if let mac { args["on"] = .string(mac) }
             let r = try await tool.call(runtime.editor, arguments: .object(args))
-            guard let id = r["jobId"]?.stringValue else { return }
+            guard let id = r["jobId"]?.stringValue else { return false }
             exportJob = id
             while true {
                 let info = try await runtime.jobs.info(id)
@@ -524,11 +526,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
                 case .cancelled: show("Export stopped. What was finished is kept for next time")
                 default: show("Export failed: \(info.error ?? "")"); NSSound.beep()
                 }
-                return
+                return info.state == .done
             }
         } catch {
             show("export: \(error)")
             NSSound.beep()
+            return false
         }
     }
 

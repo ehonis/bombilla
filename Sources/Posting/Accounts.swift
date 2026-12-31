@@ -183,7 +183,8 @@ public actor Accounts {
         var out: [Account] = []
         for who in people {
             let old = try book.accounts().first { $0.platform == p && $0.remote == who.remote }
-            var a = Account(id: old?.id ?? "\(p.rawValue)_\(Nonce.make().prefix(8))", platform: p, remote: who.remote, name: who.name, handle: who.handle, connected: Date())
+            // The same after a sign-out and back, so posts it sent can still be asked about.
+            var a = Account(id: old?.id ?? "\(p.rawValue)_\(Nonce.base64url(Nonce.sha256(who.remote)).prefix(8))", platform: p, remote: who.remote, name: who.name, handle: who.handle, connected: Date())
             if !missing.isEmpty { (a.state, a.problem) = (.missingPermission, "Connect again and leave every box ticked. Missing: \(Self.short(missing))") }
             try secrets.set(Self.key(a.id), who.tokens)
             try book.change { f in
@@ -264,7 +265,7 @@ public actor Accounts {
                 switch e.kind {
                 case .signIn, .refused: try? mark(a, .expired, e.message)
                 case .permission: try? mark(a, .missingPermission, e.message)
-                case .network, .busy, .keychain, .cancelled: break
+                case .network, .busy, .spent, .keychain, .cancelled: break
                 }
             } catch {}
         }

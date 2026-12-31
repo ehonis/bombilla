@@ -1,7 +1,7 @@
-# Accounts
+# Accounts and posting
 
-Bombilla signs in to your own YouTube, Instagram and TikTok accounts. Open
-**Bombilla › Accounts**.
+Bombilla posts finished videos to your own accounts. Sign in once under
+**Bombilla › Accounts**, then use **File › Post…** (⇧⌘P).
 
 ## Once for each platform: a developer app
 
@@ -35,10 +35,40 @@ its name, and stays signed in through restarts and updates.
 When a sign-in ends or a permission is missing, the account says so and has a
 **Reconnect** button. **Sign out** removes it from this Mac and tells the platform.
 
+## Posting
+
+1. **Choose a video**, or **Export the open project…** with the `social` preset.
+   Add a vertical and a horizontal version and each platform gets the one of its
+   shape: vertical for Instagram, TikTok and Shorts, horizontal for a regular
+   YouTube video. You can change that on each platform's card.
+2. **Write the caption once.** *Its own caption* gives one platform a different one.
+3. **Read what each card says.** A triangle stops the post and says what to change.
+4. **Look over and post…** shows account, file, caption and who can see it. Only
+   **Post** on that sheet sends anything.
+
+You can go on editing while it goes up. The Mac stays awake for it.
+
+- **YouTube** starts as *Only you*. A vertical video of up to 3 minutes becomes a Short.
+- Instagram and TikTok can be connected already. Posting to them comes next.
+
+**If something goes wrong**, only that platform stops, and its card says why. *Try
+again* goes on where it stopped. When the last answer was lost, the card says *Not
+known*, and *Check again* asks the platform without sending anything. If the platform
+cannot say either, look there before you choose *It is not there, send it again…*.
+
+Everything you sent stays in the list on the left, with its links.
+
+## What an agent can do
+
+An agent can prepare a post (`post_prepare`), show it to you (`ui_post`) and read what
+became of it. It cannot send one, and neither can a batch, a setting or a shortcut.
+If it changes a draft you have open, the window says so.
+
 ## What is kept where
 
 Tokens and client secrets are in the macOS Keychain and nowhere else. The
-names you see are in `accounts.json` in the settings folder. Agents can see
+names you see are in `accounts.json` in the settings folder, and your posts in `posts`
+beside it. Agents can see
 those names and whether an account works (`account_list`), and can neither sign
 in nor read a key.
 
