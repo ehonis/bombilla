@@ -32,6 +32,8 @@ public actor FakePlatforms: Transport {
     var unlisted = false
     /// The Google project has no calls left for asking about videos.
     var overQuota = false
+    /// YouTube answers with something that is not an answer.
+    var garbled = false
     /// What YouTube says of a video it has.
     var state = "processed"
     /// How long every answer takes, so there is something to see in the app.
@@ -109,6 +111,7 @@ public actor FakePlatforms: Transport {
         case ("www.googleapis.com", "/upload/youtube/v3/videos"): return youtube(r, q, body ?? Data())
         case ("www.googleapis.com", "/youtube/v3/videos"):
             if overQuota { return Self.json(403, ["error": ["message": "quota", "errors": [["reason": "quotaExceeded"]]]]) }
+            if garbled { return Reply(status: 200, body: Data("<html>".utf8)) }
             let asked = (q["id"] ?? "").split(separator: ",").map(String.init)
             return Self.json(200, ["items": uploads.values.filter { $0.id.map(asked.contains) == true }.map { u -> [String: Any] in
                 ["id": u.id!, "status": ["uploadStatus": state, "privacyStatus": u.privacy], "fileDetails": ["fileSize": "\(u.data.count)"]]

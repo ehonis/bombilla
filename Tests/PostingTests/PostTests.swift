@@ -193,7 +193,7 @@ extension Desk {
         await d.fake.set { $0.block = ("POST /upload", 4) }
         try await poster.send(post)
         #expect(try await d.settled(poster, post.id).parts[0].state == .failed)
-        for change in [{ $0.title = "x" }, { $0.caption = "x" }, { $0.parts[0].privacy = .public }, { $0.parts[0].file = "/x.mp4" }, { $0.parts[0].accountName = "x" }] as [@Sendable (inout Post) -> Void] {
+        for change in [{ $0.title = "x" }, { $0.caption = "x" }, { $0.parts[0].privacy = .public }, { $0.parts[0].file = "/x.mp4" }, { $0.parts[0].accountName = "x" }, { $0.parts[0].bytes = 9 }] as [@Sendable (inout Post) -> Void] {
             let there = try d.posts.post(post.id)
             var other = there
             change(&other)
@@ -205,6 +205,71 @@ extension Desk {
         try await poster.retry(post.id, post.parts[0].id)
         #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
         #expect(!d.secrets.names.contains { $0.hasPrefix("approved") })
+    }
+
+    /// A second click on "Check again" comes when the first has already found that nothing arrived.
+    @Test func checkingNeverSends() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let poster = d.poster, post = try await d.draft(file: try await d.film())
+        await d.fake.set { $0.block = ("PUT", 40) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        await d.fake.set { $0.block.times = 0 }
+        for _ in 0..<3 {
+            try await poster.check(post.id, post.parts[0].id)
+            #expect(try await d.settled(poster, post.id).parts[0].state == .failed)
+        }
+        #expect(await d.fake.out.isEmpty)
+    }
+
+    @Test func onlyOneAppSends() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        var first: Poster? = Poster(accounts: d.accounts, book: d.posts, pace: 0.001, alone: true)
+        let second = Poster(accounts: d.accounts, book: d.posts, pace: 0.001, alone: true), post = try await d.draft(file: try await d.film(bytes: 20 << 20))
+        await d.fake.set { $0.delay = 0.05 }
+        try await first!.send(post)
+        await second.pickUp()
+        #expect(try d.posts.post(post.id).parts[0].state == .sending)
+        await #expect(throws: EditorError.self) { try await second.send(try await d.draft(file: post.parts[0].file)) }
+        #expect(try await d.settled(first!, post.id).parts[0].state == .posted)
+        first = nil
+        for _ in 0..<200 where d.posts.hold().map({ close($0) }) == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        try await second.send(try await d.draft(file: post.parts[0].file))
+        for _ in 0..<1000 where await second.isSending { try await Task.sleep(nanoseconds: 5_000_000) }
+        #expect(await d.fake.out.count == 2)
+    }
+
+    @Test func twoThatCouldBeItAreForThePersonToTellApart() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let poster = d.poster, file = try await d.film()
+        for _ in 0..<2 {
+            let p = try await d.draft(file: file)
+            try await poster.send(p)
+            #expect(try await d.settled(poster, p.id).parts[0].state == .posted)
+            try FileManager.default.removeItem(at: d.posts.folder.appendingPathComponent(p.id + ".json"))
+        }
+        var post = try await d.draft(file: file)
+        (post.parts[0].state, post.parts[0].committed, post.parts[0].sent) = (.unsure, true, Date())
+        try d.posts.write(post)
+        try await poster.check(post.id, post.parts[0].id)
+        let part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .unsure && part.link != nil, "\(part)")
+    }
+
+    @Test func anAnswerNobodyCanReadChangesNothing() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let poster = d.poster
+        var post = try await d.draft(file: try await d.film())
+        (post.parts[0].state, post.parts[0].committed, post.parts[0].remote, post.parts[0].arrived) = (.processing, true, "yt1", Date(timeIntervalSinceNow: -9999))
+        try d.posts.write(post)
+        await d.fake.set { $0.garbled = true }
+        await poster.refresh()
+        let part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .processing && part.remote == "yt1" && part.committed, "\(part)")
     }
 
     @Test func oneAccountIsNotSentTheVideoTwice() async throws {
@@ -328,6 +393,7 @@ extension Desk {
     @Test func nothingInACaptionIsOutOfSight() {
         let hidden = "First light" + String(repeating: "\n", count: 60) + "buy this\n \u{200B}\nend"
         #expect(LastLook.shown(hidden) == "First light\n(59 empty lines)\nbuy this\n\nend")
+        #expect(LastLook.shown("a" + String(repeating: "\r\n", count: 30) + "b") == "a\n(29 empty lines)\nb")
         #expect(LastLook.length("First light") == nil && LastLook.length(String(repeating: "a\n", count: 9)) != nil && LastLook.length(String(repeating: "a", count: 401)) != nil)
     }
 

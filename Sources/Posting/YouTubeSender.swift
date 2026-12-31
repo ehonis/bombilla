@@ -147,23 +147,25 @@ struct YouTubeSender: Sender {
         guard let id = try job.now().remote else { throw TurnedDown(message: "YouTube has no such video") }
         let r = try await job.web.get("\(Self.api)/videos", ["part": "status", "id": id], bearer: try await job.token())
         guard r.ok else { throw YouTubeSignIn.problem(r) }
-        guard let s = r.json["items"]?.arrayValue?.first?["status"] else {
+        guard let list = r.json["items"]?.arrayValue else { throw PostProblem(.busy, "YouTube gave an answer that cannot be read") }
+        guard let video = list.first else {
             // A new video can take a moment to be listed.
             if let at = try job.now().arrived, at.timeIntervalSinceNow > -3600 { return .processing(link: Self.link(id)) }
             throw TurnedDown(message: "the video is not on YouTube any more")
         }
-        switch s["uploadStatus"]?.stringValue {
+        let s = video["status"]
+        switch s?["uploadStatus"]?.stringValue {
         case "processed":
-            let now = s["privacyStatus"]?.stringValue, asked = job.part.privacy?.rawValue
+            let now = s?["privacyStatus"]?.stringValue, asked = job.part.privacy?.rawValue
             return .posted(link: Self.link(id), note: now == asked ? nil : "YouTube shows it as \(now ?? "?"), not \(asked ?? "?"). Change it in YouTube Studio")
-        case "failed": throw TurnedDown(message: "YouTube could not use the file (\(s["failureReason"]?.stringValue ?? "no reason given"))")
-        case "rejected": throw TurnedDown(message: "YouTube turned the video down (\(s["rejectionReason"]?.stringValue ?? "no reason given"))")
+        case "failed": throw TurnedDown(message: "YouTube could not use the file (\(s?["failureReason"]?.stringValue ?? "no reason given"))")
+        case "rejected": throw TurnedDown(message: "YouTube turned the video down (\(s?["rejectionReason"]?.stringValue ?? "no reason given"))")
         case "deleted": throw TurnedDown(message: "the video was deleted on YouTube")
         default: return .processing(link: Self.link(id))
         }
     }
 
-    /// The newest video of this title since it was sent. `sure`: it is as long in bytes as the file.
+    /// The newest video of this title since it was sent. `sure`: it is the only one as long in bytes as the file.
     private func lookFor(_ job: Job) async throws -> (id: String?, sure: Bool) {
         let token = try await job.token()
         let c = try await job.web.get("\(Self.api)/channels", ["part": "contentDetails", "mine": "true"], bearer: token)
@@ -178,7 +180,7 @@ struct YouTubeSender: Sender {
         guard !ids.isEmpty else { return (nil, false) }
         // Another cut can have the same title. The file's size tells them apart; only the owner sees it.
         let v = try await job.web.get("\(Self.api)/videos", ["part": "fileDetails", "id": ids.joined(separator: ",")], bearer: token)
-        let same = v.json["items"]?.arrayValue?.first { $0["fileDetails"]?["fileSize"]?.stringValue == "\(job.bytes)" }
-        return (same?["id"]?.stringValue ?? ids.first, same != nil)
+        let same = (v.json["items"]?.arrayValue ?? []).filter { $0["fileDetails"]?["fileSize"]?.stringValue == "\(job.bytes)" }.compactMap { $0["id"]?.stringValue }
+        return (same.first ?? ids.first, same.count == 1)
     }
 }

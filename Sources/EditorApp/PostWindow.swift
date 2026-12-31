@@ -61,7 +61,7 @@ final class PostModel {
         stamp = book.stamp
         posts = book.all()
         guard let id = draft?.id, saving == nil, let there = posts.first(where: { $0.id == id }), there != saved else { return }
-        if there.isDraft { notice = "\(there.by ?? "An agent") changed this draft. Look at it again."; show(there) } else { draft = nil }
+        if there.isDraft { notice = "\(there.by ?? "an agent") changed this draft. Look at it again.".capitalizedFirst; show(there) } else { draft = nil }
     }
 
     // MARK: choosing
@@ -123,7 +123,7 @@ final class PostModel {
         saving = nil
         guard let d = draft, d != saved else { return }
         do {
-            if let other = try book.save(draft: d, over: saved) { notice = "\(other.by ?? "An agent") changed this draft while you were in it. Yours was kept." }
+            if let other = try book.save(draft: d, over: saved) { notice = "\(other.by ?? "an agent") changed this draft while you were in it. Yours was kept.".capitalizedFirst }
             (saved, trouble) = (d, nil)
         } catch { trouble = "\(error)".capitalizedFirst }
         reload()
@@ -214,7 +214,13 @@ final class PostModel {
         return p.platform.checks(p, of: d, file: file(p), account: account(p))
     }
 
-    var ready: Bool { draft.map { d in !d.parts.isEmpty && d.parts.allSatisfy { !checks($0).contains(where: \.stops) } } ?? false }
+    /// The first thing in the way. Its card can be out of sight, so it is said beside the button too.
+    var hurdle: String? {
+        guard let d = draft, !d.parts.isEmpty else { return "Choose where it goes" }
+        if d.parts.allSatisfy(\.file.isEmpty) { return "Choose a video" }
+        return d.parts.compactMap { p in self.checks(p).first(where: \.stops).map { "\(p.platform.name): \($0.text)" } }.first
+    }
+    var ready: Bool { hurdle == nil }
 
     // MARK: sending
 
@@ -252,6 +258,13 @@ final class PostModel {
     func retry(_ post: Post, _ part: Part, isNotThere: Bool = false) {
         Task {
             do { try await poster.retry(post.id, part.id, isNotThere: isNotThere) } catch { trouble = "\(error)".capitalizedFirst }
+            reload()
+        }
+    }
+
+    func check(_ post: Post, _ part: Part) {
+        Task {
+            do { try await poster.check(post.id, part.id) } catch { trouble = "\(error)".capitalizedFirst }
             reload()
         }
     }
@@ -374,7 +387,7 @@ private struct DraftView: View {
             HStack(spacing: 10) {
                 Button("Discard") { discarding = true }.soft(.bare)
                 Spacer()
-                if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(2) }
+                if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(2) } else if let h = model.hurdle { Text(h).quiet(11).lineLimit(2).multilineTextAlignment(.trailing) }
                 Button(model.asking ? "Checking…" : "Look over and post…") { model.askToSend() }.soft(.main).disabled(!model.ready || model.asking)
             }
             .padding(12)
@@ -526,9 +539,10 @@ private struct ConfirmView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(post.parts) { p in
+                    ForEach(sight.rows, id: \.part.id) { row in
+                        let p = row.part
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("On \(p.platform.name)").quiet(11)
+                            Text("On \(p.platform.name), \(row.account)").quiet(11)
                             if p.platform == .youtube { Text(post.title).fontWeight(.medium) }
                             Text(post.caption(p).isEmpty ? "No caption" : LastLook.shown(post.caption(p))).foregroundStyle(Color(post.caption(p).isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled)
                         }
@@ -621,7 +635,7 @@ private struct SentPart: View {
                 case .failed: Button("Try again") { model.retry(post, part) }.soft(.main)
                 case .stopped: Button("Go on") { model.retry(post, part) }.soft(.main)
                 case .unsure:
-                    Button("Check again") { model.retry(post, part) }.soft(.main)
+                    Button("Check again") { model.check(post, part) }.soft(.main)
                     Button("It is not there, send it again…") { asking = true }.soft()
                 default: EmptyView()
                 }

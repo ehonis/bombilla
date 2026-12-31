@@ -265,7 +265,7 @@ public actor Accounts {
                 switch e.kind {
                 case .signIn, .refused: try? mark(a, .expired, e.message)
                 case .permission: try? mark(a, .missingPermission, e.message)
-                case .network, .busy, .keychain, .cancelled: break
+                case .network, .busy, .spent, .keychain, .cancelled: break
                 }
             } catch {}
         }

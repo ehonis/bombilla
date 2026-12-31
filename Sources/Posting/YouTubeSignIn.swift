@@ -60,8 +60,8 @@ struct YouTubeSignIn: SignIn {
         case (_, "accessNotConfigured"): return PostProblem(.refused, "YouTube Data API v3 is off in your Google project. Turn it on, wait a few minutes and try again")
         case (_, "youtubeSignupRequired"): return PostProblem(.refused, "this Google account has no YouTube channel yet. Create one on youtube.com")
         case (401, _): return PostProblem(.signIn, "YouTube ended the sign-in. Connect again")
-        case (_, "uploadLimitExceeded"): return PostProblem(.refused, "this channel has uploaded as many videos as YouTube allows for now. Try again tomorrow")
-        case (_, "quotaExceeded"), (_, "dailyLimitExceeded"): return PostProblem(.refused, "your Google project has used up today's allowance. It starts again at midnight Pacific time")
+        case (_, "uploadLimitExceeded"): return PostProblem(.spent, "this channel has uploaded as many videos as YouTube allows for now. Try again tomorrow")
+        case (_, "quotaExceeded"), (_, "dailyLimitExceeded"): return PostProblem(.spent, "your Google project has used up today's allowance. It starts again at midnight Pacific time")
         case (429, _), (500..., _): return PostProblem(.busy, "YouTube is busy: \(why)")
         default: return PostProblem(.refused, "YouTube said: \(why)")
         }

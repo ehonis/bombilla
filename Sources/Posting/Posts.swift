@@ -33,7 +33,7 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
 
     /// Everything the person approves, as one digest.
     var content: String {
-        let all = [title] + parts.flatMap { [$0.id, $0.platform.rawValue, $0.account ?? "", $0.accountName ?? "", $0.file, $0.fingerprint ?? "", caption($0), $0.privacy?.rawValue ?? ""] }
+        let all = [title] + parts.flatMap { [$0.id, $0.platform.rawValue, $0.account ?? "", $0.accountName ?? "", $0.file, $0.fingerprint ?? "", caption($0), $0.privacy?.rawValue ?? "", $0.bytes.map(String.init) ?? ""] }
         // As a list, so no text can pass for two.
         return Nonce.sha256((try? JSONEncoder().encode(all)).map { String(decoding: $0, as: UTF8.self) } ?? "").map { String(format: "%02x", $0) }.joined()
     }
@@ -180,6 +180,14 @@ public final class PostBook: Sendable {
             edit(&p.parts[i])
             try write(p)
         }
+    }
+
+    /// The right to send, held until the returned file is closed; nil while another app has it.
+    func hold() -> Int32? {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fd = open(folder.appendingPathComponent(".sender").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        if fd >= 0, flock(fd, LOCK_EX | LOCK_NB) != 0 { close(fd); return nil }
+        return fd >= 0 ? fd : nil
     }
 
     /// Moves whenever a post is written or thrown away, by any program.

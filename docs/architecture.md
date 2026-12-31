@@ -366,9 +366,10 @@ settings folder, a draft first and the history afterwards.
   platform says so. `Sender.look` asks what arrived and sends nothing; only when the answer
   is no does a click send it again. When nobody can say, the part is `unsure` and
   waits for the person to look. A video of the same title counts as this one only if it
-  has the same number of bytes and no other post is known to be it.
+  is the only one with the same number of bytes and no other post is known to be it.
 - **One change at a time.** The window, the tools and other programs each have a
-  `PostBook`, so every change holds a lock file across reading and writing.
+  `PostBook`, so every change holds a lock file across reading and writing. The app
+  that sends holds a second one until it quits, so of two open Bombillas only one sends.
 - **Nothing goes on by itself.** After a restart an upload stands still until the
   person goes on with it. Only its state is asked for.
 - **Apart from each other.** Every part runs in a task of its own, so one that

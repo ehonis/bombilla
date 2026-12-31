@@ -115,8 +115,21 @@ public actor Poster {
     private let pace: Double
     private var running: [String: Task<Void, Never>] = [:]
 
-    public init(accounts: Accounts, book: PostBook) { self.init(accounts: accounts, book: book, pace: 1) }
-    init(accounts: Accounts, book: PostBook, pace: Double) { (self.accounts, self.book, self.pace) = (accounts, book, pace) }
+    /// A second Bombilla on the same settings must not send what the first one is sending.
+    private let alone: Bool
+    private var hold: Int32?
+
+    public init(accounts: Accounts, book: PostBook) { self.init(accounts: accounts, book: book, pace: 1, alone: true) }
+    /// Tests start several on one folder, one after the other; only `alone` keeps them apart.
+    init(accounts: Accounts, book: PostBook, pace: Double, alone: Bool = false) { (self.accounts, self.book, self.pace, self.alone) = (accounts, book, pace, alone) }
+    deinit { if let hold { close(hold) } }
+
+    private func own() throws {
+        guard alone, hold == nil else { return }
+        hold = book.hold()
+        guard hold != nil else { throw EditorError(.conflict, "another open Bombilla does the posting. Close one of them") }
+        settle()
+    }
 
     public var isSending: Bool { !running.isEmpty }
     /// Something is not all there yet, and quitting would stop it.
@@ -125,6 +138,8 @@ public actor Poster {
     /// Sends exactly what the person was shown. `seen` is what stood on the
     /// screen, not what is on disk, so a draft changed meanwhile changes nothing.
     public func send(_ seen: Post) async throws {
+        try own()
+        guard Set(seen.parts.map(\.id)).count == seen.parts.count else { throw EditorError(.invalid, "a part of this post is there twice") }
         guard seen.isDraft, !seen.parts.isEmpty else { throw EditorError(.conflict, "this post was sent already") }
         if let there = try? book.post(seen.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") }
         var post = seen
@@ -137,7 +152,8 @@ public actor Poster {
             (post.parts[i].state, post.parts[i].sent, post.parts[i].accountName, post.parts[i].progress) = (.sending, Date(), account?.label, 0)
             post.parts[i].bytes = file?.bytes
         }
-        // Fails if another click has sent it while the files were read.
+        // Another click can have sent it while the files were read. Nothing waits from here on.
+        if let there = try? book.post(post.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") }
         try approve(post)
         try book.send(post)
         for p in post.parts { start(post, p) }
@@ -147,22 +163,33 @@ public actor Poster {
 
     func approve(_ post: Post) throws { try accounts.secrets.set(Self.seal(post.id), post.content) }
 
+    /// Finds out what became of a part nobody was sure about. Never sends, whatever became of it since.
+    public func check(_ id: String, _ part: String) throws {
+        try own()
+        let post = try book.post(id)
+        if running[part] == nil, let p = post.parts.first(where: { $0.id == part }), p.state == .unsure { find(post, p) }
+    }
+
     /// Goes on with a part that failed or stopped. One that may be out is only
     /// looked for, unless the person looked and it `isNotThere`.
     public func retry(_ id: String, _ part: String, isNotThere: Bool = false) throws {
+        try own()
         guard running[part] == nil else { return }
-        let post = try book.post(id)
-        guard let p = post.parts.first(where: { $0.id == part }), p.state.canRetry else { return }
+        var post = try book.post(id)
+        guard let i = post.parts.firstIndex(where: { $0.id == part }), post.parts[i].state.canRetry else { return }
+        if post.parts[i].state == .unsure, !isNotThere { return try check(id, part) }
         guard try accounts.secrets.value(Self.seal(id), String.self) == post.content else {
             throw EditorError(.conflict, "this post is not the one you sent: something changed its file. Use it for a new post, and look it over")
         }
-        if p.state == .unsure, !isNotThere { return find(post, p) }
-        if p.state == .unsure { try accounts.secrets.remove("upload.\(part)") }
-        try book.update(id, part) { p in
+        if post.parts[i].state == .unsure { try accounts.secrets.remove("upload.\(part)") }
+        let goOn: (inout Part) -> Void = { p in
             if p.state == .unsure { (p.committed, p.remote, p.link) = (false, nil, nil) }
             (p.state, p.message, p.finished) = (.sending, nil, nil)
         }
-        start(try book.post(id), p)
+        try book.update(id, part, goOn)
+        // What was compared goes out, not what the file says by now.
+        goOn(&post.parts[i])
+        start(post, post.parts[i])
     }
 
     public func stop(_ part: String) { running[part]?.cancel() }
@@ -170,6 +197,12 @@ public actor Poster {
     /// After a start: what was on its way is not any more, and nothing goes on
     /// by itself. What the platforms have is asked about.
     public func pickUp() {
+        guard (try? own()) != nil else { return }
+        settle()
+        refresh()
+    }
+
+    private func settle() {
         for post in book.all() {
             for p in post.parts where p.state == .sending && running[p.id] == nil {
                 try? book.update(post.id, p.id) {
@@ -178,11 +211,11 @@ public actor Poster {
                 }
             }
         }
-        refresh()
     }
 
     /// Asks where everything stands that the platforms have. Sends nothing.
     public func refresh() {
+        guard (try? own()) != nil else { return }
         for post in book.all() {
             for p in post.parts where [.processing, .waiting].contains(p.state) && running[p.id] == nil { follow(post, p) }
         }
@@ -204,7 +237,6 @@ public actor Poster {
         }
     }
 
-    /// Finds out what became of a part nobody was sure about. Sends nothing.
     private func find(_ post: Post, _ part: Part) {
         run(post, part) { job in
             guard let sender = part.platform.sender, try await Self.found(sender, job) == false else { return }

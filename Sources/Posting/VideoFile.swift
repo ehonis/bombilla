@@ -88,7 +88,7 @@ public enum LastLook {
     public static func shown(_ caption: String) -> String {
         var out: [String] = [], empty = 0
         func close() { if empty > 2 { out.append("(\(empty) empty lines)") } else { out += Array(repeating: "", count: empty) }; empty = 0 }
-        for line in caption.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in caption.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             if line.allSatisfy({ $0.isWhitespace || $0.unicodeScalars.allSatisfy { $0.properties.isDefaultIgnorableCodePoint } }) { empty += 1 } else { close(); out.append(String(line)) }
         }
         close()
