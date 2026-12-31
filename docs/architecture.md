@@ -329,7 +329,9 @@ and there is no server, so no client id or secret can come with the app.
   are used and each time the app starts. TikTok's renewal ends the refresh
   token it was made with, so uploads running at once share one renewal. A
   Page's token at Meta has no end date; the Facebook login it came from ends after
-  60 days, so accounts are checked with the Page's token.
+  60 days, so accounts are checked with the Page's token. `/me/accounts` leaves out Pages a
+  business portfolio owns, so when it gives none the ids the person ticked are read from the
+  sign-in (`debug_token`) and each Page is asked for by its id.
 - **Instagram goes through Facebook Login.** Meta documents an upload from this
   Mac (`upload_type=resumable`) only for that login. With Instagram's own login
   the video must first be on a public address, and it is not ours to put there. The

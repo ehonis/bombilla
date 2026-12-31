@@ -17,6 +17,8 @@ public actor FakePlatforms: Transport {
     var loginEnded = false
     /// Who is on Facebook, and the Instagram accounts linked to their Pages.
     var person = "fb_1", linked = ["lantern"]
+    /// A business portfolio owns the Pages: they are not in the person's list.
+    var portfolio = false
     /// What is out there: every post that got through.
     public private(set) var out: [Out] = []
     public struct Out: Equatable, Sendable { public var platform: Platform, title: String, caption: String, privacy: String, bytes: Data, publishAt: String? = nil }
@@ -167,12 +169,19 @@ public actor FakePlatforms: Transport {
             if ended { return Self.json(400, ["error": ["code": 190, "message": "Session has expired"]]) }
             guard linked.contains(name) else { return Self.json(400, ["error": ["code": 100, "message": "Unsupported get request. Object does not exist"]]) }
             return Self.json(200, ["id": "ig_\(name)", "username": "\(name).street", "name": "\(name.capitalized) Street"])
-        case ("graph.facebook.com", "/\(InstagramSignIn.version)/me/accounts"):
-            return Self.json(200, ["data": linked.map { name -> [String: Any] in
-                ["id": "page_\(name)", "name": name, "access_token": key("page"), "instagram_business_account": ["id": "ig_\(name)", "username": "\(name).street", "name": "\(name.capitalized) Street"]]
-            }])
+        case ("graph.facebook.com", "/\(InstagramSignIn.version)/me/accounts"): return Self.json(200, ["data": portfolio ? [] : linked.map(facebookPage)])
+        case ("graph.facebook.com", "/\(InstagramSignIn.version)/debug_token"):
+            guard keys.contains(q["input_token"] ?? ""), let secret = q["access_token"]?.split(separator: "|").last, keys.contains(String(secret)) else { return Self.json(400, ["error": ["code": 190, "message": "Invalid OAuth access token"]]) }
+            return Self.json(200, ["data": ["granular_scopes": [["scope": "pages_show_list", "target_ids": linked.map { "page_\($0)" }], ["scope": "instagram_basic", "target_ids": linked.map { "ig_\($0)" }]]]])
+        case ("graph.facebook.com", let path) where path.hasPrefix("/\(InstagramSignIn.version)/page_"):
+            guard let name = linked.first(where: { path.hasSuffix("/page_\($0)") }) else { return Self.json(400, ["error": ["code": 100, "message": "Object does not exist"]]) }
+            return Self.json(200, facebookPage(name))
         default: return Self.json(404, ["error": ["message": "the fake has no \(url.path)"]])
         }
+    }
+
+    private func facebookPage(_ name: String) -> [String: Any] {
+        ["id": "page_\(name)", "name": name, "access_token": key("page"), "instagram_business_account": ["id": "ig_\(name)", "username": "\(name).street", "name": "\(name.capitalized) Street"]]
     }
 
     private func tiktok(_ r: URLRequest, _ path: String, _ q: [String: String], _ body: Data) -> Reply {
