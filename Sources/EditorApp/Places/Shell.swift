@@ -77,6 +77,7 @@ extension MainWindowController {
             toast.widthAnchor.constraint(lessThanOrEqualToConstant: 620),
         ])
         for p in places { p.update() }
+        stage.player.overlay.isHidden = false
         go(to: memory.place ?? .edit)
     }
 

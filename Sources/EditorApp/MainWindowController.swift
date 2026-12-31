@@ -134,6 +134,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// At once: the window closes or the app quits.
     func keepMemory() {
+        rememberFrame()
         keeping?.invalidate()
         memory.write(runtime.editor.settings)
     }
@@ -163,6 +164,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window?.contentView?.layoutSubtreeIfNeeded()
         place.resized()
         placed = true
+        window?.makeFirstResponder(nil)
         showKeys()
     }
 

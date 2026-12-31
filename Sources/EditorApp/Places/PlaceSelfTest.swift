@@ -1,0 +1,150 @@
+import AppKit
+import EditorCore
+import EditorKit
+
+/// The self-test's part on the places: what stays the same from one to the
+/// next, and how the window shares out its room.
+extension MainWindowController {
+    func testPlaces(_ check: (String, Bool, String) -> Void) async throws {
+        guard let first = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first else { return check("a clip for the places", false, "") }
+        func place(_ n: PlaceName) -> (any Place)? { places.first { $0.name == n } }
+        go(to: .edit)
+        timeline.markedRange = nil
+        timeline.select([first.id])
+        let at = first.start + Time(seconds: min(0.4, first.duration.seconds / 2)).snapped(to: .fps30)
+        _ = try await call("player.seek", ["time": .number(at.seconds)])
+        _ = await until { self.timeline.pendingSeek == nil && self.timeline.playhead == at }
+        let marked = (start: first.start, end: at)
+        timeline.markedRange = marked
+
+        // Through every place by its key, and back.
+        var wrong: [String] = []
+        for (i, n) in (PlaceName.allCases + [.edit]).enumerated() {
+            let key = "cmd+\(PlaceName.allCases.firstIndex(of: n)! + 1)"
+            if !handleKey(key) { wrong.append("\(key) does nothing") }
+            _ = await until { self.here == n }
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            if here != n || rail.selected != n || place(n)?.view.window !== window || host.subviews.count != 1 { wrong.append("\(i): \(n) is not shown") }
+            if timeline.playhead != at || runtime.player.currentTime != at { wrong.append("\(n): playhead \(timeline.playhead.seconds)") }
+            if timeline.selection != [first.id] || timeline.markedRange?.start != marked.start || timeline.markedRange?.end != marked.end { wrong.append("\(n): selection \(timeline.selection)") }
+        }
+        check("⌘1 to ⌘5 go through every place and back, and the playhead, the selection and the marked range stay", wrong.isEmpty, wrong.joined(separator: "; "))
+        timeline.markedRange = nil
+
+        // A real click on the rail.
+        func click(_ v: NSView, _ p: NSPoint? = nil) {
+            let at = v.convert(p ?? NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+            func e(_ t: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: t, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            window?.contentView?.superview?.hitTest(at)?.mouseDown(with: e(.leftMouseDown))
+        }
+        func item(_ n: PlaceName) -> RailItem? { rail.allSubviews.compactMap { $0 as? RailItem }.first { $0.place == n } }
+        if let v = item(.color) { click(v) }
+        check("a click on the rail goes to a place", here == .color, "\(here)")
+
+        // The strip under the picture picks a clip and goes to it.
+        let clips = await currentProject()?.tracks.first { $0.kind == .main }?.clips ?? []
+        if let other = clips.last, other.id != first.id {
+            let strip = colorPlace.strip
+            window?.contentView?.layoutSubtreeIfNeeded()
+            if let p = strip.middle(of: other.id.raw) {
+                strip.scrollToVisible(NSRect(x: p.x - 50, y: 0, width: 100, height: 10))
+                click(strip, p)
+            }
+            let ok = await until { self.timeline.selection == [other.id] && self.timeline.playhead == other.start && self.lastPanelTarget == [other.id] }
+            check("a clip in Color's strip is picked with a click, and shown", ok, "\(timeline.selection) at \(timeline.playhead.seconds)")
+            timeline.select([first.id])
+        }
+
+        // Without its look while the key is held; the project does not change.
+        let before = project
+        look(without: true)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        look(without: false)
+        check("seeing the film without its look changes nothing", project == before && !isWithoutLooks, "")
+
+        // The film plays on where it can be seen and stops where it cannot.
+        _ = try await call("player.seek", ["time": .number(0)])
+        _ = try await call("player.play", [:])
+        var ok = await until { self.runtime.player.isPlaying }
+        go(to: .edit)
+        let on = runtime.player.isPlaying
+        go(to: .plan)
+        let off = await until { !self.runtime.player.isPlaying }
+        check("playing goes on from Color to Edit and stops in Plan", ok && on && off, "\(ok) \(on) \(off)")
+
+        // Keys that cut do nothing where the film is not in sight.
+        go(to: .share, tab: "Post")
+        let r = await runtime.editor.session?.revision
+        let took = handleKey("delete") || handleKey("q")
+        copy(nil); cut(nil)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let now = await runtime.editor.session?.revision
+        check("keys do not cut the film while a post is written", !took && r == now, "\(took)")
+
+        // An undo of something made in another place says where.
+        go(to: .edit)
+        _ = try await call("plan.add", ["what": .string("Elsewhere"), "id": .string("card_elsewhere")])
+        _ = await until { self.project?.plan.contains { $0.id == "card_elsewhere" } == true }
+        await runTool("history.undo", .object([:]))
+        let said = message?.0 ?? ""
+        toast.button?.1()
+        check("an undo of a change in another place says so and leads there", said == "Undid a change in Plan" && here == .plan, "\(said), \(here)")
+
+        // The rail with the arrow keys.
+        go(to: .plan)
+        ok = rail.take("down") && here == .footage && rail.take("up") && here == .plan && !rail.take("space")
+        check("the arrow keys go along the rail", ok, "\(here)")
+
+        // Old names of panels.
+        var lost: [String] = []
+        for (label, n, tab) in [("Media", PlaceName.edit, "Media"), ("Clip", .edit, "Clip"), ("Color", .color, "Grade"), ("Effects", .edit, "Effects"), ("Accent", .color, "Accent"), ("Words", .edit, "Words"), ("Plan", .plan, "")] {
+            await runTool("ui.panel", .object(["panel": .string(label)]))
+            if here != n || self.place.tab != tab || panelName != label { lost.append("\(label): \(here) \(self.place.tab)") }
+        }
+        check("panels open by the names they had", lost.isEmpty, lost.joined(separator: "; "))
+
+        // Panes that hide, and stay hidden for the next launch.
+        go(to: .edit)
+        let was = (memory.hidesLibrary, memory.hidesInspector, editPlace.showsLibrary, editPlace.showsInspector)
+        editPlace.show(inspector: true)
+        editPlace.show(inspector: false)
+        func settle() { window?.contentView?.layoutSubtreeIfNeeded() }
+        settle()
+        ok = editPlace.inspector.isHidden && !editPlace.showsInspector
+        editPlace.tab = "Effects"
+        settle()
+        ok = ok && !editPlace.inspector.isHidden && editPlace.inspector.tab == "Effects"
+        check("a pane hides, and shows again when something in it is asked for", ok, "\(editPlace.inspector.frame)")
+        keepMemory()
+        let kept = WindowMemory.read(runtime.editor.settings)
+        check("the place, its tabs and the window's frame are kept for the next launch", kept == memory && kept.place == .edit && kept.tabs["inspector"] == "Effects" && kept.frame?.count == 4, "\(kept)")
+        editPlace.show(library: was.2)
+        editPlace.show(inspector: was.3)
+        (memory.hidesLibrary, memory.hidesInspector) = (was.0, was.1)
+        editPlace.resized()
+
+        // The room for each side, without a window.
+        func plan(_ w: CGFloat, _ h: CGFloat, _ shape: CGFloat, _ l: Bool = true, _ r: Bool = true) -> Columns.Plan { Columns.plan(CGSize(width: w, height: h), shape: shape, left: l, right: r) }
+        let wide = plan(1366, 440, 16 / 9), tall = plan(1366, 440, 9.0 / 16), huge = plan(2400, 900, 9.0 / 16), narrow = plan(926, 340, 16 / 9), alone = plan(1366, 440, 16 / 9, false, false)
+        let sums = wide == .init(left: 280, right: 340) && tall == .init(left: 420, right: 420) && huge == .init(left: 420, right: 420)
+            && narrow.left >= 240 && 926 - narrow.left - narrow.right >= Stage.least && alone == .init(left: 0, right: 0)
+        check("the sides take what a tall picture leaves, and give way in a small window", sums, "\(wide) \(tall) \(huge) \(narrow) \(alone)")
+        let screen = NSRect(x: 0, y: 0, width: 2560, height: 1400), start = Self.firstFrame(on: screen)
+        check("the first launch takes 88% by 90% of the screen, and a frame off every screen is not used again",
+              start.width == 2253 && start.height == 1260 && abs(start.midX - screen.midX) <= 1 && Self.fits(start, on: [screen]) && !Self.fits(start.offsetBy(dx: 3000, dy: 0), on: [screen]), "\(start)")
+
+        // What the agent's mark says.
+        let t = Date(), a = AgentWatch()
+        var states = [a.state(nil, now: t)]
+        a.note("Claude", nil, changes: false, at: t); states.append(a.state(nil, now: t))
+        a.note("Claude", true, changes: true, at: t); states.append(a.state(nil, now: t))
+        a.note("Claude", false, changes: true, at: t); states.append(a.state(nil, now: t + 10))
+        states += [a.state("taken", now: t), a.state(nil, now: t + 400)]
+        check("the agent's mark is what the agent does", states == [.none, .connected("Claude"), .working("Claude"), .connected("Claude"), .blocked("taken"), .none], "\(states)")
+        go(to: .edit, tab: "Clip")
+        _ = try await call("player.seek", ["time": .number(0)])
+        timeline.select([])
+    }
+}

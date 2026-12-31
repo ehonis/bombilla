@@ -38,7 +38,8 @@ final class SharePlace: Place {
         }
         tall = slot.widthAnchor.constraint(equalTo: export.widthAnchor, multiplier: 0.38)
         wide = slot.widthAnchor.constraint(equalTo: export.widthAnchor, multiplier: 0.52)
-        for c in [tall!, wide!] { c.priority = .init(700) }
+        // Under what holds the window at its size (500): they give, it does not.
+        for c in [tall!, wide!] { c.priority = .init(490) }
         NSLayoutConstraint.activate([
             slot.leadingAnchor.constraint(equalTo: export.leadingAnchor), side.leadingAnchor.constraint(equalTo: slot.trailingAnchor),
             side.trailingAnchor.constraint(equalTo: export.trailingAnchor), slot.widthAnchor.constraint(greaterThanOrEqualToConstant: 440), wide,
@@ -51,7 +52,7 @@ final class SharePlace: Place {
         }
         NSLayoutConstraint.activate([heading.topAnchor.constraint(equalTo: view.topAnchor), room.topAnchor.constraint(equalTo: heading.bottomAnchor), room.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
         posts = host(PostView(model: app.posting, showAccounts: { [weak self] in self?.tab = "Accounts" }, onPage: { [weak self] in self?.follow($0) }))
-        accounts = host(AccountsView(model: app.accounts))
+        accounts = host(AccountsView(model: app.accounts).frame(maxWidth: 780).padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading))
         heading.onPick = { [weak self] in self?.tab = $0 }
         arrange()
     }
@@ -88,6 +89,7 @@ final class SharePlace: Place {
     func didHide() {
         app.posting.flush()
         app.posting.left()
+        owner.stage.player.overlay.isHidden = false
     }
 
     /// The list of posts goes to the part that was chosen.
@@ -114,6 +116,8 @@ final class SharePlace: Place {
             room.cover(v)
         }
         if v === export { slot.cover(owner.stage) }
+        // The film is looked at here, not worked on.
+        owner.stage.player.overlay.isHidden = v === export
         count()
     }
 

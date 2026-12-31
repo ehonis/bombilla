@@ -84,9 +84,10 @@ extension MainWindowController {
                 Parameter("inspector", .oneOf(["show", "hide", "toggle"]), "Edit's right pane"),
                 Parameter("width", .number, "Width of the window in points, with height"),
                 Parameter("height", .number, "Height of the window in points"),
+                Parameter("fullScreen", .boolean, "Fill the screen, or go back to a window"),
             ]) { _, args in
                 let asked = try args.string("place"), tab = try args.string("tab"), library = try args.string("library"), inspector = try args.string("inspector")
-                let width = try args.double("width"), height = try args.double("height")
+                let width = try args.double("width"), height = try args.double("height"), full = try args.bool("fullScreen")
                 return try await MainActor.run {
                     let me = w.value
                     let name = try asked.map { a in
@@ -99,6 +100,7 @@ extension MainWindowController {
                     if let library { me.editPlace.show(library: library == "toggle" ? !me.editPlace.showsLibrary : library == "show") }
                     if let inspector { me.editPlace.show(inspector: inspector == "toggle" ? !me.editPlace.showsInspector : inspector == "show") }
                     if let width, let height { me.resize(to: NSSize(width: width, height: height)) }
+                    if let full, full != me.fullScreen { me.window?.toggleFullScreen(nil) }
                     return me.uiState()
                 }
             },
@@ -348,7 +350,8 @@ extension MainWindowController {
             // The app's log says how far it came, should it not come back.
             FileHandle.standardError.write(Data("\(ok ? "ok" : "FAIL") \(name)\n".utf8))
         }
-        let previous = await runtime.editor.session?.url
+        let previous = await runtime.editor.session?.url, wasAt = (here, place.tab)
+        go(to: .edit, tab: "Clip")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).bombilla")
         do {
             if previous != nil { _ = try await call("project.close", [:]) }
@@ -932,6 +935,7 @@ extension MainWindowController {
             try await testPicture { check($0, $1, $2) }
             try await testColor { check($0, $1, $2) }
             try await testPlan { check($0, $1, $2) }
+            try await testPlaces { check($0, $1, $2) }
             try await testFootage(out) { check($0, $1, $2) }
             // Only now: the picture is on the timeline that was exported and played.
             try? FileManager.default.trashItem(at: png, resultingItemURL: nil)
@@ -964,6 +968,7 @@ extension MainWindowController {
         _ = try? await call("project.close", [:])
         try? FileManager.default.trashItem(at: dir, resultingItemURL: nil)
         if let previous { _ = try? await call("project.open", ["path": .string(previous.path)]) }
+        go(to: wasAt.0, tab: wasAt.1.isEmpty ? nil : wasAt.1)
         let passed = results.filter { $0["ok"]?.boolValue == true }.count
         return .object(["passed": .number(Double(passed)), "failed": .number(Double(results.count - passed)), "checks": .array(results)])
     }

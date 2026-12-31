@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor @Observable
 final class ExportModel {
     struct Tile: Identifiable, Equatable {
-        var id: String, facts: String, more: String, shape: CGFloat, container: String, summary: String
+        var id: String, facts: String, more: String, shape: CGFloat, container: String, isMaster: Bool, summary: String
     }
     enum End: Equatable { case done(String), failed }
 
@@ -17,7 +17,7 @@ final class ExportModel {
     private(set) var macs: [String] = []
     /// Originals that are not here, though their previews are.
     private(set) var missing = 0
-    var preset = "" { didSet { if preset != oldValue, !preset.isEmpty { owner.memory.exportPreset = preset } } }
+    private(set) var preset = ""
     var name = ""
     private(set) var folder: URL
     /// The other Mac that does it; nil: this one.
@@ -44,19 +44,21 @@ final class ExportModel {
     func refresh() {
         let p = owner.project, s = owner.runtime.editor.settings.current
         hasProject = p != nil
-        if given != p?.id.raw { (given, name, end) = (p?.id.raw, p?.name ?? "", nil) }
+        if given != p?.id.raw { (given, name, end, preset) = (p?.id.raw, p?.name ?? "", nil, "") }
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
         // Those of the film's own shape first.
         let all = s.exportPresets.map { id, e -> Tile in
             let w = e.width ?? p?.settings.width ?? 0, h = e.height ?? p?.settings.height ?? 0, fps = e.frameRate?.fps ?? p?.settings.frameRate.fps ?? 0
-            let codec = switch e.videoCodec { case .hevc: "HEVC 10-bit"; case .h264: "H.264"; case .prores422hq: "ProRes 422 HQ"; case .prores4444: "ProRes 4444" }
-            return Tile(id: id, facts: w > 0 ? "\(w) × \(h)" : "As the project", more: (fps > 0 ? "\(fps) fps · " : "") + codec, shape: w > 0 ? CGFloat(w) / CGFloat(max(1, h)) : shape, container: e.container.rawValue, summary: e.summary ?? "")
+            let codec = switch e.videoCodec { case .hevc: "HEVC"; case .h264: "H.264"; case .prores422hq: "ProRes HQ"; case .prores4444: "ProRes 4444" }
+            return Tile(id: id, facts: w > 0 ? "\(w) × \(h)" : "As the project", more: (fps > 0 ? "\(fps) fps · " : "") + codec, shape: w > 0 ? CGFloat(w) / CGFloat(max(1, h)) : shape, container: e.container.rawValue, isMaster: [.prores422hq, .prores4444].contains(e.videoCodec), summary: e.summary ?? "")
         }.sorted { a, b in
             let x = abs(a.shape - shape) < 0.02, y = abs(b.shape - shape) < 0.02
-            return x == y ? a.id < b.id : x
+            // Files to go on working with come after those to show.
+            return x != y ? x : a.isMaster != b.isMaster ? b.isMaster : a.id < b.id
         }
         if all != tiles { tiles = all }
-        if tile == nil { preset = [owner.memory.exportPreset, "reel"].compactMap { $0 }.first { id in all.contains { $0.id == id && abs($0.shape - shape) < 0.02 } } ?? all.first?.id ?? "" }
+        // The one used last, where it suits this film.
+        if tile == nil { preset = [owner.memory.exportPreset, "reel", "youtube"].compactMap { $0 }.first { id in all.contains { $0.id == id && abs($0.shape - shape) < 0.02 } } ?? all.first?.id ?? "" }
         let there = s.macs.keys.sorted()
         if there != macs { macs = there }
         if let mac, !there.contains(mac) { self.mac = nil }
@@ -70,6 +72,11 @@ final class ExportModel {
         progress = part
         says = message.capitalizedFirst
         if part != nil { end = nil }
+    }
+
+    func pick(_ id: String) {
+        preset = id
+        owner.memory.exportPreset = id
     }
 
     func choose() {
@@ -124,7 +131,7 @@ struct ExportForm: View {
             VStack(alignment: .leading, spacing: 22) {
                 part("What for") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 8)], alignment: .leading, spacing: 8) {
-                        ForEach(model.tiles) { PresetTile(tile: $0, on: model.preset == $0.id) { model.preset = $0 } }
+                        ForEach(model.tiles) { PresetTile(tile: $0, on: model.preset == $0.id) { model.pick($0) } }
                     }
                 }
                 part("Name and folder") {
@@ -224,7 +231,7 @@ private struct PresetTile: View {
                     .frame(width: 20 * sqrt(tile.shape), height: 20 / sqrt(max(0.1, tile.shape)))
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(tile.id.capitalizedFirst).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(tile.id == "youtube" ? "YouTube" : tile.id.capitalizedFirst).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Text(tile.facts).font(Font(Theme.digits(11, .regular))).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
                     Text(tile.more).font(.system(size: 11)).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
                 }

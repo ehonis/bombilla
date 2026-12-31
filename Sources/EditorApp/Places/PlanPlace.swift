@@ -21,7 +21,7 @@ final class PlanPlace: Place {
             view.addSubview(v)
         }
         let share = notes.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.34)
-        share.priority = .init(600)
+        share.priority = .init(490)
         NSLayoutConstraint.activate([
             heading.leadingAnchor.constraint(equalTo: view.leadingAnchor), heading.trailingAnchor.constraint(equalTo: view.trailingAnchor), heading.topAnchor.constraint(equalTo: view.topAnchor),
             cards.leadingAnchor.constraint(equalTo: view.leadingAnchor), cards.topAnchor.constraint(equalTo: heading.bottomAnchor), cards.bottomAnchor.constraint(equalTo: view.bottomAnchor),

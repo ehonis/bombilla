@@ -7,7 +7,7 @@ final class Rail: NSView {
     private let items: [RailItem]
     let foot = RailFoot()
     var onPick: ((PlaceName) -> Void)?
-    var selected = PlaceName.edit { didSet { for v in items { v.on = v.place == selected } } }
+    var selected = PlaceName.edit { didSet { for v in items { v.on = v.place == selected; v.ringed = focused && v.on } } }
     /// The arrow keys move through the places while it has the keyboard.
     private var focused = false { didSet { for v in items { v.ringed = focused && v.on } } }
 
@@ -48,8 +48,8 @@ final class Rail: NSView {
 
     // MARK: keyboard
 
-    // A click picks a place and leaves the keys with the timeline.
-    override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type != .leftMouseDown }
+    // Reached with Tab. A click picks a place and leaves the keys with the timeline.
+    override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type == .keyDown }
     override var canBecomeKeyView: Bool { true }
     override func becomeFirstResponder() -> Bool { focused = true; return true }
     override func resignFirstResponder() -> Bool { focused = false; return true }

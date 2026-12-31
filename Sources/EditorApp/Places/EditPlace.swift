@@ -13,7 +13,7 @@ final class EditPlace: Place {
     let libraryButton = SoftButton(), inspectorButton = SoftButton()
     /// What was chosen while the window is too small to show it by itself.
     private var smallLibrary = false, drawerOpen = false
-    private var width: CGFloat = 0, placed = false
+    private var width: CGFloat = 0
 
     init(_ owner: MainWindowController) {
         self.owner = owner
@@ -50,9 +50,8 @@ final class EditPlace: Place {
         library.onPick = { [weak self] _ in self?.keep() }
         inspector.onPick = { [weak self] _ in self?.keep() }
         columns.onDrag = { [weak self] in self?.keep() }
-        split.onMove = { [weak self] in
-            guard let self, placed, columns.window != nil else { return }
-            owner.memory.timeline = Double(lower.frame.height)
+        split.onMove = { [weak owner] in
+            owner?.memory.timeline = Double(lower.frame.height)
         }
         for (b, symbol, tip, action) in [(libraryButton, "sidebar.left", "Media, words and comments (⌥⌘[)", #selector(MainWindowController.toggleLibrary(_:))),
                                          (inspectorButton, "sidebar.right", "The clip's controls (⌥⌘])", #selector(MainWindowController.toggleInspector(_:)))] {
@@ -100,13 +99,13 @@ final class EditPlace: Place {
         place()
     }
 
-    /// The timeline's height, once there is a real height to take it from.
+    /// The timeline's height: as it was dragged, or a part of the window that
+    /// leaves the picture the larger one.
     private func place() {
-        guard !placed, split.window?.isVisible == true else { return }
+        guard split.window?.isVisible == true, split.window?.inLiveResize == false || owner.memory.timeline == nil else { return }
         split.layoutSubtreeIfNeeded()
-        let all = split.bounds.height, want = owner.memory.timeline.map { CGFloat($0) } ?? (all > 850 ? 408 : 366)
+        let all = split.bounds.height, want = owner.memory.timeline.map { CGFloat($0) } ?? min(408, max(270, all * 0.44))
         split.setPosition(max(260, all - Theme.gap - want), ofDividerAt: 0)
-        placed = true
     }
 
     private var small: Bool { width < 1180 }
@@ -130,6 +129,8 @@ final class EditPlace: Place {
         columns.showsRight = showsInspector
         libraryButton.state = showsLibrary ? .on : .off
         inspectorButton.state = showsInspector ? .on : .off
+        // Amber is for what the person picked in the film, not for a pane.
+        for b in [libraryButton, inspectorButton] { b.contentTintColor = b.state == .on ? Theme.text : Theme.quiet }
     }
 
     private func keep() {

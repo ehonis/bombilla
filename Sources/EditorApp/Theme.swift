@@ -130,8 +130,11 @@ final class GapSplitView: NSSplitView, NSSplitViewDelegate {
         isVertical ? r.insetBy(dx: -3, dy: 0) : r.insetBy(dx: 0, dy: -3)
     }
 
-    func splitViewDidResizeSubviews(_ n: Notification) {
-        if n.userInfo?["NSSplitViewDividerIndex"] != nil { onMove?() }
+    /// The split view follows the mouse until it is let go, all within this call.
+    override func mouseDown(with e: NSEvent) {
+        let before = arrangedSubviews.map(\.frame)
+        super.mouseDown(with: e)
+        if arrangedSubviews.map(\.frame) != before { onMove?() }
     }
 }
 
