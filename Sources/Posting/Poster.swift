@@ -147,8 +147,8 @@ public actor Poster {
     /// Several at once, as the person was shown them. When one cannot go, none does.
     public func send(_ seen: [Post]) async throws { try await send(seen) { _ in } }
 
-    /// `last` can still say no, right before the first one goes.
-    func send(_ seen: [Post], last: ([Post]) throws -> Void) async throws {
+    /// `last` can still say no, right before the first one goes; `before` is waited for ahead of it.
+    func send(_ seen: [Post], before: @Sendable () async -> Void = {}, last: ([Post]) throws -> Void) async throws {
         try own()
         guard !seen.isEmpty, Set(seen.map(\.id)).count == seen.count else { throw EditorError(.invalid, "a post is there twice") }
         // What is on its way, and its upload, goes by the part's id.
@@ -163,6 +163,7 @@ public actor Poster {
                 posts.append(try await checked(p))
             } catch let e as EditorError where seen.count > 1 { throw EditorError(e.code, "\(p.title): \(e.message)") }
         }
+        await before()
         // Another click can have sent one while the files were read. Nothing waits from here on.
         for p in posts { if let there = try? book.post(p.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") } }
         // All of what can go wrong for one goes first.

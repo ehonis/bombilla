@@ -34,7 +34,7 @@ final class PostModel {
     /// The files of the queue as they are now; nil: it cannot be read.
     private(set) var known: [String: VideoFile?] = [:]
     /// Videos to choose from in this draft, in the order they were added.
-    private(set) var files: [VideoFile] = []
+    private(set) var files: [VideoFile] = [] { didSet { if files != oldValue { startReading() } } }
     private(set) var pictures: [String: NSImage] = [:]
     /// An agent changed the draft that is open.
     private(set) var notice: String?
@@ -44,10 +44,13 @@ final class PostModel {
     private(set) var trouble: String?
     private(set) var exporting = false
     /// Exactly what the person is asked to confirm, and what then goes out.
-    var confirming: LastSight? { didSet { read = [] } }
+    var confirming: LastSight? { didSet { startReading() } }
     /// Beginnings and ends of pages that are in sight, and those that were since the page came up.
     @ObservationIgnored var inSight: Set<Edge> = []
     @ObservationIgnored private var read: Set<Edge> = []
+    @ObservationIgnored private var lastInSight: Set<Edge> = []
+    /// The page is another one, or longer, before the edges in sight say so.
+    private func startReading() { (read, lastInSight) = ([], []) }
     struct Edge: Hashable { var page: String, end: Bool }
 
     private var saved: Post?
@@ -76,13 +79,15 @@ final class PostModel {
     private func look() {
         let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
         let any = CGEventType(rawValue: ~0)!, front = inFront(), page = confirming?.id ?? draft?.id ?? ""
-        if front { read.formUnion(inSight) }
+        // Twice in a row: the first time can still be the page as it was before a change.
+        if front { read.formUnion(inSight.intersection(lastInSight)) }
+        lastInSight = inSight
         let whole = read.isSuperset(of: [Edge(page: page, end: false), Edge(page: page, end: true)])
         onlooker.look(at: there.filter(accounts.letsAgents), inFront: front, inFull: whole, input: Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)))
         let say: String? = draft.flatMap { d in
-            guard accounts.letsAgents(d) else { return nil }
+            guard accounts.letsAgents(d), !d.parts.contains(where: posts.sent) else { return nil }
             if d == saved, onlooker.has(d) { return "You have seen it, so an agent can post it when you say so" }
-            return whole ? nil : "Scroll to its end, and an agent can post it when you say so"
+            return whole || accounts.letsUnseen(d) ? nil : "Scroll to its end, and an agent can post it when you say so"
         }
         if say != forAgents { forAgents = say }
     }
@@ -122,7 +127,8 @@ final class PostModel {
     }
 
     private func show(_ p: Post) {
-        (shown, read) = (p.id, [])
+        shown = p.id
+        startReading()
         guard p.isDraft else { draft = nil; return }
         (saved, draft, files) = (p, p, [])
         Task { await add(p.parts.map(\.file).filter { !$0.isEmpty }, choose: false) }

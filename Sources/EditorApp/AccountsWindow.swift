@@ -86,6 +86,9 @@ final class AccountsModel {
     /// Whether agents may post a draft once the person has seen it.
     func letsAgents(_ p: Post) -> Bool { !p.parts.isEmpty && p.parts.allSatisfy { p in rules[p.account ?? ""].map { $0.posts != .never && $0.reaches(p) } == true } }
 
+    /// Whether they may post it without that, when told to.
+    func letsUnseen(_ p: Post) -> Bool { p.parts.allSatisfy { rules[$0.account ?? ""]?.posts == .whenAsked } }
+
     func signOut(_ a: Account) {
         if signingIn == a.platform { cancel() }
         list.removeAll { $0.id == a.id }
@@ -234,7 +237,7 @@ private struct AgentRow: View {
         }
         return switch rule.posts {
         case .never: "They stage a post, and you send it."
-        case .afterLook: "They stage a post. Once you have had it open in the Post window, you can tell them to post it. If it changes after that, you look again." + out
+        case .afterLook: "They stage a post. Once you have looked at it to its end in the Post window, you can tell them to post it. If it changes after that, you look again." + out
         case .whenAsked: "Staging and posting stay two steps. When you tell them to stage and post in one go, it goes out without you seeing it." + out
         }
     }

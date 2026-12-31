@@ -192,6 +192,18 @@ import Testing
         #expect((try? d.posts.post(p.id))?.caption == (discards ? nil : "Not this"))
     }
 
+    /// What the person was still typing is written before the last look at the draft.
+    @Test func whatIsStillBeingTypedCounts() async throws {
+        let d = try Desk(), a = try await d.connect(.youtube), poster = d.poster, p = try await staged(d), posts = d.posts, times = Times()
+        try await d.accounts.setAgentRule(a.id, AgentRule(posts: .whenAsked))
+        await #expect(throws: EditorError.self) {
+            _ = try await poster.send([p.id], by: "claude", asked: "post it", withoutLook: true) { if await times.next() == 2 { try? posts.edit(draft: p.id) { $0.caption = "Not this" } } }
+        }
+        #expect(await d.fake.out.isEmpty)
+        #expect(try posts.post(p.id).caption == "Not this")
+    }
+    private actor Times { var n = 0; func next() -> Int { n += 1; return n } }
+
     /// The person takes it back while the files are read.
     @Test func aChangeOfMindCounts() async throws {
         let d = try Desk(), a = try await d.connect(.youtube), poster = d.poster, p = try await staged(d)
@@ -235,6 +247,8 @@ import Testing
         #expect(!look(6, full: false, input: 5.5))
         #expect(look(7, input: 5.5))
         #expect(try d.accounts.hasSeen(p))
+        // Another start of the app still knows.
+        #expect(Onlooker(d.accounts).has(p))
         // Changed, it is another one. Nobody has touched the Mac for a while.
         p.title = "Another"
         #expect(!look(100, input: 0))
