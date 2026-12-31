@@ -36,7 +36,8 @@ extension Platform {
     var sender: (any Sender)? {
         switch self {
         case .youtube: YouTubeSender()
-        case .instagram, .tiktok: nil
+        case .instagram: InstagramSender()
+        case .tiktok: nil
         }
     }
 
@@ -58,9 +59,10 @@ struct Job: Sendable {
 
     func now() throws -> Part { try book.post(post.id).parts.first { $0.id == part.id } ?? part }
     func keep(_ edit: (inout Part) -> Void) throws { try book.update(post.id, part.id, edit) }
+    func remote() throws -> String { try accounts.book.account(part.account ?? "")?.remote ?? "" }
     func token() async throws -> String { try await accounts.tokens(part.account ?? "").access }
-    /// Videos that other posts are known to be.
-    func others() -> Set<String> { Set(book.all().flatMap(\.parts).filter { $0.id != part.id }.compactMap(\.remote)) }
+    /// Videos that other posts are known to be, by id and address.
+    func others() -> Set<String> { Set(book.all().flatMap(\.parts).filter { $0.id != part.id }.flatMap { [$0.remote, $0.link].compactMap(\.self) }) }
     func rest(_ seconds: Double) async throws { try await Task.sleep(nanoseconds: UInt64(max(0, seconds * pace) * 1e9)) }
 
     /// An upload address lets anyone who has it write to the upload, so it is kept like a token.

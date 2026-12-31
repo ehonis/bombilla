@@ -382,6 +382,108 @@ private actor Films {
     }
 }
 
+@Suite struct InstagramPostTests {
+    @Test func aReelGoesUpFromThisMac() async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let file = try await d.film(bytes: 3 << 20), poster = d.poster, post = try await d.draft([.instagram], file: file)
+        try await poster.send(post)
+        let part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .posted && part.link == "https://www.instagram.com/reel/media_1/" && part.message == nil, "\(part)")
+        #expect(await d.fake.out == [.init(platform: .instagram, title: "", caption: "First light", privacy: "public", bytes: try Data(contentsOf: URL(fileURLWithPath: file)))])
+        // Nothing asks Meta to fetch the video from an address.
+        #expect(await d.fake.calls.contains { $0.hasPrefix("POST /ig-api-upload") })
+    }
+
+    /// Wherever the line drops, one Reel comes of it, with every byte in place.
+    @Test(arguments: ["/ig_lantern/media", "POST /ig-api-upload", "GET /v27.0/container_", "media_publish", "GET /v27.0/media_"], [1, 3, 40]) func aLostAnswerNeverMakesTwo(_ what: String, _ times: Int) async throws {
+        for arrives in [true, false] {
+            let d = try Desk()
+            try await d.connect(.instagram)
+            let file = try await d.film(bytes: 1 << 20), poster = d.poster, post = try await d.draft([.instagram], file: file)
+            await d.fake.set { if arrives { $0.lose = (what, times) } else { $0.block = (what, times) } }
+            try await poster.send(post)
+            var part = try await d.settled(poster, post.id).parts[0]
+            await d.fake.set { ($0.lose.times, $0.block.times) = (0, 0) }
+            for _ in 0..<5 where part.state.canRetry {
+                try await poster.retry(post.id, part.id)
+                part = try await d.settled(poster, post.id).parts[0]
+            }
+            #expect(part.state == .posted && part.link != nil, "\(what) \(times) \(arrives): \(part)")
+            #expect(await d.fake.out.map(\.bytes) == [try Data(contentsOf: URL(fileURLWithPath: file))], "\(what) \(times) \(arrives)")
+        }
+    }
+
+    @Test func anUploadThatBreaksOffGoesOnWhereItWas() async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let file = try await d.film(bytes: 1 << 20), poster = d.poster, post = try await d.draft([.instagram], file: file)
+        await d.fake.set { $0.cut = true }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+        #expect(await d.fake.out.map(\.bytes) == [try Data(contentsOf: URL(fileURLWithPath: file))])
+        #expect(await d.fake.calls.filter { $0.hasPrefix("POST /ig-api-upload") }.count == 2)
+    }
+
+    @Test func aLostPublishThatNobodyCanTellAboutIsUnsure() async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
+        // It goes out, the answer is lost, and then Meta forgets the container.
+        await d.fake.set { $0.lose = ("media_publish", 1); $0.vanish = true }
+        try await poster.send(post)
+        var part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .unsure && part.message?.contains("may have arrived") == true, "\(part)")
+        await d.fake.set { $0.unlisted = true }
+        try await poster.retry(post.id, part.id)
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .unsure && part.link == nil && part.message?.contains("Instagram app") == true, "\(part)")
+        // Listed, it is shown to the person, who decides.
+        await d.fake.set { $0.unlisted = false }
+        try await poster.retry(post.id, part.id)
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .unsure && part.link == "https://www.instagram.com/reel/media_1/", "\(part)")
+        #expect(await d.fake.out.count == 1)
+    }
+
+    /// Looking where it stands never publishes it: after an unknown end it takes a click that says so.
+    @Test func checkingDoesNotPublish() async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
+        await d.fake.set { $0.block = ("media_publish", 1) }
+        try await poster.send(post)
+        var part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && !part.committed && part.message?.contains("did not post it") == true, "\(part)")
+        try d.posts.update(post.id, part.id) { ($0.state, $0.committed) = (.unsure, true) }
+        try await poster.retry(post.id, part.id)
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && part.message?.contains("did not arrive") == true, "\(part)")
+        #expect(await d.fake.out.isEmpty)
+        try await poster.retry(post.id, part.id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func aFileInstagramCannotUseIsToldAndStartsOver() async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
+        await d.fake.set { $0.verdict = "ERROR" }
+        try await poster.send(post)
+        var part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && part.message?.contains("could not use the file") == true, "\(part)")
+        await d.fake.set { $0.verdict = "IN_PROGRESS" }
+        try await poster.retry(post.id, part.id)
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && part.message?.contains("still preparing") == true, "\(part)")
+        await d.fake.set { $0.verdict = "FINISHED" }
+        try await poster.retry(post.id, part.id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+        #expect(await d.fake.out.count == 1)
+    }
+}
+
 @Suite struct CheckTests {
     /// The Post window tells an agent's change from its own by comparing the two.
     @Test func aDraftReadsBackAsItWasWritten() async throws {

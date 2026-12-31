@@ -36,6 +36,14 @@ public actor FakePlatforms: Transport {
     var garbled = false
     /// What YouTube says of a video it has.
     var state = "processed"
+    /// The next Instagram upload breaks off halfway: what came is kept, the answer is lost.
+    var cut = false
+    /// What Instagram says of the next video it has: IN_PROGRESS keeps it waiting, ERROR turns it down.
+    var verdict = "FINISHED"
+    /// A published container is gone at once.
+    var vanish = false
+    private var containers: [String: Container] = [:]
+    private struct Container { var caption = "", total = 0, data = Data(), state = "IN_PROGRESS", asked = 0, media: String? }
     /// How long every answer takes, so there is something to see in the app.
     public var delay = 0.0
     private var uploads: [String: Upload] = [:]
@@ -133,6 +141,10 @@ public actor FakePlatforms: Transport {
             if method == "DELETE" { return loginEnded ? Self.json(400, ["error": ["code": 190, "message": "Session has expired"]]) : Self.json(200, ["success": true]) }
             return Self.json(200, ["data": Platform.instagram.scopes.map { ["permission": $0, "status": refuses.contains($0) ? "declined" : "granted"] }])
         case ("graph.facebook.com", "/\(InstagramSignIn.version)/me"): return Self.json(200, ["id": person])
+        case ("rupload.facebook.com", _), ("graph.facebook.com", "/\(InstagramSignIn.version)/ig_lantern/media"), ("graph.facebook.com", "/\(InstagramSignIn.version)/ig_lantern/media_publish"):
+            return try instagram(r, q, body ?? Data())
+        case ("graph.facebook.com", let path) where path.hasPrefix("/\(InstagramSignIn.version)/container_") || path.hasPrefix("/\(InstagramSignIn.version)/media_"):
+            return try instagram(r, q, Data())
         case ("graph.facebook.com", let path) where path.hasPrefix("/\(InstagramSignIn.version)/ig_"):
             let name = String(path.split(separator: "/").last!.dropFirst(3))
             if ended { return Self.json(400, ["error": ["code": 190, "message": "Session has expired"]]) }
@@ -143,6 +155,48 @@ public actor FakePlatforms: Transport {
                 ["id": "page_\(name)", "name": name, "access_token": key("page"), "instagram_business_account": ["id": "ig_\(name)", "username": "\(name).street", "name": "\(name.capitalized) Street"]]
             }])
         default: return Self.json(404, ["error": ["message": "the fake has no \(url.path)"]])
+        }
+    }
+
+    private func instagram(_ r: URLRequest, _ q: [String: String], _ body: Data) throws -> Reply {
+        let path = r.url!.path, last = String(path.split(separator: "/").last!), post = r.httpMethod == "POST"
+        let key = (r.value(forHTTPHeaderField: "Authorization") ?? "").split(separator: " ").last.map(String.init) ?? ""
+        guard key.hasPrefix("page"), keys.contains(key) else { return Self.json(400, ["error": ["code": 190, "message": "Invalid OAuth access token"]]) }
+        if r.url!.host == "rupload.facebook.com" {
+            guard var c = containers[last] else { return Self.json(404, ["debug_info": ["retriable": false, "message": "no container"]]) }
+            guard Int(r.value(forHTTPHeaderField: "offset") ?? "") == c.data.count, let total = Int(r.value(forHTTPHeaderField: "file_size") ?? "") else { return Self.json(400, ["debug_info": ["retriable": false, "message": "wrong offset"]]) }
+            c.total = total
+            c.data += cut ? body.prefix(body.count / 2) : body
+            containers[last] = c
+            if cut { cut = false; throw PostProblem(.network, "the connection was lost") }
+            return Self.json(200, ["success": true, "message": "Upload successful."])
+        }
+        switch last {
+        case "media" where post:
+            if refusing.contains(.instagram) { return Self.json(400, ["error": ["code": 25, "error_subcode": 2_207_050, "message": "The Instagram account is restricted."]]) }
+            guard q["upload_type"] == "resumable", q["media_type"] == "REELS" else { return Self.json(400, ["error": ["code": 100, "message": "video_url is missing"]]) }
+            let id = "container_\(containers.count + 1)"
+            containers[id] = Container(caption: q["caption"] ?? "")
+            return Self.json(200, ["id": id, "uri": "https://rupload.facebook.com/ig-api-upload/\(InstagramSignIn.version)/\(id)"])
+        case "media":
+            let now = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: "Z", with: "+0000")
+            return Self.json(200, ["data": unlisted ? [] : containers.values.compactMap { c in c.media.map { ["permalink": "https://www.instagram.com/reel/\($0)/", "caption": c.caption, "timestamp": now] } }])
+        case "media_publish":
+            guard let id = q["creation_id"], var c = containers[id], c.state != "EXPIRED" else { return Self.json(400, ["error": ["code": 24, "error_subcode": 2_207_008, "message": "The media builder does not exist or has been expired."]]) }
+            guard c.state == "FINISHED" else { return Self.json(400, ["error": ["code": 9007, "error_subcode": 2_207_027, "message": "The media is not ready for publishing"]]) }
+            (c.state, c.media) = ("PUBLISHED", "media_\(out.count + 1)")
+            containers[id] = c
+            out.append(Out(platform: .instagram, title: "", caption: c.caption, privacy: "public", bytes: c.data))
+            return Self.json(200, ["id": c.media!])
+        default:
+            if last.hasPrefix("media_") { return Self.json(200, ["id": last, "permalink": "https://www.instagram.com/reel/\(last)/"]) }
+            guard var c = containers[last], !(vanish && c.media != nil) else { return Self.json(400, ["error": ["code": 24, "error_subcode": 2_207_008, "message": "The media builder does not exist or has been expired."]]) }
+            let whole = c.total > 0 && c.data.count == c.total
+            // Ready the second time it is asked about.
+            if whole, c.state == "IN_PROGRESS" { c.asked += 1; if c.asked > 1 { c.state = verdict } }
+            containers[last] = c
+            return Self.json(200, ["id": last, "status_code": c.state, "status": c.state == "ERROR" ? "Error: 2207026" : c.state,
+                                   "video_status": ["uploading_phase": ["status": whole ? "complete" : "in_progress", "bytes_transferred": c.data.count]]])
         }
     }
 

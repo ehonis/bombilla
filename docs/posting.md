@@ -49,7 +49,9 @@ When a sign-in ends or a permission is missing, the account says so and has a
 You can go on editing while it goes up. The Mac stays awake for it.
 
 - **YouTube** starts as *Only you*. A vertical video of up to 3 minutes becomes a Short.
-- Instagram and TikTok can be connected already. Posting to them comes next.
+- **Instagram** posts a Reel that is public at once: Instagram has no private posts to try
+  with. It takes a few minutes to prepare the video before it is out.
+- TikTok can be connected already. Posting to it comes next.
 
 **If something goes wrong**, only that platform stops, and its card says why. *Try
 again* goes on where it stopped. When the last answer was lost, the card says *Not
