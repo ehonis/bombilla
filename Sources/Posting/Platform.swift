@@ -66,6 +66,7 @@ public enum Platform: String, Codable, CaseIterable, Sendable, Identifiable {
             .init(text: "Create an app with the use case Manage messaging & content on Instagram", link: "https://developers.facebook.com/apps/creation"),
             .init(text: "Customize the use case, choose API setup with Facebook login, and add these permissions", link: "https://developers.facebook.com/apps", paste: scopes.joined(separator: "\n")),
             .init(text: "Leave the app in Development mode. Under App settings › Basic, copy its ID and secret and put them here"),
+            .init(text: "Connect as yourself, not as the Page. Facebook then asks for Pages and Instagram accounts: tick yours in both"),
         ])
         case .tiktok: Setup(why: "TikTok lets a free app put a draft in your inbox. You add the caption and post it on your phone.", steps: [
             .init(text: "Connect an app, then switch it to Sandbox and create one", link: "https://developers.tiktok.com/apps"),

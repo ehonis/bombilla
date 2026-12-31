@@ -42,7 +42,7 @@ struct InstagramSignIn: SignIn {
         }
         guard !linked.isEmpty else {
             throw PostProblem(.refused, pages.isEmpty
-                ? "this Facebook login has no Page, or none was ticked at sign-in. Create one, link your Instagram account in its settings, and connect again"
+                ? "Facebook gave Bombilla no Page. Connect again as yourself, not as the Page, and tick your Page and your Instagram account when Facebook asks. If it does not ask, choose Edit access there"
                 : "no Instagram account is linked to your Page. In Instagram choose a Creator or Business account, link it in the Page's settings, and connect again")
         }
         return linked
