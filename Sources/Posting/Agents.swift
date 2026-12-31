@@ -76,16 +76,25 @@ extension Accounts {
     private let accounts: Accounts
     private var shown: [String] = [], since = Date.distantPast
     private var noted: [String: String] = [:], asked: [String: String] = [:]
+    #if DEBUG
+    /// The self-test has no hand to move the mouse with. Not in a build that people use.
+    public var pretendedInput: Date?
+    #endif
 
     public init(_ accounts: Accounts) { self.accounts = accounts }
 
-    /// To be called again and again. `inFull`: its beginning and its end were in sight.
+    /// To be called again and again. `inFront`: see `Sight`. `inFull`: its beginning and its end
+    /// were in sight. `changed`: when a tool last changed what is shown or how large it is; what
+    /// was touched before that says nothing about what is seen since.
     /// `input`: when the mouse or keyboard was last used.
-    public func look(at posts: [Post], inFront: Bool, inFull: Bool, input: Date, now: Date = Date()) {
+    public func look(at posts: [Post], inFront: Bool, inFull: Bool, changed: Date, input: Date, now: Date = Date()) {
+        #if DEBUG
+        let input = pretendedInput ?? input
+        #endif
         let all = inFront ? posts.map(\.content) : []
         if all != shown { (shown, since) = (all, now) }
         // A second before counts too: a change typed there is saved a moment later.
-        guard !all.isEmpty, inFull, now.timeIntervalSince(since) >= 2, input > since.addingTimeInterval(-1) else { return }
+        guard !all.isEmpty, inFull, now.timeIntervalSince(max(since, changed)) >= 2, input > since.addingTimeInterval(-1), input > changed else { return }
         for p in posts where noted[p.id] != p.content {
             if (try? accounts.note(seen: p)) != nil { noted[p.id] = p.content }
         }

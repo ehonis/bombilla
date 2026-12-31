@@ -233,7 +233,7 @@ import Testing
         var p = try await staged(d)
         let eyes = Onlooker(d.accounts), t = Date()
         func look(_ s: Double, front: Bool = true, full: Bool = true, input: Double) -> Bool {
-            eyes.look(at: [p], inFront: front, inFull: full, input: t.addingTimeInterval(input), now: t.addingTimeInterval(s))
+            eyes.look(at: [p], inFront: front, inFull: full, changed: .distantPast, input: t.addingTimeInterval(input), now: t.addingTimeInterval(s))
             return eyes.has(p)
         }
         #expect(!look(0, input: 0))
@@ -259,6 +259,25 @@ import Testing
         #expect(try d.accounts.hasSeen(p))
     }
 
+    /// What a tool does to the window starts the look over, whatever was touched before.
+    @MainActor @Test func aToolsChangeAsksForANewLook() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let p = try await staged(d), eyes = Onlooker(d.accounts), t = Date()
+        func look(_ s: Double, full: Bool = true, changed: Double, input: Double) -> Bool {
+            eyes.look(at: [p], inFront: true, inFull: full, changed: t.addingTimeInterval(changed), input: t.addingTimeInterval(input), now: t.addingTimeInterval(s))
+            return eyes.has(p)
+        }
+        // In front with its beginning only, and the person there.
+        #expect(!look(0, full: false, changed: -5, input: 0))
+        #expect(!look(4, full: false, changed: -5, input: 3))
+        // A tool makes the window taller, so that all of it fits. Nobody touches anything.
+        #expect(!look(5, changed: 4.5, input: 3))
+        #expect(!look(60, changed: 4.5, input: 3))
+        // Somebody does, but two seconds have not gone by since a change.
+        #expect(!look(61, changed: 60, input: 60.5))
+        #expect(look(62.1, changed: 60, input: 60.5))
+    }
     @Test func agentsAreToldWhereTheyStand() async throws {
         let d = try Desk(), a = try await d.connect(.youtube)
         let editor = try await MainActor.run { EditorRuntime(settings: try UserSettingsStore(directory: d.folder)).editor }

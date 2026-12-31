@@ -1,0 +1,98 @@
+import AppKit
+import EditorCore
+import EditorKit
+import Posting
+
+/// The self-test's part on what counts as a look at a post, in the real window
+/// with pretended accounts. The rules themselves are `Sight`'s, with unit
+/// tests of their own; here is what the window tells it.
+extension MainWindowController {
+    func testPosts(_ check: (String, Bool, String) -> Void) async throws {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"] == "connected", let app = NSApp.delegate as? AppDelegate, let posting = app.posting, let window,
+              let film = project?.media.first(where: { $0.info.video != nil && !$0.isImage })?.path else { return }
+        let agent = EditContext(author: Author(kind: .agent, name: "self-test", id: "self-test")), before = window.frame
+        /// A tool of the app or of the editor, as an agent calls it.
+        func ask(_ name: String, _ args: [String: JSONValue]) async throws -> JSONValue {
+            guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { throw EditorError(.notFound, "no tool \(name)") }
+            return try await EditContext.$current.withValue(agent) { try await tool.call(runtime.editor, arguments: .object(args)) }
+        }
+        for a in app.accounts.list { try await app.accounts.accounts.setAgentRule(a.id, AgentRule(posts: .afterLook, upTo: .public, perDay: 50)) }
+        app.accounts.reload()
+        // The app may be behind others here, and has no hand at its mouse.
+        sharePlace.pretend = { ($0.isActive, $0.isKey) = (true, true) }
+        posting.onlooker.pretendedInput = .distantPast
+        var drafts: [String] = []
+        func draft(_ title: String, lines: Int = 1) async throws -> String {
+            let words = (1...lines).map { "Line \($0) of what stands under it" }.joined(separator: "\n")
+            let id = try await ask("post.prepare", ["title": .string(title), "caption": .string(words), "platforms": .array([.object(["platform": .string("youtube"), "file": .string(film)])])])["id"]?.stringValue ?? ""
+            drafts.append(id)
+            return id
+        }
+        func seen(_ id: String) -> Bool { (try? posting.poster.book.post(id)).map(posting.onlooker.has) ?? false }
+        /// Somebody touches the Mac, and time enough goes by.
+        func look(touch: Bool = true) async {
+            if touch { try? await Task.sleep(nanoseconds: 300_000_000); posting.onlooker.pretendedInput = Date() }
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
+        }
+        func refused(_ id: String) async -> Bool { (try? await ask("post.send", ["ids": .array([.string(id)]), "asked": .string("post it")])) == nil }
+
+        go(to: .edit)
+        resize(width: 1200, height: 860)
+        let older = try await draft("The older one")
+        try? await Task.sleep(nanoseconds: 1_100_000_000)
+        let newer = try await draft("The newer one")
+
+        // Shown when it is asked for, wherever Share was left.
+        var wrong: [String] = []
+        for tab in SharePlace.labels {
+            go(to: .share, tab: tab)
+            go(to: .edit)
+            let said = try await ask("ui.post", ["id": .string(older)])
+            if posting.inView != older || said["post"]?.stringValue != older || said["tab"]?.stringValue != "Post" || sharePlace.tab != "Post" { wrong.append("\(tab): \(said), \(posting.inView ?? "none")") }
+        }
+        check("ui.post shows the post it was asked for, wherever Share was left, and says so", wrong.isEmpty, wrong.joined(separator: "; "))
+
+        // The warning after an export, over a draft that is all in sight.
+        warnAfterExport(["a face is cut off at 0:03"], film)
+        await look()
+        let hidden = !seen(older), no = await refused(older), why = sharePlace.sight().hindrance
+        if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        check("answering an export's warning is not a look at the draft under it", hidden && no && why == .question, "\(hidden) \(no) \(String(describing: why))")
+
+        // The history over it.
+        _ = try await ask("ui.window", ["window": .string("history")])
+        await look()
+        let under = !seen(older), over = sharePlace.sight().hindrance
+        historyPopup.close()
+        check("a draft under the history is not looked at", under && over == .covered, "\(under) \(String(describing: over))")
+
+        // Nothing over it but a message, which has room of its own.
+        _ = await until { window.attachedSheet == nil && !self.historyPopup.isShown }
+        show("Your agent exported the film, and has a good deal more to say about how that went than fits on one line of this window")
+        await look()
+        check("a message covers no word of a post, and a draft in full view counts", seen(older) && !toast.text.isEmpty, "\(sharePlace.sight())")
+
+        // A window made larger by a tool: what fits now was not read because of it.
+        resize(width: 1000, height: 660)
+        let long = try await draft("A longer one", lines: 9)
+        _ = try await ask("ui.post", ["id": .string(long)])
+        await look()
+        let cut = !seen(long)
+        let said = try await ask("ui.place", ["height": .number(9000)])
+        await look(touch: false)
+        let grown = !seen(long), room = window.screen?.visibleFrame.height ?? 0
+        check("no tool makes the window larger than its screen, and it says how large it is", window.frame.height <= room && said["window"]?["height"]?.doubleValue == Double(window.frame.height), "\(window.frame.height) of \(room)")
+        await look()
+        check("a draft that fits only since a tool made the window larger needs a new look", cut && grown && seen(long), "\(cut) \(grown) \(seen(long)), \(posting.forAgents ?? "")")
+
+        sharePlace.pretend = nil
+        posting.onlooker.pretendedInput = nil
+        for id in drafts { _ = try? await ask("post.discard", ["id": .string(id)]) }
+        _ = newer
+        for a in app.accounts.list { try await app.accounts.accounts.setAgentRule(a.id, AgentRule()) }
+        window.setFrame(before, display: true)
+        go(to: .edit)
+        #endif
+    }
+}

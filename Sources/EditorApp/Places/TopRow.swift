@@ -5,11 +5,12 @@ import AppKit
 @MainActor
 final class TopRow: NSView {
     let project = ProjectButton()
-    private let versions: NSView
+    private let versions: VersionTabs, agent: NSView
     private let places = NSStackView()
+    private var nameWidth: NSLayoutConstraint!
 
-    init(versions: NSView, agent: NSView) {
-        self.versions = versions
+    init(versions: VersionTabs, agent: NSView) {
+        (self.versions, self.agent) = (versions, agent)
         super.init(frame: .zero)
         let space = NSView()
         space.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -20,12 +21,43 @@ final class TopRow: NSView {
         // The name is over the headings under it: 24 less the button's own room.
         cover(row, insets: .init(top: 0, left: 16, bottom: 0, right: 12))
         heightAnchor.constraint(equalToConstant: Theme.topRow).isActive = true
+        nameWidth = project.widthAnchor.constraint(equalToConstant: 0)
+        nameWidth.priority = .init(495)
+        nameWidth.isActive = true
+    }
+
+    /// How the room is shared: the name in full where the versions leave it, at least `leastName`
+    /// of it where they do not; then the versions that fit, the current one always.
+    static func share(_ room: CGFloat, name: CGFloat, versions: CGFloat, least: CGFloat) -> (name: CGFloat, versions: CGFloat) {
+        if name + versions <= room { return (name, versions) }
+        // Half for a long name, more when the versions need less.
+        let forName = max(min(name, leastName), min(name, max(room / 2, room - versions)))
+        let forVersions = max(least, room - forName)
+        return (max(min(name, leastName), min(name, room - forVersions)), forVersions)
+    }
+    static let leastName: CGFloat = 120
+
+    override func layout() {
+        let own = project.intrinsicContentSize.width
+        var room = bounds.width - 28 - 12
+        for v in [agent, places] as [NSView] where !v.isHidden {
+            // The agent's words are cut before the name is.
+            let w = v === agent ? min(v.fittingSize.width, max(150, bounds.width * 0.28)) : v.fittingSize.width
+            room -= w + 12
+        }
+        if !versions.isHidden { room -= 12 }
+        let s = Self.share(room, name: own, versions: versions.isHidden ? 0 : versions.width, least: versions.isHidden ? 0 : versions.leastWidth)
+        if !versions.isHidden { versions.fit(s.versions) }
+        if nameWidth.constant != s.name { nameWidth.constant = s.name }
+        super.layout()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func show(project name: String?) {
         project.name = name ?? "No project"
+        project.toolTip = name.map { $0 + ": the project's name, picture and file" } ?? "Open or make a project"
+        needsLayout = true
         versions.isHidden = name == nil
     }
 
@@ -33,6 +65,7 @@ final class TopRow: NSView {
         guard places.arrangedSubviews != actions else { return }
         places.setViews(actions, in: .leading)
         places.isHidden = !offers || actions.isEmpty
+        needsLayout = true
     }
 
     /// What a place does to a project is not offered without one.
@@ -53,8 +86,9 @@ final class ProjectButton: NSButton, Hovering {
         title = ""
         isBordered = false
         toolTip = "The project: its name, picture and file"
-        setContentCompressionResistancePriority(.init(400), for: .horizontal)
-        setContentHuggingPriority(.required, for: .horizontal)
+        // The row says how wide it is.
+        setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        setContentHuggingPriority(.init(1), for: .horizontal)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -77,8 +111,11 @@ final class ProjectButton: NSButton, Hovering {
             (isHighlighted ? Theme.controlHover : Theme.control).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill()
         }
-        let s = written, h = s.size().height
-        s.draw(with: NSRect(x: 8, y: ((bounds.height - h) / 2).rounded(), width: bounds.width - 32, height: h), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        // Cut in the middle: what tells two long names apart is often at their end.
+        let s = NSMutableAttributedString(attributedString: written), h = s.size().height, cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingMiddle
+        s.addAttribute(.paragraphStyle, value: cut, range: NSRange(location: 0, length: s.length))
+        s.draw(in: NSRect(x: 8, y: ((bounds.height - h) / 2).rounded(), width: bounds.width - 32, height: h))
         guard let c = Theme.symbol("chevron.down", 9, Theme.quiet, .semibold) else { return }
         c.draw(in: NSRect(x: bounds.width - 10 - c.size.width, y: ((bounds.height - c.size.height) / 2 + 0.5).rounded(), width: c.size.width, height: c.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }

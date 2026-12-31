@@ -7,7 +7,7 @@ final class PlanPlace: Place {
     let name = PlaceName.plan
     let view = NSView()
     let notes = NotesView()
-    private let heading = PageHeading("Plan")
+    let heading: PageHeading? = PageHeading("Plan")
     private unowned let owner: MainWindowController
     private let add = SoftButton(title: "Add card", target: nil, action: nil), list = SoftButton(title: "Checklist…", target: nil, action: nil)
 
@@ -16,15 +16,15 @@ final class PlanPlace: Place {
         notes.owner = owner
         let cards = Pane()
         cards.fill(owner.planPanel)
-        for v in [heading, cards, notes] as [NSView] {
+        for v in [heading!, cards, notes] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
         let share = notes.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.34)
         share.priority = .init(490)
         NSLayoutConstraint.activate([
-            heading.leadingAnchor.constraint(equalTo: view.leadingAnchor), heading.trailingAnchor.constraint(equalTo: view.trailingAnchor), heading.topAnchor.constraint(equalTo: view.topAnchor),
-            cards.leadingAnchor.constraint(equalTo: view.leadingAnchor), cards.topAnchor.constraint(equalTo: heading.bottomAnchor), cards.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            heading!.leadingAnchor.constraint(equalTo: view.leadingAnchor), heading!.trailingAnchor.constraint(equalTo: view.trailingAnchor), heading!.topAnchor.constraint(equalTo: view.topAnchor),
+            cards.leadingAnchor.constraint(equalTo: view.leadingAnchor), cards.topAnchor.constraint(equalTo: heading!.bottomAnchor), cards.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             notes.leadingAnchor.constraint(equalTo: cards.trailingAnchor, constant: Theme.gap), notes.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             notes.topAnchor.constraint(equalTo: cards.topAnchor), notes.bottomAnchor.constraint(equalTo: cards.bottomAnchor),
             share, notes.widthAnchor.constraint(greaterThanOrEqualToConstant: 300), notes.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
@@ -50,7 +50,7 @@ final class PlanPlace: Place {
             if missing > 0 { parts.append("\(missing) to shoot") }
             if planned > 0 { parts.append("\(MainWindowController.short(planned)) planned") }
         }
-        heading.numbers = parts.isEmpty ? (p == nil ? "No project open" : "No cards yet") : parts.joined(separator: " · ")
+        heading!.numbers = parts.isEmpty ? (p == nil ? "No project open" : "No cards yet") : parts.joined(separator: " · ")
         for b in [add, list] { b.isEnabled = p != nil }
         list.isEnabled = !c.rows.isEmpty
         if view.window != nil { notes.reload() }

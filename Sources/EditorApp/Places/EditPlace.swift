@@ -47,8 +47,8 @@ final class EditPlace: Place {
         library.tab = m.tabs["library"] ?? "Media"
         inspector.tab = m.tabs["inspector"] ?? "Clip"
         columns.asked = (m.library.map { CGFloat($0) }, m.inspector.map { CGFloat($0) })
-        library.onPick = { [weak self] _ in self?.keep() }
-        inspector.onPick = { [weak self] _ in self?.keep() }
+        front = m.tabs["edit"].flatMap { [library.tab, inspector.tab].contains($0) ? $0 : nil } ?? inspector.tab
+        for p in [library, inspector] { p.onPick = { [weak self] in self?.front = $0; self?.keep() } }
         columns.onDrag = { [weak self] in self?.keep() }
         split.onMove = { [weak owner] in
             owner?.memory.timeline = Double(lower.frame.height)
@@ -67,12 +67,14 @@ final class EditPlace: Place {
 
     var actions: [NSView] { [libraryButton, inspectorButton, owner.exportButton] }
     var showsPicture: Bool { true }
+    func takes(_ keys: Keys) -> Bool { true }
     var tabs: [String] { library.names + inspector.names }
 
-    /// The part last brought in front, in either pane.
-    private(set) var front = "Clip"
+    /// The part last brought in front, in either pane, by a tool or by hand.
+    private var front = "Clip"
     var tab: String {
-        get { front }
+        // Of two panes the one that can be seen.
+        get { library.names.contains(front) ? showsLibrary || !showsInspector ? front : inspector.tab : showsInspector || !showsLibrary ? front : library.tab }
         set {
             if library.names.contains(newValue) { library.tab = newValue; show(library: true) }
             else if inspector.names.contains(newValue) { inspector.tab = newValue; show(inspector: true) }
@@ -82,7 +84,10 @@ final class EditPlace: Place {
         }
     }
 
-    func willShow() { slot.cover(owner.stage) }
+    func willShow() {
+        owner.stage.isBare = false
+        slot.cover(owner.stage)
+    }
 
     func update() {
         if let s = owner.project?.settings, s.height > 0 { columns.shape = CGFloat(s.width) / CGFloat(s.height) }
@@ -136,6 +141,7 @@ final class EditPlace: Place {
     private func keep() {
         owner.memory.tabs["library"] = library.tab
         owner.memory.tabs["inspector"] = inspector.tab
+        owner.memory.tabs["edit"] = front
         owner.memory.library = columns.asked.left.map { Double($0) }
         owner.memory.inspector = columns.asked.right.map { Double($0) }
     }

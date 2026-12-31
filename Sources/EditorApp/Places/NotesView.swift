@@ -96,6 +96,19 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
 
     @objc func reload() { Task { await reloadNow() } }
 
+    /// When what is in the notes' folder last changed; asked every second while they show.
+    private var stamp: [String: Date] = [:]
+    /// An agent writes notes without changing the project, so nothing else tells.
+    func followNotes() async {
+        // A search shows what it found until it is cleared.
+        guard let folder = owner?.window?.representedURL?.appendingPathComponent("notes"), search.stringValue.isEmpty else { return }
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let now = Dictionary(files.map { ($0.path, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }, uniquingKeysWith: { a, _ in a })
+        guard now != stamp else { return }
+        stamp = now
+        await reloadNow()
+    }
+
     func reloadNow() async {
         guard let owner else { return }
         notes = owner.project == nil ? [] : await owner.callTool("notes.list", .object([:]))?["notes"]?.arrayValue ?? []

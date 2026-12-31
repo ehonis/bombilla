@@ -35,11 +35,17 @@ final class ColorPlace: Place {
         columns.showsLeft = false
         view = columns
         controls.tab = owner.memory.tabs["color"] ?? "Grade"
+        columns.onDrag = { [weak self] in
+            self?.owner.memory.color = self?.columns.asked.right.map { Double($0) }
+            self?.resized()
+        }
         controls.onPick = { [weak self] in self?.owner.memory.tabs["color"] = $0 }
     }
 
     var actions: [NSView] { [owner.exportButton] }
     var showsPicture: Bool { true }
+    /// There is no timeline here to see a cut on.
+    func takes(_ keys: Keys) -> Bool { keys != .cut }
     var tabs: [String] { controls.names }
     var tab: String {
         get { controls.tab }
@@ -47,14 +53,18 @@ final class ColorPlace: Place {
     }
 
     func willShow() {
+        owner.stage.isBare = true
         slot.cover(owner.stage)
         strip.update()
         keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] e in
             let (down, code, again, number) = (e.type == .keyDown, e.charactersIgnoringModifiers, e.isARepeat, e.windowNumber)
             let bare = e.modifierFlags.intersection([.command, .option, .control]).isEmpty
             let took = MainActor.assumeIsolated { () -> Bool in
-                guard let self, code == "\\", bare, number == self.owner.window?.windowNumber, !(self.owner.window?.firstResponder is NSText) else { return false }
-                if !again { self.owner.look(without: down) }
+                guard let self, code == "\\" else { return false }
+                // Let go is let go, whatever else is held or has the keys by then.
+                if !down { let was = self.owner.isWithoutLooks; self.owner.look(without: false); return was }
+                guard bare, number == self.owner.window?.windowNumber, !(self.owner.window?.firstResponder is NSText) else { return false }
+                if !again { self.owner.look(without: true) }
                 return true
             }
             return took ? nil : e
@@ -65,11 +75,12 @@ final class ColorPlace: Place {
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
         owner.look(without: false)
+        owner.stage.handles = false
     }
 
     func update() { strip.update() }
 
-    func resized() { columns.asked.right = (owner.window?.contentView?.bounds.width ?? 1440) >= 1280 ? 420 : 340 }
+    func resized() { columns.asked.right = owner.sideWidth(owner.memory.color) }
 }
 
 /// The clips of the cut in their order, one picture each. A click picks the

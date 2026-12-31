@@ -145,24 +145,22 @@ final class ProjectPanel: NSView {
         let app = NSApp.delegate as? AppDelegate
         var rows: [NSView] = []
         if let p = owner.project {
-            name.stringValue = p.name
             name.font = Theme.font(13, .medium)
             name.setAccessibilityLabel("Name")
-            (across.stringValue, down.stringValue) = (String(p.settings.width), String(p.settings.height))
             for f in [across, down] { f.alignment = .center; f.font = Theme.digits(12); f.widthAnchor.constraint(equalToConstant: 62).isActive = true }
             across.setAccessibilityLabel("Canvas width")
             down.setAccessibilityLabel("Canvas height")
-            var rates = [24, 25, 30, 50, 60]
+            // Whole frames only: that is what the project can keep.
+            var rates = [24, 25, 30, 48, 50, 60, 120]
             if !rates.contains(p.settings.frameRate.fps) { rates.append(p.settings.frameRate.fps); rates.sort() }
             for r in rates { rate.addItem(withTitle: "\(r) fps") }
-            rate.selectItem(withTitle: "\(p.settings.frameRate.fps) fps")
             let empty = p.tracks.allSatisfy(\.clips.isEmpty)
             rate.isEnabled = empty
             rate.toolTip = empty ? "Frames a second" : "Settled by the first clip. It can change while the timeline is empty"
-            hdr.state = p.settings.dynamicRange == .sdr ? .off : .on
             hdr.toolTip = "Keep the brightness of HDR footage (HLG)"
-            for c in [name, across, down] as [NSTextField] { c.target = self; c.action = #selector(changed); c.cell?.sendsActionOnEndEditing = true }
-            for c in [rate, hdr] as [NSControl] { c.target = self; c.action = #selector(changed) }
+            for c in [name, across, down] as [NSTextField] { c.target = self; c.action = #selector(changed(_:)); c.cell?.sendsActionOnEndEditing = true }
+            for c in [rate, hdr] as [NSControl] { c.target = self; c.action = #selector(changed(_:)) }
+            fill(p)
             func row(_ s: String, _ v: [NSView]) -> NSView {
                 let l = words(s)
                 l.widthAnchor.constraint(equalToConstant: 76).isActive = true
@@ -196,26 +194,34 @@ final class ProjectPanel: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// One change of the project for each thing changed, as an agent makes it.
-    @objc private func changed() {
-        guard let p = owner.project else { return }
-        var args: [String: JSONValue] = [:]
-        let n = name.stringValue.trimmingCharacters(in: .whitespaces)
-        if n.isEmpty { name.stringValue = p.name } else if n != p.name { args["name"] = .string(n) }
-        for (f, key, now) in [(across, "width", p.settings.width), (down, "height", p.settings.height)] {
-            if let v = Int(f.stringValue.trimmingCharacters(in: .whitespaces)), v > 0 { if v != now { args[key] = .number(Double(v)) } } else { f.stringValue = String(now) }
+    /// What each field said when it was last filled in: only one that says something else was changed here.
+    private var said: [ObjectIdentifier: String] = [:]
+    private var fields: [(NSControl, key: String)] { [(name, "name"), (across, "width"), (down, "height"), (rate, "frameRate"), (hdr, "dynamicRange")] }
+    private func says(_ c: NSControl) -> String { c === rate ? rate.titleOfSelectedItem ?? "" : c === hdr ? (hdr.state == .on ? "hlg" : "sdr") : c.stringValue.trimmingCharacters(in: .whitespaces) }
+
+    /// Sends the one thing the person changed. What an agent changed meanwhile is not in it.
+    @objc private func changed(_ sender: NSControl) {
+        guard owner.project != nil, let key = fields.first(where: { $0.0 === sender })?.key else { return }
+        let new = says(sender)
+        guard new != said[ObjectIdentifier(sender)] else { return }
+        let value: JSONValue? = switch key {
+        case "name": new.isEmpty ? nil : .string(new)
+        case "dynamicRange": .string(new)
+        default: Int(new.split(separator: " ").first ?? "").flatMap { $0 > 0 ? .number(Double($0)) : nil }
         }
-        if let v = Int(rate.titleOfSelectedItem?.split(separator: " ").first ?? ""), v != p.settings.frameRate.fps { args["frameRate"] = .number(Double(v)) }
-        if (hdr.state == .on) != (p.settings.dynamicRange != .sdr) { args["dynamicRange"] = .string(hdr.state == .on ? "hlg" : "sdr") }
-        guard !args.isEmpty else { return }
         Task {
-            await owner.runTool("project.setSettings", .object(args))
+            if let value { await owner.runTool("project.setSettings", .object([key: value])) }
             // What the project did not take shows as it is again.
-            guard let p = await owner.currentProject() else { return }
-            (across.stringValue, down.stringValue) = (String(p.settings.width), String(p.settings.height))
-            rate.selectItem(withTitle: "\(p.settings.frameRate.fps) fps")
-            hdr.state = p.settings.dynamicRange == .sdr ? .off : .on
+            if let p = await owner.currentProject() { fill(p) }
         }
+    }
+
+    private func fill(_ p: Project) {
+        // A field that is being typed in is left alone.
+        for (f, now) in [(name, p.name), (across, String(p.settings.width)), (down, String(p.settings.height))] where f.currentEditor() == nil { f.stringValue = now }
+        rate.selectItem(withTitle: "\(p.settings.frameRate.fps) fps")
+        hdr.state = p.settings.dynamicRange == .sdr ? .off : .on
+        for (c, _) in fields { said[ObjectIdentifier(c)] = says(c) }
     }
 }
 

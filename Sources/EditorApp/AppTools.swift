@@ -77,18 +77,24 @@ extension MainWindowController {
                     return .object(["loop": p.loop.map { .object(["start": .number($0.start.seconds), "end": .number($0.end.seconds)]) } ?? .null])
                 }
             },
-            Tool("ui.place", .manage, "Go to one of the places of the window: plan (the cards and your notes), footage (cards and folders to import from), edit (the timeline), color, or share (export, posts, accounts). The playhead and the selection stay. It can also show or hide Edit's side panes and size the window.", [
+            Tool("ui.place", .manage, "Go to one of the places of the window: plan (the cards and your notes), footage (cards and folders to import from), edit (the timeline), color, or share (export, posts, accounts). The playhead and the selection stay. It can also show or hide Edit's side panes and size the window. Answers with what is on the screen then, `window` its real size included.", [
                 Parameter("place", .oneOf(PlaceName.allCases.map(\.rawValue)), "Place; default the one that is shown"),
                 Parameter("tab", .string, "Part of it. edit: Media, Words, Comments, Clip, Effects. color: Grade, Accent. share: Export, Post, Queue, Sent, Accounts"),
                 Parameter("library", .oneOf(["show", "hide", "toggle"]), "Edit's left pane"),
                 Parameter("inspector", .oneOf(["show", "hide", "toggle"]), "Edit's right pane"),
-                Parameter("width", .number, "Width of the window in points, with height"),
+                Parameter("width", .number, "Width of the window in points; no more than the screen has"),
                 Parameter("height", .number, "Height of the window in points"),
                 Parameter("fullScreen", .boolean, "Fill the screen, or go back to a window"),
             ]) { _, args in
-                let asked = try args.string("place"), tab = try args.string("tab"), library = try args.string("library"), inspector = try args.string("inspector")
+                let asked = try args.string("place"), tab = try args.string("tab")
+                func pane(_ k: String) throws -> String? {
+                    guard let v = try args.string(k) else { return nil }
+                    guard ["show", "hide", "toggle"].contains(v) else { throw EditorError.invalid("\(k) is one of show, hide, toggle", parameter: k) }
+                    return v
+                }
+                let library = try pane("library"), inspector = try pane("inspector")
                 let width = try args.double("width"), height = try args.double("height"), full = try args.bool("fullScreen")
-                return try await MainActor.run {
+                try await MainActor.run {
                     let me = w.value
                     let name = try asked.map { a in
                         guard let n = PlaceName(rawValue: a) else { throw EditorError.invalid("place is one of \(PlaceName.allCases.map(\.rawValue).joined(separator: ", "))", parameter: "place") }
@@ -99,8 +105,14 @@ extension MainWindowController {
                     try me.goAsked(name, tab)
                     if let library { me.editPlace.show(library: library == "toggle" ? !me.editPlace.showsLibrary : library == "show") }
                     if let inspector { me.editPlace.show(inspector: inspector == "toggle" ? !me.editPlace.showsInspector : inspector == "show") }
-                    if let width, let height { me.resize(to: NSSize(width: width, height: height)) }
-                    if let full, full != me.fullScreen { me.window?.toggleFullScreen(nil) }
+                }
+                if let full { await w.value.fill(full) }
+                return try await MainActor.run {
+                    let me = w.value
+                    if width != nil || height != nil {
+                        guard !me.fullScreen else { throw EditorError(.conflict, "the window fills the screen. Give fullScreen false too to size it") }
+                        me.resize(width: width.map { CGFloat($0) }, height: height.map { CGFloat($0) })
+                    }
                     return me.uiState()
                 }
             },
@@ -127,22 +139,24 @@ extension MainWindowController {
             ]) { _, args in
                 let path = try args.string("path"), mac = try args.string("on")
                 return try await MainActor.run {
-                    try w.value.goAsked(.footage, nil)
-                    if let path { w.value.footagePlace.card.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
-                    return .object(["place": .string("footage")])
+                    let me = w.value
+                    try me.goAsked(.footage, nil)
+                    if let path { me.footagePlace.card.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
+                    return .object(["place": .string(me.here.rawValue), "path": me.footagePlace.card.place.map { .string($0.path) } ?? .null])
                 }
             },
             Tool("ui.window", .manage, "Open something of the app for the person: history (every change, and going back to one), project (its name, size and frame rate), agent (what you do, and how to connect), settings, keys, shortcuts, notes (what agents wrote down, in Plan) or accounts (where the person signs in to YouTube, Instagram and TikTok, in Share).", [
                 Parameter("window", .oneOf(["history", "project", "agent", "settings", "keys", "shortcuts", "notes", "accounts"]), "What to open", required: true),
             ]) { _, args in
                 let name = try args.requiredString("window")
-                try await MainActor.run {
-                    guard let app = NSApp.delegate as? AppDelegate else { return }
-                    try w.value.askable()
+                return try await MainActor.run {
+                    guard let app = NSApp.delegate as? AppDelegate else { return .null }
+                    let me = w.value
+                    try me.askable()
                     switch name {
                     case "history": app.showHistory(nil)
                     case "project": app.projectSettings(nil)
-                    case "agent": w.value.agentPopup.open(at: w.value.rail.foot.agent, .maxX)
+                    case "agent": me.agentPopup.open(at: me.rail.foot.agent, .maxX)
                     case "settings": app.showSettings(keys: false)
                     case "keys": app.showSettings(keys: true)
                     case "shortcuts": app.showShortcuts(nil)
@@ -150,20 +164,34 @@ extension MainWindowController {
                     case "accounts": app.showAccounts(nil)
                     default: throw EditorError.invalid("window is one of history, project, agent, settings, keys, shortcuts, notes, accounts", parameter: "window")
                     }
+                    let isOpen = switch name {
+                    case "history": me.historyPopup.isShown
+                    case "project": me.projectPopup.isShown
+                    case "agent": me.agentPopup.isShown
+                    case "shortcuts": app.shortcutsWindow?.window?.isVisible == true
+                    case "notes": me.here == .plan
+                    case "accounts": me.here == .share && me.sharePlace.tab == "Accounts"
+                    default: app.settingsWindow?.window?.isVisible == true
+                    }
+                    guard isOpen else { throw EditorError(.conflict, "\(name) did not open; \(me.stays)") }
+                    return .object(["window": .string(name), "place": .string(me.here.rawValue), "tab": me.place.tab.isEmpty ? .null : .string(me.place.tab)])
                 }
-                return .object(["window": .string(name)])
             },
-            Tool("ui.post", .manage, "Show the person a draft from post_prepare under Share, or the posts themselves. They look at account, video, caption and privacy, and send it, or tell you to (post_send).", [
+            Tool("ui.post", .manage, "Show the person a draft from post_prepare under Share, or the posts themselves. They look at account, video, caption and privacy, and send it, or tell you to (post_send). Answers with the post that is on the screen then.", [
                 Parameter("id", .string, "Post id"),
                 Parameter("queue", .boolean, "Show the queue, where they send several with one click"),
             ]) { _, args in
                 let id = try args.string("id"), queue = try args.bool("queue") ?? false
                 return try await MainActor.run {
                     guard let app = NSApp.delegate as? AppDelegate else { return .null }
-                    try w.value.askable()
+                    let me = w.value
+                    try me.askable()
                     if let id { _ = try app.posting.poster.book.post(id); app.posting.open(id) } else if queue { app.posting.openQueue() }
                     app.showPost(nil)
-                    return .object(["place": .string("share"), "tab": .string(w.value.sharePlace.tab), "post": id.map { .string($0) } ?? .null])
+                    guard me.here == .share, id == nil || app.posting.inView == id, !queue || id != nil || app.posting.showsQueue else {
+                        throw EditorError(.conflict, "\(id ?? "the queue") is not shown; \(me.stays)")
+                    }
+                    return .object(["place": .string(me.here.rawValue), "tab": .string(me.sharePlace.tab), "post": me.sharePlace.showsPosts ? app.posting.inView.map { .string($0) } ?? .null : .null])
                 }
             },
             PostTools.send((NSApp.delegate as! AppDelegate).posting.poster) {
@@ -181,7 +209,7 @@ extension MainWindowController {
                 return try await MainActor.run {
                     guard w.value.project?.media.first(where: { $0.id == id })?.layer?.isNative == false else { throw EditorError(.notFound, "no layer with source \(id); see layer.list") }
                     w.value.editCode(id)
-                    return .object(["open": .string(id.raw)])
+                    return .object(["open": w.value.codeWindows[id]?.window?.isVisible == true ? .string(id.raw) : .null])
                 }
             },
             Tool("ui.guide", .manage, "Show over the player what a crop keeps: 3:4 is what a profile grid shows of a post, 4:5 a feed post, 1:1 a square. Only on screen, never in the export.", [
@@ -189,14 +217,18 @@ extension MainWindowController {
             ]) { _, args in
                 let a = try args.requiredString("aspect")
                 guard let g = Guide(rawValue: a) else { throw EditorError.invalid("aspect is 3:4, 4:5, 1:1 or none", parameter: "aspect") }
-                return await MainActor.run { w.value.setGuide(g); return .object(["guide": .string(g.rawValue)]) }
+                return await MainActor.run { w.value.setGuide(g); return .object(["guide": .string(w.value.playerView.guide.rawValue)]) }
             },
             Tool("ui.key", .manage, "Press a shortcut in the app as the owner would (for example cmd+b, q, w, space, home, end, up, down); it acts on the timeline's selection and playhead.", [
                 Parameter("key", .string, "Key with modifiers, for example cmd+shift+z", required: true),
             ]) { _, args in
                 let k = try args.requiredString("key")
                 let handled = await MainActor.run { w.value.handleKey(k) }
-                guard handled else { throw EditorError.invalid("no shortcut \(k); see keymap.get", parameter: "key") }
+                guard handled else {
+                    let known = await MainActor.run { w.value.runtime.keymap.current.bindings.contains { Keymap.normalize($0.key) == Keymap.normalize(k) } ? w.value.here.title : nil }
+                    if let known { throw EditorError.invalid("\(k) does nothing in \(known); go to edit with ui_place first", parameter: "key") }
+                    throw EditorError.invalid("no shortcut \(k); see keymap.get", parameter: "key")
+                }
                 try await Task.sleep(nanoseconds: 300_000_000)
                 return await MainActor.run { w.value.uiState() }
             },
@@ -218,12 +250,13 @@ extension MainWindowController {
     fileprivate func goAsked(_ name: PlaceName, _ tab: String?) throws {
         if name != here || (tab != nil && tab != place.tab) { try askable() }
         go(to: name, tab: tab)
+        guard here == name, tab == nil || place.tab == tab else { throw EditorError(.conflict, stays) }
     }
 
-    fileprivate func resize(to size: NSSize) {
-        guard let window, !fullScreen else { return }
-        let top = NSPoint(x: window.frame.minX, y: window.frame.maxY), s = NSSize(width: max(Self.least.width, size.width), height: max(Self.least.height, size.height))
-        window.setFrame(NSRect(x: top.x, y: top.y - s.height, width: s.width, height: s.height), display: true)
+    /// Why the window did not go where it was asked to, for an agent.
+    fileprivate var stays: String {
+        let why = (NSApp.delegate as? AppDelegate)?.posting.trouble.map { ": the draft the person has open cannot be saved (\($0))" } ?? ""
+        return "the window stays in \(here.rawValue)\(place.tab.isEmpty ? "" : ", \(place.tab)")\(why)"
     }
 
     func uiState() -> JSONValue {
@@ -256,6 +289,9 @@ extension MainWindowController {
             "version": project?.versions.first { $0.id == project?.version }.map { .object(["id": .string($0.id.raw), "name": .string($0.name)]) } ?? .null,
             "place": .string(here.rawValue),
             "tab": place.tab.isEmpty ? .null : .string(place.tab),
+            "panes": here == .edit ? .object(["library": .bool(editPlace.showsLibrary), "inspector": .bool(editPlace.showsInspector)]) : .null,
+            "post": here == .share && sharePlace.showsPosts ? (NSApp.delegate as? AppDelegate)?.posting.inView.map { .string($0) } ?? .null : .null,
+            "window": window.map { .object(["width": .number(Double($0.frame.width)), "height": .number(Double($0.frame.height)), "fullScreen": .bool(fullScreen)]) } ?? .null,
             "panel": panelName.map { .string($0) } ?? .null,
             "openCard": here == .plan ? planPanel.open.map { .string($0.raw) } ?? .null : .null,
             "panelsActOn": .array(lastPanelTarget.map { .string($0.raw) }),
@@ -936,6 +972,7 @@ extension MainWindowController {
             try await testColor { check($0, $1, $2) }
             try await testPlan { check($0, $1, $2) }
             try await testPlaces { check($0, $1, $2) }
+            try await testPosts { check($0, $1, $2) }
             try await testFootage(out) { check($0, $1, $2) }
             // Only now: the picture is on the timeline that was exported and played.
             try? FileManager.default.trashItem(at: png, resultingItemURL: nil)

@@ -20,6 +20,8 @@ public struct Keymap: Codable, Equatable, Sendable {
 
     public var name: String
     public var bindings: [Binding]
+    /// Its file was written since there are places, so one that is not in it was taken out.
+    var knowsPlaces: Bool?
 
     public init(name: String, bindings: [Binding]) {
         self.name = name
@@ -73,9 +75,9 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("alt+cmd+]", "ui.place", .object(["place": .string("edit"), "inspector": .string("toggle")])),
     ]
 
-    /// Keys saved before there were places get theirs too, where they are free.
+    /// Keys saved before there were places get theirs too, once, where they are free.
     var knowingPlaces: Keymap {
-        guard !bindings.contains(where: { $0.tool == "ui.place" }) else { return self }
+        guard knowsPlaces != true, !bindings.contains(where: { $0.tool == "ui.place" }) else { return self }
         let taken = Set(bindings.map { Self.normalize($0.key) })
         return Keymap(name: name, bindings: bindings + Self.places.filter { !taken.contains(Self.normalize($0.key)) })
     }
@@ -130,6 +132,8 @@ public final class KeymapStore: @unchecked Sendable {
 
     public func save(_ k: Keymap) throws {
         lock.lock(); defer { lock.unlock() }
+        var k = k
+        k.knowsPlaces = true
         try JSON.prettyEncoder.encode(k).write(to: url, options: .atomic)
         cached = k
     }

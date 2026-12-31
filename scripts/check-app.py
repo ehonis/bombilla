@@ -22,7 +22,8 @@ APP, MEDIA, OUT = (os.path.abspath(p) for p in sys.argv[1:4])
 PORT = 19798
 os.makedirs(OUT, exist_ok=True)
 home = tempfile.mkdtemp(prefix="bombilla-app-")
-env = dict(os.environ, BOMBILLA_HOME=home)
+# Made-up accounts, in a debug build only: what counts as a look at a post is checked with them.
+env = dict(os.environ, BOMBILLA_HOME=home, BOMBILLA_FAKE_PLATFORMS="connected")
 settings = os.path.join(home, "settings.json")
 subprocess.run([f"{APP}/Contents/Helpers/bombilla", "info"], env=env, check=True, stdout=subprocess.DEVNULL)
 with open(settings) as f:

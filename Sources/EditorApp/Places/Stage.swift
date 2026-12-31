@@ -94,7 +94,19 @@ final class Stage: Pane {
     }
 
     /// Without a film there is nothing to play or to frame.
-    var hasFilm = true { didSet { (bar.isHidden, guide.isHidden) = (!hasFilm, !hasFilm) } }
+    var hasFilm = true { didSet { arrange() } }
+    /// Nothing on the picture or beside it that is not the film: where its colors are judged, and
+    /// where it is looked at for the last time. A tool that needs the outline and its handles
+    /// sets `handles` while it is on.
+    var isBare = false { didSet { arrange() } }
+    var handles = false { didSet { arrange() } }
+
+    private func arrange() {
+        bar.isHidden = !hasFilm
+        guide.isHidden = !hasFilm || isBare
+        player.showsGuide = !isBare
+        player.overlay.isHidden = isBare && !handles
+    }
 
     func show(time: String, of duration: String) {
         if now.stringValue != time { now.stringValue = time }

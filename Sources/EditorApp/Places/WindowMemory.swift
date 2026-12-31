@@ -12,6 +12,8 @@ struct WindowMemory: Codable, Equatable {
     var hidesLibrary = false, hidesInspector = false
     /// Set by dragging a pane's edge; nil follows the film's shape.
     var library: Double?, inspector: Double?, timeline: Double?
+    /// The panes beside the picture in Color and in Share › Export.
+    var color: Double?, export: Double?
     var exportFolder: String?, exportPreset: String?
 
     init() {}
@@ -27,6 +29,8 @@ struct WindowMemory: Codable, Equatable {
         library = try? c.decodeIfPresent(Double.self, forKey: .library)
         inspector = try? c.decodeIfPresent(Double.self, forKey: .inspector)
         timeline = try? c.decodeIfPresent(Double.self, forKey: .timeline)
+        color = try? c.decodeIfPresent(Double.self, forKey: .color)
+        export = try? c.decodeIfPresent(Double.self, forKey: .export)
         exportFolder = try? c.decodeIfPresent(String.self, forKey: .exportFolder)
         exportPreset = try? c.decodeIfPresent(String.self, forKey: .exportPreset)
     }

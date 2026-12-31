@@ -40,7 +40,9 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
   part of the window is in front.
 - **The window has five places**: Plan, Footage, Edit, Color and Share. `ui_place` with
   `place`, and `tab` for a part of it, goes there: `{"place": "color", "tab": "Accent"}`,
-  `{"place": "share", "tab": "Export"}`. The playhead and the selection stay. The person is
+  `{"place": "share", "tab": "Export"}`. Its answer, like that of every `ui_*` tool, says what
+  is on screen afterwards, so read it: a place can refuse to be left while a post there cannot be saved, and the window gets
+  no larger than its screen. The playhead and the selection stay. The person is
   working in that window, so go somewhere when they asked to see it or when what you made is
   there; tools work the same whatever is in front. `ui_window` opens the history, the project's
   settings and the app's own windows. `ui_screenshot` shows you what they see.
@@ -369,6 +371,8 @@ say that something is posted before `post_get` does.
    the queue is not a look, only the sheet behind *Look over and post all…* is. Otherwise they send it themselves. `withoutLook` is for one
    case: they told you to stage and post in one go, and the account has `whenAsked`. A refusal says
    what to do. Do not look for a way around one.
+   Each time you change what the window shows or its size, their look starts over: show the post, then leave
+   the window alone while they read.
 6. `post_get` tells what became of each platform, with links; `post_list` is the
    history. `processing` means the platform has it.
    `waiting` means a TikTok draft is in the person's inbox, not posted yet. `unsure` means nobody knows whether

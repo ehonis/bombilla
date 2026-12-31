@@ -17,13 +17,17 @@ struct LastSight: Identifiable {
 final class PostModel {
     @ObservationIgnored let poster: Poster
     let accounts: AccountsModel
-    /// Asks how to export the open project; the export it returns gives the finished file.
-    /// The posts are what the person has in front.
-    @ObservationIgnored var inFront: () -> Bool = { false }
-    @ObservationIgnored private let onlooker: Onlooker
+    /// What there is between the person and the posts now.
+    @ObservationIgnored var sight: () -> Sight = { Sight() }
+    /// The window of the question about `confirming`, while it is up.
+    @ObservationIgnored weak var question: NSWindow?
+    @ObservationIgnored let onlooker: Onlooker
     /// Whether an agent could post the open draft now, where agents may.
     private(set) var forAgents: String?
-    @ObservationIgnored var export: () -> (@MainActor () async -> String?)? = { nil }
+    /// Shows Share › Export.
+    @ObservationIgnored var goToExport: () -> Void = {}
+    /// The draft that gets the film that is exported next.
+    private(set) var waiting: Post?
 
     private(set) var posts: [Post] = []
     /// The draft being written, which may not be on disk yet; nil while a sent post is shown.
@@ -47,7 +51,6 @@ final class PostModel {
     @ObservationIgnored private var picked: Set<String> = []
     private(set) var asking = false
     private(set) var trouble: String?
-    private(set) var exporting = false
     /// Exactly what the person is asked to confirm, and what then goes out.
     var confirming: LastSight? { didSet { startReading() } }
     /// Beginnings and ends of pages that are in sight, and those that were since the page came up.
@@ -56,6 +59,10 @@ final class PostModel {
     @ObservationIgnored private var lastInSight: Set<Edge> = []
     /// The page is another one, or longer, before the edges in sight say so.
     private func startReading() { (read, lastInSight) = ([], []) }
+    /// When a tool last changed what is shown, or its size changed. A look starts over then.
+    @ObservationIgnored private var changed = Date.distantPast
+    @ObservationIgnored private var size: (page: String, words: CGSize)?
+    func changedByTool() { startReading(); changed = Date() }
     struct Edge: Hashable { var page: String, end: Bool }
 
     private var saved: Post?
@@ -83,15 +90,19 @@ final class PostModel {
     /// What is in full before the person: the sheet, or the open draft as it is on disk.
     private func look() {
         let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
-        let any = CGEventType(rawValue: ~0)!, front = inFront(), page = confirming?.id ?? draft?.id ?? ""
+        let any = CGEventType(rawValue: ~0)!, sight = self.sight(), front = sight.isClear, page = confirming?.id ?? draft?.id ?? ""
+        // However it came to be larger, an animation that goes on after the tool is through included.
+        if front, let size, size.page == page, size.words != sight.words.size { changedByTool() }
+        if front { size = (page, sight.words.size) }
         // Twice in a row: the first time can still be the page as it was before a change.
         if front { read.formUnion(inSight.intersection(lastInSight)) }
         lastInSight = inSight
         let whole = read.isSuperset(of: [Edge(page: page, end: false), Edge(page: page, end: true)])
-        onlooker.look(at: there.filter(accounts.letsAgents), inFront: front, inFull: whole, input: Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)))
+        onlooker.look(at: there.filter(accounts.letsAgents), inFront: front, inFull: whole, changed: changed, input: Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)))
         let say: String? = draft.flatMap { d in
             guard accounts.letsAgents(d), !d.parts.contains(where: posts.sent) else { return nil }
             if d == saved, onlooker.has(d) { return "You have seen it, so an agent can post it when you say so" }
+            if sight.hindrance == .offScreen, !accounts.letsUnseen(d) { return "Bring all of the window onto the screen, and an agent can post it when you say so" }
             return whole || accounts.letsUnseen(d) ? nil : "Scroll to its end, and an agent can post it when you say so"
         }
         if say != forAgents { forAgents = say }
@@ -99,8 +110,8 @@ final class PostModel {
 
     /// The posts went out of sight. What the person looks at next starts from the beginning.
     func left() {
-        lastInSight = []
-        onlooker.look(at: [], inFront: false, inFull: false, input: .distantPast)
+        (lastInSight, size) = ([], nil)
+        onlooker.look(at: [], inFront: false, inFull: false, changed: changed, input: .distantPast)
     }
 
     private func reload() {
@@ -121,8 +132,9 @@ final class PostModel {
         if !paths.isEmpty { Task { await add(paths) } }
     }
 
-    /// Whether the open draft is on disk, so that another page can take its place.
-    private func leave() -> Bool { flush(); return draft == nil || draft == saved }
+    /// Whether the open draft is on disk, so that something else can take its place.
+    /// When it cannot be written, `trouble` says why, beside it.
+    func leave() -> Bool { flush(); return draft == nil || draft == saved }
 
     /// One for each account that works.
     private func parts() -> [Part] {
@@ -136,6 +148,9 @@ final class PostModel {
         showsQueue = false
         show(p)
     }
+
+    /// The post that is really shown, for an agent that asked for one.
+    var inView: String? { showsQueue ? nil : draft?.id ?? sent?.id }
 
     private func show(_ p: Post) {
         shown = p.id
@@ -162,6 +177,7 @@ final class PostModel {
     func discard() {
         saving?.cancel()
         saving = nil
+        if waiting?.id == draft?.id { waiting = nil }
         if let d = draft { try? book.discard(d.id); accounts.accounts.forgetSeen(d.id); showsQueue = d.isQueued }
         (draft, saved, shown, files) = (nil, nil, nil, [])
         reload()
@@ -239,17 +255,23 @@ final class PostModel {
         Task { await add(panel.urls.map(\.path)) }
     }
 
+    /// To Share › Export, where the film is made. The draft gets the file when it is done.
     func exportFirst() {
-        guard let export = export() else { return }
-        exporting = true
-        let id = draft?.id
-        Task {
-            if let path = await export() {
-                // It belongs to the draft it was made for, open or not by now.
-                if draft?.id == id { await add([path]) } else { trouble = "The export for the other draft is finished: \((path as NSString).lastPathComponent)" }
-            }
-            exporting = false
-        }
+        waiting = draft
+        goToExport()
+    }
+
+    func stopWaiting() { waiting = nil }
+
+    /// The film is made. True when a draft waited for it and has it now.
+    func exported(_ path: String) async -> Bool {
+        guard let id = waiting?.id else { return false }
+        waiting = nil
+        guard draft?.id != id else { await add([path]); return true }
+        // Another draft was opened meanwhile: it goes into the file of the one that waited.
+        guard let p = try? book.post(id), p.isDraft, let f = try? await VideoFile.read(path) else { return false }
+        change(p) { d in for i in d.parts.indices where d.parts[i].file.isEmpty { (d.parts[i].file, d.parts[i].fingerprint) = (f.path, f.fingerprint) } }
+        return true
     }
 
     func add(_ m: More) {
@@ -522,7 +544,7 @@ struct PostView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if model.page == .post || (model.page == .sent && model.posts.contains { !$0.isDraft }) { PostList(model: model).frame(width: 230) }
+            if model.page == .post || (model.page == .sent && model.posts.contains { !$0.isDraft }) { PostList(model: model).frame(width: 240) }
             Group {
                 if model.draft != nil { DraftView(model: model, showAccounts: showAccounts).id(model.shown) }
                 else if model.showsQueue { QueueView(model: model) }
@@ -554,7 +576,8 @@ private struct PostList: View {
                 }
             }
         }
-        .padding(12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(Theme.pane))
     }
@@ -620,9 +643,10 @@ private struct DraftView: View {
                     }
                 }
                 .edges(of: model.shown ?? "", model)
-                .padding(20)
-                .frame(maxWidth: 640, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .frame(maxWidth: 688, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 10) {
                 Button("Discard") { discarding = true }.soft(.bare)
@@ -663,7 +687,7 @@ private struct DraftView: View {
             }
             HStack(spacing: 8) {
                 Button(model.files.isEmpty ? "Choose a video…" : "Add another version…") { model.choose() }.soft(model.files.isEmpty ? .main : .plain)
-                Button(model.exporting ? "Exporting…" : "Export the open project…") { model.exportFirst() }.soft().disabled(model.exporting)
+                Button("Export the open project…") { model.exportFirst() }.soft()
             }
         }
     }
@@ -835,6 +859,7 @@ private struct ConfirmView: View {
         }
         .padding(20)
         .frame(width: 480)
+        .background(OwnWindow { model.question = $0 })
         .background(Color(Theme.ground))
         .font(.system(size: 12))
         .foregroundStyle(Color(Theme.text))
@@ -867,9 +892,10 @@ private struct SentView: View {
                 if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)) }
                 ForEach(post.parts) { SentPart(model: model, post: post, part: $0) }
             }
-            .padding(20)
-            .frame(maxWidth: 640, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 688, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear { model.refresh() }
     }
@@ -1030,4 +1056,17 @@ extension VideoFile {
     /// What becomes of it there.
     func kind(_ p: Platform) -> String { p == .youtube ? isShort ? "YouTube Short" : "YouTube video" : p.name }
     var facts: String { "\(width)×\(height), \(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))), \(bytes.formatted(.byteCount(style: .file)))" }
+}
+
+/// Says which window a view is in.
+struct OwnWindow: NSViewRepresentable {
+    let tell: (NSWindow?) -> Void
+
+    final class Marker: NSView {
+        var tell: ((NSWindow?) -> Void)?
+        override func viewDidMoveToWindow() { tell?(window) }
+    }
+
+    func makeNSView(context: Context) -> Marker { let m = Marker(); m.tell = tell; return m }
+    func updateNSView(_ m: Marker, context: Context) {}
 }

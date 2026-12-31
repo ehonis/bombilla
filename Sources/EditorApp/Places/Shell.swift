@@ -1,6 +1,7 @@
 import AppKit
 import EditorCore
 import EditorKit
+import Posting
 
 /// The window around the places: the rail, the top row, and the way from one
 /// place to another.
@@ -77,7 +78,6 @@ extension MainWindowController {
             toast.widthAnchor.constraint(lessThanOrEqualToConstant: 620),
         ])
         for p in places { p.update() }
-        stage.player.overlay.isHidden = false
         go(to: memory.place ?? .edit)
     }
 
@@ -88,8 +88,10 @@ extension MainWindowController {
     func go(to name: PlaceName, tab: String? = nil) -> Bool {
         let next = places.first { $0.name == name }!
         let isThere = name == here && !host.subviews.isEmpty
+        // Asked for again, a part shows again: its pane can be hidden meanwhile.
+        if isThere, let tab, tab == next.tab { next.tab = tab }
         guard !isThere || (tab != nil && tab != next.tab) else { return true }
-        guard window?.attachedSheet == nil else { NSSound.beep(); return false }
+        guard window?.attachedSheet == nil, isThere || host.subviews.isEmpty || place.mayLeave() else { NSSound.beep(); return false }
         if !isThere {
             // What is being typed is done with. The rail keeps the arrow keys.
             if window?.firstResponder !== rail { window?.makeFirstResponder(nil) }
@@ -119,18 +121,19 @@ extension MainWindowController {
     func pictureChanged() {
         if !place.showsPicture, runtime.player.isPlaying { runtime.player.pause() }
         NSLayoutConstraint.deactivate(toastPlace)
-        let v: NSView = place.showsPicture ? stage.player : host
-        guard v.window != nil else { return }
-        // Over the buttons along the bottom of a page.
-        toastPlace = [toast.centerXAnchor.constraint(equalTo: v.centerXAnchor), toast.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: place.showsPicture ? -12 : -68),
-                      toast.widthAnchor.constraint(lessThanOrEqualTo: v.widthAnchor, constant: -24)]
+        if !place.showsPicture, let h = place.heading, h.window != nil {
+            // Never over what is read or written in a place: a post is approved by reading it.
+            toastPlace = [toast.trailingAnchor.constraint(equalTo: h.trailingAnchor, constant: -20), toast.centerYAnchor.constraint(equalTo: h.words.centerYAnchor),
+                          toast.leadingAnchor.constraint(greaterThanOrEqualTo: h.words.trailingAnchor, constant: 24)]
+        } else if stage.player.window != nil {
+            toastPlace = [toast.centerXAnchor.constraint(equalTo: stage.player.centerXAnchor), toast.bottomAnchor.constraint(equalTo: stage.player.bottomAnchor, constant: -12),
+                          toast.widthAnchor.constraint(lessThanOrEqualTo: stage.player.widthAnchor, constant: -24)]
+        } else { toastPlace = [] }
         NSLayoutConstraint.activate(toastPlace)
     }
 
-    /// Keys that work on the timeline do nothing where the film is not in sight.
-    func keyCounts(_ tool: String) -> Bool {
-        place.showsPicture || tool.hasPrefix("history.") || ["ui.place", "ui.panel", "ui.window"].contains(tool)
-    }
+    /// Whether a key or a menu item that runs this tool counts where the person is.
+    func keyCounts(_ tool: String) -> Bool { place.takes(Keys(tool: tool)) }
 
     // MARK: panels by their old names
 
@@ -154,6 +157,12 @@ extension MainWindowController {
         case .color: colorPlace.tab == "Accent" ? "Accent" : "Color"
         case .footage, .share: nil
         }
+    }
+
+    /// Which files are here was looked up anew: what is said about them outside the list follows.
+    func footageChecked() {
+        footagePlace.update()
+        sharePlace.form.refresh()
     }
 
     // MARK: buttons
@@ -185,7 +194,12 @@ extension MainWindowController {
     func look(without: Bool) {
         guard without != isWithoutLooks, let p = project else { return }
         isWithoutLooks = without
-        guard without else { preview(p); return endPreview() }
+        guard without else {
+            preview(p)
+            // After a quick tap the picture without them can still be on its way, and would stay.
+            Task { await previewThrough(); if !isWithoutLooks { endPreview() } }
+            return
+        }
         var plain = p
         for i in plain.looks.indices { plain.looks[i].enabled = false }
         preview(plain)
@@ -217,6 +231,11 @@ extension MainWindowController {
 
     // MARK: the window's size
 
+    /// How wide the pane beside a large picture is: as it was dragged, or what the window has room for.
+    func sideWidth(_ kept: Double?) -> CGFloat {
+        kept.map { CGFloat($0) } ?? ((window?.contentView?.bounds.width ?? 1440) >= 1280 ? 420 : 340)
+    }
+
     /// 88% of the screen's width and 90% of its height, in the middle: the first time, and when
     /// the screen it was on is gone.
     static func firstFrame(on screen: NSRect) -> NSRect {
@@ -237,19 +256,50 @@ extension MainWindowController {
         memory.frame = [w.frame.minX, w.frame.minY, w.frame.width, w.frame.height].map(Double.init)
     }
 
+    /// Whoever lets go of the key now is not heard here.
+    func windowDidResignKey(_ n: Notification) { look(without: false) }
     func windowDidMove(_ n: Notification) { rememberFrame() }
     func windowDidResize(_ n: Notification) {
         place.resized()
         rememberFrame()
     }
-    func windowWillEnterFullScreen(_ n: Notification) { fullScreen = true }
+    func windowWillEnterFullScreen(_ n: Notification) { (fullScreen, filling) = (true, true) }
+    func windowDidEnterFullScreen(_ n: Notification) { filling = false }
+    func windowWillExitFullScreen(_ n: Notification) { filling = true }
     /// The empty toolbar comes and goes with the menu bar there; hiding it by hand moves the
     /// window's buttons when it is back.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions o: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
         [.fullScreen, .autoHideToolbar, .autoHideMenuBar, .autoHideDock]
     }
-    func windowDidExitFullScreen(_ n: Notification) { fullScreen = false }
+    func windowDidExitFullScreen(_ n: Notification) { (fullScreen, filling) = (false, false) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { (fullScreen, filling) = (false, false) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { filling = false }
     func windowWillClose(_ n: Notification) { keepMemory() }
+
+    /// Closing the one window is quitting, and what stands against that is asked with it still there.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+        return false
+    }
+
+    /// Fills the screen or stops filling it, and comes back when the window has its size.
+    func fill(_ on: Bool) async {
+        guard on != fullScreen else { return }
+        window?.toggleFullScreen(nil)
+        for _ in 0..<80 where fullScreen != on || filling { try? await Task.sleep(nanoseconds: 50_000_000) }
+    }
+
+    /// Another size for a window, at the same top left corner where that fits: never less than it
+    /// needs, and never more than the screen can show.
+    static func sized(_ f: NSRect, width: CGFloat?, height: CGFloat?, on screen: NSRect) -> NSRect {
+        let w = min(max(least.width, width ?? f.width), screen.width).rounded(.down), h = min(max(least.height, height ?? f.height), screen.height).rounded(.down)
+        return NSRect(x: max(screen.minX, min(f.minX, screen.maxX - w)), y: max(screen.minY, min(f.maxY, screen.maxY) - h), width: w, height: h)
+    }
+
+    func resize(width: CGFloat?, height: CGFloat?) {
+        guard let window, let screen = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        window.setFrame(Self.sized(window.frame, width: width, height: height, on: screen), display: true)
+    }
 
     /// An empty toolbar makes the system's own title bar as tall as the top row,
     /// which puts the window's buttons on one line with the project's name.
@@ -269,18 +319,24 @@ extension MainWindowController {
         while !Task.isCancelled {
             var jobs = await runtime.jobs.list().filter { $0.state == .running }.map(Self.tile)
             let posts = (NSApp.delegate as? AppDelegate)?.posting.map { $0.poster.book.all() } ?? []
-            for post in posts {
-                let parts = post.parts.filter { $0.state == .sending }
-                guard !parts.isEmpty else { continue }
-                jobs.append(RailJob(id: "post " + post.id, word: "Upload", part: parts.map { $0.progress ?? 0 }.reduce(0, +) / Double(parts.count), message: post.title, place: .share, tab: "Sent"))
-            }
+            if let j = Self.tile(posts) { jobs.append(j) }
             rail.foot.show(jobs)
             rail.badge(.share, posts.filter { $0.parts.contains { $0.state == .failed } }.count, wrong: true)
             rail.foot.agent.state = agents.state(trouble)
             if here == .share { sharePlace.count() }
+            if here == .plan { await planPlace.notes.followNotes() }
             // As often as the export's own number while something runs, so the two agree.
             try? await Task.sleep(nanoseconds: jobs.isEmpty ? 1_000_000_000 : 300_000_000)
         }
+    }
+
+    /// One tile for all that is posted: how far the one that goes up is, and how many wait for it.
+    static func tile(_ posts: [Post]) -> RailJob? {
+        let parts = posts.flatMap { p in p.parts.filter { $0.state == .sending }.map { (p, $0) } }, up = parts.filter { !$0.1.isInLine }, waiting = parts.count - up.count
+        guard let first = up.first ?? parts.first else { return nil }
+        let title = first.0.title.isEmpty ? "A post" : first.0.title, part = up.isEmpty ? nil : up.compactMap(\.1.progress).reduce(0, +) / Double(up.count)
+        let rest = waiting == 0 ? "" : up.isEmpty ? "\(waiting) wait" : "\(waiting) more wait\(waiting == 1 ? "s" : "")"
+        return RailJob(id: "posts", word: up.isEmpty ? "Posting" : waiting > 0 ? "Upload +\(waiting)" : "Upload", part: part, message: title + (rest.isEmpty ? "" : ". \(rest)"), place: .share, tab: "Sent")
     }
 
     /// The tile of a job, and the place it belongs to.
@@ -323,7 +379,7 @@ final class AgentWatch {
         // A picture is asked for by an agent, which is connected then: the other two are held to be looked at.
         switch ProcessInfo.processInfo.environment["BOMBILLA_SHOW_AGENT"] {
         case "none": return .none
-        case "blocked": return .blocked("Agents cannot connect: port 7337 is in use. Quit the other Bombilla or `bombilla serve`, then open this one again.")
+        case "blocked": return .blocked("Agents cannot connect: port 7337 is in use. Quit the other Bombilla, or the “bombilla serve” in a terminal, then open this one again.")
         default: break
         }
         #endif

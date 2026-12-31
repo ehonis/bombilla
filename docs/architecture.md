@@ -365,11 +365,18 @@ settings folder, a draft first and the history afterwards.
   sending. An agent cannot send a file to an account that was sent there before (the same file, or one of the
   same size), whatever became of it: going on with one that failed or was stopped is the person's. A new export of the same
   film is another file, and is not noticed.
-- **A look is a digest.** When a draft has been in sight for two seconds, with Share the place that shows and the
-  window in front, from its
+- **A look is a digest.** When a draft has been in sight for two seconds, from its
   beginning to its end, and somebody has used the mouse or keyboard since it came up, the digest of its content is kept in the Keychain
   (`Onlooker`). Any change makes another digest, so it needs another look. Going to another place starts
   the look over. An agent can open the draft with `ui.post`, which is why that alone does not count.
+- **One type says whether it is in sight** (`Sight`), and it says no until everything says yes: the app is
+  the one in use; the window is out and has the keyboard; Share is on Post, Queue or Sent; nothing is asked over it but the
+  question about this very post; the words' area is wholly on a screen; and nothing of the app is in front of it. What
+  is in front is read from the window server and the view tree, not from a list of popovers and messages, so
+  a new thing over the window counts by itself. While a post shows, messages go beside the heading, where no word of the post is.
+- **A tool cannot make a look.** Every `ui.*` tool an agent calls, except those that only read, starts the look over, and only
+  what the person does after it counts. So a window an agent made taller or full screen does not turn a draft that
+  needed a scroll into one that was read.
 - **What the app cannot know** is whether the person really said it. `asked` holds their words as the
   agent gives them, shown with the post, and the Mac tells them at once that an agent posts. A program that
   can click on the Mac's screen, or write to the person's Keychain, can do all that the person can.
@@ -1010,26 +1017,35 @@ window, or when the person allowed it.
 `Sources/EditorApp/Places`. The film is planned, brought in, cut, colored and sent
 out, and each of those has a place in the one window: Plan, Footage, Edit, Color and Share.
 
-- A place is a type behind `Place`: its view, its buttons for the top row, its tabs, whether
-  the film is in sight there, and `willShow`, `didHide`, `update` and `resized`. `Shell.swift` holds
+- A place is a type behind `Place`: its view, its buttons for the top row, its heading and tabs, whether
+  the film is in sight there, which keys count (`takes`), whether it can be left now (`mayLeave`),
+  and `willShow`, `didHide`, `update` and `resized`. `Shell.swift` holds
   the rest: the rail, the top row and `go(to:tab:)`. To add one, write the type, name it in
   `PlaceName` and list it in `places`.
 - **Going somewhere changes only the view.** Project, version, undo, playhead, selection
   and marked range belong to the window, so all of it is there in the next place. The film stops only
   when the new place has no picture. Undoing something made in another place says where, with a button to it.
 - There is one picture with one transport (`Stage`). Edit, Color and Share › Export take turns having
-  it, so going between them starts no second player.
+  it, so going between them starts no second player. Color and Export show it bare: the frame around a selected clip, with its
+  handles, belongs to Edit, and in Color to the tools that need it.
+- Color and Share › Export are one frame: the picture takes the width, and the pane at the right (420 at first) has the inspector's look.
+- **A post that cannot be kept holds its place.** With a draft that cannot be saved, the rail, the keys and `ui.place` stay
+  in Share with the error in sight, and closing or quitting asks first. Closing the window quits the app, as there is one window.
+- **The name and the versions share the top row.** The name keeps at least 120 points and is cut in its middle; versions
+  without room are in the "…" menu, and the current one always has its tab.
 - **The picture pane is as wide as the film needs.** In Edit a tall film gets its own width and 96 points
   at each side, and the panes beside it get the rest, up to 420 each. The picture pane is the last to give way:
   under 1180 the left pane starts hidden, under 1000 the right one lies over the picture.
 - What is in the panes never decides the size of the window: their constraints are weaker than
-  the 500 that holds a window at its size.
-- `WindowMemory` writes `window.json` in the settings folder: frame, place, tab in each, the
-  timeline's height once it was dragged, and panes hidden by hand. It is not a setting (no tool writes it) and
+  the 500 that holds a window at its size. A tool never makes the window larger than the part of its screen that can be seen.
+- `WindowMemory` writes `window.json` in the settings folder: frame, place, tab in each, the sizes of
+  panes once they were dragged (library, inspector, timeline, and those of Color and Export), panes hidden by hand, and the last export's folder and preset.
+  It is how the window was left, whoever left it so: `ui.place` and `ui.panel` change it as a click does. It is not a setting and
   not in user defaults, so a run with its own `BOMBILLA_HOME` never moves the installed app's window.
 - The agent item in the rail shows what really goes on: `MCPHandler` tells who calls and when a call
   is done. It turns while a call takes over a second or changed the project just now, and is red when agents cannot connect.
-- Keys that work on the timeline do nothing where the film is not in sight; undo works everywhere.
+- Each place says which kinds of keys count in it (`Keys`: window, play, pick, cut), and `keyCounts` asks it for a tool's
+  name. A tool nobody sorted counts as a cut, so Delete, ⌘B, nudging and I/O do nothing in Share, where Space still plays. Undo works everywhere.
 - `ui.selfTest` goes through every place and back and checks that playhead and selection stayed.
 
 ### Plan and comments

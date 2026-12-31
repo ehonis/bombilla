@@ -9,7 +9,8 @@ final class ExportModel {
     struct Tile: Identifiable, Equatable {
         var id: String, facts: String, more: String, shape: CGFloat, container: String, isMaster: Bool, summary: String
     }
-    enum End: Equatable { case done(String), failed }
+    /// `inDraft`: the draft that waited for it has it.
+    enum End: Equatable { case done(String, inDraft: Bool), stopped, failed(String) }
 
     @ObservationIgnored private unowned let owner: MainWindowController
     private(set) var tiles: [Tile] = []
@@ -26,9 +27,14 @@ final class ExportModel {
     /// 0…1 while an export runs, whoever started it.
     private(set) var progress: Double?
     private(set) var says = ""
-    private(set) var end: End?
-    /// The name was typed: another project's name does not replace it.
-    @ObservationIgnored private var given: String?
+    /// What became of the last export of each project.
+    private var ends: [String: End] = [:]
+    /// Of the one that is open. What was made of another says nothing here.
+    var end: End? { given.flatMap { ends[$0] } }
+    /// The project the form is filled in for.
+    private var given: String?
+    /// The person picked the preset for this project. Until then it follows the film's shape.
+    @ObservationIgnored private var chosen = false
 
     init(_ owner: MainWindowController) {
         self.owner = owner
@@ -44,7 +50,7 @@ final class ExportModel {
     func refresh() {
         let p = owner.project, s = owner.runtime.editor.settings.current
         hasProject = p != nil
-        if given != p?.id.raw { (given, name, end, preset) = (p?.id.raw, p?.name ?? "", nil, "") }
+        if given != p?.id.raw { (given, name, preset, chosen) = (p?.id.raw, p?.name ?? "", "", false) }
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
         // Those of the film's own shape first.
         let all = s.exportPresets.map { id, e -> Tile in
@@ -58,7 +64,7 @@ final class ExportModel {
         }
         if all != tiles { tiles = all }
         // The one used last, where it suits this film.
-        if tile == nil { preset = [owner.memory.exportPreset, "reel", "youtube"].compactMap { $0 }.first { id in all.contains { $0.id == id && abs($0.shape - shape) < 0.02 } } ?? all.first?.id ?? "" }
+        if tile == nil || (!chosen && abs((tile?.shape ?? 0) - shape) >= 0.02) { preset = [owner.memory.exportPreset, "reel", "youtube"].compactMap { $0 }.first { id in all.contains { $0.id == id && abs($0.shape - shape) < 0.02 } } ?? all.first?.id ?? "" }
         let there = s.macs.keys.sorted()
         if there != macs { macs = there }
         if let mac, !there.contains(mac) { self.mac = nil }
@@ -71,11 +77,11 @@ final class ExportModel {
     func show(_ part: Double?, _ message: String) {
         progress = part
         says = message.capitalizedFirst
-        if part != nil { end = nil }
+        if part != nil, let given { ends[given] = nil }
     }
 
     func pick(_ id: String) {
-        preset = id
+        (preset, chosen) = (id, true)
         owner.memory.exportPreset = id
     }
 
@@ -103,14 +109,23 @@ final class ExportModel {
     }
 
     private func run(_ to: URL, over: Bool) {
-        end = nil
+        guard let of = given else { return }
+        ends[of] = nil
         (progress, says) = (0, "Starting")
         Task {
-            let ok = await owner.startExport(path: to.path, preset: preset, overwrite: over, reveal: false, on: mac, draft: draft)
+            let r = await owner.startExport(path: to.path, preset: preset, overwrite: over, reveal: false, on: mac, draft: draft)
             progress = nil
-            end = ok ? .done(to.path) : .failed
+            switch r {
+            case .done(let path): ends[of] = .done(path, inDraft: await posting?.exported(path) ?? false)
+            case .stopped: ends[of] = .stopped
+            case .failed(let why): ends[of] = .failed(why.capitalizedFirst)
+            }
         }
     }
+
+    private var posting: PostModel? { (NSApp.delegate as? AppDelegate)?.posting }
+    /// The draft that gets the film, by its name.
+    var goesInto: String? { posting?.waiting.map { $0.title.isEmpty ? "your draft" : "the draft “\($0.title)”" } }
 
     func stop() { owner.cancelExport() }
     func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
@@ -120,7 +135,7 @@ final class ExportModel {
         app.posting.new([path])
         owner.go(to: .share, tab: "Post")
     }
-    var lastMessage: String { owner.message?.0.capitalizedFirst ?? "The export did not finish." }
+    func toDraft() { owner.go(to: .share, tab: "Post") }
 }
 
 struct ExportForm: View {
@@ -130,7 +145,7 @@ struct ExportForm: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 part("What for") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 8)], alignment: .leading, spacing: 8) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 8)], alignment: .leading, spacing: 8) {
                         ForEach(model.tiles) { PresetTile(tile: $0, on: model.preset == $0.id) { model.pick($0) } }
                     }
                 }
@@ -163,14 +178,12 @@ struct ExportForm: View {
                 }
                 go
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 6)
-            .frame(maxWidth: 620, alignment: .leading)
+            .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.system(size: 12))
         .foregroundStyle(Color(Theme.text))
-        .background(Color(Theme.ground))
+        .background(Color(Theme.pane))
     }
 
     @ViewBuilder private var go: some View {
@@ -189,25 +202,25 @@ struct ExportForm: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(minHeight: 52)
-                .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Color(Theme.raised), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
             } else {
-                Button { model.start() } label: {
-                    Text("Export").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(model.ready ? Theme.onMain : Theme.quiet)).frame(maxWidth: .infinity).frame(height: 44)
-                        .background(Color(model.ready ? Theme.main : Theme.raised), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous)).contentShape(.rect)
+                HStack(spacing: 12) {
+                    if let d = model.goesInto { Text("Goes into \(d) when it is done").quiet(11).lineLimit(2) }
+                    Spacer(minLength: 0)
+                    Button("Export") { model.start() }.soft(.main).disabled(!model.ready)
                 }
-                .buttonStyle(.plain)
-                .disabled(!model.ready)
-                if !model.hasProject { Text("Open a project to export it.").quiet(11) }
             }
             switch model.end {
-            case .done(let path):
-                HStack(spacing: 8) {
-                    Text("\((path as NSString).lastPathComponent) is ready").lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Show in Finder") { model.reveal(path) }.soft()
-                    Button("Make a post…") { model.post(path) }.soft()
+            case .done(let path, let inDraft):
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\((path as NSString).lastPathComponent) is ready\(inDraft ? ", and in your draft" : "")").lineLimit(2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        if inDraft { Button("Go to the draft") { model.toDraft() }.soft() } else { Button("Make a post…") { model.post(path) }.soft() }
+                        Button("Show in Finder") { model.reveal(path) }.soft()
+                    }
                 }
-            case .failed: Text(model.lastMessage).foregroundStyle(Color(Theme.wrong)).fixedSize(horizontal: false, vertical: true)
+            case .stopped: Text("Stopped. What was finished is kept for next time.").quiet().fixedSize(horizontal: false, vertical: true)
+            case .failed(let why): Text(why).foregroundStyle(Color(Theme.wrong)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             case nil: EmptyView()
             }
         }
@@ -242,7 +255,7 @@ private struct PresetTile: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(on ? Theme.control : hovered ? Theme.raised : Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Color(on ? Theme.controlHover : hovered ? Theme.control : Theme.raised), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Color(Theme.text), lineWidth: on ? 1.5 : 0) }
             .contentShape(.rect)
         }

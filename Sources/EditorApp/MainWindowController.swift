@@ -59,6 +59,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var memory: WindowMemory { didSet { if memory != oldValue { keepSoon() } } }
     private var keeping: Timer?
     var fullScreen = false
+    /// On its way to the whole screen or back.
+    var filling = false
     var isWithoutLooks = false
 
     /// What an agent just did, with a button that takes it back.
@@ -321,8 +323,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         #if DEBUG
         all.append(dragTool())
         #endif
-        return all
+        return all.map(Self.startsLooksOver)
     }()
+
+    /// Whatever an agent does to the window, a post that is in it has to be looked at again: what
+    /// the person touched before says nothing about what they see now. Around every tool of the
+    /// app, so that one that is added later cannot forget it.
+    private nonisolated static func startsLooksOver(_ t: Tool) -> Tool {
+        guard t.name.hasPrefix("ui."), t.access != .read else { return t }
+        return Tool(t.name, t.access, t.summary, t.parameters) { editor, args in
+            guard EditContext.current.author.kind != .person else { return try await t.run(editor, args) }
+            func over() async { await MainActor.run { (NSApp.delegate as? AppDelegate)?.posting?.changedByTool() } }
+            await over()
+            do {
+                let r = try await t.run(editor, args)
+                await over()
+                return r
+            } catch { await over(); throw error }
+        }
+    }
 
     /// What the color and effects panels act on: the selected clips, or with
     /// nothing selected the footage clip under the playhead on the topmost
@@ -365,19 +384,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// What became of an export.
+    enum ExportEnd: Equatable { case done(String), stopped, failed(String) }
+
     /// Starts an export through the export.start tool and follows the job in
     /// the status bar.
-    /// Whether the file was finished.
     @discardableResult
-    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async -> Bool {
-        guard let tool = runtime.tool("export.start") else { return false }
+    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async -> ExportEnd {
+        guard let tool = runtime.tool("export.start") else { return .failed("There is no export") }
         ownExport = true
         defer { ownExport = false }
         do {
             var args: [String: JSONValue] = ["path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite), "draft": .bool(draft)]
             if let mac { args["on"] = .string(mac) }
             let r = try await tool.call(runtime.editor, arguments: .object(args))
-            guard let id = r["jobId"]?.stringValue else { return false }
+            guard let id = r["jobId"]?.stringValue else { return .failed("The export did not start") }
             exportJob = id
             while true {
                 let info = try await runtime.jobs.info(id)
@@ -395,20 +416,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     show("Exported \((path as NSString).lastPathComponent) in \(Int(secs.rounded())) s" + (reused > 0 ? ". \(Int(reused)) of \(Int(rendered + reused)) parts had not changed" : ""))
                     if let w = info.result?["warnings"]?.arrayValue?.compactMap(\.stringValue), !w.isEmpty { warnAfterExport(w, path) }
                     if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                case .cancelled: show("Export stopped. What was finished is kept for next time")
-                default: show("Export failed: \(info.error ?? "")"); NSSound.beep()
+                    return .done(path)
+                case .cancelled:
+                    show("Export stopped. What was finished is kept for next time")
+                    return .stopped
+                default:
+                    show("Export failed: \(info.error ?? "")")
+                    NSSound.beep()
+                    return .failed(info.error ?? "The export did not finish")
                 }
-                return info.state == .done
             }
         } catch {
             show("export: \(error)")
             NSSound.beep()
-            return false
+            return .failed("\(error)")
         }
     }
 
     /// The file is made; something in it wants a look before anyone sees it.
-    private func warnAfterExport(_ list: [String], _ path: String) {
+    func warnAfterExport(_ list: [String], _ path: String) {
         show("Exported with a warning: \(list[0])")
         exportWarnings = list
         guard let window, window.isVisible else { return }
@@ -646,6 +672,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Until every picture that was asked for has been shown.
+    func previewThrough() async { await previewTask?.value }
+
     /// The clip whose edge is being trimmed, by itself and as long as its file
     /// allows, so every place its edge can go is a frame of one composition.
     private var edgeClip: (id: EntityID, source: Time, built: BuiltComposition, lead: Time)?
@@ -776,6 +805,7 @@ final class PlayerView: NSView {
     let overlay = PictureOverlay()
 
     var guide = Guide.none { didSet { needsLayout = true } }
+    var showsGuide = true { didSet { if showsGuide != oldValue { needsLayout = true } } }
     /// Told when the picture may be somewhere else in this view.
     var onLayout: (() -> Void)?
     /// The size of the project's picture.
@@ -789,7 +819,7 @@ final class PlayerView: NSView {
 
     private func drawGuide() {
         let r = pictureRect
-        shade.isHidden = guide.ratio == nil
+        shade.isHidden = guide.ratio == nil || !showsGuide
         guard let ratio = guide.ratio else { return }
         let keep = AVMakeRect(aspectRatio: CGSize(width: ratio, height: 1), insideRect: r)
         let path = CGMutablePath()

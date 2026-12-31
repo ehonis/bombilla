@@ -8,20 +8,20 @@ final class FootagePlace: Place {
     let name = PlaceName.footage
     let view = NSView()
     let card: CardView
-    private let heading = PageHeading("Footage")
+    let heading: PageHeading? = PageHeading("Footage")
     private unowned let owner: MainWindowController
     private let find = SoftButton(title: "Find missing files…", target: nil, action: nil), previews = SoftButton(title: "Make previews", target: nil, action: nil)
 
     init(_ owner: MainWindowController) {
         self.owner = owner
         card = CardView(owner)
-        for v in [heading, card] as [NSView] {
+        for v in [heading!, card] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
             v.leadingAnchor.constraint(equalTo: view.leadingAnchor).isActive = true
             v.trailingAnchor.constraint(equalTo: view.trailingAnchor).isActive = true
         }
-        NSLayoutConstraint.activate([heading.topAnchor.constraint(equalTo: view.topAnchor), card.topAnchor.constraint(equalTo: heading.bottomAnchor),
+        NSLayoutConstraint.activate([heading!.topAnchor.constraint(equalTo: view.topAnchor), card.topAnchor.constraint(equalTo: heading!.bottomAnchor),
                                      card.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
         (find.target, find.action) = (NSApp.delegate, #selector(AppDelegate.findFootage(_:)))
         (previews.target, previews.action) = (NSApp.delegate, #selector(AppDelegate.makePreviews(_:)))
@@ -42,7 +42,7 @@ final class FootagePlace: Place {
         if seconds > 0 { parts.append(MainWindowController.short(seconds)) }
         if away > 0 { parts.append("\(away) edited from previews") }
         if missing > 0 { parts.append("\(missing) missing") }
-        heading.numbers = owner.project == nil ? "No project open" : files.isEmpty ? "No footage in the project yet" : parts.joined(separator: " · ")
+        heading!.numbers = owner.project == nil ? "No project open" : files.isEmpty ? "No footage in the project yet" : parts.joined(separator: " · ")
         find.isHidden = missing == 0
         previews.isEnabled = !files.isEmpty
         card.projectChanged()

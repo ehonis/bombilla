@@ -11,7 +11,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     struct Row: Equatable { var revision: Int, op: String, at: String, agent: String?, what: String }
 
     private unowned let owner: MainWindowController
-    private let table = NSTableView()
+    private let table = KeyTable()
     private let empty = NSTextField(wrappingLabelWithString: "Everything you and your agent change shows here, and you can go back to any of it.")
     private(set) var rows: [Row] = []
 
@@ -28,6 +28,11 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.dataSource = self
         table.delegate = self
         table.setAccessibilityLabel("Changes")
+        table.onReturn = { [weak self] in
+            guard let self, table.selectedRow > 0, rows.indices.contains(table.selectedRow) else { return }
+            let r = rows[table.selectedRow].revision
+            Task { await self.revert(to: r) }
+        }
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
@@ -61,6 +66,17 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func open() -> NSView {
         Task { await reload() }
         return self
+    }
+
+    /// The arrow keys go through the changes as soon as it is open.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window === window else { return }
+            window.makeKey()
+            window.makeFirstResponder(table)
+        }
     }
 
     /// Called when it opens and on every change while it is open.
@@ -98,9 +114,13 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
         // The newest one is how the project is now.
-        HistoryRow(rows[row], isNow: row == 0) { [weak self] r in Task { await self?.revert(to: r) } }
+        let v = HistoryRow(rows[row], isNow: row == 0) { [weak self] r in Task { await self?.revert(to: r) } }
+        v.picked = row == tableView.selectedRow
+        return v
     }
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+    func tableViewSelectionDidChange(_ n: Notification) {
+        table.enumerateAvailableRowViews { v, i in (v.view(atColumn: 0) as? HistoryRow)?.picked = i == table.selectedRow }
+    }
 
     /// Goes back to a revision (the self-test, and the button).
     func revert(to revision: Int) async {
@@ -109,10 +129,22 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-/// One change: what, who and when, and the way back to it under the mouse.
+/// Goes along its rows with the arrow keys, and does what a row is for with Return.
+private final class KeyTable: NSTableView {
+    var onReturn: (() -> Void)?
+    override func keyDown(with e: NSEvent) {
+        if ["\r", "\u{3}", " "].contains(e.charactersIgnoringModifiers) { onReturn?() } else { super.keyDown(with: e) }
+    }
+}
+
+/// One change: what, who and when, and the way back to it. An arrow says there is one; the words
+/// come with the mouse or the keys.
 private final class HistoryRow: NSView, Hovering {
-    var hovered = false { didSet { needsDisplay = true; back.isHidden = !hovered || now } }
+    var hovered = false { didSet { restyle() } }
+    var picked = false { didSet { restyle() } }
     private let back = SoftButton(title: "Go back to here", target: nil, action: nil)
+    private let arrow = NSImageView()
+    private var wide: NSLayoutConstraint!, narrow: NSLayoutConstraint!
     private let now: Bool, revision: Int, go: (Int) -> Void
 
     init(_ r: HistoryList.Row, isNow: Bool, _ go: @escaping (Int) -> Void) {
@@ -121,31 +153,45 @@ private final class HistoryRow: NSView, Hovering {
         let mark = NSImageView()
         mark.image = Theme.symbol(r.agent == nil ? "person.fill" : "sparkle", 11, .medium)
         mark.contentTintColor = r.agent == nil ? Theme.you : Theme.agent
+        arrow.image = Theme.symbol("arrow.uturn.backward", 11, .medium)
+        arrow.contentTintColor = Theme.quiet
+        arrow.toolTip = "Go back to here"
         let what = NSTextField(labelWithString: r.what), who = NSTextField(labelWithString: (r.agent ?? "You") + " · " + r.at + (isNow ? " · now" : ""))
         (what.font, what.textColor, what.lineBreakMode, what.toolTip) = (Theme.body, Theme.text, .byTruncatingTail, r.what)
         (who.font, who.textColor, who.lineBreakMode) = (Theme.small, Theme.quiet, .byTruncatingTail)
-        what.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        back.isHidden = true
+        for l in [what, who] { l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         back.target = self
         back.action = #selector(pressed)
-        for v in [mark, what, who, back] as [NSView] {
+        for v in [mark, what, who, arrow, back] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        wide = what.trailingAnchor.constraint(equalTo: trailingAnchor, constant: isNow ? -10 : -34)
+        narrow = what.trailingAnchor.constraint(equalTo: back.leadingAnchor, constant: -10)
         NSLayoutConstraint.activate([
             mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), mark.centerYAnchor.constraint(equalTo: what.centerYAnchor), mark.widthAnchor.constraint(equalToConstant: 16),
             what.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: 8), what.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            what.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            who.leadingAnchor.constraint(equalTo: what.leadingAnchor), who.topAnchor.constraint(equalTo: what.bottomAnchor, constant: 2),
+            who.leadingAnchor.constraint(equalTo: what.leadingAnchor), who.topAnchor.constraint(equalTo: what.bottomAnchor, constant: 2), who.trailingAnchor.constraint(equalTo: what.trailingAnchor),
+            arrow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
             back.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8), back.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel("\(r.what), \(who.stringValue)")
         setAccessibilityHelp("Go back to here")
+        restyle()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func restyle() {
+        let on = (hovered || picked) && !now
+        (back.isHidden, arrow.isHidden) = (!on, on || now)
+        // The off one first: both at once cannot hold.
+        (on ? wide : narrow)?.isActive = false
+        (on ? narrow : wide)?.isActive = true
+        needsDisplay = true
+    }
 
     @objc private func pressed() { go(revision) }
     override func accessibilityPerformPress() -> Bool { if !now { go(revision) }; return !now }
@@ -153,7 +199,7 @@ private final class HistoryRow: NSView, Hovering {
     override func mouseEntered(with e: NSEvent) { hovered = true }
     override func mouseExited(with e: NSEvent) { hovered = false }
     override func draw(_ dirty: NSRect) {
-        guard hovered else { return }
+        guard hovered || picked else { return }
         Theme.control.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill()
     }

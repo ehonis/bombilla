@@ -74,14 +74,26 @@ extension MainWindowController {
         let off = await until { !self.runtime.player.isPlaying }
         check("playing goes on from Color to Edit and stops in Plan", ok && on && off, "\(ok) \(on) \(off)")
 
-        // Keys that cut do nothing where the film is not in sight.
-        go(to: .share, tab: "Post")
+        // Keys that cut do nothing where there is no timeline.
+        _ = try await call("player.seek", ["time": .number(at.seconds)])
+        timeline.select([first.id])
         let r = await runtime.editor.session?.revision
-        let took = handleKey("delete") || handleKey("q")
-        copy(nil); cut(nil)
+        var took: [String] = []
+        for p in places where p.name != .edit {
+            for tab in p.tabs.isEmpty ? [""] : p.tabs {
+                go(to: p.name, tab: tab.isEmpty ? nil : tab)
+                for k in ["delete", "cmd+b", "q", ",", "."] where handleKey(k) { took.append("\(p.name) \(tab): \(k)") }
+                if p.name == .share { copy(nil) }
+                cut(nil)
+            }
+        }
         try? await Task.sleep(nanoseconds: 200_000_000)
         let now = await runtime.editor.session?.revision
-        check("keys do not cut the film while a post is written", !took && r == now, "\(took)")
+        check("Delete, ⌘B and the other keys that cut change nothing where there is no timeline", took.isEmpty && r == now, took.joined(separator: ", "))
+        go(to: .share, tab: "Export")
+        let plays = handleKey("space"), runs = await until { self.runtime.player.isPlaying }
+        runtime.player.pause()
+        check("Space plays the film where it is exported", plays && runs, "")
 
         // An undo of something made in another place says where.
         go(to: .edit)

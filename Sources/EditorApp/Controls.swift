@@ -176,6 +176,8 @@ final class SoftPopUp: NSPopUpButton, Hovering {
 
 /// A few choices side by side.
 final class SoftTabs: NSSegmentedControl {
+    /// What the parts lie in. On the window's own ground it is a pane's color, so it shows there too.
+    var tray = Theme.ground.withAlphaComponent(0.7) { didSet { needsDisplay = true } }
     override var wantsUpdateLayer: Bool { false }
     override var isFlipped: Bool { true }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
@@ -185,6 +187,9 @@ final class SoftTabs: NSSegmentedControl {
         NSAttributedString(string: label(forSegment: i) ?? "", attributes: [
             .font: Theme.font(12, .medium), .foregroundColor: !isEnabled ? Theme.faint : i == selectedSegment ? Theme.text : Theme.quiet])
     }
+
+    /// What tabs with these words need.
+    static func width(_ words: [String]) -> CGFloat { words.reduce(4) { $0 + ceil(NSAttributedString(string: $1, attributes: [.font: Theme.font(12, .medium)]).size().width) + 20 } }
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: (0..<segmentCount).reduce(4) { $0 + ceil(written($1).size().width) + 20 }, height: 28)
@@ -209,7 +214,7 @@ final class SoftTabs: NSSegmentedControl {
     }
 
     override func draw(_ dirty: NSRect) {
-        Theme.ground.withAlphaComponent(0.7).setFill()
+        tray.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius + 1, yRadius: Theme.controlRadius + 1).fill()
         for (i, r) in places.enumerated() {
             if i == selectedSegment {

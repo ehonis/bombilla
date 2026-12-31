@@ -36,12 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         startServer(settings)
         accounts.check()
-        posting.inFront = { [weak self] in
-            guard NSApp.isActive, let main = self?.window, main.here == .share, main.sharePlace.showsPosts, let w = main.window, !w.isMiniaturized else { return false }
-            return w.isKeyWindow || w.attachedSheet?.isKeyWindow == true
-        }
+        posting.sight = { [weak self] in self?.window.sharePlace.sight() ?? Sight() }
         Notices.start { [weak self] id in self?.posting.open(id); self?.showPost(nil) }
-        posting.export = { [weak self] in self?.askExport("social", reveal: false) }
+        posting.goToExport = { [weak self] in _ = self?.window.go(to: .share, tab: "Export") }
         Task { await posting.poster.pickUp() }
         disks = DiskWatch { [weak self] leaving in
             guard let self else { return }
@@ -66,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if runtime == nil { openAtLaunch = url.path } else { run("project.open", ["path": .string(url.path)]) }
     }
 
+    func applicationDidResignActive(_ notification: Notification) { window?.look(without: false) }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         // An agent may have changed the keymap meanwhile.
         if runtime != nil { refreshMenuKeys() }
@@ -78,7 +77,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for w in window.codeWindows.values {
                 guard await w.mayGo() else { return sender.reply(toApplicationShouldTerminate: false) }
             }
-            posting?.flush()
+            if let posting, !posting.leave() {
+                showPost(nil)
+                let a = NSAlert()
+                a.messageText = "Your draft is not saved"
+                a.informativeText = (posting.trouble.map { $0 + ".\n\n" } ?? "").replacingOccurrences(of: "..", with: ".") + "Quit now and what you wrote since it was last saved is lost."
+                a.addButton(withTitle: "Keep Bombilla Open")
+                a.addButton(withTitle: "Quit").hasDestructiveAction = true
+                guard a.runModal() == .alertSecondButtonReturn else { return sender.reply(toApplicationShouldTerminate: false) }
+            }
             if let posting, await posting.poster.isUploading {
                 let a = NSAlert()
                 a.messageText = "A post is still on its way"
@@ -106,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 try await s.start()
             } catch {
-                window.trouble = "Agents cannot connect: port \(port) is in use. Quit the other Bombilla or `bombilla serve`, then open this one again."
+                window.trouble = "Agents cannot connect: port \(port) is in use. Quit the other Bombilla, or the “bombilla serve” in a terminal, then open this one again."
             }
         }
     }
@@ -224,51 +231,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// File › Export: Share, where the film is made.
     @objc func exportFile(_ sender: Any?) { window.go(to: .share, tab: "Export") }
 
-    /// Asks where to and how. The export it returns gives the file once it is finished.
-    /// The panel must not open inside a task: it would hold up everything else on the main thread.
-    private func askExport(_ first: String, reveal: Bool = true) -> (@MainActor () async -> String?)? {
-        let presets = runtime.editor.settings.current.exportPresets
-        let names = presets.keys.sorted()
-        guard !names.isEmpty else { window.show("no export presets in settings"); return nil }
-        guard window.project != nil else { window.show("open or create a project first"); return nil }
-        let panel = NSSavePanel()
-        panel.title = "Export"
-        panel.nameFieldStringValue = (window.window?.title.components(separatedBy: " — ").first ?? "Export")
-        let popup = SoftPopUp(frame: .zero, pullsDown: false)
-        popup.addItems(withTitles: names)
-        popup.selectItem(withTitle: names.contains(first) ? first : names[0])
-        let summary = NSTextField(labelWithString: "")
-        summary.textColor = Theme.quiet
-        let update = { [weak panel] in
-            let p = presets[popup.titleOfSelectedItem ?? ""]
-            summary.stringValue = p?.summary ?? ""
-            panel?.allowedContentTypes = p?.container == .mov ? [.quickTimeMovie] : [.mpeg4Movie]
-        }
-        update()
-        let target = PopupTarget(update)
-        popup.target = target
-        popup.action = #selector(PopupTarget.changed)
-        // Other Macs that were set up can do it, with the originals they have.
-        let macs = runtime.editor.settings.current.macs.keys.sorted(), on = SoftPopUp(frame: .zero, pullsDown: false)
-        on.addItems(withTitles: ["This Mac"] + macs)
-        let draft = Toggle(checkboxWithTitle: "Draft from previews", target: nil, action: nil)
-        draft.toolTip = "Use the small previews where the originals are not connected"
-        let missing = window.mediaPanel.rows.contains { Previews.fits($0) && $0.original(package: window.window?.representedURL) == nil }
-        let stack = NSStackView(views: [NSTextField(labelWithString: "Preset:"), popup] + (macs.isEmpty ? [] : [NSTextField(labelWithString: "On:"), on]) + (missing ? [draft] : []) + [summary])
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        panel.accessoryView = stack
-        let ok = panel.runModal() == .OK
-        _ = target
-        guard ok, let url = panel.url, let preset = popup.titleOfSelectedItem else { return nil }
-        // The save panel already asked about replacing an existing file.
-        let mac = on.indexOfSelectedItem > 0 ? on.titleOfSelectedItem : nil
-        let small = draft.state == .on
-        return { [window] in
-            guard let window else { return nil }
-            return await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path), reveal: reveal, on: mac, draft: small) ? url.path : nil
-        }
-    }
-
     @objc func saveFrame(_ sender: Any?) { window.saveStill() }
     @objc func compareVersions(_ sender: Any?) { Task { await window.compareVersions() } }
 
@@ -382,6 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showPost(_ sender: Any?) {
         accounts.reload()
         if sender is NSMenuItem, posting.page == .post, posting.draft == nil { posting.new() }
+        window.sharePlace.show(posting.page)
         window.go(to: .share, tab: sender is NSMenuItem ? "Post" : posting.page.rawValue)
     }
 

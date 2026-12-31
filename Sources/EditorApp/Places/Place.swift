@@ -18,6 +18,26 @@ enum PlaceName: String, CaseIterable, Codable {
     }
 }
 
+/// What a key does, as far as a place cares.
+enum Keys {
+    /// Goes to a place, a panel or a window, or undoes. It counts everywhere.
+    case window
+    /// Plays the film or moves the playhead.
+    case play
+    /// Picks clips, copies them, or changes what the timeline shows of them.
+    case pick
+    /// Changes the film: cuts, removes, moves, marks.
+    case cut
+
+    /// A tool nobody has thought of here changes the film.
+    init(tool t: String) {
+        self = if t.hasPrefix("history.") || ["ui.place", "ui.panel", "ui.window", "ui.footage", "ui.post"].contains(t) { .window }
+        else if t.hasPrefix("player.") || t == "ui.loop" { .play }
+        else if ["ui.select", "ui.copy", "ui.zoom", "ui.comment"].contains(t) { .pick }
+        else { .cut }
+    }
+}
+
 /// One of the places the rail leads to. The window shows one at a time and
 /// gives it everything right of the rail and under the top row.
 ///
@@ -34,11 +54,19 @@ protocol Place: AnyObject {
     var tabs: [String] { get }
     /// The part in front. Setting one that does not exist changes nothing.
     var tab: String { get set }
-    /// Whether the film can be seen now. Going to a place without it stops playback.
+    /// The film's picture is in it now. Going to a place without it stops playback.
     var showsPicture: Bool { get }
+    /// Whether keys of this kind do anything here. The one thing to ask for keys and for menus;
+    /// `keyCounts` asks it with a tool's name.
+    func takes(_ keys: Keys) -> Bool
+    /// Its name and what is true, at the top. Beside them there is room for what the window has to say.
+    var heading: PageHeading? { get }
     /// Whether there is nothing to do here before a project is open.
     var needsProject: Bool { get }
 
+    /// Asked before another place takes its room. False: something here has to be settled first,
+    /// and the place shows what.
+    func mayLeave() -> Bool
     /// Just before the view is put in the window.
     func willShow()
     /// Just after it was taken out.
@@ -55,6 +83,9 @@ extension Place {
     var tab: String { get { "" } set {} }
     var showsPicture: Bool { false }
     var needsProject: Bool { true }
+    var heading: PageHeading? { nil }
+    func takes(_ keys: Keys) -> Bool { keys == .window }
+    func mayLeave() -> Bool { true }
     func willShow() {}
     func didHide() {}
     func update() {}
@@ -62,11 +93,13 @@ extension Place {
 }
 
 /// The top of a place that is not all picture: its name, one line of what is
-/// true now, and its parts to choose from.
+/// true now, and under them its parts to choose from.
 @MainActor
 final class PageHeading: NSView {
     private let title: NSTextField
     private let line = NSTextField(labelWithString: "")
+    /// The name and the line.
+    let words = NSStackView()
     let tabs: SoftTabs?
     var onPick: ((String) -> Void)?
 
@@ -86,13 +119,16 @@ final class PageHeading: NSView {
         line.textColor = Theme.quiet
         line.lineBreakMode = .byTruncatingTail
         line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let words = NSStackView(views: [title, line])
+        words.setViews([title, line], in: .leading)
         words.orientation = .vertical
         words.alignment = .leading
         words.spacing = 2
-        let row = NSStackView(views: [words, NSView()] + (tabs.map { [$0] } ?? []))
-        row.alignment = .bottom
-        cover(row, insets: .init(top: 4, left: 24, bottom: 16, right: 20))
+        let all = NSStackView(views: [words] + (tabs.map { [$0] } ?? []))
+        all.orientation = .vertical
+        all.alignment = .leading
+        all.spacing = 12
+        cover(all, insets: .init(top: 4, left: 24, bottom: tabs == nil ? 16 : 12, right: 20))
+        tabs?.tray = Theme.pane
         tabs?.target = self
         tabs?.action = #selector(picked)
         setContentHuggingPriority(.required, for: .vertical)

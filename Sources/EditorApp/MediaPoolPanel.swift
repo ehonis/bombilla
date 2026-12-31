@@ -136,6 +136,7 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             guard now != places else { return }
             places = now
             films.lookAgain()
+            owner?.footageChecked()
             table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: IndexSet(table.tableColumns.indices))
             summary()
         }
