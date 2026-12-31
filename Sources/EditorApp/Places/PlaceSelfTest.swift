@@ -117,6 +117,16 @@ extension MainWindowController {
         }
         check("panels open by the names they had", lost.isEmpty, lost.joined(separator: "; "))
 
+        // Asked for from another place, in a window that was made smaller there.
+        let large = window?.frame ?? .zero
+        go(to: .edit, tab: "Clip")
+        resize(width: 1300, height: 800)
+        go(to: .plan)
+        resize(width: 1100, height: 700)
+        ok = go(to: .edit, tab: "Words") && self.place.tab == "Words" && editPlace.showsLibrary
+        check("a pane is there when it is asked for in a window that got smaller", ok, "\(self.place.tab) \(editPlace.showsLibrary)")
+        window?.setFrame(large, display: true)
+
         // Panes that hide, and stay hidden for the next launch.
         go(to: .edit)
         let was = (memory.hidesLibrary, memory.hidesInspector, editPlace.showsLibrary, editPlace.showsInspector)

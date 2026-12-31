@@ -97,7 +97,8 @@ final class VersionTabs: NSStackView {
         superview?.superview?.needsLayout = true
     }
 
-    private func words(_ i: Int) -> String { let n = versions[i].name; return n.count > 14 ? n.prefix(13) + "…" : n }
+    /// Names of versions often differ only at their end.
+    private func words(_ i: Int) -> String { let n = versions[i].name; return n.count > 16 ? "\(n.prefix(9).trimmingCharacters(in: .whitespaces))…\(n.suffix(5).trimmingCharacters(in: .whitespaces))" : n }
     private var buttons: CGFloat { add.intrinsicContentSize.width + (versions.isEmpty ? 0 : more.intrinsicContentSize.width + 2 * spacing) }
     /// With every version, and with the current one alone.
     var width: CGFloat { buttons + (versions.isEmpty ? 0 : SoftTabs.width(versions.indices.map(words))) }

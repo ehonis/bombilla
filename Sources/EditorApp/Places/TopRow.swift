@@ -5,11 +5,11 @@ import AppKit
 @MainActor
 final class TopRow: NSView {
     let project = ProjectButton()
-    private let versions: VersionTabs, agent: NSView
+    private let versions: VersionTabs, agent: AgentPill
     private let places = NSStackView()
     private var nameWidth: NSLayoutConstraint!
 
-    init(versions: VersionTabs, agent: NSView) {
+    init(versions: VersionTabs, agent: AgentPill) {
         (self.versions, self.agent) = (versions, agent)
         super.init(frame: .zero)
         let space = NSView()
@@ -42,7 +42,7 @@ final class TopRow: NSView {
         var room = bounds.width - 28 - 12
         for v in [agent, places] as [NSView] where !v.isHidden {
             // The agent's words are cut before the name is.
-            let w = v === agent ? min(v.fittingSize.width, max(150, bounds.width * 0.28)) : v.fittingSize.width
+            let w = v === agent ? min(agent.width, max(150, bounds.width * 0.28)) : v.fittingSize.width
             room -= w + 12
         }
         if !versions.isHidden { room -= 12 }

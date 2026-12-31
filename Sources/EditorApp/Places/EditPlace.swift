@@ -87,6 +87,8 @@ final class EditPlace: Place {
     func willShow() {
         owner.stage.isBare = false
         slot.cover(owner.stage)
+        // The window can have another size since: a pane asked for now is for the one it has.
+        measure()
     }
 
     func update() {
@@ -95,13 +97,17 @@ final class EditPlace: Place {
     }
 
     func resized() {
+        measure()
+        arrange()
+        place()
+    }
+
+    private func measure() {
         let w = owner.window?.contentView?.bounds.width ?? 0
         // Back in a large window, a small one starts from the beginning again.
         if w >= 1180 { smallLibrary = false }
         if w >= 1000 { drawerOpen = false }
         width = w
-        arrange()
-        place()
     }
 
     /// The timeline's height: as it was dragged, or a part of the window that

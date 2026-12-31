@@ -67,6 +67,9 @@ final class AgentPill: NSView {
         return parts.joined(separator: "  ·  ")
     }
 
+    /// With all its words.
+    var width: CGFloat { ceil(text.attributedTitle.size().width) + undo.intrinsicContentSize.width + close.intrinsicContentSize.width + 50 }
+
     @objc private func shown() { onShow?() }
     @objc private func undone() { onUndo?() }
     @objc private func closed() { onClose?() }

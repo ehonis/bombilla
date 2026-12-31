@@ -257,6 +257,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         agentRun = run
         timeline.highlight = run?.clips ?? []
         agentPill.show(run)
+        topRow.needsLayout = true
     }
 
     /// Applies commands from the window itself as one step and shows the
