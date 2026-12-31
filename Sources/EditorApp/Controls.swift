@@ -255,7 +255,7 @@ class SoftField: NSTextField, Hovering {
     var hovered = false { didSet { restyle() } }
     /// Looks like plain text until the mouse is over it.
     var shy = false { didSet { restyle() } }
-    private var editing = false { didSet { restyle() } }
+    var isEditingText = false { didSet { restyle() } }
 
     override class var cellClass: AnyClass? {
         get { FieldCell.self }
@@ -282,9 +282,9 @@ class SoftField: NSTextField, Hovering {
         restyle()
     }
 
-    private func restyle() {
-        layer?.backgroundColor = (editing ? Theme.ground : hovered && isEnabled ? Theme.controlHover : shy ? .clear : Theme.control).cgColor
-        layer?.borderWidth = editing ? 1.5 : 0
+    func restyle() {
+        layer?.backgroundColor = (isEditingText ? Theme.ground : hovered && isEnabled ? Theme.controlHover : shy ? .clear : Theme.control).cgColor
+        layer?.borderWidth = isEditingText ? 1.5 : 0
         layer?.borderColor = Theme.you.cgColor
     }
 
@@ -309,12 +309,12 @@ class SoftField: NSTextField, Hovering {
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
         if ok {
-            editing = true
+            isEditingText = true
             (currentEditor() as? NSTextView)?.insertionPointColor = Theme.you
         }
         return ok
     }
-    override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); editing = false }
+    override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); isEditingText = false }
 }
 
 /// The value beside a slider. Click it to type one.
