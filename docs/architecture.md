@@ -60,7 +60,8 @@ Swift packages inside one repository. Lower rows never import higher rows.
 | `ExportEngine` | Segment renderer, encoder, muxer, presets | `MediaEngine` |
 | `PlaybackEngine` | Composition builder, player, frame capture | `MediaEngine` |
 | `Analysis` | Audio levels, silence finder, loudness, frame statistics | `MediaEngine` |
-| `MediaEngine` | Decoding, render graph, color engine, effects, audio graph | `EditorCore` |
+| `MediaEngine` | Decoding, render graph, color engine, effects, audio graph | `EditorCore`, `Posting` (for its tools) |
+| `Posting` | The person's accounts, their sign-ins, and posting. Uses the system's Security, Network and CryptoKit | `EditorKit` |
 | `EditorKit` | Command bus, project store, journal, undo, user settings, tool catalog, jobs | `EditorCore` |
 | `EditorCore` | Data model, commands, time math. Pure Swift, no Apple media frameworks | none |
 
@@ -307,6 +308,40 @@ and the design that follows from it:
   bounded cache with least-recently-used eviction.
 - The only rendered media the editor writes are HyperFrames slices and export
   segments, both in the bounded cache.
+
+## Accounts
+
+The person signs in to their own YouTube, Instagram and TikTok accounts, each
+through a free developer app they made themselves: the repository is public
+and there is no server, so no client id or secret can come with the app.
+[posting.md](posting.md) is the guide for it.
+
+- **Two halves.** `AccountBook` (`accounts.json` in the settings folder) holds
+  what everyone may see: names, state, what to do about a problem. Tokens and
+  client secrets are in the login Keychain and are read by the `Accounts` actor
+  alone. The tools get the book; only the app makes an `Accounts`, and its
+  tokens are not visible outside the module. So no tool can return one.
+- **Sign-in** is each platform's own OAuth page in the default browser, with a
+  random `state`, and PKCE where the platform has it (Google in base64url, TikTok
+  in hex; Meta does not document it). A listener on 127.0.0.1, on a free port,
+  takes the one answer that knows the `state` and closes.
+- **Staying signed in.** Google's and TikTok's short tokens are renewed when they
+  are used and each time the app starts. TikTok's renewal ends the refresh
+  token it was made with, so uploads running at once share one renewal. A
+  Page's token at Meta has no end date.
+- **Instagram goes through Facebook Login.** Meta documents an upload from this
+  Mac (`upload_type=resumable`) only for that login. With Instagram's own login
+  the video must first be on a public address, and it is not ours to put there. The
+  price is a Facebook Page linked to the account.
+- **The Keychain and signing.** macOS gives an item only to the program that made
+  it, known by its signature. `build-app.sh` signs with a certificate from the
+  keychain when there is one, so sign-ins survive an update. An ad-hoc build is asked about
+  again after each rebuild. The newer data-protection keychain needs a
+  provisioning profile, which a local build does not have.
+- **Errors** come from the platforms, so anything that looks like a key is cut
+  out before a message is shown or saved. Redirects are never followed.
+- `FakePlatforms` stands in for all three in tests and debug builds. It is not
+  compiled into a release, so nothing can point the installed app elsewhere.
 
 ## Color engine
 

@@ -34,7 +34,8 @@ makes is a dead end for you.**
 5. Color: LUTs, curves, grain, glow, vignette, log input.
 6. Story planner.
 7. Footage in, and rendering on another Mac.
+8. Posting finished videos to the person's own YouTube, Instagram and TikTok.
 
 ## Not goals
 
-Accounts, telemetry, paid services, plug-in stores, Windows, Intel Macs.
+An account with Bombilla, telemetry, paid services, posting without the person, plug-in stores, Windows, Intel Macs.

@@ -434,7 +434,12 @@ public final class UserSettingsStore: @unchecked Sendable {
         if let home = ProcessInfo.processInfo.environment["BOMBILLA_HOME"], !home.isEmpty {
             return URL(fileURLWithPath: home, isDirectory: true)
         }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return usualDirectory
+    }
+
+    /// Where the settings are when `$BOMBILLA_HOME` does not move them.
+    public static var usualDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Bombilla", isDirectory: true)
     }
 

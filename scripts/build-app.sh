@@ -71,15 +71,20 @@ cat > "$entitlements" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>
 PLIST
-# A stable identity keeps macOS privacy grants (folders, the microphone)
-# across rebuilds; to macOS an ad-hoc signature is a new app each time. Make a
-# local certificate once (Keychain Access > Certificate Assistant > Create a
-# Certificate, type Code Signing) and name it here with BOMBILLA_SIGN_IDENTITY.
-identity="${BOMBILLA_SIGN_IDENTITY:-Bombilla Local Signing}"
-if ! security find-identity -p codesigning 2>/dev/null | grep -q "\"$identity\""; then
-    echo "signing ad hoc (no \"$identity\" certificate): macOS asks for permissions again after each rebuild"
-    identity=-
-fi
+# macOS knows a program by its signature. A stable one keeps privacy grants
+# (folders, the microphone) and the Keychain items with the sign-ins across
+# rebuilds; an ad-hoc signature is a new app each time. Used, in this order:
+# BOMBILLA_SIGN_IDENTITY, a local certificate named "Bombilla Local Signing"
+# (Keychain Access > Certificate Assistant > Create a Certificate, type Code
+# Signing), and the certificate Xcode makes for an Apple account.
+identity=-
+for wanted in "${BOMBILLA_SIGN_IDENTITY:-}" "Bombilla Local Signing" "Apple Development: "; do
+    [[ -n "$wanted" ]] || continue
+    # By its hash, so two certificates with one name are not ambiguous.
+    found="$(security find-identity -p codesigning 2>/dev/null | grep -v CSSMERR | grep -F "\"$wanted" | head -1 | awk '{print $2}' || true)"
+    if [[ -n "$found" ]]; then identity="$found"; echo "signing with a certificate from your keychain"; break; fi
+done
+if [[ "$identity" == - ]]; then echo "signing ad hoc (no certificate): after each rebuild macOS asks for permissions again, and about the sign-ins in the Keychain"; fi
 sign() { codesign --force --sign "$identity" --options runtime --entitlements "$entitlements" "$@"; }
 sign --identifier app.bombilla.cli "$app/Contents/Helpers/bombilla"
 sign "$app"

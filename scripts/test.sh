@@ -54,7 +54,7 @@ part() {
 if (($#)); then
     n=0
     for pattern in "$@"; do
-        for m in EditorCoreTests EditorKitTests MCPServerTests MediaEngineTests; do
+        for m in EditorCoreTests EditorKitTests PostingTests MCPServerTests MediaEngineTests; do
             grep -rqE "(func|struct|class) \w*($pattern)" "Tests/$m" 2>/dev/null || [[ "$m" == *"$pattern"* ]] || continue
             n=$((n + 1)); part "pick$n" "$m" --filter "^$m\..*$pattern"
         done
@@ -69,6 +69,7 @@ else
     turn() { if ((${#small[@]})); then wait; fi; }
     part core EditorCoreTests --filter '^EditorCoreTests\.' --skip "$timed" &
     part kit EditorKitTests --filter '^EditorKitTests\.' --skip "$timed" &
+    part posting PostingTests --filter '^PostingTests\.' --skip "$timed" &
     part mcp MCPServerTests --filter '^MCPServerTests\.' --skip "$timed" &
     turn; part sweep MediaEngineTests --filter "$sweep" --skip "$timed" ${small[@]+"${small[@]}"} &
     turn; part pictures MediaEngineTests --filter "$pictures" --skip "$sweep" --skip "$timed" ${small[@]+"${small[@]}"} &
@@ -79,7 +80,7 @@ else
         part "timed-$m" "$m" --filter "^$m\..*$timed" --no-parallel
     done
     # A filter that matches nothing passes: that would drop tests silently.
-    for l in core kit mcp sweep pictures media timed-EditorKitTests timed-MediaEngineTests; do
+    for l in core kit posting mcp sweep pictures media timed-EditorKitTests timed-MediaEngineTests; do
         grep -qE 'Test run with [1-9]' "$logs/$l.log" || { echo "error: no test ran in $l" >&2; echo 1 >"$logs/$l.status"; }
     done
 fi

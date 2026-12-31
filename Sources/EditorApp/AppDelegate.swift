@@ -3,6 +3,7 @@ import EditorCore
 import EditorKit
 import MCPServer
 import MediaEngine
+import Posting
 import UniformTypeIdentifiers
 
 @MainActor
@@ -11,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var server: HTTPTransport?
     var window: MainWindowController!
     private var disks: DiskWatch?
+    /// The person's sign-ins. The app alone has them: no tool is given this.
+    private(set) var accounts: AccountsModel!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let settings: UserSettingsStore
@@ -27,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.showWindow(nil)
         NSApp.activate()
         startServer(settings)
+        accounts = makeAccounts(settings)
+        accounts.check()
         disks = DiskWatch { [weak self] leaving in
             guard let self else { return }
             if leaving { await runtime.player.reopen() } else { await runtime.player.rebuild() }
@@ -341,6 +346,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !args.isEmpty { run("project.setSettings", args) }
     }
 
+    private func makeAccounts(_ settings: UserSettingsStore) -> AccountsModel {
+        // A settings folder of its own, as in tests, has sign-ins of its own.
+        let secrets = KeychainStore(home: settings.directory == UserSettingsStore.usualDirectory ? nil : settings.directory)
+        let book = AccountBook(directory: settings.directory)
+        #if DEBUG
+        // Pretended platforms, to look at the app without an account; "connected" signs in to each.
+        if let how = ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"] {
+            let fake = FakePlatforms()
+            let model = AccountsModel(Accounts(book: book, secrets: MemorySecrets(), fake: fake)) { await fake.browser($0) }
+            if how == "connected" {
+                Task {
+                    for p in Platform.allCases {
+                        try? await model.accounts.setApp(p, id: "demo", secret: "demo")
+                        _ = try? await model.accounts.connect(p, open: model.browse)
+                    }
+                    model.reload()
+                }
+            }
+            return model
+        }
+        #endif
+        return AccountsModel(Accounts(book: book, secrets: secrets)) { url in _ = await MainActor.run { NSWorkspace.shared.open(url) } }
+    }
+
+    private(set) var accountsWindow: NSWindowController?
+    @objc func showAccounts(_ sender: Any?) {
+        if accountsWindow == nil { accountsWindow = sideWindow("Accounts", NSSize(width: 620, height: 520), least: NSSize(width: 520, height: 360), AccountsView(model: accounts)) }
+        accounts.check()
+        accountsWindow?.showWindow(nil)
+    }
+
     private(set) var historyWindow: HistoryWindow?
     @objc func showHistory(_ sender: Any?) {
         if historyWindow == nil { historyWindow = HistoryWindow(mainWindow: window) }
@@ -487,6 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSMenuItem(title: "About Bombilla", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""),
             .separator(),
             item("Settings…", #selector(showSettings(_:)), ","),
+            item("Accounts…", #selector(showAccounts(_:))),
             .separator(),
             std("Hide Bombilla", #selector(NSApplication.hide(_:)), "h"),
             std("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
