@@ -47,6 +47,7 @@ struct InstagramSender: Sender {
     }
 
     private func create(_ job: Job) async throws -> String {
+        _ = try job.piece(0, 1)
         let r = try await job.web.post("\(Self.graph)/\(try job.remote())/media", form: ["media_type": "REELS", "upload_type": "resumable", "caption": job.post.caption(job.part), "share_to_feed": "true"], bearer: try await job.token())
         guard r.ok, let id = r.json["id"]?.stringValue, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { throw InstagramSignIn.problem(r) }
         return id
@@ -112,9 +113,10 @@ struct InstagramSender: Sender {
     }
 
     private func publish(_ id: String, _ job: Job) async throws -> Outcome {
+        let who = try job.remote(), token = try await job.token()
         try job.keep { $0.committed = true }
         do {
-            let r = try await job.web.post("\(Self.graph)/\(try job.remote())/media_publish", form: ["creation_id": id], bearer: try await job.token())
+            let r = try await job.web.post("\(Self.graph)/\(who)/media_publish", form: ["creation_id": id], bearer: token)
             if r.ok {
                 let bare = r.json["config_issue"]?.stringValue == "CAPTION_NOT_ATTACHED"
                 return await finish(r.json["id"]?.stringValue, job, note: bare ? "Instagram posted it without the caption. Add it in the Instagram app" : nil)
