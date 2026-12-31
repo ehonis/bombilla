@@ -166,22 +166,47 @@ extension TimelineView {
         shape.stroke()
     }
 
-    /// The clips at the mouse, on their way to where they land: see-through,
-    /// so the place itself is what stands out.
+    /// The clips at the mouse, on their way to where they land. Near its
+    /// landing place a clip is only a frame: two copies of its pictures on top
+    /// of each other cannot be read, and the place is what matters.
     func drawHand(_ now: CFTimeInterval, _ dirty: NSRect) {
         guard let plan else { return }
         for h in plan.hand {
             guard let r = rows.first(where: { $0.track.id == h.track }).map({ settled($0, now) }) else { continue }
-            var rect = clipRect(h.clip, in: r).offsetBy(dx: 0, dy: -5)
-            if let w = h.width { rect.size.width = min(rect.width, w) }
-            var open = r
-            open.track.locked = false
-            drawClip(h.clip, in: open, project: plan.project, dirty: dirty, alpha: 0.6, at: rect)
-            let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 0.5), xRadius: 7, yRadius: 7)
-            ring.lineWidth = 1
-            (plan.limited ? Theme.wrong : Theme.you).withAlphaComponent(0.7).setStroke()
-            ring.stroke()
+            let rect = handRect(h, in: r, plan)
+            // Near its own place, or over that of another clip that is held.
+            let near = plan.refused == nil && r.track.clips.contains { c in
+                let place = clipRect(c, in: r)
+                guard plan.clips.contains(c.id), place.minX < rect.maxX, place.maxX > rect.minX else { return false }
+                return c.id != h.clip.id || place.minX >= visibleRect.minX + header && abs(place.minX - rect.minX) < rect.width
+            }
+            let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 0.5), xRadius: 7, yRadius: 7)
+            if near {
+                NSColor.white.withAlphaComponent(0.10).setFill()
+                shape.fill()
+            } else {
+                var open = r
+                open.track.locked = false
+                Theme.pane.withAlphaComponent(0.8).setFill()
+                shape.fill()
+                drawClip(h.clip, in: open, project: plan.project, dirty: dirty, alpha: 0.8, at: rect)
+            }
+            shape.lineWidth = 1.5
+            (plan.limited ? Theme.wrong : Theme.you).withAlphaComponent(0.8).setStroke()
+            shape.stroke()
         }
+    }
+
+    /// Where a clip is drawn at the mouse. A small copy stays whole in view,
+    /// and clear of the arrow that points to where it lands.
+    private func handRect(_ h: Held, in r: Row, _ plan: Plan) -> NSRect {
+        var rect = clipRect(h.clip, in: r).offsetBy(dx: 0, dy: -5)
+        guard let w = h.width else { return rect }
+        rect.size.width = min(rect.width, w)
+        let left = visibleRect.minX + header, right = visibleRect.maxX, lands = r.track.clips.first { $0.id == h.clip.id }.map { clipRect($0, in: r).minX }
+        let ahead = lands.map { $0 > right - 6 } == true, behind = lands.map { $0 < left } == true
+        rect.origin.x = max(left + (behind ? 104 : 4), min(rect.minX, right - rect.width - (ahead ? 104 : 4)))
+        return rect
     }
 
     /// How much of the top of a clip that lands on others shows what it cuts away.
@@ -194,7 +219,7 @@ extension TimelineView {
         guard rect.intersects(visibleRect) else { return }
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: rect, xRadius: min(4, rect.width / 3), yRadius: 4).addClip()
-        (r.track.kind == .audio ? Theme.sound : (try? p.asset(l.part.asset))?.layer != nil ? Theme.layer : Theme.footage).withAlphaComponent(0.55).setFill()
+        (r.track.kind == .audio ? Theme.sound : (try? p.asset(l.part.asset))?.layer != nil ? Theme.layer : Theme.footage).withAlphaComponent(0.9).setFill()
         rect.fill()
         let lines = NSBezierPath(), seen = rect.intersection(visibleRect)
         var x = rect.minX + floor((seen.minX - rect.minX) / 7) * 7 - rect.height
@@ -204,7 +229,7 @@ extension TimelineView {
             x += 7
         }
         lines.lineWidth = 1.5
-        Theme.pane.withAlphaComponent(0.8).setStroke()
+        Theme.pane.withAlphaComponent(0.65).setStroke()
         lines.stroke()
         if rect.width > 26 {
             let left = max(rect.minX, min(visibleRect.minX + header, rect.maxX - 60)) + 7
@@ -270,23 +295,19 @@ extension TimelineView {
         return box
     }
 
-    /// Where the clip under the mouse lands is out of sight: an arrow at that
-    /// edge of its track, with a line to it from the mouse.
+    /// Where the clip under the mouse will start is out of sight: an arrow at
+    /// that edge of its track, with a line to it from the mouse.
     private func drawWay(_ plan: Plan) {
         guard let id = plan.lead, plan.refused == nil, let r = rows.first(where: { $0.track.clips.contains { $0.id == id } }), let c = r.track.clips.first(where: { $0.id == id }) else { return }
         let rect = clipRect(c, in: r), left = visibleRect.minX + header, right = visibleRect.maxX
-        guard rect.minX > right - 6 || rect.maxX < left + 6 else { return }
+        guard rect.minX > right - 6 || rect.maxX < left + 6 || rect.minX < left && !plan.hand.isEmpty else { return }
         let ahead = rect.minX > right - 6
         guard let icon = Theme.symbol(ahead ? "arrow.right" : "arrow.left", 11, Theme.onYou) else { return }
         let text = NSAttributedString(string: MainWindowController.format(c.start), attributes: [.foregroundColor: Theme.onYou, .font: Theme.digits(11, .semibold)])
         let size = text.size(), w = ceil(size.width) + icon.size.width + 22, h: CGFloat = 22
         let tab = NSRect(x: ahead ? right - w - 6 : left + 6, y: rect.midY - h / 2, width: w, height: h)
         // From the end of what is held, not across it.
-        let hand = plan.hand.first { $0.clip.id == id }.map { h in
-            var k = clipRect(h.clip, in: r)
-            if let w = h.width { k.size.width = min(k.width, w) }
-            return k
-        }
+        let hand = plan.hand.first { $0.clip.id == id }.map { handRect($0, in: r, plan) }
         let from = hand.map { ahead ? $0.maxX + 4 : $0.minX - 4 } ?? dragPoint.x, to = ahead ? tab.minX - 4 : tab.maxX + 4
         if ahead ? from < to : from > to {
             let line = NSBezierPath()
@@ -297,6 +318,9 @@ extension TimelineView {
             Theme.you.setStroke()
             line.stroke()
         }
+        // Dark around it: the clip it lies on may be lit too.
+        Theme.pane.setFill()
+        NSBezierPath(roundedRect: tab.insetBy(dx: -2, dy: -2), xRadius: 9, yRadius: 9).fill()
         Theme.you.setFill()
         NSBezierPath(roundedRect: tab, xRadius: 7, yRadius: 7).fill()
         let y = tab.midY - icon.size.height / 2

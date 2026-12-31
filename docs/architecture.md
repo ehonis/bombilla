@@ -906,22 +906,41 @@ window, or when the person allowed it.
 - **A clip that lands makes room or overwrites**, on every track, by the switch
   on the timeline's bar (`timeline.landing`; ⌘ does the other one for one drag).
   *Make room*: over the first half of a clip it goes before it, over the second
-  half after it, and later clips on that track move only as far as they must
-  (`PlacementMode.push`), so a title further on stays with its shot. ⌥ goes in
-  exactly at the mouse and splits the clip there. *Overwrite* cuts away what is
-  covered and moves nothing. Neither touches another track, except that clips
-  held by a marker follow it as always. Only the main track closes behind a clip
-  that leaves, and only when making room.
+  half after it. A gap is room: a clip that fits goes in and nothing moves, a
+  longer one starts at the front of the gap and later clips on that track move
+  only by what is missing (`PlacementMode.push`), so a title further on stays
+  with its shot. A clip put back where the order stays the same changes nothing.
+  ⌥ goes in exactly at the mouse, splits the clip there and moves everything
+  after it. *Overwrite* cuts away what is covered and moves nothing; until the
+  mouse lets go that part looks out over the clip, hatched and struck out, and
+  the label names it. Neither touches another track, except that clips held by a
+  marker follow it as always. Only the main track closes behind a clip that
+  leaves, and only when making room.
+- **Selected clips move together**, on whatever track they are, and keep their
+  distance to the one that is held. Each takes the nearer side of what it lands
+  on; when one would start before 0 s the drop is refused and the label says so.
+  Several clips of the main track go side by side when making room, since a hole
+  there is black film; the label says that too.
+- While something is held only that is lit, at the place where it lands. At the
+  mouse is a lighter copy, small for a file from outside, and an arrow at the
+  edge of the track when the place is out of sight. The label stands beside the
+  track, never on it nor on the ruler.
 - What makes way glides there in 0.14 s (`Glide`, off with Reduce Motion); the
   project itself is never in between. A drag from outside has the same preview:
   the file is read while it is held and is a clip of 3 s until then, and the
   drag's own picture is hidden, since the clip is already drawn where it goes.
+  Its end catches on edges only once its length is known. A drop is worked out
+  again when it is applied, for the project it was let go over: a file that got
+  into the library meanwhile is used from there, and when another project was
+  opened nothing is placed.
 - Over the top picture track or under the last sound track a new track opens. It
   stays open for the rest of the drag, so the tracks do not jump; a file on its
   way in from the library crosses the ruler, so there it opens only after 0.3 s.
 - Snapping (`timeline.snapping`, the button beside the switch, N) catches the
   start or the end of what is held within 8 points; ⌃ skips it for one drag.
-  SF Symbols has no magnet, so its icon is two bars against a line.
+  Being right on an edge counts, so the line and the tick stay steady.
+  SF Symbols has no magnet, so its icon is two arrows that meet at a line, and
+  point away from it when it is off.
 - On a paused picture the covers of the clip in the Clip panel and the selected
   clip have an outline with corners (`PictureOverlay`). Dragging works like on
   the timeline: a copy of the project is changed and shown, letting go sends

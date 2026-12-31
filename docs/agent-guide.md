@@ -381,7 +381,10 @@ in one batch take about a quarter of a second.
   moves later clips only as far as needed and cuts nothing, `insert` moves all
   later clips by the whole length and splits a clip it lands in, `overwrite` cuts
   away what it covers and moves nothing. None of them touches another track.
-- `clip_move` with `along` moves more clips by the same distance in one step.
+  One thing does move: a clip that `clip_move` takes off the main track leaves
+  no gap there, whatever the mode; pass `ripple` false to keep the rest in place.
+- `clip_move` with `along` moves more clips by the same distance in one step, or
+  to `starts` of their own.
 - What happens when the person drops a clip is their setting: `ui_landing`
   (`makeRoom` or `overwrite`) and `ui_snap`, saved as `timeline.landing` and
   `timeline.snapping`. It changes nothing about your own edits.
