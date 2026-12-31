@@ -78,6 +78,7 @@ extension ClipInspectorView {
         func pair(_ a: String, _ f: NSView, _ b: String, _ g: NSView) -> NSStackView {
             func letter(_ s: String) -> NSView { let l = label(s); l.font = Theme.small; return fixed(l, 16) }
             let r = NSStackView(views: [letter(a), f, letter(b), g])
+            r.setCustomSpacing(10, after: f)
             r.spacing = 6
             r.alignment = .centerY
             return r

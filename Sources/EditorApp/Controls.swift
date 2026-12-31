@@ -314,6 +314,25 @@ class SoftField: NSTextField, Hovering {
         }
         return ok
     }
+    /// AppKit ends editing when a field gets another size and starts it again:
+    /// a panel laid out while someone types would set the half of a number.
+    private(set) var isResizing = false
+    override func setFrameSize(_ size: NSSize) {
+        guard isEditingText, size != frame.size, let editor = currentEditor() else { return super.setFrameSize(size) }
+        let text = editor.string, range = editor.selectedRange
+        isResizing = true
+        super.setFrameSize(size)
+        isResizing = false
+        guard let now = currentEditor() else { return }
+        isEditingText = true
+        now.string = text
+        now.selectedRange = range
+    }
+
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        isResizing ? false : super.sendAction(action, to: target)
+    }
+
     /// Return ends editing and starts it again at once, with the text selected.
     override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); isEditingText = currentEditor() != nil }
 

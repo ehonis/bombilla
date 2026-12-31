@@ -33,6 +33,7 @@ struct PanelFocus {
     /// Puts the keyboard back on the control that took the old one's place.
     func give(to panel: NSView) {
         guard !key.isEmpty, let view = panel.allSubviews.first(where: { Self.name(of: $0) == key }), let window = panel.window else { return }
+        panel.layoutSubtreeIfNeeded()
         window.makeFirstResponder(view)
         guard let field = view as? NSTextField, let editor = field.currentEditor() else { return }
         if let text { editor.string = text }

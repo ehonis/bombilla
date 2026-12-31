@@ -151,7 +151,7 @@ final class AccentPanel: NSView {
         hiTitle.font = Theme.heading
         let readTitle = NSTextField(labelWithString: "Can it be read?")
         readTitle.font = Theme.heading
-        let frameRow = NSStackView(views: [blank, button("Other image…", #selector(otherImage)), button("Playhead", #selector(playheadFrame))])
+        let frameRow = NSStackView(views: [blank, button("Image…", #selector(otherImage)), button("Playhead", #selector(playheadFrame))])
         frameRow.spacing = 6
         let keep = button("Save pick", #selector(save))
         keep.look = .main

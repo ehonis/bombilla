@@ -112,6 +112,19 @@ extension MainWindowController {
         }
         let wide = await scrub("mask.width", by: 20)
         check("a scrub over the mask's width is one step", wide == 1, "\(String(describing: wide))")
+        // An agent changes something while a number is half typed.
+        if let f = clipPanel.controls["mask.x"] as? ScrubNumberField {
+            window?.makeFirstResponder(f)
+            (window?.firstResponder as? NSTextView)?.insertText("7", replacementRange: NSRange(location: 0, length: f.stringValue.utf16.count))
+            let was = await steps()
+            _ = try await call("clip.setTransform", ["ids": ids, "y": .number(0.45)])
+            await pause(0.6)
+            let typing = window?.firstResponder as? NSTextView, more = await steps() - was - 1
+            check("an agent's edit neither sets nor drops a half-typed number", more == 0 && typing?.string == "7" && typing?.delegate === clipPanel.controls["mask.x"], "\(more) more steps, \(typing?.string ?? "nobody is typing")")
+            post(key: 53)
+            await pause(0.3)
+            _ = try await call("clip.setTransform", ["ids": ids, "y": .number(0.5)])
+        } else { check("an agent's edit while typing", false, "no field") }
         let before = await steps()
         await pause(2)
         let after = await steps()

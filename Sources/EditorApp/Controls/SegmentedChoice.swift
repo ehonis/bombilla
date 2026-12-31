@@ -35,7 +35,7 @@ final class SegmentedChoice: NSControl, TakesKeys {
     var segments: [Segment] = [] {
         didSet {
             if let s = selectedIndex, !segments.indices.contains(s) { selectedIndex = nil }
-            invalidateIntrinsicContentSize()
+            fit()
             needsDisplay = true
         }
     }
@@ -64,10 +64,21 @@ final class SegmentedChoice: NSControl, TakesKeys {
         self.segments = segments
         self.selectedIndex = selected
         self.segmentHeight = height
+        fit()
     }
 
     convenience init(labels: [String], selected: Int? = 0, height: CGFloat = 26) {
         self.init(segments: labels.map { Segment($0) }, selected: selected, height: height)
+    }
+
+    /// In a narrow panel the segments give up room around their words, never the words.
+    private lazy var narrowest = widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+
+    private func fit() {
+        invalidateIntrinsicContentSize()
+        setContentCompressionResistancePriority(.init(480), for: .horizontal)
+        narrowest.constant = segments.reduce(CGFloat(4)) { $0 + max(20, neededWidth($1) - 8) }
+        narrowest.isActive = true
     }
 
     override var isFlipped: Bool { true }

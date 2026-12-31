@@ -86,7 +86,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
 
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled }
-    override var intrinsicContentSize: NSSize { NSSize(width: 120, height: 22) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 80, height: 22) }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
     override var focusRingType: NSFocusRingType { get { .none } set {} }
 

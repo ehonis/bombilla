@@ -239,6 +239,7 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
 
     override func textDidEndEditing(_ n: Notification) {
         super.textDidEndEditing(n)
+        if isResizing { return }
         window?.invalidateCursorRects(for: self)
         // After Return the field keeps the keyboard, with the number as set selected.
         guard isEditingText, let editor = currentEditor() else { syncDisplay(); return }
