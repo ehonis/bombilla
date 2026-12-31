@@ -54,7 +54,8 @@ struct TikTokSender: Sender {
         }
 
         let (size, count) = Self.pieces(job.bytes)
-        var lost = 0
+        // `open`: an answer about the last piece was lost.
+        var lost = 0, open = false
         while offset < job.bytes {
             let n = min(offset / size, count - 1), end = n == count - 1 ? job.bytes : (n + 1) * size
             job.progress(offset)
@@ -66,15 +67,16 @@ struct TikTokSender: Sender {
                 case 403, 404:
                     let d = try await job.patiently { try await ask(job) }
                     if d.state != "PROCESSING_UPLOAD" || d.bytes >= job.bytes { return try finish(try outcome(d), job) }
-                    // It lasts an hour. Without its end the draft is worth nothing.
                     try job.keep(address: nil)
+                    if open { throw PostProblem(.refused, "TikTok took no more of the upload and does not say that it has the end") }
+                    // It lasts an hour. Without its end the draft is worth nothing.
                     try job.keep { $0.committed = false }
                     throw PostProblem(.refused, "TikTok's hour for this upload is over. Try again to start it anew")
                 case 500...: throw PostProblem(.busy, "TikTok is busy: status \(r.status)")
                 default: throw PostProblem(.refused, "TikTok did not take the file: status \(r.status)")
                 }
             } catch let e as PostProblem where [.network, .busy].contains(e.kind) && lost < 5 {
-                lost += 1
+                (lost, open) = (lost + 1, try job.now().committed)
                 try await job.rest(pow(2, Double(lost)))
                 let d = try await job.patiently { try await ask(job) }
                 guard d.state == "PROCESSING_UPLOAD" else { return try finish(try outcome(d), job) }
@@ -128,7 +130,8 @@ struct TikTokSender: Sender {
 
     private func ask(_ job: Job) async throws -> Draft {
         let d = try await post("status/fetch", ["publish_id": try job.now().remote ?? ""], job)
-        return Draft(state: d["status"]?.stringValue ?? "?", bytes: Int64(d["uploaded_bytes"]?.doubleValue ?? 0), why: d["fail_reason"]?.stringValue)
+        guard let state = d["status"]?.stringValue else { throw PostProblem(.busy, "TikTok gave an answer that cannot be read") }
+        return Draft(state: state, bytes: Int64(d["uploaded_bytes"]?.doubleValue ?? 0), why: d["fail_reason"]?.stringValue)
     }
 
     private func outcome(_ d: Draft) throws -> Outcome {

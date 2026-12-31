@@ -46,6 +46,10 @@ public actor FakePlatforms: Transport {
     var lag: (state: String, reads: Int) = ("", 0)
     /// TikTok: drafts by their id, and whether the person posted them on the phone.
     var postedOnPhone = false
+    /// The upload's address ends with its last piece.
+    var goneAfterEnd = false
+    /// How many bytes TikTok's count is behind during a `lag`.
+    var short = 0
     private var drafts: [String: Draft] = [:]
     private struct Draft { var address = "", total = 0, size = 0, count = 0, data = Data() }
     /// A published container is gone at once.
@@ -172,7 +176,7 @@ public actor FakePlatforms: Transport {
     private func tiktok(_ r: URLRequest, _ path: String, _ q: [String: String], _ body: Data) -> Reply {
         func no(_ status: Int, _ code: String) -> Reply { Self.json(status, ["error": ["code": code, "message": code]]) }
         if r.httpMethod == "PUT" {
-            guard r.value(forHTTPHeaderField: "Authorization") == nil, let (id, d) = drafts.first(where: { $0.value.address == q["upload_id"] }), !forgetful else { return Reply(status: 404) }
+            guard r.value(forHTTPHeaderField: "Authorization") == nil, let (id, d) = drafts.first(where: { $0.value.address == q["upload_id"] }), !forgetful, !(goneAfterEnd && d.data.count == d.total) else { return Reply(status: 404) }
             let n = (r.value(forHTTPHeaderField: "Content-Range") ?? "").split { !$0.isNumber }.compactMap { Int($0) }
             let have = ["content-range": "bytes 0-\(d.data.count - 1)/\(d.total)"]
             guard n.count == 3, n[0] == d.data.count else { return Reply(status: 416, headers: have) }
@@ -193,7 +197,8 @@ public actor FakePlatforms: Transport {
             return Self.json(200, ["data": ["publish_id": id, "upload_url": "https://open-upload.tiktokapis.com/video/?upload_id=\(address)"], "error": ["code": "ok"]])
         }
         guard let d = drafts[v["publish_id"] as? String ?? ""] else { return no(400, "invalid_publish_id") }
-        if d.data.count == d.total, lag.reads > 0 { lag.reads -= 1; return Self.json(200, ["data": ["status": lag.state, "uploaded_bytes": d.total], "error": ["code": "ok"]]) }
+        if garbled { return Self.json(200, ["data": [:], "error": ["code": "ok"]]) }
+        if d.data.count == d.total, lag.reads > 0 { lag.reads -= 1; return Self.json(200, ["data": ["status": lag.state, "uploaded_bytes": d.total - short], "error": ["code": "ok"]]) }
         let state = d.data.count < d.total ? "PROCESSING_UPLOAD" : verdict == "ERROR" ? "FAILED" : postedOnPhone ? "PUBLISH_COMPLETE" : "SEND_TO_USER_INBOX"
         return Self.json(200, ["data": ["status": state, "uploaded_bytes": d.data.count, "fail_reason": state == "FAILED" ? "frame_rate_check_failed" : ""], "error": ["code": "ok"]])
     }

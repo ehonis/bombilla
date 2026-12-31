@@ -596,15 +596,42 @@ private actor Films {
         }
     }
 
-    @Test func aDraftTikTokIsSlowToCountIsNotSentAgain() async throws {
+    @Test(arguments: [0, 1000]) func aDraftTikTokIsSlowToCountIsNotSentAgain(_ short: Int) async throws {
         let d = try Desk()
         try await d.connect(.tiktok)
         let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film())
-        await d.fake.set { ($0.lose, $0.lag) = (("PUT last", 1), ("PROCESSING_UPLOAD", 3)) }
+        await d.fake.set { ($0.lose, $0.lag, $0.short) = (("PUT last", 1), ("PROCESSING_UPLOAD", 3), short) }
         try await poster.send(post)
         #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
         #expect(await d.fake.out.count == 1)
         #expect(d.secrets.names.filter { $0.hasPrefix("upload") }.isEmpty)
+    }
+
+    /// The last answer is lost, the count is behind, and the address is gone: nobody can say.
+    @Test func anEndNobodyConfirmsIsNotKnown() async throws {
+        let d = try Desk()
+        try await d.connect(.tiktok)
+        let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film())
+        await d.fake.set { ($0.lose, $0.lag, $0.short) = (("PUT last", 1), ("PROCESSING_UPLOAD", 2), 1000); $0.goneAfterEnd = true }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        try await poster.check(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func anAnswerWithoutAStateKeepsTheUpload() async throws {
+        let d = try Desk()
+        try await d.connect(.tiktok)
+        let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film(bytes: 70 << 20))
+        await d.fake.set { ($0.block, $0.garbled) = (("PUT piece", 1), true) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .failed)
+        await d.fake.set { $0.garbled = false }
+        try await poster.retry(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
+        #expect(await d.fake.calls.filter { $0.contains("init") }.count == 1)
+        #expect(await d.fake.out.count == 1)
     }
 
     /// TikTok's hour for the upload is over halfway: nothing arrived, and the next click starts a new one.
