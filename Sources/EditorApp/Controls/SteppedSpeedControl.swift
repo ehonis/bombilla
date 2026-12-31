@@ -31,7 +31,7 @@ final class SteppedSpeedControl: NSView, InspectorControl {
 
     /// Source duration in seconds, used to show resulting duration (`"3.0s → 1.5s"`).
     var sourceDuration: Double? {
-        didSet { updateDuration() }
+        didSet { syncUI() }
     }
 
     var isFinal: Bool { slider.isFinal && numberField.isFinal }
@@ -114,7 +114,10 @@ final class SteppedSpeedControl: NSView, InspectorControl {
     private func syncUI() {
         if slider.isFinal { slider.doubleValue = speed }
         numberField.value = speed
-        quickStops.selectedIndex = Self.presets.firstIndex { abs($0 - speed) < 0.005 }
+        // A clip is whole frames long, so 4× can come out as 4.09×.
+        let near = Self.presets.indices.min { abs(Self.presets[$0] - speed) < abs(Self.presets[$1] - speed) } ?? 2, p = Self.presets[near]
+        let sameFrames = sourceDuration.map { abs($0 / p - $0 / max(0.01, speed)) < 0.017 } == true
+        quickStops.selectedIndex = abs(p - speed) < 0.005 || sameFrames ? near : nil
         updateDuration()
     }
 

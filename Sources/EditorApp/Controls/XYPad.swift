@@ -1,9 +1,9 @@
 import AppKit
 
 /// A place on the canvas, for a clip or a mask. The inner frame is the canvas:
-/// what is drawn and where the pointer lands use one mapping. Drag the dot; a
-/// click elsewhere brings it there; ⇧ keeps one axis, ⌥ is fine, a
-/// double-click resets.
+/// what is drawn and how far a drag goes use one mapping. A drag from anywhere
+/// takes the dot along by as much, so a click never moves the clip; ⇧ keeps one
+/// axis, ⌥ is fine, a double-click resets.
 @MainActor
 final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
     var xRange: ClosedRange<Double> = -0.5...1.5
@@ -23,12 +23,12 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
     private var dragStartPoint = CGPoint.zero
     private var dragStartMouse = NSPoint.zero
     private var lastMouse = NSPoint.zero
-    private var dragMoved = false
+    private var dragged = false
     private var lockedAxis: Axis?
-    /// From the dot to the pointer when it was taken, so taking it does not move it.
-    private var grab = CGSize.zero
-    /// See `TrackSlider`: a click waits, in case it is half of a double-click.
-    private var clickWaits: Timer?
+    /// The drag set out from clips in different places: it goes where the pointer is.
+    private var fromMixed = false
+    /// The axes the edit is about. The other one keeps what each clip has.
+    private(set) var moves = (x: true, y: true)
     private enum Axis { case x, y }
     private static let snap: CGFloat = 0.9
 
@@ -138,20 +138,13 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
     // MARK: mouse
 
     private func settle() {
-        dropClick()
         tracking = false
         lockedAxis = nil
         sendAction(action, to: target)
     }
 
-    private func dropClick() {
-        clickWaits?.invalidate()
-        clickWaits = nil
-    }
-
     func letGo() {
         guard tracking else { return }
-        dropClick()
         tracking = false
         lockedAxis = nil
         point = dragStartPoint
@@ -162,37 +155,31 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         window?.makeFirstResponder(self)
         if e.clickCount == 2 {
             point = defaultPoint
+            moves = (true, true)
             settle()
             onReset?()
             return
         }
-        if clickWaits != nil { settle() }
         tracking = true
+        fromMixed = isMixed
         dragStartPoint = point
         dragStartMouse = convert(e.locationInWindow, from: nil)
         lastMouse = dragStartMouse
         lockedAxis = nil
-        dragMoved = false
-        let puck = screenPoint(for: point)
-        let away = CGSize(width: dragStartMouse.x - puck.x, height: dragStartMouse.y - puck.y)
-        let onDot = !isMixed && hypot(away.width, away.height) <= 9
-        grab = onDot ? away : .zero
-        if !onDot { updateFromEvent(e) }
+        dragged = false
     }
 
     override func mouseDragged(with e: NSEvent) {
-        guard tracking, clickWaits == nil else { return }
-        dragMoved = true
+        guard tracking else { return }
+        dragged = true
         updateFromEvent(e)
     }
 
     override func mouseUp(with e: NSEvent) {
-        guard tracking, clickWaits == nil else { return }
-        if dragMoved { updateFromEvent(e); settle(); return }
-        guard point != dragStartPoint else { tracking = false; return }
-        clickWaits = Timer.scheduledTimer(withTimeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.settle() }
-        }
+        guard tracking else { return }
+        guard dragged || convert(e.locationInWindow, from: nil) != dragStartMouse else { tracking = false; return }
+        updateFromEvent(e)
+        settle()
     }
 
     private func updateFromEvent(_ e: NSEvent) {
@@ -203,7 +190,11 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
             let c = canvas
             next = CGPoint(x: point.x + (p.x - lastMouse.x) / max(1, c.width) * 0.1, y: point.y + (p.y - lastMouse.y) / max(1, c.height) * 0.1)
         } else {
-            next = valuePoint(for: NSPoint(x: p.x - grab.width, y: p.y - grab.height))
+            let c = canvas
+            /// A place outside the pad is come back from, not jumped from.
+            func moved(_ v: CGFloat, _ by: CGFloat, _ r: ClosedRange<Double>) -> CGFloat { min(max(r.upperBound, v), max(min(r.lowerBound, v), v + by)) }
+            next = fromMixed ? valuePoint(for: p)
+                : CGPoint(x: moved(dragStartPoint.x, (p.x - dragStartMouse.x) / max(1, c.width), xRange), y: moved(dragStartPoint.y, (p.y - dragStartMouse.y) / max(1, c.height), yRange))
         }
         lastMouse = p
 
@@ -219,12 +210,14 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         }
 
         if !mods.contains(.command), !mods.contains(.option) {
-            if abs(next.x - defaultPoint.x) * canvas.width < Self.snap { next.x = defaultPoint.x }
-            if abs(next.y - defaultPoint.y) * canvas.height < Self.snap { next.y = defaultPoint.y }
+            if next.x != dragStartPoint.x, abs(next.x - defaultPoint.x) * canvas.width < Self.snap { next.x = defaultPoint.x }
+            if next.y != dragStartPoint.y, abs(next.y - defaultPoint.y) * canvas.height < Self.snap { next.y = defaultPoint.y }
         }
 
-        next.x = CGFloat((Double(next.x) * 1000).rounded() / 1000)
-        next.y = CGFloat((Double(next.y) * 1000).rounded() / 1000)
+        if next.x != dragStartPoint.x { next.x = CGFloat((Double(next.x) * 1000).rounded() / 1000) }
+        if next.y != dragStartPoint.y { next.y = CGFloat((Double(next.y) * 1000).rounded() / 1000) }
+        let x = fromMixed || next.x != dragStartPoint.x, y = fromMixed || next.y != dragStartPoint.y
+        moves = x || y ? (x, y) : (true, true)
         if next != point {
             point = next
             sendAction(action, to: target)
@@ -248,6 +241,7 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         case 125: nudge(0, step)
         case 53 where tracking:
             point = dragStartPoint
+            moves = (true, true)
             settle()
         default: super.keyDown(with: e)
         }
@@ -257,6 +251,7 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         func moved(_ v: CGFloat, _ by: CGFloat, _ r: ClosedRange<Double>) -> CGFloat {
             CGFloat(ScrubNumberField.clean(min(max(r.upperBound, Double(v)), max(min(r.lowerBound, Double(v)), Double(v + by)))))
         }
+        moves = isMixed ? (true, true) : (dx != 0, dy != 0)
         point = CGPoint(x: moved(point.x, dx, xRange), y: moved(point.y, dy, yRange))
         settle()
     }

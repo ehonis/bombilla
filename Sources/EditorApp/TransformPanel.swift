@@ -71,7 +71,7 @@ extension EffectsInspectorView {
 
         register(pad, "position") { [weak self] in
             guard let pad = $0 as? XYPad else { return }
-            self?.put([(.x, Double(pad.point.x)), (.y, Double(pad.point.y))], final: pad.isFinal)
+            self?.put((pad.moves.x ? [(.x, Double(pad.point.x))] : []) + (pad.moves.y ? [(.y, Double(pad.point.y))] : []), final: pad.isFinal)
         }
         let axes = NSStackView(views: [KeyframeProperty.x, .y].map { axisRow($0, &c) })
         axes.orientation = .vertical

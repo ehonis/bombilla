@@ -68,7 +68,7 @@ extension ClipInspectorView {
             guard let pad = c as? XYPad else { return }
             x?.value = Double(pad.point.x) * 100
             y?.value = Double(pad.point.y) * 100
-            set(["x": Double(pad.point.x), "y": Double(pad.point.y)], pad.isFinal)
+            set((pad.moves.x ? ["x": Double(pad.point.x)] : [:]).merging(pad.moves.y ? ["y": Double(pad.point.y)] : [:]) { $1 }, pad.isFinal)
         }
         register(x, "mask.x") { [weak pad] v, final in pad?.point.x = v / 100; set(["x": v / 100], final) }
         register(y, "mask.y") { [weak pad] v, final in pad?.point.y = v / 100; set(["y": v / 100], final) }
