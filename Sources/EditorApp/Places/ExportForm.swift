@@ -57,7 +57,7 @@ final class ExportModel {
         // Those of the film's own shape first.
         let all = s.exportPresets.map { id, e -> Tile in
             let w = e.width ?? p?.settings.width ?? 0, h = e.height ?? p?.settings.height ?? 0, fps = e.frameRate?.fps ?? p?.settings.frameRate.fps ?? 0
-            let codec = switch e.videoCodec { case .hevc: "HEVC"; case .h264: "H.264"; case .prores422hq: "ProRes HQ"; case .prores4444: "ProRes 4444" }
+            let codec = switch e.videoCodec { case .hevc: "HEVC"; case .h264: "H.264"; case .prores422hq: "ProRes"; case .prores4444: "ProRes 4444" }
             return Tile(id: id, facts: w > 0 ? "\(w) × \(h)" : "As the project", more: (fps > 0 ? "\(fps) fps · " : "") + codec, shape: w > 0 ? CGFloat(w) / CGFloat(max(1, h)) : shape, container: e.container.rawValue, isMaster: [.prores422hq, .prores4444].contains(e.videoCodec), summary: e.summary ?? "")
         }.sorted { a, b in
             let x = abs(a.shape - shape) < 0.02, y = abs(b.shape - shape) < 0.02
@@ -260,7 +260,7 @@ private struct PresetTile: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tile.id == "youtube" ? "YouTube" : tile.id.capitalizedFirst).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Text(tile.facts).font(Font(Theme.digits(11, .regular))).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
-                    Text(tile.more).font(.system(size: 11)).foregroundStyle(Color(Theme.quiet)).lineLimit(1).minimumScaleFactor(0.85)
+                    Text(tile.more).font(.system(size: 11)).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 0)
