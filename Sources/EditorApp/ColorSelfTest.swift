@@ -68,7 +68,7 @@ extension MainWindowController {
         // Control kit: HSL ColorBandPicker, changed-dot reset, and log2 scale mapping.
         inspector.showTab("HSL")
         let picker = inspector.allSubviews.compactMap { $0 as? ColorBandPicker }.first
-        check("HSL tab uses ColorBandPicker with 8 color bands", picker != nil && HSLBand.allCases.count == 8, "")
+        check("the HSL tab picks a color band", picker != nil, "")
         let logTest = TrackSlider(value: 1, minValue: 0.1, maxValue: 4, target: nil, action: nil)
         logTest.style = .log2(center: 1)
         check("log2 TrackSlider centers 1.0 at 50% of the track", abs(logTest.fraction(for: 1) - 0.5) < 0.001 && abs(logTest.value(for: 0.5) - 1) < 0.001, "\(logTest.fraction(for: 1))")

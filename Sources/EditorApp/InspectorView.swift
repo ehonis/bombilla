@@ -25,10 +25,11 @@ final class InspectorView: NSView {
     private let bandPicker = ColorBandPicker()
     private var hslSliders: [String: (TrackSlider, ScrubNumberField, ParameterRow)] = [:]
     private let rangeSlider = TrackSlider(value: 25, minValue: 5, maxValue: 90, target: nil, action: nil)
-    private let rangeField = ScrubNumberField(value: 25, range: 5...90, step: 1, unit: "°", width: 52)
+    private let rangeField = ScrubNumberField(value: 25, unit: "°", width: 46)
     private var rangeRow: ParameterRow!
     private let emptyNote = NSTextField(wrappingLabelWithString: "")
     private let shareNote = NSTextField(wrappingLabelWithString: "")
+    private let mixedNote = NSTextField(wrappingLabelWithString: "The clips selected have different looks. This is the first one's, and changes go to it.")
     private let content = NSStackView()
     private let gradingContainer = NSStackView()
     /// How the clip's file records color, for flat (log) footage.
@@ -140,7 +141,7 @@ final class InspectorView: NSView {
         bandPicker.onSelect = { [weak self] _ in self?.refreshHSL() }
         bandPicker.onPickFromScreen = { [weak self] in self?.pickColor() }
         bandPicker.onRemovePicked = { [weak self] id in self?.removePicked(id: id) }
-        let paletteWell = cardWrap(bandPicker, inset: 8)
+        let paletteWell = ControlPanel.card(bandPicker, inset: 8)
         hslPage.addArrangedSubview(paletteWell)
         paletteWell.widthAnchor.constraint(equalTo: hslPage.widthAnchor).isActive = true
         for n in ["hue", "saturation", "luminance"] {
@@ -155,8 +156,9 @@ final class InspectorView: NSView {
         rangeSlider.target = self
         rangeSlider.action = #selector(hslChanged(_:))
         rangeSlider.setAccessibilityLabel("Picked color reach")
-        rangeField.follow(rangeSlider, unit: "°", step: 1, width: 52)
-        rangeRow = ParameterRow(label: "Reach", control: rangeSlider, number: rangeField) { [weak self] in
+        rangeField.follow(rangeSlider, unit: "°", step: 1, limits: 5...90)
+        rangeSlider.identifier = .init("reach")
+        rangeRow = ParameterRow(label: "Reach", labelWidth: 102, control: rangeSlider, number: rangeField) { [weak self] in
             guard let self else { return }
             self.rangeSlider.doubleValue = 25
             self.hslChanged(self.rangeSlider)
@@ -221,7 +223,9 @@ final class InspectorView: NSView {
         gradingContainer.orientation = .vertical
         gradingContainer.alignment = .leading
         gradingContainer.spacing = 10
-        let gradingViews: [NSView] = [looksSection, tabs] + Self.tabLabels.compactMap { pages[$0] } + [sourceSection]
+        mixedNote.font = Theme.small
+        mixedNote.textColor = Theme.quiet
+        let gradingViews: [NSView] = [mixedNote, looksSection, tabs] + Self.tabLabels.compactMap { pages[$0] } + [sourceSection]
         for v in gradingViews {
             gradingContainer.addArrangedSubview(v)
             v.widthAnchor.constraint(equalTo: gradingContainer.widthAnchor).isActive = true
@@ -261,23 +265,6 @@ final class InspectorView: NSView {
         refresh()
     }
 
-    private func cardWrap(_ inner: NSView, inset: CGFloat = 10) -> NSView {
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.backgroundColor = Theme.raised.withAlphaComponent(0.65).cgColor
-        card.layer?.cornerRadius = 9
-        card.layer?.cornerCurve = .continuous
-        inner.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(inner)
-        NSLayoutConstraint.activate([
-            inner.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: inset),
-            inner.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -inset),
-            inner.topAnchor.constraint(equalTo: card.topAnchor, constant: inset),
-            inner.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -inset),
-        ])
-        return card
-    }
-
     private func groupCard(_ heading: String, sliders names: [String]) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -293,7 +280,7 @@ final class InspectorView: NSView {
             stack.addArrangedSubview(r)
             r.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        return cardWrap(stack, inset: 10)
+        return ControlPanel.card(stack)
     }
 
     private func labelRow(_ name: String, _ control: NSView) -> NSStackView {
@@ -329,8 +316,6 @@ final class InspectorView: NSView {
         curveEditor.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         // LUT card
-        let lutIcon = NSImageView(image: Theme.symbol("cube", 12, .medium) ?? NSImage())
-        lutIcon.contentTintColor = Theme.quiet
         lutName.font = Theme.body
         lutName.textColor = Theme.quiet
         lutName.lineBreakMode = .byTruncatingMiddle
@@ -340,7 +325,7 @@ final class InspectorView: NSView {
         lutRemove.action = #selector(removeLUT)
         lutRemove.toolTip = "Remove LUT"
 
-        let lutTop = NSStackView(views: [lutIcon, lutName, NSView(), button("Import…", #selector(importLUT)), lutRemove])
+        let lutTop = NSStackView(views: [lutName, NSView(), button("Import…", #selector(importLUT)), lutRemove])
         lutTop.spacing = 6
         lutTop.alignment = .centerY
 
@@ -354,7 +339,7 @@ final class InspectorView: NSView {
             r.widthAnchor.constraint(equalTo: lutStack.widthAnchor).isActive = true
         }
         lutTop.widthAnchor.constraint(equalTo: lutStack.widthAnchor).isActive = true
-        let lutCard = cardWrap(lutStack, inset: 10)
+        let lutCard = ControlPanel.card(lutStack)
         stack.addArrangedSubview(lutCard)
         lutCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
@@ -376,11 +361,11 @@ final class InspectorView: NSView {
         s.style = Self.trackStyle(for: name)
         s.setAccessibilityLabel(Self.display(name))
 
-        let field = ScrubNumberField(value: start, range: range, step: 1, unit: unit, width: 46)
-        field.follow(s, unit: unit, step: 1, width: 46)
+        let field = ScrubNumberField(width: 46)
+        field.follow(s, unit: unit, step: 1, limits: range)
         field.setAccessibilityLabel("\(Self.display(name)) value")
 
-        let row = ParameterRow(label: Self.display(name), symbol: Self.symbol(for: name), labelWidth: 102, control: s, number: field) { [weak self] in
+        let row = ParameterRow(label: Self.display(name), labelWidth: 102, control: s, number: field) { [weak self] in
             guard let self else { return }
             s.doubleValue = start
             field.value = start
@@ -429,22 +414,6 @@ final class InspectorView: NSView {
         }
     }
 
-    /// Icons only where the symbol is recognized faster than the word.
-    private static func symbol(for name: String) -> String? {
-        switch name {
-        case "exposure": "plusminus.circle"
-        case "contrast": "circle.righthalf.filled"
-        case "highlights": "sun.max"
-        case "shadows": "moon"
-        case "saturation": "drop.halffull"
-        case "temperature": "thermometer.medium"
-        case "tint": "eyedropper.halffull"
-        case "grain": "film"
-        case "glow": "rays"
-        default: nil
-        }
-    }
-
     static func display(_ name: String) -> String {
         ["noiseReduction": "Noise", "grainSize": "Grain size", "grainColor": "Grain color", "glowThreshold": "Glow from",
          "glowSize": "Glow size", "lutAmount": "LUT amount"][name] ?? name.prefix(1).uppercased() + name.dropFirst()
@@ -457,11 +426,45 @@ final class InspectorView: NSView {
         guard let i = Self.tabLabels.firstIndex(of: label) else { return }
         tabs.selectedIndex = i
         for (name, page) in pages { page.isHidden = name != label }
+        if label == "Curves" { histogramSoon() }
+    }
+
+    // MARK: the histogram behind the curves
+
+    private var playhead = Time.zero
+    private var histogram: Task<Void, Never>?
+
+    /// The playhead came to rest somewhere else.
+    func playheadMoved(_ t: Time) {
+        guard t != playhead else { return }
+        playhead = t
+        histogramSoon()
+    }
+
+    /// Reads the frame at the playhead once it has stood still for a moment.
+    private func histogramSoon() {
+        histogram?.cancel()
+        guard window != nil, pages["Curves"]?.isHidden == false else { return }
+        histogram = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled, let f = self?.frameForLooks, let image = await LookGallery.picture(f, nil), !Task.isCancelled else { return }
+            self?.curveEditor.setHistogram(from: image)
+        }
     }
 
     // MARK: state
 
     func update(project p: Project?, selection: [EntityID]) {
+        if selection != self.selection {
+            // These controls stay when the clip changes: a drag or a number
+            // half typed was for the clip before.
+            if PanelFocus.isDragging(in: self) || curveEditor.isDragging {
+                PanelFocus.dropDrags(in: self)
+                curveEditor.letGo()
+                InspectorEdits.cancelPreview(in: owner)
+            }
+            _ = PanelFocus.take(from: self)
+        }
         project = p
         self.selection = selection
         if !presetsLoaded { refreshPresets() }
@@ -477,8 +480,10 @@ final class InspectorView: NSView {
     }
 
     /// The look of the first selected clip (its own, else its track's).
-    private func currentLook() -> Look? {
-        guard let p = project, let first = selection.first, let (t, c) = try? p.locate(clip: first) else { return nil }
+    private func currentLook() -> Look? { project.flatMap { look(in: $0, of: selection) } }
+
+    private func look(in p: Project, of clips: [EntityID]) -> Look? {
+        guard let first = clips.first, let (t, c) = try? p.locate(clip: first) else { return nil }
         let clip = p.tracks[t].clips[c]
         guard let id = clip.look ?? p.tracks[t].look else { return nil }
         return p.looks.first { $0.id == id }
@@ -502,6 +507,8 @@ final class InspectorView: NSView {
             return
         }
 
+        let own = selection.map { id in project.flatMap { look(in: $0, of: [id])?.id } }
+        mixedNote.isHidden = !own.contains { $0 != own[0] }
         let sharers = project?.tracks.reduce(0) { n, t in n + t.clips.filter { look != nil && ($0.look ?? t.look) == look?.id }.count } ?? 0
         lookPopup.removeAllItems()
         lookPopup.addItem(withTitle: "None")
@@ -621,7 +628,7 @@ final class InspectorView: NSView {
         // Hide Reach completely unless a picked color is active.
         rangeRow.isHidden = picked == nil
         if let picked {
-            rangeSlider.doubleValue = picked.range
+            if rangeSlider.isFinal { rangeSlider.doubleValue = picked.range }
             rangeField.value = picked.range
             rangeRow.isModified = abs(picked.range - 25) > 0.001
         }
@@ -646,22 +653,39 @@ final class InspectorView: NSView {
         galleryModeButton.toolTip = isGrid ? "Show compact strip" : "Expand look grid"
     }
 
-    /// The look being made for a drag that started on a clip without one.
-    private var creatingLook: Task<String?, Never>?
-
-    private func startLookOnce() {
-        guard look == nil, creatingLook == nil, !selection.isEmpty else { return }
-        creatingLook = Task { await self.makeLook() }
-    }
-
+    /// The clip's look, made first if it has none: for what is not one command (a LUT, a picked color).
     private func ensureLook() async -> String? {
         if let look { return look.id.raw }
-        if let c = creatingLook {
-            let id = await c.value
-            creatingLook = nil
-            return id
-        }
         return await makeLook()
+    }
+
+    /// Changes the look, as one undo step also when the clip has none yet.
+    /// `make` gets the look as it is when the edit runs, and gives what to set
+    /// in it, or nil when there is nothing to change.
+    private func commit(_ make: @escaping @MainActor (Look) -> [String: JSONValue]?) {
+        let clips = selection
+        guard !clips.isEmpty else { return }
+        InspectorEdits.commit(in: owner, refused: { [weak self] in self?.refresh() }) { [weak self] p in
+            guard let self else { return nil }
+            if let look = self.look(in: p, of: clips) {
+                return make(look).map { ("look.update", $0.merging(["id": .string(look.id.raw)]) { $1 }) }
+            }
+            guard var args = make(Look(id: "look_new", name: "")) else { return nil }
+            let id = JSONValue.string("look_" + IDGenerator.newSeed())
+            args["id"] = id
+            let steps: [(String, [String: JSONValue])] = [("look.create", ["id": id]), ("look.assign", ["look": id, "clips": .array(clips.map { .string($0.raw) })]),
+                                                          ("look.update", args)]
+            return ("batch.apply", ["commands": .array(steps.map { .object(["name": .string($0.0), "args": .object($0.1)]) })])
+        }
+    }
+
+    private func preview(_ change: (inout Look) -> Void) {
+        if let p = previewProject(change) { owner?.preview(p) }
+    }
+
+    /// Whole numbers from a drag; a number typed is kept as it is.
+    private static func chosen(_ s: TrackSlider, _ f: ScrubNumberField?) -> Double {
+        f?.value == s.doubleValue ? s.doubleValue : s.doubleValue.rounded()
     }
 
     private func makeLook() async -> String? {
@@ -687,24 +711,13 @@ final class InspectorView: NSView {
         return p
     }
 
-    @objc private func sliderChanged(_ s: NSSlider) {
+    @objc private func sliderChanged(_ s: TrackSlider) {
         guard let name = s.identifier?.rawValue else { return }
-        let value = s.doubleValue.rounded()
+        let value = Self.chosen(s, sliders[name]?.1)
         sliders[name]?.1.value = value
         sliders[name]?.2.isModified = abs(value - Look.start(name)) > 0.001
-        let current = look?[slider: name] ?? Look.start(name)
-        guard TrackSlider.isFinal(s) else {
-            if look == nil, value == current { return }
-            startLookOnce()
-            if look != nil, let p = previewProject({ $0[slider: name] = value }) { owner?.preview(p) }
-            return
-        }
-        if value == current, creatingLook == nil { owner?.endPreview(); return }
-        Task {
-            guard let id = await ensureLook() else { return }
-            await owner?.runTool("look.update", .object(["id": .string(id), name: .number(value)]))
-            owner?.endPreview()
-        }
+        guard s.isFinal else { return preview { $0[slider: name] = value } }
+        commit { $0[slider: name] == value ? nil : [name: .number(value)] }
     }
 
     /// The file of the first selected clip, when it is footage.
@@ -756,77 +769,58 @@ final class InspectorView: NSView {
         case 3: [[0, 0.08], [0.25, 0.24], [0.75, 0.78], [1, 0.94]] // Faded film
         default: []
         }
-        let ch = curveEditor.channel.rawValue
-        Task {
-            guard let id = await ensureLook() else { return }
-            let val: JSONValue = .array(pts.map { .array($0.map { .number($0) }) })
-            await owner?.runTool("look.update", .object(["id": .string(id), "curves": .object([ch: val])]))
-        }
+        setCurve(pts)
     }
 
-    @objc private func resetCurve() {
-        guard let look, look.curves[curveEditor.channel.rawValue] != nil else { return }
-        Task { await owner?.runTool("look.update", .object(["id": .string(look.id.raw), "curves": .object([curveEditor.channel.rawValue: .array([])])])) }
+    /// No points: the straight line, which is no curve at all.
+    private func setCurve(_ points: [[Double]]) {
+        let name = curveEditor.channel.rawValue
+        commit { ($0.curves[name] ?? []) == points ? nil : ["curves": .object([name: .array(points.map { .array($0.map { .number($0) }) })])] }
     }
+
+    @objc private func resetCurve() { setCurve([]) }
 
     private func curveChanged(_ points: [[Double]], _ final: Bool) {
         let name = curveEditor.channel.rawValue
-        guard final else {
-            startLookOnce()
-            if look != nil, let p = previewProject({ $0.curves[name] = points }) { owner?.preview(p) }
-            return
-        }
-        Task {
-            defer { owner?.endPreview() }
-            guard let id = await ensureLook(), look?.curves[name] ?? [[0, 0], [1, 1]] != points else { return }
-            await owner?.runTool("look.update", .object(["id": .string(id), "curves": .object([name: .array(points.map { .array($0.map { .number($0) }) })])]))
-        }
+        guard final else { return preview { $0.curves[name] = points } }
+        setCurve(points == [[0, 0], [1, 1]] ? [] : points)
     }
 
     private func tintChanged(_ hex: String, final: Bool) {
         glowTintRow.isModified = hex.uppercased() != Look.neutral.glowTint.uppercased()
-        if !final {
-            startLookOnce()
-            if look != nil, let p = previewProject({ $0.glowTint = hex }) { owner?.preview(p) }
-            return
-        }
-        Task {
-            guard let id = await ensureLook() else { return }
-            await owner?.runTool("look.update", .object(["id": .string(id), "glowTint": .string(hex)]))
-            owner?.endPreview()
-        }
+        guard final else { return preview { $0.glowTint = hex } }
+        commit { $0.glowTint.uppercased() == hex.uppercased() ? nil : ["glowTint": .string(hex)] }
     }
 
-    @objc private func hslChanged(_ s: NSSlider) {
-        if let name = s.identifier?.rawValue {
-            let v = s.doubleValue.rounded()
-            hslSliders[name]?.1.value = v
-            hslSliders[name]?.2.isModified = abs(v) > 0.001
-        }
-        if s === rangeSlider {
-            let r = s.doubleValue.rounded()
-            rangeField.value = r
-            rangeRow.isModified = abs(r - 25) > 0.001
-        }
-        let h = hslSliders["hue"]!.0.doubleValue.rounded(), sa = hslSliders["saturation"]!.0.doubleValue.rounded()
-        let l = hslSliders["luminance"]!.0.doubleValue.rounded(), range = rangeSlider.doubleValue.rounded()
-        let picked = pickedSelection(), band = selectedBand()
-        guard TrackSlider.isFinal(s) else {
-            startLookOnce()
-            if look != nil, picked == nil, let band, let p = previewProject({ $0.hsl[band.rawValue] = HSLAdjust(hue: h, saturation: sa, luminance: l) }) {
-                owner?.preview(p)
+    @objc private func hslChanged(_ s: TrackSlider) {
+        let name = s.identifier?.rawValue ?? "", field = s === rangeSlider ? rangeField : hslSliders[name]?.1
+        let value = Self.chosen(s, field)
+        field?.value = value
+        if s === rangeSlider { rangeRow.isModified = abs(value - 25) > 0.001 } else { hslSliders[name]?.2.isModified = abs(value) > 0.001 }
+
+        func change(_ a: inout HSLAdjust) {
+            switch name {
+            case "hue": a.hue = value
+            case "saturation": a.saturation = value
+            default: a.luminance = value
             }
-            return
         }
-        Task {
-            defer { owner?.endPreview() }
-            guard let id = await ensureLook() else { return }
-            if let picked {
-                await owner?.runTool("look.updatePickedColor", .object(["look": .string(id), "id": .string(picked.id.raw),
-                    "hue": .number(h), "saturation": .number(sa), "luminance": .number(l), "range": .number(range)]))
-            } else if let band {
-                await owner?.runTool("look.update", .object(["id": .string(id), "hsl": .object([band.rawValue: .object([
-                    "hue": .number(h), "saturation": .number(sa), "luminance": .number(l)])])]))
+        if let picked = pickedSelection(), let look {
+            guard s.isFinal else {
+                return preview { l in
+                    guard let i = l.picked.firstIndex(where: { $0.id == picked.id }) else { return }
+                    if name == "reach" { l.picked[i].range = value } else { change(&l.picked[i].adjust) }
+                }
+            }
+            InspectorEdits.commit("look.updatePickedColor", ["look": .string(look.id.raw), "id": .string(picked.id.raw), name == "reach" ? "range" : name: .number(value)],
+                                  in: owner) { [weak self] in self?.refresh() }
+        } else if let band = selectedBand() {
+            guard s.isFinal else { return preview { var a = $0.band(band); change(&a); $0.hsl[band.rawValue] = a } }
+            commit { look in
+                var a = look.band(band)
+                change(&a)
+                guard a != look.band(band) else { return nil }
+                return ["hsl": .object([band.rawValue: .object(["hue": .number(a.hue), "saturation": .number(a.saturation), "luminance": .number(a.luminance)])])]
             }
         }
     }

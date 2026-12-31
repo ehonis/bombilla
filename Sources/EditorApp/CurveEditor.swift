@@ -5,7 +5,7 @@ import EditorCore
 /// point selection, keyboard nudging / deletion, ⌥ fine drag, ⇧ diagonal snap,
 /// and an inline `In · Out` coordinate readout.
 @MainActor
-final class CurveEditor: NSView {
+final class CurveEditor: NSView, TakesKeys {
     /// The curve being edited, and every curve of the look (the others are drawn faintly).
     var channel = ToneCurve.all { didSet { selected = nil; needsDisplay = true } }
     var curves: [String: [[Double]]] = [:] { didSet { if held == nil { needsDisplay = true } } }
@@ -21,6 +21,8 @@ final class CurveEditor: NSView {
     private var hoveredPoint: Int? { didSet { if hoveredPoint != oldValue { needsDisplay = true } } }
     private var before: [[Double]] = []
     private var lastMouse = NSPoint.zero
+    /// From the point to the pointer when it was taken, so taking it does not move it.
+    private var grab = CGSize.zero
     private var deletingOutside = false
 
     private static let straight = [[0.0, 0.0], [1.0, 1.0]]
@@ -241,6 +243,8 @@ final class CurveEditor: NSView {
             }
             held = near
             selected = near
+            grab = CGSize(width: q.x - place(points[near]).x, height: q.y - place(points[near]).y)
+            needsDisplay = true
         } else {
             let v = value(q)
             guard points.count < ToneCurve.maxPoints, (0.01...0.99).contains(v[0]) else { return }
@@ -248,8 +252,9 @@ final class CurveEditor: NSView {
             points.insert(v.map { min(1, max(0, $0)) }, at: i)
             held = i
             selected = i
+            grab = .zero
+            move(q, mods: e.modifierFlags)
         }
-        move(q, mods: e.modifierFlags)
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -278,7 +283,7 @@ final class CurveEditor: NSView {
             let dy = Double((q.y - lastMouse.y) / max(1, square.height)) * 0.2
             v = [points[i][0] + dx, points[i][1] + dy]
         } else {
-            v = value(q)
+            v = value(NSPoint(x: q.x - grab.width, y: q.y - grab.height))
         }
         if mods.contains(.shift) {
             // Snap gently to diagonal if close, else 1/8 grid
@@ -291,7 +296,29 @@ final class CurveEditor: NSView {
         changed?(points, false)
     }
 
+    /// Ends a drag without setting anything.
+    func letGo() {
+        guard held != nil else { return }
+        held = nil
+        deletingOutside = false
+        // A point the drag had added is gone again.
+        if let s = selected, !before.indices.contains(s) || before.count != points.count { selected = nil }
+        needsDisplay = true
+    }
+
+    /// The keys of a picked point. Without one Delete stays the clip's.
+    func takes(_ key: String) -> Bool {
+        if key == "escape" { return held != nil }
+        guard let i = selected, shown.indices.contains(i) else { return false }
+        return key == "delete" || key == "forwarddelete" || ControlKeys.isArrow(key)
+    }
+
     override func keyDown(with e: NSEvent) {
+        if e.keyCode == 53, held != nil {
+            letGo()
+            changed?(before, true)
+            return
+        }
         let pts = shown
         guard let i = selected, pts.indices.contains(i) else { super.keyDown(with: e); return }
         if e.keyCode == 51 || e.keyCode == 117 { // Backspace / Delete

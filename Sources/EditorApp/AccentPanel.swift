@@ -111,7 +111,7 @@ final class AccentPanel: NSView {
         dialSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let dialWrap = NSStackView(views: [angleDial, dialSpacer])
         dialWrap.alignment = .centerY
-        angleRow = ParameterRow(label: "Angle", symbol: "angle", labelWidth: 86, control: dialWrap, number: angleField) { [weak self] in
+        angleRow = ParameterRow(label: "Angle", labelWidth: 86, control: dialWrap, number: angleField) { [weak self] in
             guard let self else { return }
             self.accent.angle = 135
             self.angleDial.angle = 135
@@ -129,8 +129,8 @@ final class AccentPanel: NSView {
         hiSlider.target = self
         hiSlider.action = #selector(hiSliderChanged)
         hiSlider.setAccessibilityLabel("How light")
-        hiField.follow(hiSlider, unit: "%", step: 1, width: 52)
-        hiAutoRow = ParameterRow(label: "How light", symbol: "sun.max", labelWidth: 86, control: hiSlider, number: hiField) { [weak self] in
+        hiField.follow(hiSlider, unit: "%", step: 1, limits: 30...95)
+        hiAutoRow = ParameterRow(label: "How light", labelWidth: 86, control: hiSlider, number: hiField) { [weak self] in
             guard let self else { return }
             self.accent.hiPercent = 72
             self.hiSlider.doubleValue = 72
@@ -168,7 +168,7 @@ final class AccentPanel: NSView {
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 16, right: 14)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let doc = FlippedView()
+        let doc = TopDownView()
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(stack)
         let scroll = NSScrollView()
@@ -306,10 +306,6 @@ final class AccentPanel: NSView {
 
     @objc private func blankChanged() { preview.hideKit = blank.state == .on }
 
-    func setStopColor(_ index: Int, _ hex: String) {
-        set(index, hex)
-    }
-
     private func set(_ target: Int, _ hex: String) {
         if target == 3 {
             handHi = hex
@@ -369,10 +365,6 @@ final class AccentPanel: NSView {
         let s = c.usingColorSpace(.sRGB) ?? c
         return Accent.hex(s.redComponent * 255, s.greenComponent * 255, s.blueComponent * 255)
     }
-}
-
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
 }
 
 /// The preview never scrolls itself: the wheel scrolls the panel around it.

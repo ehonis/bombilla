@@ -1,0 +1,70 @@
+import AppKit
+import EditorCore
+import EditorKit
+
+/// The one way a control's value reaches the project. Edits run one after the
+/// other, each against the project as it is by then, and one that would change
+/// nothing is not written: a drag that ends where it began, a reset of a value
+/// that is already at its default and Return in an untouched field are no
+/// undo steps. Either way the live preview ends.
+@MainActor
+enum InspectorEdits {
+    private static var last: Task<Bool, Never>?
+
+    /// Runs `tool`. `refused` runs when it fails, to show the stored value again.
+    @discardableResult
+    static func commit(_ tool: String, _ args: [String: JSONValue], in owner: MainWindowController?,
+                       refused: @escaping @MainActor () -> Void = {}) -> Task<Bool, Never> {
+        commit(in: owner, refused: refused) { _ in (tool, args) }
+    }
+
+    /// The same for an edit that depends on what the ones before it left:
+    /// `make` gets the project as it is by then, and nil from it does nothing.
+    @discardableResult
+    static func commit(in owner: MainWindowController?, refused: @escaping @MainActor () -> Void = {},
+                       _ make: @escaping @MainActor (Project) -> (tool: String, args: [String: JSONValue])?) -> Task<Bool, Never> {
+        let before = last
+        let edit = Task { @MainActor [weak owner] () -> Bool in
+            _ = await before?.value
+            guard let owner else { return false }
+            defer { owner.endPreview() }
+            guard let now = await owner.runtime.editor.session?.project else { return false }
+            guard let (tool, args) = make(now), result(of: tool, args, on: now) != now else { return true }
+            let done = await owner.callTool(tool, .object(args)) != nil
+            if !done { cancelPreview(in: owner); refused() }
+            return done
+        }
+        last = edit
+        return edit
+    }
+
+    /// Shows the frame as `tool` would leave it, without changing the project.
+    static func preview(_ tool: String, _ args: [String: JSONValue], in owner: MainWindowController?) {
+        guard let owner, let p = owner.project, let next = result(of: tool, args, on: p) else { return }
+        owner.preview(next)
+    }
+
+    /// A drag that was dropped: the picture as the project has it, now.
+    static func cancelPreview(in owner: MainWindowController?) {
+        guard let owner else { return }
+        if let p = owner.project { owner.preview(p) }
+        owner.endPreview()
+    }
+
+    /// The project as the command `tool` would leave it, or nil when it would
+    /// be refused or is not a plain command.
+    static func result(of tool: String, _ args: [String: JSONValue], on p: Project) -> Project? {
+        var next = p
+        do {
+            let steps: [(String, JSONValue)] = tool == "batch.apply"
+                ? (args["commands"]?.arrayValue ?? []).compactMap { c in c["name"]?.stringValue.map { ($0, c["args"] ?? .object([:])) } }
+                : [(tool, .object(args))]
+            for (name, a) in steps {
+                var command = try CommandRegistry.decode(name: name, arguments: JSONEncoder().encode(a))
+                try command.prepare(in: next)
+                try command.apply(to: &next)
+            }
+        } catch { return nil }
+        return next
+    }
+}

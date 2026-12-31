@@ -5,7 +5,7 @@ import EditorCore
 /// dots beneath modified bands, user-picked color chips with hover delete,
 /// and an inline eyedropper button.
 @MainActor
-final class ColorBandPicker: NSControl {
+final class ColorBandPicker: NSControl, TakesKeys {
     enum Selection: Equatable {
         case band(HSLBand)
         case picked(EntityID)
@@ -209,43 +209,48 @@ final class ColorBandPicker: NSControl {
     override func mouseDown(with e: NSEvent) {
         guard isEnabled else { return }
         window?.makeFirstResponder(self)
-        guard let item = hitTestItem(convert(e.locationInWindow, from: nil)) else { return }
+        if let item = hitTestItem(convert(e.locationInWindow, from: nil)) { press(item) }
+    }
+
+    private func press(_ item: HitItem) {
         switch item {
-        case .band(let b):
-            selection = .band(b)
-            onSelect?(.band(b))
-        case .picked(let id):
-            selection = .picked(id)
-            onSelect?(.picked(id))
-        case .removePicked(let id):
-            onRemovePicked?(id)
-        case .eyedropper:
-            onPickFromScreen?()
+        case .band(let b): choose(.band(b))
+        case .picked(let id): choose(.picked(id))
+        case .removePicked(let id): onRemovePicked?(id)
+        case .eyedropper: onPickFromScreen?()
         }
+    }
+
+    private func choose(_ s: Selection) {
+        selection = s
+        onSelect?(s)
     }
 
     private var allSelections: [Selection] {
         HSLBand.allCases.map(Selection.band) + pickedColors.map { .picked($0.id) }
     }
 
+    private var pickedID: EntityID? { if case .picked(let id) = selection { id } else { nil } }
+
+    func takes(_ key: String) -> Bool {
+        isEnabled && (ControlKeys.isArrow(key, ["left", "right"]) || (key == "delete" || key == "forwarddelete") && pickedID != nil)
+    }
+
     override func keyDown(with e: NSEvent) {
         guard isEnabled else { super.keyDown(with: e); return }
-        let items = allSelections
-        guard let idx = items.firstIndex(of: selection) else { super.keyDown(with: e); return }
         switch e.keyCode {
-        case 123: // Left
-            let next = items[max(0, idx - 1)]
-            selection = next
-            onSelect?(next)
-        case 124: // Right
-            let next = items[min(items.count - 1, idx + 1)]
-            selection = next
-            onSelect?(next)
-        case 51, 117: // Delete / Forward delete
-            if case .picked(let id) = selection { onRemovePicked?(id) }
-        default:
-            super.keyDown(with: e)
+        case 123: step(-1)
+        case 124: step(1)
+        case 51, 117:
+            if let id = pickedID { onRemovePicked?(id) } else { super.keyDown(with: e) }
+        default: super.keyDown(with: e)
         }
+    }
+
+    private func step(_ by: Int) {
+        let items = allSelections
+        guard let i = items.firstIndex(of: selection), items.indices.contains(i + by) else { return }
+        choose(items[i + by])
     }
 
     // MARK: accessibility
@@ -253,6 +258,21 @@ final class ColorBandPicker: NSControl {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
     override func accessibilityLabel() -> String? { "Color band" }
+    override func accessibilityChildren() -> [Any]? {
+        func element(_ item: HitItem, _ name: String, _ r: NSRect, on: Bool? = nil) -> ChoiceElement {
+            ChoiceElement.make(name, role: on == nil ? .button : .radioButton, selected: on == true, enabled: isEnabled, frame: r, in: self) { [weak self] in self?.press(item) }
+        }
+        var all = HSLBand.allCases.enumerated().map { i, b in
+            element(.band(b), b.rawValue.capitalized + (modifiedBands.contains(b) ? ", changed" : ""), bandRect(index: i), on: selection == .band(b))
+        }
+        for (i, c) in pickedColors.enumerated() {
+            all.append(element(.picked(c.id), "Picked \(c.color)", pickedRect(index: i), on: selection == .picked(c.id)))
+            all.append(element(.removePicked(c.id), "Remove picked \(c.color)", removeRect(for: pickedRect(index: i))))
+        }
+        return all + [element(.eyedropper, "Pick a color from the picture", dropperRect())]
+    }
+    override func accessibilityPerformIncrement() -> Bool { guard isEnabled else { return false }; step(1); return true }
+    override func accessibilityPerformDecrement() -> Bool { guard isEnabled else { return false }; step(-1); return true }
     override func accessibilityValue() -> Any? {
         switch selection {
         case .band(let b): return b.rawValue.capitalized

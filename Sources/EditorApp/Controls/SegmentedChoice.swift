@@ -1,10 +1,10 @@
 import AppKit
 
-/// Evolves `SoftTabs` into a rich segmented control supporting text, SF Symbols,
-/// colored swatches, dirty indicator dots, nullable selection (for custom speed),
-/// hover & pressed states, keyboard arrows, and VoiceOver.
+/// One of a few choices, side by side: words, symbols or a color dot, with an
+/// amber dot beside a choice that holds changes. Nothing is selected when the
+/// value is none of them, or when the clips it is about differ.
 @MainActor
-final class SegmentedChoice: NSControl {
+final class SegmentedChoice: NSControl, TakesKeys {
     struct Segment {
         var title: String?
         var symbol: String?
@@ -109,7 +109,6 @@ final class SegmentedChoice: NSControl {
         if seg.swatch != nil { w += 7 + (seg.title != nil ? 5 : 0) }
         if let sym = seg.symbol, let img = Theme.symbol(sym, 12, .medium) { w += img.size.width + (seg.title != nil ? 5 : 0) }
         if let title = seg.title, !title.isEmpty { w += ceil(attributed(seg, selected: true, hovered: false).size().width) }
-        if seg.hasIndicatorDot { w += 5 }
         return max(26, w)
     }
 
@@ -185,9 +184,12 @@ final class SegmentedChoice: NSControl {
                 text.draw(with: NSRect(x: x, y: (r.midY - textSize.height / 2).rounded(), width: avail, height: textSize.height),
                           options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             }
+            // Beside the word, in the room every segment has at its end, so
+            // the word stays where it is when the dot comes.
             if seg.hasIndicatorDot {
+                let end = min(r.maxX - 5, x + (hasTitle ? ceil(textSize.width) : 0) + 2)
                 Theme.you.withAlphaComponent(alpha).setFill()
-                NSBezierPath(ovalIn: NSRect(x: r.midX - 2, y: r.maxY - 4.5, width: 4, height: 4)).fill()
+                NSBezierPath(ovalIn: NSRect(x: end, y: r.midY - 2, width: 4, height: 4)).fill()
             }
         }
 
@@ -205,7 +207,7 @@ final class SegmentedChoice: NSControl {
     override func mouseMoved(with e: NSEvent) {
         let i = index(at: convert(e.locationInWindow, from: nil))
         hoveredIndex = i
-        toolTip = i.flatMap { segments[$0].toolTip }
+        if let tip = i.flatMap({ segments[$0].toolTip }) { toolTip = tip }
     }
 
     override func mouseExited(with e: NSEvent) { hoveredIndex = nil }
@@ -231,30 +233,41 @@ final class SegmentedChoice: NSControl {
     }
 
     private func select(_ index: Int) {
-        guard segments.indices.contains(index), index != selectedIndex else { return }
+        guard segments.indices.contains(index) else { return }
         selectedIndex = index
         onSelect?(index)
         sendAction(action, to: target)
     }
 
+    func takes(_ key: String) -> Bool { isEnabled && ControlKeys.isArrow(key, ["left", "right"]) }
+
     override func keyDown(with e: NSEvent) {
         guard isEnabled, !segments.isEmpty else { super.keyDown(with: e); return }
         switch e.keyCode {
-        case 123: // Left
-            let next = max(0, (selectedIndex ?? 1) - 1)
-            select(next)
-        case 124: // Right
-            let next = min(segments.count - 1, (selectedIndex ?? -1) + 1)
-            select(next)
-        default:
-            super.keyDown(with: e)
+        case 123: step(-1)
+        case 124: step(1)
+        default: super.keyDown(with: e)
         }
+    }
+
+    private func step(_ by: Int) {
+        let next = selectedIndex.map { min(segments.count - 1, max(0, $0 + by)) } ?? 0
+        if next != selectedIndex { select(next) }
     }
 
     // MARK: accessibility
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
+    override func accessibilityChildren() -> [Any]? {
+        zip(segments, rects).enumerated().map { i, s in
+            let (seg, r) = s
+            return ChoiceElement.make((seg.accessibilityLabel ?? seg.title ?? "") + (seg.hasIndicatorDot ? ", changed" : ""),
+                                      selected: i == selectedIndex, enabled: isEnabled, frame: r, in: self) { [weak self] in self?.select(i) }
+        }
+    }
+    override func accessibilityPerformIncrement() -> Bool { guard isEnabled else { return false }; step(1); return true }
+    override func accessibilityPerformDecrement() -> Bool { guard isEnabled else { return false }; step(-1); return true }
     override func accessibilityValue() -> Any? {
         selectedIndex.flatMap { segments.indices.contains($0) ? (segments[$0].accessibilityLabel ?? segments[$0].title) : nil } ?? "None"
     }

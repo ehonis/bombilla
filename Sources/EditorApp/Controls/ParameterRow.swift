@@ -1,13 +1,10 @@
 import AppKit
 
-/// Standard flexible inspector row: optional 13 pt SF Symbol (only where it
-/// helps recognition), fixed label column that never truncates at 340 pt, a
-/// 5 pt amber dot when changed from default (turning into a reset arrow on
-/// hover), flexible primary control, optional scrubby number field, and
-/// optional keyframe button.
+/// One value in an inspector: its name, a dot when it is changed that turns
+/// into a reset under the mouse, its control, its number, and its keyframe
+/// button. Names start at the same place in every row and never cut off.
 @MainActor
 final class ParameterRow: NSView, Hovering {
-    let iconView: NSImageView?
     let labelField: NSTextField
     let resetDot = ChangedDotButton()
     let primaryControl: NSView
@@ -39,7 +36,6 @@ final class ParameterRow: NSView, Hovering {
             (primaryControl as? InspectorControl)?.isEnabled = isEnabled
             numberField?.isEnabled = isEnabled
             keyframeButton?.isEnabled = isEnabled
-            iconView?.alphaValue = isEnabled ? 1 : 0.4
             updateLabelStyle()
         }
     }
@@ -48,23 +44,13 @@ final class ParameterRow: NSView, Hovering {
         didSet { resetDot.onReset = onReset }
     }
 
-    init(label: String, symbol: String? = nil, labelWidth: CGFloat = 96,
+    init(label: String, labelWidth: CGFloat = 88,
          control: NSView, number: ScrubNumberField? = nil, keyframe: KeyframeButton? = nil,
          onReset: (() -> Void)? = nil) {
         self.primaryControl = control
         self.numberField = number
         self.keyframeButton = keyframe
         self.onReset = onReset
-
-        if let symbol, let img = Theme.symbol(symbol, 12, .medium) {
-            let iv = NSImageView(image: img)
-            iv.contentTintColor = Theme.quiet
-            iv.setContentHuggingPriority(.required, for: .horizontal)
-            iv.widthAnchor.constraint(equalToConstant: 14).isActive = true
-            iconView = iv
-        } else {
-            iconView = nil
-        }
 
         labelField = NSTextField(labelWithString: label)
         labelField.font = Theme.body
@@ -82,7 +68,7 @@ final class ParameterRow: NSView, Hovering {
         // vertical column and the label column can never steal width from sliders.
         let leftContainer = NSView()
         leftContainer.translatesAutoresizingMaskIntoConstraints = false
-        let leftStack = NSStackView(views: (iconView.map { [$0 as NSView] } ?? []) + [labelField, resetDot])
+        let leftStack = NSStackView(views: [labelField, resetDot])
         leftStack.spacing = 4
         leftStack.alignment = .centerY
         leftStack.translatesAutoresizingMaskIntoConstraints = false

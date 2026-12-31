@@ -1,42 +1,55 @@
 import AppKit
 
-/// A numeric field you can scrub horizontally by dragging, click once to type
-/// an exact value, or nudge with ↑ / ↓ arrows. Units live on the field itself
-/// so dragging never drops them, and Esc reverts while typing.
+/// A number you can drag left or right, click to type, or step with ↑ and ↓.
+/// It always shows the value as stored, also one an agent set far outside what
+/// a drag reaches, and it has its own way to set it: `onValueChange`, or the
+/// slider it follows. Its target and action are its own; leave them alone.
 @MainActor
 final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
-    var range: ClosedRange<Double> = -100...100
+    /// What a drag and the arrow keys reach.
+    var range: ClosedRange<Double> = -Double.infinity...Double.infinity
+    /// What can be typed. A number past it becomes its nearest end.
+    var limits: ClosedRange<Double> = -Double.infinity...Double.infinity
     var step: Double = 1
     var fineStep: Double = 0.1
     var coarseStep: Double = 10
     var defaultValue: Double?
-    /// Display suffix (e.g. `"%"`, `"°"`, `"×"`, `" dB"`, `" s"`, `" px"`).
-    var unit: String = "" { didSet { if !isEditingText && !scrubbing { syncDisplay() } } }
-    /// Optional custom display formatter; defaults to clean number + `unit`.
-    var formatValue: ((Double) -> String)?
-    /// Optional custom parser; defaults to `ValueField.number`.
-    var parser: ((String) -> Double?)?
-    /// Called during scrub (`isFinal == false`) and on commit (`isFinal == true`).
+    /// Shown after the number: `"%"`, `"°"`, `" dB"`, `" s"`.
+    var unit: String = "" { didSet { if !isEditingText { syncDisplay() } } }
+    var formatValue: ((Double) -> String)? { didSet { if !isEditingText { syncDisplay() } } }
+    /// Called while dragging (`isFinal == false`) and once when a value is set.
+    /// A drag always ends with a final call, also back where it began, so the
+    /// live preview can end.
     var onValueChange: ((_ value: Double, _ isFinal: Bool) -> Void)?
     var onReset: (() -> Void)?
 
-    /// Optional paired slider; scrubbing or typing updates it in lockstep.
-    private weak var pairedSlider: TrackSlider?
-    /// Converts between displayed value and slider's `doubleValue` (e.g. dB ↔ fader position or % ↔ 0…1).
+    /// The clips it is about have different values: shows a dash until one is set.
+    var isMixed = false { didSet { if isMixed != oldValue, !isEditingText { syncDisplay() } } }
+
+    /// The slider it follows, whose action sets the value for both.
+    private weak var slider: TrackSlider?
     private var toSlider: (Double) -> Double = { $0 }
-    private var fromSlider: (Double) -> Double = { $0 }
+    /// What names it in its panel: its own identifier or its slider's.
+    var key: String? { identifier?.rawValue ?? slider?.identifier.map { $0.rawValue + ".value" } }
 
     private var scrubbing = false { didSet { restyle() } }
-    private var dragStart: NSPoint = .zero
+    private var pressed = false
+    private var dragStart: CGFloat = 0
     private var dragStartValue: Double = 0
-    private var dragMoved = false
-    private var editBefore = ""
+    private var lastX: CGFloat = 0
+    private var reached: Double = 0
+    /// What the field showed when typing began.
+    private(set) var editBefore = ""
 
     var value: Double = 0 {
         didSet {
-            let clamped = min(range.upperBound, max(range.lowerBound, value))
-            if clamped != value { value = clamped; return }
-            if !isEditingText { syncDisplay() }
+            isMixed = false
+            guard isEditingText, let editor = currentEditor() else { syncDisplay(); return }
+            // In focus with nothing typed yet: goes along with an agent or an undo.
+            guard editor.string == editBefore else { return }
+            editBefore = formatted(value)
+            editor.string = editBefore
+            editor.selectAll(nil)
         }
     }
 
@@ -46,27 +59,32 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         return abs(value - d) <= max(fineStep * 0.25, 1e-6)
     }
 
-    /// Drives `ScrubNumberField` with a clean initial value, unit and range.
-    convenience init(value: Double = 0, range: ClosedRange<Double> = -100...100, step: Double = 1, unit: String = "", width: CGFloat = 56) {
+    convenience init(value: Double = 0, range: ClosedRange<Double>? = nil, limits: ClosedRange<Double>? = nil,
+                     step: Double = 1, unit: String = "", width: CGFloat = 56) {
         self.init(frame: .zero)
-        self.range = range
-        self.step = step
-        self.fineStep = max(step / 10, 0.01)
-        self.coarseStep = step * 10
+        if let range { self.range = range }
+        if let limits { self.limits = limits }
+        setStep(step)
         self.unit = unit
-        self.value = min(range.upperBound, max(range.lowerBound, value))
-        configureLook(width: width)
+        self.value = value
+        setUp(width: width)
         syncDisplay()
     }
 
-    private func configureLook(width: CGFloat) {
+    private func setStep(_ s: Double) {
+        step = s
+        fineStep = s / 10
+        coarseStep = s * 10
+    }
+
+    private func setUp(width: CGFloat) {
         shy = true
         alignment = .right
         font = Theme.digits(12)
         textColor = Theme.quiet
-        toolTip = "Drag left or right to scrub, click to type"
+        toolTip = "Drag left or right to change, click to type"
         target = self
-        action = #selector(committedText)
+        action = #selector(typed)
         delegate = self
         cell?.sendsActionOnEndEditing = true
         widthAnchor.constraint(greaterThanOrEqualToConstant: width).isActive = true
@@ -74,47 +92,36 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
-    /// Ties this field to `slider` so scrubbing or typing updates it cleanly.
+    /// Ties it to `slider`: dragging and typing go through the slider's action.
+    /// `toSlider` and `fromSlider` turn the number shown into the slider's value and back.
     func follow(_ slider: TrackSlider, unit: String = "", step: Double = 1,
-                format: ((Double) -> String)? = nil,
+                format: ((Double) -> String)? = nil, limits: ClosedRange<Double>? = nil,
                 toSlider: @escaping (Double) -> Double = { $0 },
-                fromSlider: @escaping (Double) -> Double = { $0 },
-                parse: ((String) -> Double?)? = nil,
-                width: CGFloat = 54) {
-        pairedSlider = slider
+                fromSlider: @escaping (Double) -> Double = { $0 }) {
+        self.slider = slider
         self.toSlider = toSlider
-        self.fromSlider = fromSlider
+        setStep(step)
+        if let limits { self.limits = limits }
         self.unit = unit
-        self.step = step
-        self.fineStep = max(step / 10, 0.01)
-        self.coarseStep = step * 10
-        self.formatValue = format
-        self.parser = parse
-        let lo = fromSlider(slider.minValue), hi = fromSlider(slider.maxValue)
-        self.range = min(lo, hi)...max(lo, hi)
-        self.defaultValue = fromSlider(slider.neutral)
-        self.value = fromSlider(slider.doubleValue)
-        configureLook(width: width)
-        syncDisplay()
-    }
-
-    /// Refreshes the displayed value from its paired slider without firing callbacks.
-    func syncFromSlider() {
-        guard let slider = pairedSlider, !isEditingText else { return }
+        formatValue = format
+        let a = fromSlider(slider.minValue), b = fromSlider(slider.maxValue)
+        range = min(a, b)...max(a, b)
+        defaultValue = fromSlider(slider.neutral)
         value = fromSlider(slider.doubleValue)
     }
 
     func formatted(_ v: Double) -> String {
         if let formatValue { return formatValue(v) }
-        let decimals = step < 0.1 ? 2 : step < 1 ? 1 : 0
+        // One digit more than a step moves, so a stored 12.5 % does not read as 13.
+        let decimals = step >= 1 ? 1 : step >= 0.01 ? 2 : 3
         return ControlDraw.format(v, decimals: decimals) + unit
     }
 
     private func syncDisplay() {
-        let s = formatted(value)
+        let s = isMixed ? "–" : formatted(value)
         stringValue = s
-        setAccessibilityValue(s)
-        textColor = isEnabled ? (hovered || scrubbing ? Theme.text : Theme.quiet) : Theme.faint
+        setAccessibilityValue(isMixed ? "Different values" : s)
+        restyle()
     }
 
     override var doubleValue: Double {
@@ -136,6 +143,8 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         textColor = isEnabled ? (isEditingText || hovered || scrubbing ? Theme.text : Theme.quiet) : Theme.faint
     }
 
+    override var isEnabled: Bool { didSet { restyle() } }
+
     override func resetCursorRects() {
         super.resetCursorRects()
         if isEnabled && !isEditingText { addCursorRect(bounds, cursor: .resizeLeftRight) }
@@ -151,89 +160,75 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         if !scrubbing { NSCursor.arrow.set() }
     }
 
-    // MARK: scrub vs click-to-type
+    // MARK: dragging
 
     override func mouseDown(with e: NSEvent) {
         guard isEnabled else { return }
         if isEditingText { super.mouseDown(with: e); return }
-        if e.clickCount == 2, let d = defaultValue {
-            commit(d)
-            onReset?()
-            return
-        }
-        dragStart = convert(e.locationInWindow, from: nil)
+        pressed = true
+        dragStart = convert(e.locationInWindow, from: nil).x
+        lastX = dragStart
         dragStartValue = value
-        dragMoved = false
-        scrubTracking = true
-        lastScrubX = dragStart.x
-        scrubAccum = dragStartValue
+        reached = value
     }
 
-    private var scrubTracking = false
-    private var lastScrubX: CGFloat = 0
-    private var scrubAccum: Double = 0
-
     override func mouseDragged(with e: NSEvent) {
-        guard scrubTracking, isEnabled else { if isEditingText { super.mouseDragged(with: e) }; return }
-        let p = convert(e.locationInWindow, from: nil)
-        if !dragMoved {
-            guard abs(p.x - dragStart.x) > 3 else { return }
-            dragMoved = true
+        guard pressed, isEnabled else { if isEditingText { super.mouseDragged(with: e) }; return }
+        let x = convert(e.locationInWindow, from: nil).x
+        if !scrubbing {
+            guard abs(x - dragStart) > 3 else { return }
             scrubbing = true
             NSCursor.resizeLeftRight.set()
         }
-        let dx = p.x - lastScrubX
-        lastScrubX = p.x
-        let mods = e.modifierFlags
-        let perPt: Double
-        let span = range.upperBound - range.lowerBound
+        let mods = e.modifierFlags, span = range.upperBound - range.lowerBound
+        let perPoint: Double, grain: Double
         if mods.contains(.option) {
-            perPt = fineStep * 0.25
+            (perPoint, grain) = (fineStep * 0.25, fineStep)
         } else if mods.contains(.shift) {
-            perPt = max(coarseStep * 0.15, span / 80)
+            (perPoint, grain) = (max(coarseStep * 0.15, span.isFinite ? span / 80 : 0), coarseStep)
         } else {
-            perPt = max(step * 0.5, min(span / 180, step * 2))
+            (perPoint, grain) = (max(step * 0.5, min(span / 180, step * 2)), step)
         }
-        scrubAccum = min(range.upperBound, max(range.lowerBound, scrubAccum + Double(dx) * perPt))
-        let quantized: Double
-        if mods.contains(.shift) {
-            quantized = (scrubAccum / coarseStep).rounded() * coarseStep
-        } else if mods.contains(.option) {
-            quantized = (scrubAccum / fineStep).rounded() * fineStep
-        } else {
-            let s = step >= 1 ? step : fineStep
-            quantized = (scrubAccum / s).rounded() * s
-        }
-        let clamped = min(range.upperBound, max(range.lowerBound, quantized))
-        if clamped != value {
-            value = clamped
-            emit(final: false)
-        }
+        // A value stored outside the range can stay there; it only cannot be dragged further out.
+        let low = min(range.lowerBound, dragStartValue), high = max(range.upperBound, dragStartValue)
+        reached = min(high, max(low, reached + Double(x - lastX) * perPoint))
+        lastX = x
+        let next = min(high, max(low, Self.clean((reached / grain).rounded() * grain)))
+        guard next != value else { return }
+        value = next
+        emit(final: false)
     }
 
     override func mouseUp(with e: NSEvent) {
-        guard scrubTracking else { if isEditingText { super.mouseUp(with: e) }; return }
-        scrubTracking = false
-        if dragMoved {
-            scrubbing = false
-            NSCursor.arrow.set()
-            if value != dragStartValue { emit(final: true) } else { syncDisplay() }
-            return
-        }
-        // Single click without drag → enter text edit mode with all text selected.
-        beginEditingText()
+        guard pressed else { if isEditingText { super.mouseUp(with: e) }; return }
+        pressed = false
+        guard scrubbing else { type(); return }
+        scrubbing = false
+        NSCursor.arrow.set()
+        // Back where it began: the stored value, not the nearest step to it.
+        if abs(value - dragStartValue) < step / 2, abs(reached - dragStartValue) < step / 2 { value = dragStartValue }
+        emit(final: true)
     }
 
-    private func beginEditingText() {
-        editBefore = formatted(value)
-        stringValue = editBefore
+    func letGo() {
+        pressed = false
+        guard scrubbing else { return }
+        scrubbing = false
+        value = dragStartValue
+        slider?.letGo()
+    }
+
+    // MARK: typing
+
+    /// A click without a drag: type over the number.
+    private func type() {
         window?.makeFirstResponder(self)
         currentEditor()?.selectAll(nil)
         window?.invalidateCursorRects(for: self)
     }
 
     override func becomeFirstResponder() -> Bool {
-        editBefore = formatted(value)
+        editBefore = isMixed ? "–" : formatted(value)
         let ok = super.becomeFirstResponder()
         if ok {
             currentEditor()?.selectAll(nil)
@@ -245,58 +240,68 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
     override func textDidEndEditing(_ n: Notification) {
         super.textDidEndEditing(n)
         window?.invalidateCursorRects(for: self)
+        // After Return the field keeps the keyboard, with the number as set selected.
+        guard isEditingText, let editor = currentEditor() else { syncDisplay(); return }
+        editBefore = isMixed ? "–" : formatted(value)
+        editor.string = editBefore
+        editor.selectAll(nil)
+    }
+
+    override func abandon() {
+        super.abandon()
         syncDisplay()
     }
 
-    override func cancelOperation(_ sender: Any?) {
-        stringValue = editBefore
-        window?.makeFirstResponder(nil)
-        syncDisplay()
-    }
-
-    /// Handles Esc (revert) and ↑/↓ stepping while the field editor is active.
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            stringValue = editBefore
+    /// Esc takes back what was typed; ↑ and ↓ step the number.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.cancelOperation(_:)):
+            abandon()
             window?.makeFirstResponder(nil)
-            syncDisplay()
             return true
-        }
-        if commandSelector == #selector(NSResponder.moveUp(_:)) || commandSelector == #selector(NSResponder.moveDown(_:)) {
-            let dir: Double = commandSelector == #selector(NSResponder.moveUp(_:)) ? 1 : -1
-            let mods = NSApp.currentEvent?.modifierFlags ?? []
-            let delta = mods.contains(.shift) ? coarseStep : mods.contains(.option) ? fineStep : step
-            let next = min(range.upperBound, max(range.lowerBound, value + dir * delta))
-            commit(next)
-            currentEditor()?.string = formatted(value)
-            currentEditor()?.selectAll(nil)
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)),
+             #selector(NSResponder.moveUpAndModifySelection(_:)), #selector(NSResponder.moveDownAndModifySelection(_:)):
+            let up = command == #selector(NSResponder.moveUp(_:)) || command == #selector(NSResponder.moveUpAndModifySelection(_:))
+            nudge(up ? 1 : -1, NSApp.currentEvent?.modifierFlags ?? [])
             return true
+        default: return false
         }
-        return false
     }
 
-    @objc private func committedText() {
+    private func nudge(_ direction: Double, _ mods: NSEvent.ModifierFlags) {
+        // From what is typed, if anything is.
+        let from = currentEditor().flatMap { $0.string == editBefore ? nil : ValueField.number($0.string) } ?? value
+        let by = mods.contains(.shift) ? coarseStep : mods.contains(.option) ? fineStep : step
+        set(min(max(range.upperBound, from), max(min(range.lowerBound, from), Self.clean(from + direction * by))))
+        editBefore = formatted(value)
+        currentEditor()?.string = editBefore
+        currentEditor()?.selectAll(nil)
+    }
+
+    @objc private func typed() {
         let raw = stringValue.trimmingCharacters(in: .whitespaces)
-        if raw == editBefore { syncDisplay(); return }
-        let parsed = (parser ?? ValueField.number)(raw)
-        guard let parsed else { syncDisplay(); return }
-        commit(parsed)
+        guard raw != editBefore, let v = ValueField.number(raw) else { return }
+        set(v)
     }
 
-    private func commit(_ v: Double) {
-        let clamped = min(range.upperBound, max(range.lowerBound, v))
-        value = clamped
-        editBefore = formatted(clamped)
+    private func set(_ v: Double) {
+        let next = min(limits.upperBound, max(limits.lowerBound, v))
+        guard next != value || isMixed else { return }
+        value = next
+        editBefore = formatted(next)
         emit(final: true)
     }
 
     private func emit(final: Bool) {
-        if let slider = pairedSlider {
-            let targetVal = toSlider(value)
-            slider.applyExternalValue(targetVal, isFinal: final)
-        } else {
-            onValueChange?(value, final)
-            if final, let action, action != #selector(committedText) { sendAction(action, to: target) }
-        }
+        if let slider { slider.applyExternalValue(toSlider(value), isFinal: final) } else { onValueChange?(value, final) }
     }
+
+    /// Without the last digits a sum of steps leaves behind (0.30000000000000004).
+    static func clean(_ v: Double) -> Double { (v * 1e6).rounded() / 1e6 }
+
+    // MARK: accessibility
+
+    override func accessibilityPerformPress() -> Bool { guard isEnabled else { return false }; type(); return true }
+    override func accessibilityPerformIncrement() -> Bool { guard isEnabled else { return false }; nudge(1, []); return true }
+    override func accessibilityPerformDecrement() -> Bool { guard isEnabled else { return false }; nudge(-1, []); return true }
 }

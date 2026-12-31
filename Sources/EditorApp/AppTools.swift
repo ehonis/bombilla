@@ -673,8 +673,6 @@ extension MainWindowController {
             if let f = clipPanel.controls["cropLeft"] as? ScrubNumberField {
                 f.value = 10
                 f.onValueChange?(10, true)
-            } else {
-                setSlider("cropLeft", 0.1, in: clipPanel)
             }
             ok = await until { (await current(target)?.transform.cropLeft ?? 0) == 0.1 }
             check("Clip panel: crop field", ok, "\(await current(target)?.transform.cropLeft ?? -1)")
@@ -963,6 +961,7 @@ extension MainWindowController {
             try await testLayers { check($0, $1, $2) }
             try await testPicture { check($0, $1, $2) }
             try await testColor { check($0, $1, $2) }
+            try await testControls { check($0, $1, $2) }
             try await testPlan { check($0, $1, $2) }
             try await testPlaces { check($0, $1, $2) }
             try await testPosts { check($0, $1, $2) }

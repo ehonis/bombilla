@@ -4,20 +4,17 @@ import AppKit
 /// around the dial to turn, hold ⌥ for 0.1× precision, ⇧ to snap to 15° steps,
 /// or double-click to reset to `defaultAngle`.
 @MainActor
-final class RotaryDial: NSControl, InspectorControl, Hovering {
+final class RotaryDial: NSControl, InspectorControl, Hovering, TakesKeys {
     var range: ClosedRange<Double> = -180...180
     var defaultAngle: Double = 0 { didSet { needsDisplay = true } }
     var detents: [Double] = [0, -90, 90, -180, 180]
     var snapStep: Double = 15
     var onReset: (() -> Void)?
 
-    var angle: Double = 0 {
-        didSet {
-            let clamped = min(range.upperBound, max(range.lowerBound, angle))
-            if clamped != angle { angle = clamped; return }
-            needsDisplay = true
-        }
-    }
+    /// The angle as stored; a spin may have gone round more than once.
+    var angle: Double = 0 { didSet { isMixed = false; needsDisplay = true } }
+    /// The clips it is about have different angles.
+    var isMixed = false { didSet { if isMixed != oldValue { needsDisplay = true } } }
 
     override var doubleValue: Double {
         get { angle }
@@ -85,11 +82,15 @@ final class RotaryDial: NSControl, InspectorControl, Hovering {
         ring.stroke()
 
         // Subtle arc from defaultAngle to current angle (0° is up / 12 o'clock, clockwise positive)
-        if abs(angle - defaultAngle) > 0.5 {
+        if abs(angle - defaultAngle) > 0.5, !isMixed {
             let startDeg = CGFloat(defaultAngle - 90)
             let endDeg = CGFloat(angle - 90)
             let arc = NSBezierPath()
-            arc.appendArc(withCenter: center, radius: r - 2.5, startAngle: startDeg, endAngle: endDeg, clockwise: angle < defaultAngle)
+            if abs(angle - defaultAngle) >= 360 {
+                arc.appendOval(in: circleRect.insetBy(dx: 2.5, dy: 2.5))
+            } else {
+                arc.appendArc(withCenter: center, radius: r - 2.5, startAngle: startDeg, endAngle: endDeg, clockwise: angle < defaultAngle)
+            }
             Theme.you.withAlphaComponent(0.75 * alpha).setStroke()
             arc.lineWidth = 2
             arc.lineCapStyle = .round
@@ -106,6 +107,8 @@ final class RotaryDial: NSControl, InspectorControl, Hovering {
         Theme.faint.withAlphaComponent(alpha).setStroke()
         tick.lineWidth = 1.2
         tick.stroke()
+
+        guard !isMixed else { return }
 
         // Needle
         let rad = (angle - 90) * .pi / 180
@@ -131,13 +134,23 @@ final class RotaryDial: NSControl, InspectorControl, Hovering {
         return atan2(dy, dx) * 180 / .pi + 90
     }
 
+    private func settle() {
+        tracking = false
+        sendAction(action, to: target)
+    }
+
+    func letGo() {
+        guard tracking else { return }
+        tracking = false
+        angle = dragStartAngle
+    }
+
     override func mouseDown(with e: NSEvent) {
         guard isEnabled else { return }
         window?.makeFirstResponder(self)
         if e.clickCount == 2 {
-            tracking = false
             angle = defaultAngle
-            sendAction(action, to: target)
+            settle()
             onReset?()
             return
         }
@@ -162,12 +175,12 @@ final class RotaryDial: NSControl, InspectorControl, Hovering {
         if range == 0...360 {
             candidate = ((candidate.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360)
         } else {
-            candidate = min(range.upperBound, max(range.lowerBound, candidate))
+            candidate = min(max(range.upperBound, dragStartAngle), max(min(range.lowerBound, dragStartAngle), candidate))
         }
         if mods.contains(.shift), snapStep > 0 {
             candidate = (candidate / snapStep).rounded() * snapStep
         } else if !mods.contains(.option), !mods.contains(.command) {
-            if let hit = detents.first(where: { abs($0 - candidate) < 4 }) { candidate = hit }
+            if let hit = detents.first(where: { abs($0 - candidate) < 1 }) { candidate = hit }
         }
         let rounded = mods.contains(.option) ? (candidate * 10).rounded() / 10 : candidate.rounded()
         if rounded != angle {
@@ -178,28 +191,32 @@ final class RotaryDial: NSControl, InspectorControl, Hovering {
 
     override func mouseUp(with e: NSEvent) {
         guard tracking else { return }
-        tracking = false
-        if dragMoved || angle != dragStartAngle {
-            sendAction(action, to: target)
-        }
+        if dragMoved { settle() } else { tracking = false }
     }
 
     // MARK: keyboard
+
+    func takes(_ key: String) -> Bool {
+        isEnabled && (ControlKeys.isArrow(key) || key == "escape" && tracking)
+    }
 
     override func keyDown(with e: NSEvent) {
         guard isEnabled else { super.keyDown(with: e); return }
         let mods = e.modifierFlags
         let step: Double = mods.contains(.shift) ? snapStep : mods.contains(.option) ? 0.1 : 1
         switch e.keyCode {
-        case 123, 125: // Left / Down
-            angle = min(range.upperBound, max(range.lowerBound, angle - step))
-            sendAction(action, to: target)
-        case 124, 126: // Right / Up
-            angle = min(range.upperBound, max(range.lowerBound, angle + step))
-            sendAction(action, to: target)
-        default:
-            super.keyDown(with: e)
+        case 123, 125: nudge(-step)
+        case 124, 126: nudge(step)
+        case 53 where tracking:
+            angle = dragStartAngle
+            settle()
+        default: super.keyDown(with: e)
         }
+    }
+
+    private func nudge(_ by: Double) {
+        angle = min(max(range.upperBound, angle), max(min(range.lowerBound, angle), ScrubNumberField.clean(angle + by)))
+        settle()
     }
 
     // MARK: accessibility
@@ -207,5 +224,7 @@ final class RotaryDial: NSControl, InspectorControl, Hovering {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .slider }
     override func accessibilityLabel() -> String? { super.accessibilityLabel() ?? "Rotation" }
-    override func accessibilityValue() -> Any? { "\(ControlDraw.format(angle, decimals: 1))°" }
+    override func accessibilityValue() -> Any? { isMixed ? "Different values" : "\(ControlDraw.format(angle, decimals: 1))°" }
+    override func accessibilityPerformIncrement() -> Bool { guard isEnabled else { return false }; nudge(1); return true }
+    override func accessibilityPerformDecrement() -> Bool { guard isEnabled else { return false }; nudge(-1); return true }
 }

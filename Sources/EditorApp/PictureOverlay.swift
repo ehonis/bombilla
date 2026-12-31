@@ -3,44 +3,66 @@ import EditorCore
 import EditorKit
 import MediaEngine
 
-/// Direct on-picture manipulation while paused:
-/// - `.transform`: move, scale corners, rotate via top handle, and drag face covers.
-/// - `.crop`: dimmed outside scrim, bold white edge bars and L-corner brackets.
-/// - `.mask`: mask outline (rect/ellipse), corner-radius dot, and dashed feather ring.
-/// Every drag previews live and commits as one undoable command on mouseUp.
+/// The handles on the picture while paused. Normally: move, scale and turn the
+/// clip, and move its face covers. In crop mode the clip stands still and whole
+/// (`CropStage`) and the crop is a box over it; in mask mode the mask has
+/// handles. A drag shows on the picture as it goes and is one command when it
+/// is let go.
 @MainActor
-final class PictureOverlay: NSView {
+final class PictureOverlay: NSView, TakesKeys {
     weak var owner: MainWindowController?
-    /// Notified when mode changes (e.g. Esc exits crop/mask) so inspector buttons stay in sync.
+    /// Called when the mode changes, or whether one could be entered.
     var onModeChange: (() -> Void)?
 
     enum Mode: Equatable { case transform, crop, mask }
+    /// A mode the clip cannot be in is not entered.
     var mode: Mode = .transform {
         didSet {
+            if mode != .transform, problem(mode) != nil { mode = .transform }
             guard mode != oldValue else { return }
+            dropDrag()
+            modeClip = mode == .transform ? nil : owner?.timeline.selection.first
+            if oldValue == .crop {
+                stage = nil
+                InspectorEdits.cancelPreview(in: owner)
+            }
             needsDisplay = true
+            update()
             window?.invalidateCursorRects(for: self)
             onModeChange?()
         }
     }
+    /// The clip crop or mask mode is about: another one leaves the mode.
+    private var modeClip: EntityID?
     var isCropping: Bool { mode == .crop }
     var isEditingMask: Bool { mode == .mask }
 
-    func toggleCropMode() {
-        guard clip != nil else { mode = .transform; return }
-        mode = mode == .crop ? .transform : .crop
-        window?.makeFirstResponder(self)
+    /// Why a mode cannot be entered now, or nil when it can.
+    func problem(_ m: Mode) -> String? {
+        guard m != .transform else { return nil }
+        guard let owner, let p = owner.project else { return "Open a project first" }
+        guard let id = owner.timeline.selection.first, let (ti, ci) = try? p.locate(clip: id) else { return "Select the clip first" }
+        guard owner.timeline.selection.count == 1 else { return "Works on one clip at a time" }
+        let track = p.tracks[ti], c = track.clips[ci], t = owner.timeline.playhead
+        if track.locked { return "Its track is locked" }
+        if track.hidden { return "Its track is hidden" }
+        if track.kind == .audio { return "It has no picture" }
+        if t < c.start || t >= c.end { return "Move the playhead onto the clip" }
+        if m == .mask, c.mask == nil { return "It has no mask" }
+        return nil
     }
 
-    func toggleMaskMode() {
-        guard clip?.mask != nil else { mode = .transform; return }
-        mode = mode == .mask ? .transform : .mask
-        window?.makeFirstResponder(self)
+    func toggleCropMode() { toggle(.crop) }
+    func toggleMaskMode() { toggle(.mask) }
+
+    private func toggle(_ m: Mode) {
+        guard mode != m else { mode = .transform; return }
+        if owner?.runtime.player.isPlaying == true { owner?.runtime.player.pause() }
+        mode = m
+        if mode == m { window?.makeFirstResponder(self) }
     }
 
-    func exitSpecialMode() {
-        if mode != .transform { mode = .transform }
-    }
+    func exitSpecialMode() { mode = .transform }
 
     enum Part: Equatable {
         case cover(EntityID)
@@ -64,74 +86,116 @@ final class PictureOverlay: NSView {
     private(set) var clip: Clip?
     private var movable = false
     private(set) var outlines: [Outline] = []
-    /// Full uncropped clip corners in view coords (used in `.crop` mode).
-    private var uncroppedCorners: [CGPoint] = []
-    /// Where the rotation handle sits in view coords (available in `.transform` mode).
+    /// What crop mode shows.
+    private(set) var stage: CropStage?
+    /// The moment and size `stage` was last drawn for.
+    private var stagedFor: (time: Time, size: CGSize)?
+    /// The whole picture's corners in this view, in crop mode.
+    private(set) var wholeCorners: [CGPoint] = []
+    /// Where the rotate handle is, and the middle of the edge it belongs to.
     private(set) var rotateHandlePoint: CGPoint?
-    private var rotateAnchorPoint: CGPoint?
-    /// Active drag readout badge text (e.g. `"15°"`, `"Left 12%"`, `"Feather 8%"`).
-    private var badgeText: String?
-    private var badgePoint: CGPoint?
+    private(set) var rotateAnchorPoint: CGPoint?
+    /// The value being dragged, written beside the pointer.
+    private(set) var badge: (text: String, at: CGPoint)?
+    private var couldEnter: [Bool] = []
 
     /// Something else is in place of the picture, so there is nothing to outline.
     var covered = false { didSet { if covered != oldValue { update() } } }
     /// The cover last touched: Delete removes it.
     var picked: EntityID? { didSet { if picked != oldValue { needsDisplay = true } } }
 
-    private struct Drag {
+    struct Drag {
         var part: Part
         var corner: Int?
         var from: CGPoint
-        var project: Project
+        /// The clip as it was when the drag began, and where its picture was.
         var clip: Clip
+        var place: PicturePlace
         var time: Time
+        var id = UUID()
         var moved = false
+        /// How far the clip was turned, and the pointer's last angle.
+        var turned = 0.0
+        var angle: Double?
+        /// A cover as it was.
+        var box: Box?
         var command: (tool: String, args: [String: JSONValue])?
     }
-    private var drag: Drag?
-    private var lastClipID: EntityID?
+    private(set) var drag: Drag?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // A clip larger than the canvas has its outline cut at the player's
+        // edge, not drawn over the buttons under it.
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
     /// Works out what to outline. Called when the project, the selection or the frame on screen changes.
     func update() {
+        if mode != .transform, problem(mode) != nil || owner?.runtime.player.isPlaying == true || modeClip != owner?.timeline.selection.first {
+            mode = .transform   // which updates again
+            return
+        }
+        let could = [problem(.crop) == nil, problem(.mask) == nil]
+        if could != couldEnter { couldEnter = could; onModeChange?() }
         guard drag == nil else { return }
-        show(owner?.project, at: owner?.timeline.playhead ?? .zero)
+        let t = owner?.timeline.playhead ?? .zero
+        show(owner?.project, at: t)
+        // The clip, its looks or the moment changed: crop mode draws it again.
+        if mode == .crop, let owner, let p = owner.project, let clip, let next = CropStage(p, clip: clip.id, at: t, room: stageRoom),
+           next.project != stage?.project || stagedFor?.time != t || stagedFor?.size != bounds.size {
+            stagedFor = (t, bounds.size)
+            owner.preview(p)
+        }
+    }
+
+    /// The project to draw for a preview of `p`: in crop mode the clip on its stage.
+    func staged(_ p: Project) -> Project {
+        guard mode == .crop, let id = modeClip, let owner else { return p }
+        if drag == nil { show(p, at: owner.timeline.playhead) }
+        return stage?.project ?? CropStage(p, clip: id, at: owner.timeline.playhead, room: stageRoom)?.project ?? p
+    }
+
+    /// Enough for the handles at the sides and the hint above.
+    private var stageRoom: CGSize {
+        CGSize(width: min(0.2, 18 / max(1, canvasRect.width)), height: min(0.2, 38 / max(1, canvasRect.height)))
     }
 
     private func show(_ p: Project?, at t: Time) {
         let had = !outlines.isEmpty || rotateHandlePoint != nil
         outlines = []
-        uncroppedCorners = []
+        wholeCorners = []
         rotateHandlePoint = nil
         rotateAnchorPoint = nil
         clip = nil
-        defer { if had || !outlines.isEmpty || rotateHandlePoint != nil { needsDisplay = true } }
-
-        guard !covered, let p, let owner, !owner.runtime.player.isPlaying, let id = owner.lastPanelTarget.first, let (ti, ci) = try? p.locate(clip: id) else {
-            if mode != .transform { mode = .transform }
-            lastClipID = nil
-            return
+        defer {
+            if had || !outlines.isEmpty || rotateHandlePoint != nil { needsDisplay = true; window?.invalidateCursorRects(for: self) }
         }
+
+        guard !covered, let p, let owner, !owner.runtime.player.isPlaying, let id = owner.lastPanelTarget.first, let (ti, ci) = try? p.locate(clip: id) else { return }
         let c = p.tracks[ti].clips[ci]
-        if lastClipID != c.id {
-            lastClipID = c.id
-            if mode != .transform { mode = .transform }
-        }
-        if mode == .mask && c.mask == nil { mode = .transform }
-
         guard p.tracks[ti].kind != .audio, !p.tracks[ti].hidden, t >= c.start, t < c.end, let place = place(c, p, at: t) else { return }
         clip = c
         movable = owner.timeline.selection == [id] && !p.tracks[ti].locked
+        let tr = c.transform
+        let box = Box(x: (1 + tr.cropLeft - tr.cropRight) / 2, y: (1 + tr.cropTop - tr.cropBottom) / 2,
+                      width: 1 - tr.cropLeft - tr.cropRight, height: 1 - tr.cropTop - tr.cropBottom)
+        if mode == .crop {
+            stage = CropStage(p, clip: id, at: t, room: stageRoom)
+            guard let stage else { return }
+            outlines = [Outline(part: .clip, corners: corners(box, stage.place), name: "")]
+            wholeCorners = corners(Box(x: 0.5, y: 0.5, width: 1, height: 1), stage.place)
+            return
+        }
         if movable {
-            let tr = c.animated(at: t).transform
-            let cropBox = Box(x: (1 + tr.cropLeft - tr.cropRight) / 2, y: (1 + tr.cropTop - tr.cropBottom) / 2,
-                              width: 1 - tr.cropLeft - tr.cropRight, height: 1 - tr.cropTop - tr.cropBottom)
-            let cs = corners(cropBox, place)
+            let cs = corners(box, place)
             outlines.append(Outline(part: .clip, corners: cs, name: ""))
-            uncroppedCorners = corners(Box(x: 0.5, y: 0.5, width: 1, height: 1), place)
-            computeRotateHandle(cs)
+            placeRotateHandle(cs)
         }
         if mode == .transform {
             let s = c.sourceTime(at: t)
@@ -141,22 +205,25 @@ final class PictureOverlay: NSView {
         }
     }
 
-    private func computeRotateHandle(_ cs: [CGPoint]) {
+    /// Above the clip; inside it when there is no room above; and when even
+    /// its top edge is out of view, as far up as the view goes.
+    private func placeRotateHandle(_ cs: [CGPoint]) {
         guard cs.count == 4 else { return }
-        let topMid = CGPoint(x: (cs[0].x + cs[1].x) / 2, y: (cs[0].y + cs[1].y) / 2)
-        let ex = cs[1].x - cs[0].x, ey = cs[1].y - cs[0].y
-        let len = max(1, hypot(ex, ey))
-        // Outward up-normal in flipped coords (Y down): (ey, -ex) / len
-        let nx = ey / len, ny = -ex / len
-        let outside = CGPoint(x: topMid.x + nx * 22, y: topMid.y + ny * 22)
-        let safe = bounds.insetBy(dx: 10, dy: 10)
-        rotateAnchorPoint = topMid
-        if safe.contains(outside) {
-            rotateHandlePoint = outside
-        } else {
-            // Clip fills height to the top edge: place handle 18 pt inward so it is always reachable.
-            rotateHandlePoint = CGPoint(x: topMid.x - nx * 18, y: topMid.y - ny * 18)
-        }
+        let top = CGPoint(x: (cs[0].x + cs[1].x) / 2, y: (cs[0].y + cs[1].y) / 2)
+        let middle = CGPoint(x: (cs[0].x + cs[2].x) / 2, y: (cs[0].y + cs[2].y) / 2)
+        let length = max(1, hypot(cs[1].x - cs[0].x, cs[1].y - cs[0].y))
+        // Out of the top edge, with y going down.
+        let up = CGVector(dx: (cs[1].y - cs[0].y) / length, dy: -(cs[1].x - cs[0].x) / length)
+        func at(_ d: CGFloat) -> CGPoint { CGPoint(x: top.x + up.dx * d, y: top.y + up.dy * d) }
+        let safe = bounds.insetBy(dx: 14, dy: 14)
+        rotateAnchorPoint = top
+        if safe.contains(at(22)) { rotateHandlePoint = at(22); return }
+        if safe.contains(at(-18)) { rotateHandlePoint = at(-18); return }
+        let from = CGPoint(x: min(safe.maxX, max(safe.minX, middle.x)), y: min(safe.maxY, max(safe.minY, middle.y)))
+        let across = abs(up.dx) < 0.001 ? .infinity : ((up.dx > 0 ? safe.maxX : safe.minX) - from.x) / up.dx
+        let along = abs(up.dy) < 0.001 ? .infinity : ((up.dy > 0 ? safe.maxY : safe.minY) - from.y) / up.dy
+        let far = max(0, min(across, along))
+        rotateHandlePoint = CGPoint(x: from.x + up.dx * far, y: from.y + up.dy * far)
     }
 
     private func place(_ c: Clip, _ p: Project, at t: Time) -> PicturePlace? {
@@ -164,9 +231,9 @@ final class PictureOverlay: NSView {
         return PicturePlace(c.animated(at: t).transform, aspect: Double(v.width) / Double(max(1, v.height)), canvas: p.settings)
     }
 
-    private var canvasRect: CGRect { (superview as? PlayerView)?.pictureRect ?? bounds }
+    var canvasRect: CGRect { (superview as? PlayerView)?.pictureRect ?? bounds }
 
-    private var canvasTopY: CGFloat {
+    var canvasTopY: CGFloat {
         let r = canvasRect
         return (superview as? PlayerView)?.isFlipped == true ? r.minY : bounds.height - r.maxY
     }
@@ -190,306 +257,30 @@ final class PictureOverlay: NSView {
 
     // MARK: mask geometry helpers
 
-    private func maskGeometry(_ m: Mask) -> (rect: CGRect, featherRect: CGRect, corners: [CGPoint], radiusHandle: CGPoint, featherHandle: CGPoint) {
+    struct MaskGeometry {
+        var rect: CGRect
+        /// Where the soft edge ends: the shader fades over half the feather each way.
+        var soft: CGRect
+        var corners: [CGPoint]
+        var radius: CGFloat
+        var radiusHandle: CGPoint
+        var featherHandle: CGPoint
+        /// Whether the feather handle is on the lower edge, the upper one being out of view.
+        var featherBelow: Bool
+    }
+
+    func maskGeometry(_ m: Mask) -> MaskGeometry {
         let r = canvasRect
-        let cx = r.minX + m.x * r.width
-        let cy = canvasTopY + m.y * r.height
-        let mw = max(12, m.width * r.width)
-        let mh = max(12, m.height * r.height)
-        let rect = CGRect(x: cx - mw / 2, y: cy - mh / 2, width: mw, height: mh)
-        let featherPx = CGFloat(m.feather) * r.width
-        let featherRect = rect.insetBy(dx: -featherPx, dy: -featherPx)
-        let cs = [
-            CGPoint(x: rect.minX, y: rect.minY),
-            CGPoint(x: rect.maxX, y: rect.minY),
-            CGPoint(x: rect.maxX, y: rect.maxY),
-            CGPoint(x: rect.minX, y: rect.maxY),
-        ]
-        let rPx = CGFloat(m.radius) * min(mw, mh)
-        let radiusHandle = CGPoint(x: rect.minX + max(10, rPx), y: rect.minY + max(10, rPx))
-        let featherHandle = CGPoint(x: featherRect.midX, y: max(12, featherRect.minY))
-        return (rect, featherRect, cs, radiusHandle, featherHandle)
-    }
-
-    // MARK: drawing
-
-    override func draw(_ dirty: NSRect) {
-        guard !covered else { return }
-        switch mode {
-        case .transform:
-            drawTransformMode()
-        case .crop:
-            drawCropMode()
-        case .mask:
-            drawMaskMode()
-        }
-        if let text = badgeText, let pt = badgePoint {
-            drawBadge(text, near: pt)
-        }
-    }
-
-    private func drawTransformMode() {
-        for o in outlines {
-            let path = NSBezierPath()
-            path.move(to: o.corners[0])
-            for c in o.corners.dropFirst() { path.line(to: c) }
-            path.close()
-            let isPicked = o.part == .clip || o.part == picked.map(Part.cover)
-            NSColor.black.withAlphaComponent(0.6).setStroke()
-            path.lineWidth = 3
-            path.stroke()
-            (o.part == .clip || isPicked ? Theme.you : NSColor.white.withAlphaComponent(0.85)).setStroke()
-            path.lineWidth = isPicked ? 1.5 : 1
-            path.stroke()
-            for c in o.corners {
-                let k = NSBezierPath(ovalIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8))
-                NSColor.white.setFill()
-                k.fill()
-                NSColor.black.withAlphaComponent(0.6).setStroke()
-                k.lineWidth = 1
-                k.stroke()
-            }
-            if !o.name.isEmpty, let top = o.corners.min(by: { $0.y < $1.y }) {
-                let text = NSAttributedString(string: o.name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.white])
-                let at = CGPoint(x: o.corners.map(\.x).min()!, y: max(0, top.y - 20)), size = text.size()
-                NSColor.black.withAlphaComponent(0.65).setFill()
-                NSBezierPath(roundedRect: CGRect(x: at.x, y: at.y, width: size.width + 10, height: size.height + 4), xRadius: 4, yRadius: 4).fill()
-                text.draw(at: CGPoint(x: at.x + 5, y: at.y + 2))
-            }
-        }
-
-        // Rotation handle on selected clip
-        if let anchor = rotateAnchorPoint, let handle = rotateHandlePoint {
-            let stem = NSBezierPath()
-            stem.move(to: anchor)
-            stem.line(to: handle)
-            NSColor.black.withAlphaComponent(0.6).setStroke()
-            stem.lineWidth = 3
-            stem.stroke()
-            Theme.you.setStroke()
-            stem.lineWidth = 1.5
-            stem.stroke()
-
-            let circle = NSBezierPath(ovalIn: CGRect(x: handle.x - 6, y: handle.y - 6, width: 12, height: 12))
-            Theme.pane.setFill()
-            circle.fill()
-            (drag?.part == .rotateHandle ? Theme.you : NSColor.white).setStroke()
-            circle.lineWidth = 1.75
-            circle.stroke()
-
-            if let sym = Theme.symbol("arrow.trianglehead.2.clockwise.rotate.90", 7, Theme.you, .bold) {
-                sym.draw(in: NSRect(x: handle.x - sym.size.width / 2, y: handle.y - sym.size.height / 2, width: sym.size.width, height: sym.size.height),
-                         from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            }
-        }
-    }
-
-    private func drawCropMode() {
-        guard let clipOutline = outlines.first(where: { $0.part == .clip }), clipOutline.corners.count == 4 else { return }
-        let cs = clipOutline.corners
-        let r = CGRect(x: canvasRect.minX, y: canvasTopY, width: canvasRect.width, height: canvasRect.height)
-
-        // 55% black scrim outside the crop quad
-        let scrim = NSBezierPath(rect: r)
-        let inner = NSBezierPath()
-        inner.move(to: cs[0])
-        for p in cs.dropFirst() { inner.line(to: p) }
-        inner.close()
-        scrim.append(inner)
-        scrim.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(0.55).setFill()
-        scrim.fill()
-
-        // Faint dashed outline of full uncropped frame
-        if uncroppedCorners.count == 4 {
-            let full = NSBezierPath()
-            full.move(to: uncroppedCorners[0])
-            for p in uncroppedCorners.dropFirst() { full.line(to: p) }
-            full.close()
-            full.setLineDash([4, 4], count: 2, phase: 0)
-            NSColor.white.withAlphaComponent(0.32).setStroke()
-            full.lineWidth = 1
-            full.stroke()
-        }
-
-        // Subtle rule-of-thirds guides inside crop rect
-        NSColor.white.withAlphaComponent(drag != nil ? 0.35 : 0.16).setStroke()
-        let grid = NSBezierPath()
-        for f in [CGFloat(1) / 3, CGFloat(2) / 3] {
-            let top = lerp(cs[0], cs[1], f), bot = lerp(cs[3], cs[2], f)
-            let left = lerp(cs[0], cs[3], f), right = lerp(cs[1], cs[2], f)
-            grid.move(to: top); grid.line(to: bot)
-            grid.move(to: left); grid.line(to: right)
-        }
-        grid.lineWidth = 0.75
-        grid.stroke()
-
-        // Crisp white crop border
-        NSColor.black.withAlphaComponent(0.5).setStroke()
-        inner.lineWidth = 3
-        inner.stroke()
-        NSColor.white.setStroke()
-        inner.lineWidth = 1.5
-        inner.stroke()
-
-        // 4 bold white edge bars (22×4 pt capsules)
-        let edges: [(CGPoint, CGPoint)] = [(cs[0], cs[1]), (cs[1], cs[2]), (cs[2], cs[3]), (cs[3], cs[0])]
-        for (i, (a, b)) in edges.enumerated() {
-            let mid = lerp(a, b, 0.5)
-            let len = max(1, hypot(b.x - a.x, b.y - a.y))
-            let ux = (b.x - a.x) / len, uy = (b.y - a.y) / len
-            let half: CGFloat = min(11, len * 0.25)
-            let p1 = CGPoint(x: mid.x - ux * half, y: mid.y - uy * half)
-            let p2 = CGPoint(x: mid.x + ux * half, y: mid.y + uy * half)
-            let bar = NSBezierPath()
-            bar.move(to: p1); bar.line(to: p2)
-            bar.lineCapStyle = .round
-            NSColor.black.withAlphaComponent(0.6).setStroke()
-            bar.lineWidth = 6
-            bar.stroke()
-            (drag?.part == .cropEdge(i) ? Theme.you : NSColor.white).setStroke()
-            bar.lineWidth = 3.5
-            bar.stroke()
-        }
-
-        // 4 bold white L-corner brackets (14 pt arms)
-        for i in 0..<4 {
-            let c = cs[i], prev = cs[(i + 3) % 4], next = cs[(i + 1) % 4]
-            let a = stepAlong(from: c, toward: prev, by: 14)
-            let b = stepAlong(from: c, toward: next, by: 14)
-            let bracket = NSBezierPath()
-            bracket.move(to: a); bracket.line(to: c); bracket.line(to: b)
-            bracket.lineCapStyle = .round
-            bracket.lineJoinStyle = .round
-            NSColor.black.withAlphaComponent(0.6).setStroke()
-            bracket.lineWidth = 5.5
-            bracket.stroke()
-            (drag?.part == .cropCorner(i) ? Theme.you : NSColor.white).setStroke()
-            bracket.lineWidth = 3
-            bracket.stroke()
-        }
-
-        drawModeBanner("Cropping · Drag edges or corners · Esc to finish", in: r)
-    }
-
-    private func drawMaskMode() {
-        guard let m = clip?.mask else { return }
-        let r = CGRect(x: canvasRect.minX, y: canvasTopY, width: canvasRect.width, height: canvasRect.height)
-        let g = maskGeometry(m)
-
-        // Mask shape outline
-        let shape: NSBezierPath
-        if m.shape == .ellipse {
-            shape = NSBezierPath(ovalIn: g.rect)
-        } else {
-            let rad = CGFloat(m.radius) * min(g.rect.width, g.rect.height)
-            shape = NSBezierPath(roundedRect: g.rect, xRadius: rad, yRadius: rad)
-        }
-
-        // Outer dashed feather contour
-        let featherPath: NSBezierPath
-        if m.shape == .ellipse {
-            featherPath = NSBezierPath(ovalIn: g.featherRect)
-        } else {
-            let rad = CGFloat(m.radius) * min(g.rect.width, g.rect.height) + CGFloat(m.feather) * r.width
-            featherPath = NSBezierPath(roundedRect: g.featherRect, xRadius: rad, yRadius: rad)
-        }
-        featherPath.setLineDash([5, 4], count: 2, phase: 0)
-        NSColor.black.withAlphaComponent(0.55).setStroke()
-        featherPath.lineWidth = 2.5
-        featherPath.stroke()
-        NSColor.white.withAlphaComponent(0.8).setStroke()
-        featherPath.lineWidth = 1.2
-        featherPath.stroke()
-
-        // Main mask contour
-        NSColor.black.withAlphaComponent(0.6).setStroke()
-        shape.lineWidth = 3
-        shape.stroke()
-        Theme.you.setStroke()
-        shape.lineWidth = 1.75
-        shape.stroke()
-
-        // Corner resize handles
-        for (i, c) in g.corners.enumerated() {
-            let k = NSBezierPath(ovalIn: CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9))
-            (drag?.part == .maskCorner(i) ? Theme.you : NSColor.white).setFill()
-            k.fill()
-            NSColor.black.withAlphaComponent(0.65).setStroke()
-            k.lineWidth = 1
-            k.stroke()
-        }
-
-        // Center crosshair
-        let cx = g.rect.midX, cy = g.rect.midY
-        let cross = NSBezierPath()
-        cross.move(to: CGPoint(x: cx - 6, y: cy)); cross.line(to: CGPoint(x: cx + 6, y: cy))
-        cross.move(to: CGPoint(x: cx, y: cy - 6)); cross.line(to: CGPoint(x: cx, y: cy + 6))
-        NSColor.black.withAlphaComponent(0.6).setStroke()
-        cross.lineWidth = 3
-        cross.stroke()
-        Theme.you.setStroke()
-        cross.lineWidth = 1.5
-        cross.stroke()
-
-        // Corner-radius inner dot (rectangle only)
-        if m.shape == .rectangle {
-            let rh = g.radiusHandle
-            let dot = NSBezierPath(ovalIn: CGRect(x: rh.x - 4.5, y: rh.y - 4.5, width: 9, height: 9))
-            Theme.agent.setFill()
-            dot.fill()
-            NSColor.black.withAlphaComponent(0.65).setStroke()
-            dot.lineWidth = 1
-            dot.stroke()
-        }
-
-        // Feather diamond handle on top of feather contour
-        let fh = g.featherHandle
-        let diamond = NSBezierPath()
-        diamond.move(to: CGPoint(x: fh.x, y: fh.y - 5.5))
-        diamond.line(to: CGPoint(x: fh.x + 5.5, y: fh.y))
-        diamond.line(to: CGPoint(x: fh.x, y: fh.y + 5.5))
-        diamond.line(to: CGPoint(x: fh.x - 5.5, y: fh.y))
-        diamond.close()
-        (drag?.part == .maskFeather ? Theme.you : NSColor.white).setFill()
-        diamond.fill()
-        NSColor.black.withAlphaComponent(0.65).setStroke()
-        diamond.lineWidth = 1
-        diamond.stroke()
-
-        drawModeBanner("Mask · Drag shape, corners or feather · Esc to finish", in: r)
-    }
-
-    private func drawModeBanner(_ text: String, in rect: CGRect) {
-        let s = NSAttributedString(string: text, attributes: [.font: Theme.font(11, .medium), .foregroundColor: Theme.text])
-        let sz = s.size()
-        let pill = CGRect(x: rect.midX - (sz.width + 18) / 2, y: max(8, rect.minY + 10), width: sz.width + 18, height: sz.height + 8)
-        Theme.pane.withAlphaComponent(0.88).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6).fill()
-        Theme.line.setStroke()
-        NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6).stroke()
-        s.draw(at: CGPoint(x: pill.minX + 9, y: pill.minY + 4))
-    }
-
-    private func drawBadge(_ text: String, near pt: CGPoint) {
-        let s = NSAttributedString(string: text, attributes: [.font: Theme.digits(11, .semibold), .foregroundColor: Theme.onYou])
-        let sz = s.size()
-        let x = min(bounds.maxX - sz.width - 14, max(8, pt.x + 12))
-        let y = min(bounds.maxY - sz.height - 10, max(8, pt.y - sz.height - 10))
-        let pill = CGRect(x: x, y: y, width: sz.width + 10, height: sz.height + 4)
-        Theme.you.setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
-        s.draw(at: CGPoint(x: pill.minX + 5, y: pill.minY + 2))
-    }
-
-    private func lerp(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
-        CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-    }
-
-    private func stepAlong(from a: CGPoint, toward b: CGPoint, by dist: CGFloat) -> CGPoint {
-        let len = max(1, hypot(b.x - a.x, b.y - a.y))
-        let d = min(dist, len * 0.4)
-        return CGPoint(x: a.x + (b.x - a.x) / len * d, y: a.y + (b.y - a.y) / len * d)
+        let w = max(12, m.width * r.width), h = max(12, m.height * r.height)
+        let rect = CGRect(x: r.minX + m.x * r.width - w / 2, y: canvasTopY + m.y * r.height - h / 2, width: w, height: h)
+        let reach = m.feather * r.width / 2, soft = rect.insetBy(dx: -reach, dy: -reach)
+        let radius = m.radius * min(w, h), inset = max(12, radius)
+        let below = soft.minY < 8 && soft.maxY < bounds.maxY - 8
+        return MaskGeometry(rect: rect, soft: soft,
+                            corners: [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                                      CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)],
+                            radius: radius, radiusHandle: CGPoint(x: rect.minX + inset, y: rect.minY + inset),
+                            featherHandle: CGPoint(x: soft.midX, y: below ? soft.maxY : max(8, soft.minY)), featherBelow: below)
     }
 
     // MARK: hit testing
@@ -556,273 +347,238 @@ final class PictureOverlay: NSView {
 
     // MARK: mouse & keyboard
 
+    func takes(_ key: String) -> Bool {
+        key == "escape" && (drag != nil || mode != .transform) || key == "return" && mode != .transform
+    }
+
+    /// Esc takes back a drag; without one, Esc and Return leave crop and mask mode.
     override func keyDown(with e: NSEvent) {
-        if mode != .transform && (e.keyCode == 53 || e.keyCode == 36) { // Esc or Return
+        if e.keyCode == 53, drag != nil {
+            dropDrag()
+            InspectorEdits.cancelPreview(in: owner)
+            update()
+        } else if mode != .transform, e.keyCode == 53 || e.keyCode == 36 || e.keyCode == 76 {
             mode = .transform
-            return
+        } else {
+            super.keyDown(with: e)
         }
-        super.keyDown(with: e)
+    }
+
+    private func dropDrag() {
+        drag = nil
+        badge = nil
+        needsDisplay = true
     }
 
     override func mouseDown(with e: NSEvent) {
         let v = convert(e.locationInWindow, from: nil)
+        // First, so a number still being typed is set for the clip it was typed for.
+        window?.makeFirstResponder(self)
         guard let owner, let p = owner.project else { return }
-        guard let clip, let (part, corner) = part(at: v) else {
+        guard let clip, let (part, corner) = part(at: v), let place = stage?.place ?? place(clip, p, at: owner.timeline.playhead) else {
             picked = nil
             if mode == .transform, let id = self.clip(under: v) { select(id) }
             return
         }
         if case .cover(let id) = part { picked = id } else { picked = nil }
-        window?.makeFirstResponder(self)
-        drag = Drag(part: part, corner: corner, from: v, project: p, clip: clip, time: owner.timeline.playhead)
+        drag = Drag(part: part, corner: corner, from: v, clip: clip, place: place, time: owner.timeline.playhead)
+        needsDisplay = true
     }
 
     override func mouseDragged(with e: NSEvent) {
-        guard var d = drag, let owner, let place = place(d.clip, d.project, at: d.time) else { return }
+        guard var d = drag, let owner, let p = owner.project else { return }
         let v = convert(e.locationInWindow, from: nil)
         guard d.moved || hypot(v.x - d.from.x, v.y - d.from.y) > 2 else { return }
         d.moved = true
+        guard let (tool, args, says) = command(&d, to: v, e.modifierFlags, p) else { drag = d; return }
+        d.command = (tool, args)
+        badge = says.map { ($0, v) }
+        drag = d
+        guard let next = InspectorEdits.result(of: tool, args, on: p) else { return }
+        // Cropping moves only the box: the picture under it is the same.
+        if mode != .crop { owner.preview(next) }
+        show(next, at: d.time)
+    }
+
+    /// What a drag to `v` does, and what to write beside the pointer. Only what
+    /// the drag changes is in it, so an edit made meanwhile stays.
+    private func command(_ d: inout Drag, to v: CGPoint, _ keys: NSEvent.ModifierFlags, _ p: Project) -> (String, [String: JSONValue], String?)? {
         let a = onCanvas(d.from), b = onCanvas(v)
-        var p = d.project
-        func short(_ val: Double) -> Double { (val * 10_000).rounded() / 10_000 }
+        func short(_ v: Double) -> Double { (v * 10_000).rounded() / 10_000 }
+        func percent(_ v: Double) -> String { "\(ControlDraw.format(v * 100, decimals: 1))%" }
+        let ids: JSONValue = .array([.string(d.clip.id.raw)])
 
         switch d.part {
         case .cover(let id):
-            guard let box = p.covers.first(where: { $0.id == id })?.box(at: d.clip.sourceTime(at: d.time)) else { return }
-            let from = place.onPicture(a.x, a.y), to = place.onPicture(b.x, b.y)
-            var n = box
-            if d.corner != nil {
-                let kx = abs(to.x - box.x) * 2, ky = abs(to.y - box.y) * 2
-                (n.width, n.height) = (max(0.01, kx), max(0.01, ky))
-                if e.modifierFlags.contains(.shift) {
-                    let k = max(n.width / box.width, n.height / box.height)
-                    (n.width, n.height) = (box.width * k, box.height * k)
-                }
-            } else {
-                (n.x, n.y) = (box.x + to.x - from.x, box.y + to.y - from.y)
-            }
+            guard let box = p.covers.first(where: { $0.id == id })?.box(at: d.clip.sourceTime(at: d.time)) else { return nil }
+            let from = d.place.onPicture(a.x, a.y), to = d.place.onPicture(b.x, b.y)
+            let start = d.box ?? box
+            d.box = start
             var args: [String: JSONValue] = ["id": .string(id.raw), "time": .number(d.time.seconds), "clip": .string(d.clip.id.raw)]
-            var pin = PinCover(id: id, time: d.time, clip: d.clip.id)
             if d.corner != nil {
-                (pin.width, pin.height) = (short(n.width), short(n.height))
-                (args["width"], args["height"]) = (.number(pin.width!), .number(pin.height!))
+                var (w, h) = (max(0.01, abs(to.x - start.x) * 2), max(0.01, abs(to.y - start.y) * 2))
+                if keys.contains(.shift) {
+                    let k = max(w / start.width, h / start.height)
+                    (w, h) = (start.width * k, start.height * k)
+                }
+                (args["width"], args["height"]) = (.number(short(w)), .number(short(h)))
             } else {
-                (pin.x, pin.y) = (short(n.x), short(n.y))
-                (args["x"], args["y"]) = (.number(pin.x!), .number(pin.y!))
+                (args["x"], args["y"]) = (.number(short(start.x + to.x - from.x)), .number(short(start.y + to.y - from.y)))
             }
-            guard (try? pin.prepare(in: p)) != nil, (try? pin.apply(to: &p)) != nil else { return }
-            d.command = ("cover.pin", args)
+            return ("cover.pin", args, nil)
 
         case .rotateHandle:
-            var tr = d.clip.animated(at: d.time).transform
+            let tr = d.clip.animated(at: d.time).transform
             let center = viewPoint(canvasX: tr.x, canvasY: tr.y)
-            let a0 = atan2(Double(d.from.y - center.y), Double(d.from.x - center.x)) * 180 / .pi
-            let a1 = atan2(Double(v.y - center.y), Double(v.x - center.x)) * 180 / .pi
-            var delta = a1 - a0
-            if delta > 180 { delta -= 360 }
-            if delta < -180 { delta += 360 }
-            if e.modifierFlags.contains(.option) { delta *= 0.1 }
-            var rot = tr.rotation + delta
-            while rot > 180 { rot -= 360 }
-            while rot < -180 { rot += 360 }
-            if e.modifierFlags.contains(.shift) {
-                rot = (rot / 15).rounded() * 15
-            } else if !e.modifierFlags.contains(.command), !e.modifierFlags.contains(.option) {
-                if let snap = [0.0, 90.0, -90.0, 180.0, -180.0].first(where: { abs($0 - rot) < 3 }) { rot = snap }
+            func angle(_ q: CGPoint) -> Double { atan2(q.y - center.y, q.x - center.x) * 180 / .pi }
+            var step = angle(v) - (d.angle ?? angle(d.from))
+            step -= (step / 360).rounded() * 360
+            d.angle = angle(v)
+            d.turned += keys.contains(.option) ? step * 0.1 : step
+            // Counted on from the angle it has: a clip that turned twice around stays so.
+            var turn = tr.rotation + d.turned
+            if keys.contains(.shift) {
+                turn = (turn / 15).rounded() * 15
+            } else if keys.isDisjoint(with: [.command, .option]), abs(turn - (turn / 90).rounded() * 90) < 1 {
+                turn = (turn / 90).rounded() * 90
             }
-            rot = (rot * 10).rounded() / 10
-            tr.rotation = rot
-            badgeText = "\(ControlDraw.format(rot, decimals: 1))°"
-            badgePoint = v
-            d.command = applyTransformDelta([(.rotation, rot)], on: &p, clip: d.clip, time: d.time, transform: tr)
+            turn = (turn * 10).rounded() / 10
+            var shown = turn - (turn / 360).rounded() * 360
+            if shown == -180 { shown = 180 }
+            return place([(.rotation, turn)], d, "\(ControlDraw.format(shown, decimals: 1))°")
 
         case .clip:
-            var tr = d.clip.animated(at: d.time).transform
-            if d.corner == nil, tr.scale == 1, tr.x == 0.5, tr.y == 0.5, let (ti, _) = try? p.locate(clip: d.clip.id), p.tracks[ti].kind == .main { return }
-            var set: [(KeyframeProperty, Double)]
+            let tr = d.clip.animated(at: d.time).transform
             if d.corner != nil {
-                let s = d.project.settings, w = Double(s.width), h = Double(s.height)
+                let w = d.place.canvas.width, h = d.place.canvas.height
                 func far(_ q: (x: Double, y: Double)) -> Double { hypot((q.x - tr.x) * w, (q.y - tr.y) * h) }
-                set = [(.scale, min(50, max(0.02, tr.scale * far(b) / max(1, far(a)))))]
-            } else {
-                var x = tr.x + b.x - a.x, y = tr.y + b.y - a.y
-                if !e.modifierFlags.contains(.command) {
-                    if abs(x - 0.5) * canvasRect.width < 6 { x = 0.5 }
-                    if abs(y - 0.5) * canvasRect.height < 6 { y = 0.5 }
-                }
-                set = [(.x, x), (.y, y)]
+                let scale = min(50, max(0.02, tr.scale * far(b) / max(1, far(a))))
+                return place([(.scale, short(scale))], d, percent(short(scale)))
             }
-            set = set.map { ($0.0, short($0.1)) }
-            for (k, value) in set { switch k { case .x: tr.x = value; case .y: tr.y = value; default: tr.scale = value } }
-            d.command = applyTransformDelta(set, on: &p, clip: d.clip, time: d.time, transform: tr)
-
-        case .cropEdge(let edge):
-            var tr = d.clip.transform
-            let from = place.onPicture(a.x, a.y), to = place.onPicture(b.x, b.y)
-            let dx = to.x - from.x, dy = to.y - from.y
-            let sym = e.modifierFlags.contains(.option)
-            switch edge {
-            case 0: // top
-                tr.cropTop = clampCrop(tr.cropTop + dy, opposite: sym ? tr.cropBottom + dy : tr.cropBottom)
-                if sym { tr.cropBottom = clampCrop(tr.cropBottom + dy, opposite: tr.cropTop) }
-                badgeText = "Top \(Int((tr.cropTop * 100).rounded()))%"
-            case 1: // right
-                tr.cropRight = clampCrop(tr.cropRight - dx, opposite: sym ? tr.cropLeft - dx : tr.cropLeft)
-                if sym { tr.cropLeft = clampCrop(tr.cropLeft - dx, opposite: tr.cropRight) }
-                badgeText = "Right \(Int((tr.cropRight * 100).rounded()))%"
-            case 2: // bottom
-                tr.cropBottom = clampCrop(tr.cropBottom - dy, opposite: sym ? tr.cropTop - dy : tr.cropTop)
-                if sym { tr.cropTop = clampCrop(tr.cropTop - dy, opposite: tr.cropBottom) }
-                badgeText = "Bottom \(Int((tr.cropBottom * 100).rounded()))%"
-            default: // left
-                tr.cropLeft = clampCrop(tr.cropLeft + dx, opposite: sym ? tr.cropRight + dx : tr.cropRight)
-                if sym { tr.cropRight = clampCrop(tr.cropRight + dx, opposite: tr.cropLeft) }
-                badgeText = "Left \(Int((tr.cropLeft * 100).rounded()))%"
-            }
-            badgePoint = v
-            d.command = applyCrop(tr, on: &p, clip: d.clip)
-
-        case .cropCorner(let corner):
-            var tr = d.clip.transform
-            let from = place.onPicture(a.x, a.y), to = place.onPicture(b.x, b.y)
-            let dx = to.x - from.x, dy = to.y - from.y
-            let sym = e.modifierFlags.contains(.option)
-            if corner == 0 || corner == 3 {
-                tr.cropLeft = clampCrop(tr.cropLeft + dx, opposite: tr.cropRight)
-                if sym { tr.cropRight = clampCrop(tr.cropRight + dx, opposite: tr.cropLeft) }
-            } else {
-                tr.cropRight = clampCrop(tr.cropRight - dx, opposite: tr.cropLeft)
-                if sym { tr.cropLeft = clampCrop(tr.cropLeft - dx, opposite: tr.cropRight) }
-            }
-            if corner == 0 || corner == 1 {
-                tr.cropTop = clampCrop(tr.cropTop + dy, opposite: tr.cropBottom)
-                if sym { tr.cropBottom = clampCrop(tr.cropBottom + dy, opposite: tr.cropTop) }
-            } else {
-                tr.cropBottom = clampCrop(tr.cropBottom - dy, opposite: tr.cropTop)
-                if sym { tr.cropTop = clampCrop(tr.cropTop - dy, opposite: tr.cropBottom) }
-            }
-            let wPct = Int(((1 - tr.cropLeft - tr.cropRight) * 100).rounded())
-            let hPct = Int(((1 - tr.cropTop - tr.cropBottom) * 100).rounded())
-            badgeText = "\(wPct)% × \(hPct)%"
-            badgePoint = v
-            d.command = applyCrop(tr, on: &p, clip: d.clip)
-
-        case .maskBody:
-            guard var m = d.clip.mask else { return }
-            var x = min(1, max(0, m.x + b.x - a.x))
-            var y = min(1, max(0, m.y + b.y - a.y))
-            if !e.modifierFlags.contains(.command) {
+            // Footage filling the picture is not moved by a click that slips.
+            if tr.scale == 1, tr.x == 0.5, tr.y == 0.5, let (ti, _) = try? p.locate(clip: d.clip.id), p.tracks[ti].kind == .main { return nil }
+            var x = tr.x + b.x - a.x, y = tr.y + b.y - a.y
+            if !keys.contains(.command) {
                 if abs(x - 0.5) * canvasRect.width < 6 { x = 0.5 }
                 if abs(y - 0.5) * canvasRect.height < 6 { y = 0.5 }
             }
-            m.x = short(x); m.y = short(y)
-            badgeText = "X \(Int((m.x * 100).rounded()))% · Y \(Int((m.y * 100).rounded()))%"
-            badgePoint = v
-            d.command = applyMask(m, keys: ["x": m.x, "y": m.y], on: &p, clip: d.clip)
+            return place([(.x, short(x)), (.y, short(y))], d, nil)
 
-        case .maskCorner:
-            guard var m = d.clip.mask else { return }
-            var nw = min(1.5, max(0.02, abs(b.x - m.x) * 2))
-            var nh = min(1.5, max(0.02, abs(b.y - m.y) * 2))
-            if e.modifierFlags.contains(.shift) {
-                let k = max(nw / max(0.01, m.width), nh / max(0.01, m.height))
-                nw = min(1.5, max(0.02, m.width * k))
-                nh = min(1.5, max(0.02, m.height * k))
+        case .cropEdge, .cropCorner:
+            let from = d.place.onPicture(a.x, a.y), to = d.place.onPicture(b.x, b.y)
+            let dx = to.x - from.x, dy = to.y - from.y, both = keys.contains(.option), old = d.clip.transform
+            var new = old
+            let sides: [Int]
+            switch d.part {
+            case .cropEdge(let i): sides = [i]
+            case .cropCorner(let i): sides = [i < 2 ? 0 : 2, i == 0 || i == 3 ? 3 : 1]
+            default: sides = []
             }
-            m.width = short(nw); m.height = short(nh)
-            badgeText = "W \(Int((m.width * 100).rounded()))% · H \(Int((m.height * 100).rounded()))%"
-            badgePoint = v
-            d.command = applyMask(m, keys: ["width": m.width, "height": m.height], on: &p, clip: d.clip)
+            for side in sides {
+                switch side {
+                case 0: (new.cropTop, new.cropBottom) = CropStage.moved(old.cropTop, old.cropBottom, by: dy, both: both)
+                case 1: (new.cropRight, new.cropLeft) = CropStage.moved(old.cropRight, old.cropLeft, by: -dx, both: both)
+                case 2: (new.cropBottom, new.cropTop) = CropStage.moved(old.cropBottom, old.cropTop, by: -dy, both: both)
+                default: (new.cropLeft, new.cropRight) = CropStage.moved(old.cropLeft, old.cropRight, by: dx, both: both)
+                }
+            }
+            var args = ["ids": ids]
+            for (key, side) in [("cropTop", \Transform.cropTop), ("cropRight", \.cropRight), ("cropBottom", \.cropBottom), ("cropLeft", \.cropLeft)]
+            where new[keyPath: side] != old[keyPath: side] { args[key] = .number(short(new[keyPath: side])) }
+            let says: String
+            switch sides {
+            case [0]: says = "Top " + percent(short(new.cropTop))
+            case [1]: says = "Right " + percent(short(new.cropRight))
+            case [2]: says = "Bottom " + percent(short(new.cropBottom))
+            case [3]: says = "Left " + percent(short(new.cropLeft))
+            default: says = percent(short(1 - new.cropLeft - new.cropRight)) + " × " + percent(short(1 - new.cropTop - new.cropBottom))
+            }
+            return ("clip.setTransform", args, says)
 
-        case .maskRadius:
-            guard var m = d.clip.mask else { return }
-            let g = maskGeometry(m)
-            let dist = max(0, min(v.x - g.rect.minX, v.y - g.rect.minY))
-            let rad = min(0.5, max(0, Double(dist / max(1, min(g.rect.width, g.rect.height)))))
-            m.radius = short(rad)
-            badgeText = "Corners \(Int((m.radius * 100).rounded()))%"
-            badgePoint = v
-            d.command = applyMask(m, keys: ["radius": m.radius], on: &p, clip: d.clip)
-
-        case .maskFeather:
-            guard var m = d.clip.mask else { return }
-            let g = maskGeometry(m)
-            let dist = max(0, g.rect.minY - v.y)
-            let f = min(0.3, max(0, Double(dist / max(1, canvasRect.width))))
-            m.feather = short(f)
-            badgeText = "Feather \(Int((m.feather * 100).rounded()))%"
-            badgePoint = v
-            d.command = applyMask(m, keys: ["feather": m.feather], on: &p, clip: d.clip)
+        case .maskBody, .maskCorner, .maskRadius, .maskFeather:
+            guard let m = d.clip.mask, let (values, says) = maskValues(m, d, a, b, v, keys) else { return nil }
+            var args = ["ids": ids]
+            for (k, v) in values { args[k] = .number(short(v)) }
+            return ("clip.setMask", args, says)
         }
-
-        owner.preview(p)
-        show(p, at: d.time)
-        drag = d
     }
 
-    private func clampCrop(_ val: Double, opposite: Double) -> Double {
-        let rounded = (val * 1000).rounded() / 1000
-        return min(0.9, min(0.95 - opposite, max(0, rounded)))
+    private func maskValues(_ m: Mask, _ d: Drag, _ a: (x: Double, y: Double), _ b: (x: Double, y: Double), _ v: CGPoint,
+                            _ keys: NSEvent.ModifierFlags) -> ([String: Double], String)? {
+        func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+        let g = maskGeometry(m)
+        switch d.part {
+        case .maskBody:
+            var x = min(max(1, m.x), max(min(0, m.x), m.x + b.x - a.x)), y = min(max(1, m.y), max(min(0, m.y), m.y + b.y - a.y))
+            if !keys.contains(.command) {
+                if abs(x - 0.5) * canvasRect.width < 6 { x = 0.5 }
+                if abs(y - 0.5) * canvasRect.height < 6 { y = 0.5 }
+            }
+            return (["x": x, "y": y], "X \(percent(x)) · Y \(percent(y))")
+        case .maskCorner(let i):
+            // Its middle stays, so each side goes twice as far; the corner keeps its distance to the pointer.
+            let right = i == 1 || i == 2, low = i > 1
+            var w = min(max(1.5, m.width), max(0.02, m.width + (right ? 2 : -2) * (b.x - a.x)))
+            var h = min(max(1.5, m.height), max(0.02, m.height + (low ? 2 : -2) * (b.y - a.y)))
+            if keys.contains(.shift) {
+                let k = max(w / max(0.01, m.width), h / max(0.01, m.height))
+                (w, h) = (m.width * k, m.height * k)
+            }
+            return (["width": w, "height": h], "W \(percent(w)) · H \(percent(h))")
+        case .maskRadius:
+            let by = ((v.x - d.from.x) + (v.y - d.from.y)) / 2 / max(1, min(g.rect.width, g.rect.height))
+            let r = min(0.5, max(0, m.radius + by))
+            return (["radius": r], "Corners \(percent(r))")
+        case .maskFeather:
+            // The ring is at half the feather, so the feather grows twice as fast as it.
+            let out = g.featherBelow ? v.y - d.from.y : d.from.y - v.y
+            let f = min(max(0.3, m.feather), max(0, m.feather + 2 * out / max(1, canvasRect.width)))
+            return (["feather": f], "Soft edge \(percent(f))")
+        default: return nil
+        }
     }
 
-    private func applyCrop(_ tr: Transform, on p: inout Project, clip: Clip) -> (tool: String, args: [String: JSONValue])? {
-        guard let (ti, ci) = try? p.locate(clip: clip.id) else { return nil }
-        p.tracks[ti].clips[ci].transform = tr
-        return ("clip.setTransform", [
-            "ids": .array([.string(clip.id.raw)]),
-            "cropLeft": .number(tr.cropLeft), "cropRight": .number(tr.cropRight),
-            "cropTop": .number(tr.cropTop), "cropBottom": .number(tr.cropBottom),
-        ])
-    }
-
-    private func applyMask(_ m: Mask, keys: [String: Double], on p: inout Project, clip: Clip) -> (tool: String, args: [String: JSONValue])? {
-        guard let (ti, ci) = try? p.locate(clip: clip.id) else { return nil }
-        p.tracks[ti].clips[ci].mask = m
-        var args: [String: JSONValue] = ["ids": .array([.string(clip.id.raw)])]
-        for (k, v) in keys { args[k] = .number(v) }
-        return ("clip.setMask", args)
-    }
-
-    private func applyTransformDelta(_ set: [(KeyframeProperty, Double)], on p: inout Project, clip: Clip, time: Time, transform: Transform) -> (tool: String, args: [String: JSONValue])? {
-        guard let (ti, ci) = try? p.locate(clip: clip.id) else { return nil }
-        let id: JSONValue = .string(clip.id.raw)
-        var commands: [JSONValue] = []
-        var fixed: [String: JSONValue] = [:]
+    /// Sets places of the clip: one keyframe at the playhead for what is
+    /// animated, the value itself for the rest.
+    private func place(_ set: [(KeyframeProperty, Double)], _ d: Drag, _ says: String?) -> (String, [String: JSONValue], String?) {
+        let id: JSONValue = .string(d.clip.id.raw)
+        var commands: [JSONValue] = [], fixed: [String: JSONValue] = [:]
         for (k, value) in set {
-            guard let ks = clip.keyframes[k.rawValue] else { fixed[k.rawValue] = .number(value); continue }
-            let list = Self.setting(value, at: clip.sourceTime(at: time), in: ks)
-            p.tracks[ti].clips[ci].keyframes[k.rawValue] = list
-            commands.append(.object(["name": .string("clip.setKeyframes"), "args": .object([
-                "clip": id, "property": .string(k.rawValue), "timeBase": .string("source"), "keyframes": .array(list.map(\.json))])]))
+            guard let ks = d.clip.keyframes[k.rawValue] else { fixed[k.rawValue] = .number(value); continue }
+            commands.append(.object(["name": .string("clip.setKeyframes"),
+                                     "args": .object(Self.keyframe(value, k, of: d.clip.id, at: d.clip.sourceTime(at: d.time), in: ks,
+                                                                  easing: owner?.effectsPanel.easing ?? .ease))]))
         }
         if !fixed.isEmpty {
-            p.tracks[ti].clips[ci].transform = transform
             fixed["ids"] = .array([id])
             commands.append(.object(["name": .string("clip.setTransform"), "args": .object(fixed)]))
         }
-        return ("batch.apply", ["commands": .array(commands)])
+        return ("batch.apply", ["commands": .array(commands)], says)
     }
 
-    static func setting(_ v: Double, at t: Time, in ks: [Keyframe]) -> [Keyframe] {
-        let near = ks.first { abs(($0.time - t).seconds) < 0.5 / 60 }
-        return (ks.filter { $0 != near } + [Keyframe(time: near?.time ?? t, value: v, easing: near?.easing ?? .ease)]).sorted { $0.time < $1.time }
+    /// The arguments that set one keyframe and leave the others: the one on this frame if there is one.
+    static func keyframe(_ v: Double, _ k: KeyframeProperty, of clip: EntityID, at t: Time, in ks: [Keyframe],
+                         easing: Keyframe.Easing = .ease) -> [String: JSONValue] {
+        let near = ks.first { abs(($0.time - t).seconds) < SetKeyframes.sameFrame }
+        return ["clip": .string(clip.raw), "property": .string(k.rawValue), "timeBase": .string("source"), "merge": .bool(true),
+                "keyframes": .array([.object(["time": .number((near?.time ?? t).seconds), "value": .number(v), "easing": .string((near?.easing ?? easing).rawValue)])])]
     }
 
     override func mouseUp(with e: NSEvent) {
-        badgeText = nil
-        badgePoint = nil
+        badge = nil
+        needsDisplay = true
         guard let d = drag else { return }
         guard d.moved, let (tool, args) = d.command, let owner else {
             drag = nil
-            needsDisplay = true
             if d.part == .clip, d.corner == nil, let id = clip(under: d.from), id != d.clip.id { select(id) }
             return
         }
+        // The handles stay where they were let go until the project has the change.
         Task {
-            await owner.runTool(tool, .object(args))
+            _ = await InspectorEdits.commit(tool, args, in: owner).value
             if let s = await owner.runtime.editor.session { await owner.load(s) }
+            guard drag?.id == d.id else { return }
             drag = nil
-            owner.endPreview()
             update()
         }
     }
@@ -853,11 +609,17 @@ final class PictureOverlay: NSView {
 
     override func resetCursorRects() {
         if mode == .crop {
-            addCursorRect(bounds, cursor: .crosshair)
+            guard let cs = outlines.first?.corners, cs.count == 4 else { return }
+            for i in 0..<4 {
+                let a = cs[i], b = cs[(i + 1) % 4]
+                let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)).insetBy(dx: -8, dy: -8)
+                addCursorRect(r.intersection(bounds), cursor: abs(a.x - b.x) > abs(a.y - b.y) ? .resizeUpDown : .resizeLeftRight)
+            }
             return
         }
         if mode == .mask {
-            addCursorRect(bounds, cursor: .openHand)
+            guard let m = clip?.mask else { return }
+            addCursorRect(maskGeometry(m).rect.intersection(bounds), cursor: .openHand)
             return
         }
         for o in outlines where o.part != .clip {
@@ -870,8 +632,4 @@ final class PictureOverlay: NSView {
             if !r.isNull && !r.isEmpty { addCursorRect(r, cursor: .pointingHand) }
         }
     }
-}
-
-private extension Keyframe {
-    var json: JSONValue { .object(["time": .number(time.seconds), "value": .number(value), "easing": .string(easing.rawValue)]) }
 }

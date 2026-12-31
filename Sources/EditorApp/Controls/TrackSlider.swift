@@ -1,12 +1,11 @@
 import AppKit
 import EditorCore
 
-/// Evolves `CommitSlider` into a domain-aware slider: color ramps, unipolar
-/// bars, opacity checkerboards, log2 scale around a center, audio-fader taper,
-/// magnetic detents, ⌥ fine drag, ⇧ coarse snap, keyboard nudging, hover and
-/// focus feedback, and single-undo `isFinal` commit semantics.
+/// The slider of the inspector: tracks that show what a value does (color
+/// ramps, a checkerboard, an audio fader, doublings around 1×), soft snaps,
+/// ⌥ for a fine drag, ⇧ for whole steps, arrows, and one change per drag.
 @MainActor
-final class TrackSlider: NSSlider, InspectorControl {
+final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     enum TrackStyle: Equatable {
         /// Bipolar fill from `neutral` in amber, with a neutral tick mark.
         case neutral
@@ -29,25 +28,35 @@ final class TrackSlider: NSSlider, InspectorControl {
         get { neutral }
         set { origin = newValue }
     }
-    /// Values with a magnetic 6 pt dead-zone while dragging.
+    /// Values a drag settles on when it comes very close. Any wider and the
+    /// values beside them could not be reached.
     var detents: [Double] = [] { didSet { needsDisplay = true } }
-    var detentRadiusPt: CGFloat = 6
+    private static let snap: CGFloat = 1.25
     var fineStep: Double = 1
     var coarseStep: Double = 10
     /// Optional formatter for VoiceOver value readouts.
     var valueFormatter: ((Double) -> String)?
     var onReset: (() -> Void)?
 
+    /// The clips it is about have different values.
+    var isMixed = false { didSet { if isMixed != oldValue { needsDisplay = true } } }
+
     private var tracking = false
     private var dragStartValue: Double = 0
     private var dragMoved = false
-    private var grab: CGFloat = 0
+    /// A click beside the knob waits to be set until it cannot be the first
+    /// half of a double-click, so a reset is one undo step.
+    private var clickWaits: Timer?
+    private var grab: CGFloat?
     private var lastDragX: CGFloat = 0
     private var fineAnchorFraction: Double?
     private var hovered = false { didSet { needsDisplay = true } }
 
     var isFinal: Bool { !tracking }
-    var isDefault: Bool { abs(doubleValue - neutral) <= max((maxValue - minValue) * 1e-4, 1e-6) }
+    /// False when nobody said what its default is (a control of a layer's own
+    /// code): then nothing counts as changed and a double-click resets nothing.
+    var hasDefault = true
+    var isDefault: Bool { !hasDefault || abs(doubleValue - neutral) <= max((maxValue - minValue) * 1e-4, 1e-6) }
     var lively: Bool { hovered || tracking }
 
     var neutral: Double {
@@ -55,6 +64,19 @@ final class TrackSlider: NSSlider, InspectorControl {
         if case .log2(let center) = style { return center }
         if case .taper(let fader) = style { return fader.position(of: 0) }
         return minValue < 0 && maxValue > 0 ? 0 : minValue
+    }
+
+    /// The value as stored, also when it lies past an end of the track: an
+    /// agent may scale a clip to 600%. `NSSlider` would keep only 400.
+    private var stored: Double?
+    override var doubleValue: Double {
+        get { stored ?? super.doubleValue }
+        set {
+            stored = newValue
+            isMixed = false
+            super.doubleValue = newValue
+            needsDisplay = true
+        }
     }
 
     override class var cellClass: AnyClass? {
@@ -123,12 +145,34 @@ final class TrackSlider: NSSlider, InspectorControl {
         return minValue + f * (maxValue - minValue)
     }
 
-    /// Called by a paired `ScrubNumberField` so scrubbing and commits share one path.
+    /// The number beside it was dragged or typed: both set the value the same way.
     func applyExternalValue(_ v: Double, isFinal final: Bool) {
+        dropClick()
+        if !final, !tracking { dragStartValue = doubleValue }
         tracking = !final
-        doubleValue = min(maxValue, max(minValue, v))
+        doubleValue = v
+        sendAction(action, to: target)
+    }
+
+    private func settle() {
+        dropClick()
+        tracking = false
+        fineAnchorFraction = nil
         needsDisplay = true
         sendAction(action, to: target)
+    }
+
+    private func dropClick() {
+        clickWaits?.invalidate()
+        clickWaits = nil
+    }
+
+    func letGo() {
+        guard tracking else { return }
+        dropClick()
+        tracking = false
+        fineAnchorFraction = nil
+        doubleValue = dragStartValue
     }
 
     // MARK: mouse tracking (plain events so AVPlayer redraws live)
@@ -136,52 +180,45 @@ final class TrackSlider: NSSlider, InspectorControl {
     override func mouseDown(with e: NSEvent) {
         guard isEnabled else { return }
         window?.makeFirstResponder(self)
-        if e.clickCount == 2 {
-            tracking = false
+        if e.clickCount == 2, hasDefault {
             doubleValue = neutral
-            needsDisplay = true
-            sendAction(action, to: target)
+            settle()
             onReset?()
             return
         }
+        if clickWaits != nil { settle() }
         tracking = true
         dragStartValue = doubleValue
         dragMoved = false
         fineAnchorFraction = nil
         grab = knobGrab(e)
         lastDragX = convert(e.locationInWindow, from: nil).x
-        if grab == 0 {
-            // Clicked directly on the track away from the thumb: jump there.
-            follow(e)
-            dragMoved = doubleValue != dragStartValue
-        } else {
-            needsDisplay = true
-        }
+        // Beside the knob: it comes to the pointer.
+        if grab == nil { follow(e) }
+        needsDisplay = true
     }
 
     override func mouseDragged(with e: NSEvent) {
-        guard tracking else { return }
+        guard tracking, clickWaits == nil else { return }
         dragMoved = true
         follow(e)
     }
 
     override func mouseUp(with e: NSEvent) {
-        guard tracking else { return }
-        if dragMoved { set(from: e) }
-        tracking = false
-        fineAnchorFraction = nil
-        needsDisplay = true
-        // Guard against emitting a redundant commit on a zero-movement click.
-        if dragMoved || doubleValue != dragStartValue {
-            sendAction(action, to: target)
+        guard tracking, clickWaits == nil else { return }
+        if dragMoved { set(from: e); settle(); return }
+        guard doubleValue != dragStartValue else { tracking = false; needsDisplay = true; return }
+        clickWaits = Timer.scheduledTimer(withTimeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settle() }
         }
     }
 
-    private func knobGrab(_ e: NSEvent) -> CGFloat {
-        guard let cell = cell as? TrackSliderCell else { return 0 }
+    /// How far from the knob's middle it was taken, or nil beside it.
+    private func knobGrab(_ e: NSEvent) -> CGFloat? {
+        guard let cell = cell as? TrackSliderCell else { return nil }
         let p = convert(e.locationInWindow, from: nil)
         let knob = cell.knobRect(flipped: isFlipped)
-        return knob.insetBy(dx: -3, dy: -5).contains(p) ? p.x - knob.midX : 0
+        return knob.insetBy(dx: -3, dy: -5).contains(p) ? p.x - knob.midX : nil
     }
 
     private func set(from e: NSEvent) {
@@ -202,7 +239,7 @@ final class TrackSlider: NSSlider, InspectorControl {
             fineAnchorFraction = f
         } else {
             fineAnchorFraction = nil
-            f = Double((p.x - grab - track.minX - inset) / travel)
+            f = Double((p.x - (grab ?? 0) - track.minX - inset) / travel)
             f = min(1, max(0, f))
         }
         lastDragX = p.x
@@ -212,10 +249,9 @@ final class TrackSlider: NSSlider, InspectorControl {
         if mods.contains(.shift), coarseStep > 0 {
             candidate = (candidate / coarseStep).rounded() * coarseStep
         } else if !mods.contains(.option), !mods.contains(.command) {
-            // Magnetic detent dead-zone around neutral and configured detents.
             var allDetents = detents
             if !allDetents.contains(where: { abs($0 - neutral) < 1e-6 }) { allDetents.append(neutral) }
-            let threshold = Double(detentRadiusPt / travel)
+            let threshold = Double(Self.snap / travel)
             if let hit = allDetents.min(by: { abs(fraction(for: $0) - f) < abs(fraction(for: $1) - f) }),
                abs(fraction(for: hit) - f) <= threshold {
                 candidate = hit
@@ -235,30 +271,41 @@ final class TrackSlider: NSSlider, InspectorControl {
 
     // MARK: keyboard
 
+    func takes(_ key: String) -> Bool {
+        isEnabled && (ControlKeys.isArrow(key) || key == "escape" && tracking)
+    }
+
     override func keyDown(with e: NSEvent) {
         guard isEnabled else { super.keyDown(with: e); return }
-        let mods = e.modifierFlags
-        let delta: Double = mods.contains(.shift) ? coarseStep : mods.contains(.option) ? max(fineStep * 0.1, 0.01) : fineStep
         switch e.keyCode {
-        case 123: // Left arrow
-            doubleValue = min(maxValue, max(minValue, doubleValue - delta))
-            needsDisplay = true
-            sendAction(action, to: target)
-        case 124: // Right arrow
-            doubleValue = min(maxValue, max(minValue, doubleValue + delta))
-            needsDisplay = true
-            sendAction(action, to: target)
-        default:
-            super.keyDown(with: e)
+        case 123, 125: nudge(-1, e.modifierFlags)
+        case 124, 126: nudge(1, e.modifierFlags)
+        case 53 where tracking:
+            doubleValue = dragStartValue
+            settle()
+        default: super.keyDown(with: e)
         }
+    }
+
+    private func nudge(_ direction: Double, _ mods: NSEvent.ModifierFlags) {
+        let by = mods.contains(.shift) ? coarseStep : mods.contains(.option) ? max(fineStep * 0.1, 0.01) : fineStep
+        let from = doubleValue
+        // Past an end of the track it can come back step by step, not go further.
+        let next = min(max(maxValue, from), max(min(minValue, from), ScrubNumberField.clean(from + direction * by)))
+        doubleValue = next
+        settle()
     }
 
     // MARK: accessibility
 
     override func accessibilityValue() -> Any? {
+        if isMixed { return "Different values" }
         if let valueFormatter { return valueFormatter(doubleValue) }
         return ControlDraw.format(doubleValue, decimals: fineStep < 1 ? 2 : 0)
     }
+
+    override func accessibilityPerformIncrement() -> Bool { guard isEnabled else { return false }; nudge(1, []); return true }
+    override func accessibilityPerformDecrement() -> Bool { guard isEnabled else { return false }; nudge(-1, []); return true }
 
     /// Steps through `values` as a drag would (used by `ui.selfTest`), then lets go.
     func simulateDrag(_ values: [Double]) async {
@@ -278,8 +325,7 @@ final class TrackSlider: NSSlider, InspectorControl {
     }
 }
 
-/// Renders `TrackSlider` for all track styles: neutral/bipolar, unipolar, color
-/// gradient ramps, opacity checkerboard, audio fader taper, and log2 scale.
+/// Draws the tracks of `TrackSlider`.
 final class TrackSliderCell: NSSliderCell {
     private static let knobDiameter: CGFloat = 14
 
@@ -321,6 +367,8 @@ final class TrackSliderCell: NSSliderCell {
         let bar = rect
         let r = bar.height / 2
         let knob = knobRect(flipped: flipped)
+        // Amber means the person changed it: a value at its default is gray.
+        let fill = (v.isDefault || v.isMixed ? Theme.faint : Theme.you).withAlphaComponent(alpha)
         let inset = knob.width / 2
         func x(_ val: Double) -> CGFloat {
             bar.minX + inset + CGFloat(v.fraction(for: val)) * max(1, bar.width - 2 * inset)
@@ -385,8 +433,8 @@ final class TrackSliderCell: NSSliderCell {
             Theme.controlHover.withAlphaComponent(alpha).setFill()
             barPath.fill()
             let x0 = x(minValue), x1 = knob.midX
-            if x1 - x0 > 0.5 {
-                Theme.you.withAlphaComponent(alpha).setFill()
+            if x1 - x0 > 0.5, !v.isMixed {
+                fill.setFill()
                 NSBezierPath(roundedRect: NSRect(x: bar.minX, y: bar.minY, width: max(bar.height, x1 - bar.minX), height: bar.height), xRadius: r, yRadius: r).fill()
             }
             if v.neutral > minValue {
@@ -406,8 +454,8 @@ final class TrackSliderCell: NSSliderCell {
             if v.neutral > minValue {
                 drawNeutralTick(at: x0, midY: bar.midY, alpha: alpha)
             }
-            if abs(x1 - x0) > 0.5 {
-                Theme.you.withAlphaComponent(alpha).setFill()
+            if abs(x1 - x0) > 0.5, !v.isMixed {
+                fill.setFill()
                 NSBezierPath(roundedRect: NSRect(x: min(x0, x1), y: bar.minY, width: abs(x1 - x0), height: bar.height), xRadius: r, yRadius: r).fill()
             }
         }
@@ -426,8 +474,15 @@ final class TrackSliderCell: NSSliderCell {
         let knobRect = NSRect(x: r.midX - d / 2, y: r.midY - d / 2, width: d, height: d)
         NSColor.black.withAlphaComponent(0.45).setFill()
         NSBezierPath(ovalIn: knobRect.insetBy(dx: -1.5, dy: -1.5)).fill()
-        (on ? Theme.text : Theme.faint).setFill()
+        // Different values have no one place on the track: an empty knob.
+        (v?.isMixed == true ? Theme.control : on ? Theme.text : Theme.faint).setFill()
         NSBezierPath(ovalIn: knobRect).fill()
+        if v?.isMixed == true {
+            Theme.quiet.setStroke()
+            let ring = NSBezierPath(ovalIn: knobRect.insetBy(dx: 0.75, dy: 0.75))
+            ring.lineWidth = 1.5
+            ring.stroke()
+        }
         if active {
             Theme.you.withAlphaComponent(0.75).setStroke()
             let ring = NSBezierPath(ovalIn: knobRect.insetBy(dx: -0.5, dy: -0.5))

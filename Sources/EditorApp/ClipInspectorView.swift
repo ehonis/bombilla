@@ -12,9 +12,6 @@ final class ClipInspectorView: ControlPanel {
     var selection: [EntityID] = []
     let resultLabel = NSTextField(wrappingLabelWithString: "")
 
-    /// Slider rows: identifier → (ScrubNumberField, ParameterRow).
-    private var numericRows: [String: (ScrubNumberField, ParameterRow)] = [:]
-
     override init(frame: NSRect) {
         super.init(frame: frame)
         resultLabel.font = Theme.small
@@ -26,7 +23,10 @@ final class ClipInspectorView: ControlPanel {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        owner?.playerView.overlay.onModeChange = { [weak self] in self?.refresh() }
+        // Another tab came to the front: its controls are about the real picture.
+        if window == nil { owner?.playerView.overlay.exitSpecialMode() }
+        owner?.playerView.overlay.onModeChange = { [weak self] in self?.showPictureModes() }
+        showPictureModes()
     }
 
     func update(project p: Project?, selection: [EntityID]) {
@@ -39,10 +39,24 @@ final class ClipInspectorView: ControlPanel {
     var writingCredit: EntityID?
     /// Says whether the layer's render is ready.
     weak var stateLabel: NSStackView?
+    /// Why the handles on the picture cannot be used now, by their button.
+    var pictureNotes: [String: NSTextField] = [:]
 
     var clip: Clip? {
         guard let p = project, let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
         return p.tracks[t].clips[c]
+    }
+
+    /// All the clips selected.
+    var clips: [Clip] {
+        guard let p = project else { return [] }
+        return selection.compactMap { id in (try? p.locate(clip: id)).map { p.tracks[$0.0].clips[$0.1] } }
+    }
+
+    /// Whether the clips selected differ in something: its control shows a dash.
+    func mixed<V: Equatable>(_ value: (Clip) -> V) -> Bool {
+        let all = clips.map(value)
+        return all.contains { $0 != all[0] }
     }
 
     private var track: Track? {
@@ -57,11 +71,11 @@ final class ClipInspectorView: ControlPanel {
 
     // MARK: building
 
-    override var subject: EntityID? { selection.first }
+    override var subjects: [EntityID] { selection }
 
     override func build() {
-        numericRows = [:]
         stateLabel = nil
+        pictureNotes = [:]
         guard project != nil else {
             addFull(note("Open or create a project."))
             return
@@ -136,17 +150,19 @@ final class ClipInspectorView: ControlPanel {
             let speedSec = FoldingSection(key: "clip.speed", title: "Speed", defaultOpen: !isCodeLayer, showDivider: asset.layer != nil) { [weak self] in
                 self?.run("clip.setSpeed", ["ids": self?.ids ?? .array([]), "speed": .number(1)])
             }
-            speedSec.isDirty = abs(clip.speed - 1) > 0.005
+            let isMixed = mixed(\.speed)
+            speedSec.isDirty = abs(clip.speed - 1) > 0.005 || isMixed
             let speedCtl = SteppedSpeedControl()
             speedCtl.speed = clip.speed
             speedCtl.sourceDuration = clip.sourceDuration.seconds
+            if isMixed { speedCtl.showMixed() }
+            // The length changes with the speed, so nothing shows on the picture until it is set.
             speedCtl.onChange = { [weak self] v, final in
                 guard let self, final else { return }
-                self.run("clip.setSpeed", ["ids": self.ids, "speed": .number(max(0.1, v))])
+                self.run("clip.setSpeed", ["ids": self.ids, "speed": .number(v)])
             }
             controls["speed"] = speedCtl.slider
-            speedSec.add(speedCtl)
-            speedCtl.widthAnchor.constraint(equalTo: speedSec.body.widthAnchor).isActive = true
+            speedSec.addFull(speedCtl)
             addFull(speedSec)
         }
 
@@ -159,119 +175,34 @@ final class ClipInspectorView: ControlPanel {
                 guard let self else { return }
                 self.run("clip.setAudio", ["ids": self.ids, "gainDB": .number(0), "fadeIn": .number(0), "fadeOut": .number(0), "muted": .bool(false)])
             }
-            soundSec.isDirty = abs(clip.gainDB) > 0.05 || clip.fadeIn.seconds > 0.001 || clip.fadeOut.seconds > 0.001 || clip.muted
-
-            let volRow = volumeRow(clip.gainDB, muted: clip.muted)
-            let fadeInRow = sliderRow("fadeIn", "Fade in", clip.fadeIn.seconds, 0...5, unit: " s", style: .unipolar, step: 0.05, defaultValue: 0)
-            let fadeOutRow = sliderRow("fadeOut", "Fade out", clip.fadeOut.seconds, 0...5, unit: " s", style: .unipolar, step: 0.05, defaultValue: 0)
-            fadeInRow.isEnabled = !clip.muted
-            fadeOutRow.isEnabled = !clip.muted
-
-            let mute = Toggle(checkboxWithTitle: "Mute this clip", target: self, action: #selector(muteChanged(_:)))
+            let someMuted = clips.contains(where: \.muted)
+            let volume = volumeRow(clip.gainDB)
+            let fadeIn = fadeRow("fadeIn", "Fade in", clip.fadeIn.seconds, mixed: mixed(\.fadeIn))
+            let fadeOut = fadeRow("fadeOut", "Fade out", clip.fadeOut.seconds, mixed: mixed(\.fadeOut))
+            for row in [volume, fadeIn, fadeOut] {
+                row.isEnabled = !clip.muted || mixed(\.muted)
+                soundSec.addFull(row)
+            }
+            soundSec.isDirty = someMuted || [volume, fadeIn, fadeOut].contains(where: \.isModified)
+            let mute = Toggle(checkboxWithTitle: count > 1 ? "Mute these clips" : "Mute this clip", target: nil, action: nil)
             mute.state = clip.muted ? .on : .off
-            controls["muted"] = mute
-
-            for v in [volRow, fadeInRow, fadeOutRow] as [NSView] {
-                soundSec.add(v)
-                v.widthAnchor.constraint(equalTo: soundSec.body.widthAnchor).isActive = true
+            register(mute, "muted") { [weak self] c in
+                guard let self else { return }
+                self.run("clip.setAudio", ["ids": self.ids, "muted": .bool((c as? NSButton)?.state == .on)])
             }
             soundSec.add(mute)
             addFull(soundSec)
         }
 
         // Fit and crop (video clips, never native text/shape layers)
-        if asset.info.video != nil, !isNativeLayer {
-            let tr = clip.transform
-            let hasCrop = tr.cropLeft > 0.001 || tr.cropRight > 0.001 || tr.cropTop > 0.001 || tr.cropBottom > 0.001
-            let fitSec = FoldingSection(key: "clip.crop", title: "Fit and crop", defaultOpen: !isCodeLayer || hasCrop, showDivider: true) { [weak self] in
-                guard let self else { return }
-                self.run("clip.setTransform", ["ids": self.ids, "fit": .string("fit"), "cropLeft": .number(0), "cropRight": .number(0), "cropTop": .number(0), "cropBottom": .number(0)])
-            }
-            fitSec.isDirty = tr.fit != .fit || hasCrop
+        if asset.info.video != nil, !isNativeLayer { buildCrop(clip, isCodeLayer: isCodeLayer) }
 
-            let fitSeg = SegmentedChoice(segments: [
-                SegmentedChoice.Segment("Fit", symbol: "arrow.down.right.and.arrow.up.left", toolTip: "Fit the whole picture inside the canvas"),
-                SegmentedChoice.Segment("Fill", symbol: "arrow.up.left.and.arrow.down.right", toolTip: "Fill the canvas, cropping edges if needed"),
-            ], selected: tr.fit == .fit ? 0 : 1, height: 26)
-            fitSeg.setAccessibilityLabel("Fit mode")
-            register(fitSeg, "fit") { [weak self] c in
-                guard let self, let seg = c as? SegmentedChoice, let idx = seg.selectedIndex else { return }
-                self.run("clip.setTransform", ["ids": self.ids, "fit": .string(idx == 0 ? "fit" : "fill")])
-            }
-            fitSec.add(fitSeg)
-            fitSeg.widthAnchor.constraint(equalTo: fitSec.body.widthAnchor).isActive = true
+        // Any single clip can show other media, a still or a title too.
+        let replace = count == 1 ? replaceMenu(asset) : nil
 
-            // On-picture crop toggle + reset button
-            let cropOnPic = SoftButton(title: "Crop on picture", target: self, action: #selector(toggleCropOnPicture))
-            cropOnPic.image = Theme.symbol("crop", 11, .medium)
-            cropOnPic.imagePosition = .imageLeading
-            cropOnPic.look = isCropModeActive ? .main : .plain
-            cropOnPic.toolTip = "Drag crop edges directly on the video preview"
-            controls["crop.onPicture"] = cropOnPic
-
-            let resetCrop = SoftButton(title: "Reset crop", target: self, action: #selector(resetCropPressed))
-            resetCrop.isHidden = !hasCrop
-            let cropActionRow = NSStackView(views: [cropOnPic, resetCrop, NSView()])
-            cropActionRow.spacing = 6
-            fitSec.add(cropActionRow)
-            cropActionRow.widthAnchor.constraint(equalTo: fitSec.body.widthAnchor).isActive = true
-
-            // Compact 2×2 scrubby % grid for exact crop values
-            func cropField(_ key: String, _ title: String, _ value: Double) -> NSView {
-                let l = label(title)
-                l.font = Theme.small
-                l.widthAnchor.constraint(equalToConstant: 44).isActive = true
-                let f = ScrubNumberField(value: (value * 100).rounded(), range: 0...90, step: 1, unit: "%", width: 58)
-                f.shy = false
-                f.defaultValue = 0
-                f.setAccessibilityLabel("Crop \(title.lowercased())")
-                f.identifier = .init(key)
-                f.onValueChange = { [weak self] pct, final in
-                    guard let self else { return }
-                    let frac = min(0.9, max(0, (pct / 100 * 1000).rounded() / 1000))
-                    if final {
-                        self.run("clip.setTransform", ["ids": self.ids, key: .number(frac)])
-                        self.owner?.endPreview()
-                    } else if var p = self.project {
-                        for id in self.selection {
-                            guard let (t, c) = try? p.locate(clip: id) else { continue }
-                            switch key {
-                            case "cropLeft": p.tracks[t].clips[c].transform.cropLeft = frac
-                            case "cropRight": p.tracks[t].clips[c].transform.cropRight = frac
-                            case "cropTop": p.tracks[t].clips[c].transform.cropTop = frac
-                            default: p.tracks[t].clips[c].transform.cropBottom = frac
-                            }
-                        }
-                        self.owner?.preview(p)
-                    }
-                }
-                controls[key] = f
-                let pair = NSStackView(views: [l, f])
-                pair.spacing = 6
-                pair.alignment = .centerY
-                return pair
-            }
-            let r1 = NSStackView(views: [cropField("cropLeft", "Left", tr.cropLeft), cropField("cropRight", "Right", tr.cropRight)])
-            let r2 = NSStackView(views: [cropField("cropTop", "Top", tr.cropTop), cropField("cropBottom", "Bottom", tr.cropBottom)])
-            r1.distribution = .fillEqually
-            r2.distribution = .fillEqually
-            r1.spacing = 12
-            r2.spacing = 12
-            let grid = NSStackView(views: [r1, r2])
-            grid.orientation = .vertical
-            grid.alignment = .leading
-            grid.spacing = 6
-            let gridCard = card(grid, inset: 8)
-            r1.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true
-            r2.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true
-            fitSec.add(gridCard)
-            gridCard.widthAnchor.constraint(equalTo: fitSec.body.widthAnchor).isActive = true
-            addFull(fitSec)
-        }
-
-        // Slip and replace (single non-image, non-native clip)
+        // Slip and replace: only what runs has other parts to slip to.
         if count == 1, !asset.isImage, !isNativeLayer {
-            let slipSec = FoldingSection(key: "clip.slip", title: "Slip and replace", defaultOpen: false, showDivider: true)
+            let slipSec = FoldingSection(key: "clip.slip", title: replace == nil ? "Slip" : "Slip and replace", defaultOpen: false, showDivider: true)
             let offsetLabel = NSTextField(labelWithString: String(format: "%.2fs", clip.sourceStart.seconds))
             offsetLabel.font = Theme.digits(11, .medium)
             offsetLabel.textColor = Theme.quiet
@@ -284,23 +215,11 @@ final class ClipInspectorView: ControlPanel {
             jog.spacing = 4
             jog.alignment = .centerY
             slipSec.add(jog)
-            if let p = project {
-                let others = p.media.filter { $0.id != asset.id && !$0.isHyperFrames && ($0.info.video != nil) == (asset.info.video != nil) }
-                if !others.isEmpty {
-                    let pop = SoftPopUp(frame: .zero, pullsDown: true)
-                    pop.addItem(withTitle: "Replace media…")
-                    for m in others {
-                        pop.addItem(withTitle: m.name)
-                        pop.lastItem?.representedObject = m.id.raw
-                    }
-                    pop.controlSize = .small
-                    pop.target = self
-                    pop.action = #selector(replaceMedia(_:))
-                    controls["replace"] = pop
-                    slipSec.add(pop)
-                }
-            }
+            if let replace { slipSec.add(replace) }
             addFull(slipSec)
+        } else if let replace {
+            let row = NSStackView(views: [replace, NSView()])
+            addFull(row)
         }
 
         // Person matte (footage only)
@@ -317,8 +236,7 @@ final class ClipInspectorView: ControlPanel {
                 guard let self, let asset = self.asset, let s = c as? SegmentedChoice, let idx = s.selectedIndex else { return }
                 self.run("media.setMatte", ["id": .string(asset.id.raw), "source": .string(["none", "vision", "imported"][idx])])
             }
-            matteSec.add(seg)
-            seg.widthAnchor.constraint(equalTo: matteSec.body.widthAnchor).isActive = true
+            matteSec.addFull(seg)
             if asset.matte != nil {
                 matteSec.add(NSStackView(views: [button("Make", #selector(matteGenerate)), button("Status", #selector(matteStatus))]))
             }
@@ -326,9 +244,20 @@ final class ClipInspectorView: ControlPanel {
         }
     }
 
-    private var isCropModeActive: Bool {
-        // Wired to PictureOverlay.mode in Commit 4; false until then.
-        owner?.playerView.overlay.isCropping == true
+    private func replaceMenu(_ asset: MediaAsset) -> NSView? {
+        let others = (project?.media ?? []).filter { $0.id != asset.id && !$0.isHyperFrames && ($0.info.video != nil) == (asset.info.video != nil) }
+        guard !others.isEmpty else { return nil }
+        let pop = SoftPopUp(frame: .zero, pullsDown: true)
+        pop.addItem(withTitle: "Replace media…")
+        for m in others {
+            pop.menu?.addItem(NSMenuItem(title: m.name, action: nil, keyEquivalent: ""))
+            pop.lastItem?.representedObject = m.id.raw
+        }
+        pop.controlSize = .small
+        pop.target = self
+        pop.action = #selector(replaceMedia(_:))
+        controls["replace"] = pop
+        return pop
     }
 
     private func slipButton(_ by: Double, _ title: String) -> SoftButton {
@@ -359,43 +288,6 @@ final class ClipInspectorView: ControlPanel {
     private var trackArg: [String: JSONValue] {
         guard let t = track, t.kind == .audio else { return [:] }
         return ["track": .string(t.id.raw)]
-    }
-
-    @objc private func toggleCropOnPicture() {
-        owner?.playerView.overlay.toggleCropMode()
-        rebuild()
-    }
-
-    @objc private func resetCropPressed() {
-        run("clip.setTransform", ["ids": ids, "cropLeft": .number(0), "cropRight": .number(0), "cropTop": .number(0), "cropBottom": .number(0)])
-    }
-
-    @objc private func sliderChanged(_ s: NSSlider) {
-        guard let key = s.identifier?.rawValue else { return }
-        if key == "gainDB" {
-            let g = fader.gain(at: s.doubleValue)
-            numericRows[key]?.0.value = g
-            numericRows[key]?.1.isModified = abs(g) > 0.05
-            guard TrackSlider.isFinal(s), g != clip?.gainDB else { return }
-            run("clip.setAudio", ["ids": ids, "gainDB": .number(g)])
-            return
-        }
-        let v = (s.doubleValue * 100).rounded() / 100
-        numericRows[key]?.0.value = v
-        numericRows[key]?.1.isModified = abs(v) > 0.001
-        guard TrackSlider.isFinal(s) else { return }
-        switch key {
-        case "speed": run("clip.setSpeed", ["ids": ids, "speed": .number(max(0.1, v))])
-        case "gainDB", "fadeIn", "fadeOut": run("clip.setAudio", ["ids": ids, key: .number(v)])
-        default: run("clip.setTransform", ["ids": ids, key: .number(v)])
-        }
-    }
-
-    @objc private func muteChanged(_ b: NSButton) { run("clip.setAudio", ["ids": ids, "muted": .bool(b.state == .on)]) }
-
-    @objc private func toggleSpeakerMute() {
-        guard let clip else { return }
-        run("clip.setAudio", ["ids": ids, "muted": .bool(!clip.muted)])
     }
 
     @objc private func slip(_ b: NSButton) {
@@ -506,73 +398,69 @@ final class ClipInspectorView: ControlPanel {
         g <= VolumeFader.standard.floor ? "-60 dB" : String(format: "%+.1f dB", g).replacingOccurrences(of: "+0.0", with: "0.0")
     }
 
-    /// Volume on an audio taper with speaker-mute icon button and fader track.
-    private func volumeRow(_ gain: Double, muted: Bool) -> NSView {
-        fader = VolumeFader.standard.covering(gain)
-        let pos = fader.position(of: gain)
-        let s = TrackSlider(value: pos, minValue: 0, maxValue: 1, target: self, action: #selector(sliderChanged(_:)))
-        s.identifier = .init("gainDB")
+    /// Volume on an audio taper.
+    private func volumeRow(_ gain: Double) -> ParameterRow {
+        let fader = VolumeFader.standard.covering(clips.map(\.gainDB).max() ?? gain)
+        self.fader = fader
+        let s = TrackSlider(value: fader.position(of: gain), minValue: 0, maxValue: 1, target: nil, action: nil)
         s.style = .taper(fader)
         s.origin = fader.position(of: 0)
-        s.detents = [fader.position(of: 0)]
         s.fineStep = 0.02
         s.coarseStep = 0.08
-        s.isEnabled = !muted
         s.setAccessibilityLabel("Volume")
-        let faderCopy = fader
-        s.valueFormatter = { Self.formatDB(faderCopy.gain(at: $0)) }
-        controls["gainDB"] = s
+        s.valueFormatter = { Self.formatDB(fader.gain(at: $0)) }
 
-        let field = ScrubNumberField(value: gain, range: fader.floor...fader.top, step: 0.5, unit: " dB", width: 58)
-        field.follow(s, unit: " dB", step: 0.5, format: Self.formatDB,
-                     toSlider: { faderCopy.position(of: $0) },
-                     fromSlider: { faderCopy.gain(at: $0) }, width: 58)
-        field.isEnabled = !muted
-        field.setAccessibilityLabel("Volume dB")
+        let field = ScrubNumberField(width: 58)
+        field.follow(s, step: 0.5, format: Self.formatDB, limits: -60...24,
+                     toSlider: { fader.position(of: $0) }, fromSlider: { fader.gain(at: $0) })
+        field.value = gain
+        field.setAccessibilityLabel("Volume value")
 
-        let speaker = SoftButton(image: Theme.symbol(muted ? "speaker.slash.fill" : "speaker.wave.2.fill", 11, .medium, muted ? "Unmute" : "Mute") ?? NSImage(),
-                                 target: self, action: #selector(toggleSpeakerMute))
-        speaker.look = .bare
-        speaker.side = 22
-        speaker.contentTintColor = muted ? Theme.wrong : Theme.quiet
-        speaker.toolTip = muted ? "Unmute clip" : "Mute clip"
-
-        let row = ParameterRow(label: "Volume", labelWidth: 64, control: s, number: field) { [weak self] in
-            self?.run("clip.setAudio", ["ids": self?.ids ?? .array([]), "gainDB": .number(0)])
+        let row = ParameterRow(label: "Volume", control: s, number: field) { [weak self] in
+            guard let self else { return }
+            self.run("clip.setAudio", ["ids": self.ids, "gainDB": .number(0)])
         }
-        row.isModified = abs(gain) > 0.05
-        row.isEnabled = !muted
-        numericRows["gainDB"] = (field, row)
-
-        let combined = NSStackView(views: [speaker, row])
-        combined.spacing = 4
-        combined.alignment = .centerY
-        return combined
+        register(s, "gainDB") { [weak self, weak field, weak row] c in
+            guard let self else { return }
+            // The number set it if both stand at the same place. Past an end of
+            // the track, or between two steps of it, only the number has the value.
+            let typed = field.flatMap { fader.position(of: $0.value) == c.doubleValue ? $0.value : nil }
+            let g = typed ?? fader.gain(at: c.doubleValue)
+            field?.value = g
+            row?.isModified = abs(g) > 0.05
+            if TrackSlider.isFinal(c) { self.run("clip.setAudio", ["ids": self.ids, "gainDB": .number(g)]) }
+        }
+        let isMixed = mixed(\.gainDB)
+        row.isModified = abs(gain) > 0.05 || isMixed
+        (s.isMixed, field.isMixed) = (isMixed, isMixed)
+        return row
     }
 
-    func sliderRow(_ key: String, _ text: String, _ value: Double, _ range: ClosedRange<Double>, unit: String,
-                   style: TrackSlider.TrackStyle = .neutral, step: Double = 0.1, defaultValue: Double = 0) -> ParameterRow {
-        let s = TrackSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(sliderChanged(_:)))
-        s.identifier = .init(key)
-        s.style = style
-        s.origin = defaultValue
-        s.fineStep = step
-        s.coarseStep = step * 5
+    /// A fade's length. Longer than 5 s can be typed.
+    private func fadeRow(_ key: String, _ text: String, _ value: Double, mixed isMixed: Bool) -> ParameterRow {
+        let s = TrackSlider(value: value, minValue: 0, maxValue: 5, target: nil, action: nil)
+        s.style = .unipolar
+        s.origin = 0
+        s.fineStep = 0.05
+        s.coarseStep = 0.25
         s.setAccessibilityLabel(text)
-        controls[key] = s
-
-        let field = ScrubNumberField(value: value, range: range, step: step, unit: unit, width: 54)
-        field.follow(s, unit: unit, step: step, width: 54)
+        s.valueFormatter = { ControlDraw.format($0) + " s" }
+        let field = ScrubNumberField(width: 54)
+        field.follow(s, unit: " s", step: 0.05, limits: 0...3600)
         field.setAccessibilityLabel("\(text) value")
-
-        let row = ParameterRow(label: text, labelWidth: 88, control: s, number: field) { [weak self] in
+        let row = ParameterRow(label: text, control: s, number: field) { [weak self] in
             guard let self else { return }
-            s.doubleValue = defaultValue
-            field.value = defaultValue
-            self.sliderChanged(s)
+            self.run("clip.setAudio", ["ids": self.ids, key: .number(0)])
         }
-        row.isModified = abs(value - defaultValue) > 0.001
-        numericRows[key] = (field, row)
+        register(s, key) { [weak self, weak field, weak row] c in
+            guard let self else { return }
+            let v = (c.doubleValue * 100).rounded() / 100
+            field?.value = v
+            row?.isModified = v > 0.001
+            if TrackSlider.isFinal(c) { self.run("clip.setAudio", ["ids": self.ids, key: .number(v)]) }
+        }
+        row.isModified = value > 0.001 || isMixed
+        (s.isMixed, field.isMixed) = (isMixed, isMixed)
         return row
     }
 

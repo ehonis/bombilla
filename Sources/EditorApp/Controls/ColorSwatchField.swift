@@ -1,11 +1,10 @@
 import AppKit
 import EditorCore
 
-/// Unified color control used across Color, Clip, Layer, Cover and Accent:
-/// a 24×24 rounded swatch (with alpha checkerboard when `showsAlpha`), an
-/// inline hex input (`#RRGGBB` / `#RRGGBBAA`), and a 24×24 eyedropper button.
+/// A color: a swatch that opens the color panel, its hex code, which can be
+/// typed, and an eyedropper.
 @MainActor
-final class ColorSwatchField: NSView, InspectorControl, NSTextFieldDelegate {
+final class ColorSwatchField: NSView, InspectorControl {
     private static weak var activeColorPanelOwner: ColorSwatchField?
 
     let swatch = SwatchButton()
@@ -67,7 +66,6 @@ final class ColorSwatchField: NSView, InspectorControl, NSTextFieldDelegate {
         swatch.setAccessibilityLabel("Color swatch")
 
         hexField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        hexField.delegate = self
         hexField.target = self
         hexField.action = #selector(hexCommitted)
         hexField.cell?.sendsActionOnEndEditing = true
@@ -103,9 +101,7 @@ final class ColorSwatchField: NSView, InspectorControl, NSTextFieldDelegate {
         swatch.showsAlpha = showsAlpha
         let h = hex
         hexField.given = h
-        if !hexField.isEditingText {
-            hexField.stringValue = h
-        }
+        if !hexField.isEditingText { hexField.stringValue = h }
         swatch.setAccessibilityValue(h)
     }
 
@@ -149,17 +145,17 @@ final class ColorSwatchField: NSView, InspectorControl, NSTextFieldDelegate {
         }
     }
 
-    @objc private func hexCommitted() {
-        applyHexText()
-    }
+    @objc private func hexCommitted() { applyHexText() }
 
-    func controlTextDidEndEditing(_ obj: Notification) {
-        applyHexText()
+    func letGo() {
+        settling?.invalidate()
+        settling = nil
+        panelTracking = false
     }
 
     private func applyHexText() {
         let raw = hexField.stringValue.trimmingCharacters(in: .whitespaces)
-        guard let parsed = RGBA(raw) else { syncDisplay(); return }
+        guard let parsed = RGBA(raw) else { hexField.stringValue = hex; return }
         let next = showsAlpha ? parsed : RGBA(r: parsed.r, g: parsed.g, b: parsed.b, a: 1)
         let changed = next != rgba
         rgba = next

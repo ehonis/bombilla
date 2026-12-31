@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before the window and the server: `post.send` is among their tools.
         accounts = makeAccounts(settings)
         posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts)
+        FoldingSection.settings = settings
         window = MainWindowController(runtime: runtime)
         NSApp.mainMenu = buildMenu()
         window.showWindow(nil)

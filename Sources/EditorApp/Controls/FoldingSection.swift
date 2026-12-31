@@ -1,10 +1,14 @@
 import AppKit
+import EditorKit
 
-/// A collapsible inspector section that remembers its open/closed state in
-/// `UserDefaults`, shows a 4 pt amber dot when any child is modified, and
-/// reveals a hover-triggered section reset button when dirty.
+/// A part of an inspector that folds. Which are open is kept in the user's
+/// settings. An amber dot marks one that holds changes, and then its reset
+/// shows under the mouse.
 @MainActor
 final class FoldingSection: NSView {
+    /// Where the open sections are kept; the app sets it before any panel is built.
+    static var settings: UserSettingsStore?
+
     let storageKey: String
     let body = NSStackView()
     private let header: FoldingHeaderView
@@ -13,7 +17,7 @@ final class FoldingSection: NSView {
     var isOpen: Bool {
         didSet {
             guard isOpen != oldValue else { return }
-            UserDefaults.standard.set(isOpen, forKey: "section.\(storageKey)")
+            try? Self.settings?.update { $0.openSections[storageKey] = isOpen }
             applyOpenState(animated: true)
             onToggle?(isOpen)
         }
@@ -32,8 +36,7 @@ final class FoldingSection: NSView {
     init(key: String, title: String, symbol: String? = nil, defaultOpen: Bool = true, showDivider: Bool = true,
          trailing: NSView? = nil, onReset: (() -> Void)? = nil) {
         self.storageKey = key
-        let saved = UserDefaults.standard.object(forKey: "section.\(key)") as? Bool
-        self.isOpen = saved ?? defaultOpen
+        self.isOpen = Self.settings?.current.openSections[key] ?? defaultOpen
         self.header = FoldingHeaderView(title: title, symbol: symbol, trailing: trailing)
         self.onReset = onReset
         super.init(frame: .zero)
@@ -42,6 +45,7 @@ final class FoldingSection: NSView {
         divider.layer?.backgroundColor = Theme.line.cgColor
         divider.isHidden = !showDivider
 
+        header.identifier = .init("section." + key)
         header.isOpen = isOpen
         header.onReset = onReset
         header.onToggle = { [weak self] in self?.isOpen.toggle() }
@@ -76,10 +80,10 @@ final class FoldingSection: NSView {
         body.addArrangedSubview(view)
     }
 
-    func setOpenWithoutSaving(_ open: Bool) {
-        guard isOpen != open else { return }
-        isOpen = open
-        applyOpenState(animated: false)
+    /// Adds `view` as wide as the section.
+    func addFull(_ view: NSView) {
+        body.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
     }
 
     private func applyOpenState(animated: Bool) {
@@ -99,13 +103,13 @@ final class FoldingSection: NSView {
 
 /// Interactive disclosure header row for `FoldingSection`.
 @MainActor
-private final class FoldingHeaderView: NSView, Hovering {
+private final class FoldingHeaderView: NSView, Hovering, TakesKeys {
     private let titleText: String
     private let symbolName: String?
     private let resetButton: SoftButton
 
     var isOpen = true { didSet { needsDisplay = true; updateAccessibility() } }
-    var isDirty = false { didSet { updateResetVisibility(); needsDisplay = true } }
+    var isDirty = false { didSet { updateResetVisibility(); updateAccessibility(); needsDisplay = true } }
     var hovered = false { didSet { updateResetVisibility(); needsDisplay = true } }
     var onToggle: (() -> Void)?
     var onReset: (() -> Void)? { didSet { updateResetVisibility() } }
@@ -166,7 +170,7 @@ private final class FoldingHeaderView: NSView, Hovering {
     }
 
     private func updateAccessibility() {
-        setAccessibilityLabel(titleText)
+        setAccessibilityLabel(titleText + (isDirty ? ", changed" : ""))
         setAccessibilityValue(isOpen ? "Expanded" : "Collapsed")
     }
 
@@ -210,6 +214,8 @@ private final class FoldingHeaderView: NSView, Hovering {
         onToggle?()
     }
 
+    func takes(_ key: String) -> Bool { key == "space" || key == "return" }
+
     override func keyDown(with e: NSEvent) {
         if e.keyCode == 49 || e.keyCode == 36 { // Space or Return
             onToggle?()
@@ -222,4 +228,5 @@ private final class FoldingHeaderView: NSView, Hovering {
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .disclosureTriangle }
+    override func accessibilityPerformPress() -> Bool { onToggle?(); return true }
 }

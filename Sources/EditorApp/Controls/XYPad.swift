@@ -1,10 +1,11 @@
 import AppKit
 
-/// A 2D spatial pad for Position (X/Y) and Mask center. Shows an aspect-matched
-/// canvas frame, center crosshair with magnetic snap, ⇧ axis lock, ⌥ fine drag,
-/// and double-click reset.
+/// A place on the canvas, for a clip or a mask. The inner frame is the canvas:
+/// what is drawn and where the pointer lands use one mapping. Drag the dot; a
+/// click elsewhere brings it there; ⇧ keeps one axis, ⌥ is fine, a
+/// double-click resets.
 @MainActor
-final class XYPad: NSControl, InspectorControl, Hovering {
+final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
     var xRange: ClosedRange<Double> = -0.5...1.5
     var yRange: ClosedRange<Double> = -0.5...1.5
     var defaultPoint = CGPoint(x: 0.5, y: 0.5) { didSet { needsDisplay = true } }
@@ -12,17 +13,10 @@ final class XYPad: NSControl, InspectorControl, Hovering {
     var aspectRatio: CGFloat = 9 / 16 { didSet { needsDisplay = true } }
     var onReset: (() -> Void)?
 
-    var point = CGPoint(x: 0.5, y: 0.5) {
-        didSet {
-            let cx = min(xRange.upperBound, max(xRange.lowerBound, Double(point.x)))
-            let cy = min(yRange.upperBound, max(yRange.lowerBound, Double(point.y)))
-            if cx != Double(point.x) || cy != Double(point.y) {
-                point = CGPoint(x: cx, y: cy)
-                return
-            }
-            needsDisplay = true
-        }
-    }
+    /// The place as stored, also when it lies outside what the pad shows.
+    var point = CGPoint(x: 0.5, y: 0.5) { didSet { isMixed = false; needsDisplay = true } }
+    /// The clips it is about are in different places.
+    var isMixed = false { didSet { if isMixed != oldValue { needsDisplay = true } } }
 
     var hovered = false { didSet { needsDisplay = true } }
     private var tracking = false { didSet { needsDisplay = true } }
@@ -31,7 +25,12 @@ final class XYPad: NSControl, InspectorControl, Hovering {
     private var lastMouse = NSPoint.zero
     private var dragMoved = false
     private var lockedAxis: Axis?
+    /// From the dot to the pointer when it was taken, so taking it does not move it.
+    private var grab = CGSize.zero
+    /// See `TrackSlider`: a click waits, in case it is half of a double-click.
+    private var clickWaits: Timer?
     private enum Axis { case x, y }
+    private static let snap: CGFloat = 0.9
 
     var isFinal: Bool { !tracking }
     var isDefault: Bool { abs(point.x - defaultPoint.x) < 0.001 && abs(point.y - defaultPoint.y) < 0.001 }
@@ -60,23 +59,26 @@ final class XYPad: NSControl, InspectorControl, Hovering {
 
     // MARK: geometry
 
-    private var padRect: NSRect { bounds.insetBy(dx: 6, dy: 6) }
+    /// Points for the whole width and height of the canvas, the same scale both ways.
+    private var canvas: NSRect {
+        let r = bounds.insetBy(dx: 6, dy: 6)
+        let spanX = CGFloat(xRange.upperBound - xRange.lowerBound), spanY = CGFloat(yRange.upperBound - yRange.lowerBound)
+        let aspect = max(0.1, aspectRatio)
+        let h = min(r.height / max(0.01, spanY), r.width / max(0.01, spanX * aspect)), w = h * aspect
+        let midX = CGFloat(xRange.lowerBound + xRange.upperBound) / 2, midY = CGFloat(yRange.lowerBound + yRange.upperBound) / 2
+        return NSRect(x: r.midX - midX * w, y: r.midY - midY * h, width: w, height: h)
+    }
 
+    /// Where a place is drawn; one outside the pad sits at its edge.
     private func screenPoint(for pt: CGPoint) -> NSPoint {
-        let r = padRect
-        let fx = (Double(pt.x) - xRange.lowerBound) / max(1e-6, xRange.upperBound - xRange.lowerBound)
-        let fy = (Double(pt.y) - yRange.lowerBound) / max(1e-6, yRange.upperBound - yRange.lowerBound)
-        return NSPoint(x: r.minX + CGFloat(fx) * r.width, y: r.minY + CGFloat(fy) * r.height)
+        let c = canvas, r = bounds.insetBy(dx: 6, dy: 6)
+        return NSPoint(x: min(r.maxX, max(r.minX, c.minX + pt.x * c.width)), y: min(r.maxY, max(r.minY, c.minY + pt.y * c.height)))
     }
 
     private func valuePoint(for p: NSPoint) -> CGPoint {
-        let r = padRect
-        let fx = min(1, max(0, Double((p.x - r.minX) / max(1, r.width))))
-        let fy = min(1, max(0, Double((p.y - r.minY) / max(1, r.height))))
-        return CGPoint(
-            x: xRange.lowerBound + fx * (xRange.upperBound - xRange.lowerBound),
-            y: yRange.lowerBound + fy * (yRange.upperBound - yRange.lowerBound)
-        )
+        let c = canvas
+        return CGPoint(x: min(xRange.upperBound, max(xRange.lowerBound, Double((p.x - c.minX) / max(1, c.width)))),
+                       y: min(yRange.upperBound, max(yRange.lowerBound, Double((p.y - c.minY) / max(1, c.height)))))
     }
 
     // MARK: drawing
@@ -93,20 +95,11 @@ final class XYPad: NSControl, InspectorControl, Hovering {
         strokeBox.lineWidth = tracking || ControlDraw.isFocused(self) ? 1.5 : 1
         strokeBox.stroke()
 
-        // Inner canvas silhouette (representing 0...1 in the range)
-        let cTopLeft = screenPoint(for: CGPoint(x: 0, y: 0))
-        let cBotRight = screenPoint(for: CGPoint(x: 1, y: 1))
-        let canvasBox = NSRect(x: cTopLeft.x, y: cTopLeft.y, width: cBotRight.x - cTopLeft.x, height: cBotRight.y - cTopLeft.y).intersection(bounds.insetBy(dx: 2, dy: 2))
-        if canvasBox.width > 6 && canvasBox.height > 6 {
-            // Adjust canvas silhouette visually to match aspect ratio inside the 0...1 box
-            let fitW = min(canvasBox.width, canvasBox.height * aspectRatio)
-            let fitH = fitW / max(0.2, aspectRatio)
-            let guide = NSRect(x: canvasBox.midX - fitW / 2, y: canvasBox.midY - fitH / 2, width: fitW, height: fitH)
-            Theme.raised.withAlphaComponent(0.7 * alpha).setFill()
-            NSBezierPath(roundedRect: guide, xRadius: 2, yRadius: 2).fill()
-            Theme.line.withAlphaComponent(alpha).setStroke()
-            NSBezierPath(roundedRect: guide, xRadius: 2, yRadius: 2).stroke()
-        }
+        let guide = NSBezierPath(roundedRect: canvas, xRadius: 2, yRadius: 2)
+        Theme.raised.withAlphaComponent(0.7 * alpha).setFill()
+        guide.fill()
+        Theme.line.withAlphaComponent(alpha).setStroke()
+        guide.stroke()
 
         // Crosshair through defaultPoint
         let mid = screenPoint(for: defaultPoint)
@@ -116,6 +109,8 @@ final class XYPad: NSControl, InspectorControl, Hovering {
         Theme.line.withAlphaComponent(alpha).setStroke()
         cross.lineWidth = 1
         cross.stroke()
+
+        guard !isMixed else { return }
 
         // Line from center to puck when offset
         let puck = screenPoint(for: point)
@@ -142,39 +137,61 @@ final class XYPad: NSControl, InspectorControl, Hovering {
 
     // MARK: mouse
 
+    private func settle() {
+        dropClick()
+        tracking = false
+        lockedAxis = nil
+        sendAction(action, to: target)
+    }
+
+    private func dropClick() {
+        clickWaits?.invalidate()
+        clickWaits = nil
+    }
+
+    func letGo() {
+        guard tracking else { return }
+        dropClick()
+        tracking = false
+        lockedAxis = nil
+        point = dragStartPoint
+    }
+
     override func mouseDown(with e: NSEvent) {
         guard isEnabled else { return }
         window?.makeFirstResponder(self)
         if e.clickCount == 2 {
-            tracking = false
             point = defaultPoint
-            sendAction(action, to: target)
+            settle()
             onReset?()
             return
         }
+        if clickWaits != nil { settle() }
         tracking = true
         dragStartPoint = point
         dragStartMouse = convert(e.locationInWindow, from: nil)
         lastMouse = dragStartMouse
         lockedAxis = nil
         dragMoved = false
-        updateFromEvent(e)
-        dragMoved = point != dragStartPoint
+        let puck = screenPoint(for: point)
+        let away = CGSize(width: dragStartMouse.x - puck.x, height: dragStartMouse.y - puck.y)
+        let onDot = !isMixed && hypot(away.width, away.height) <= 9
+        grab = onDot ? away : .zero
+        if !onDot { updateFromEvent(e) }
     }
 
     override func mouseDragged(with e: NSEvent) {
-        guard tracking else { return }
+        guard tracking, clickWaits == nil else { return }
         dragMoved = true
         updateFromEvent(e)
     }
 
     override func mouseUp(with e: NSEvent) {
-        guard tracking else { return }
-        if dragMoved { updateFromEvent(e) }
-        tracking = false
-        lockedAxis = nil
-        if dragMoved || point != dragStartPoint {
-            sendAction(action, to: target)
+        guard tracking, clickWaits == nil else { return }
+        if dragMoved { updateFromEvent(e); settle(); return }
+        guard point != dragStartPoint else { tracking = false; return }
+        clickWaits = Timer.scheduledTimer(withTimeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settle() }
         }
     }
 
@@ -183,12 +200,10 @@ final class XYPad: NSControl, InspectorControl, Hovering {
         let mods = e.modifierFlags
         var next: CGPoint
         if mods.contains(.option) {
-            let r = padRect
-            let dx = Double((p.x - lastMouse.x) / max(1, r.width)) * (xRange.upperBound - xRange.lowerBound) * 0.1
-            let dy = Double((p.y - lastMouse.y) / max(1, r.height)) * (yRange.upperBound - yRange.lowerBound) * 0.1
-            next = CGPoint(x: Double(point.x) + dx, y: Double(point.y) + dy)
+            let c = canvas
+            next = CGPoint(x: point.x + (p.x - lastMouse.x) / max(1, c.width) * 0.1, y: point.y + (p.y - lastMouse.y) / max(1, c.height) * 0.1)
         } else {
-            next = valuePoint(for: p)
+            next = valuePoint(for: NSPoint(x: p.x - grab.width, y: p.y - grab.height))
         }
         lastMouse = p
 
@@ -204,10 +219,8 @@ final class XYPad: NSControl, InspectorControl, Hovering {
         }
 
         if !mods.contains(.command), !mods.contains(.option) {
-            let defScreen = screenPoint(for: defaultPoint)
-            let curScreen = screenPoint(for: next)
-            if abs(curScreen.x - defScreen.x) < 5 { next.x = defaultPoint.x }
-            if abs(curScreen.y - defScreen.y) < 5 { next.y = defaultPoint.y }
+            if abs(next.x - defaultPoint.x) * canvas.width < Self.snap { next.x = defaultPoint.x }
+            if abs(next.y - defaultPoint.y) * canvas.height < Self.snap { next.y = defaultPoint.y }
         }
 
         next.x = CGFloat((Double(next.x) * 1000).rounded() / 1000)
@@ -220,17 +233,32 @@ final class XYPad: NSControl, InspectorControl, Hovering {
 
     // MARK: keyboard
 
+    func takes(_ key: String) -> Bool {
+        isEnabled && (ControlKeys.isArrow(key) || key == "escape" && tracking)
+    }
+
     override func keyDown(with e: NSEvent) {
         guard isEnabled else { super.keyDown(with: e); return }
         let mods = e.modifierFlags
         let step: CGFloat = mods.contains(.shift) ? 0.05 : mods.contains(.option) ? 0.002 : 0.01
         switch e.keyCode {
-        case 123: point.x -= step; sendAction(action, to: target)
-        case 124: point.x += step; sendAction(action, to: target)
-        case 126: point.y -= step; sendAction(action, to: target)
-        case 125: point.y += step; sendAction(action, to: target)
+        case 123: nudge(-step, 0)
+        case 124: nudge(step, 0)
+        case 126: nudge(0, -step)
+        case 125: nudge(0, step)
+        case 53 where tracking:
+            point = dragStartPoint
+            settle()
         default: super.keyDown(with: e)
         }
+    }
+
+    private func nudge(_ dx: CGFloat, _ dy: CGFloat) {
+        func moved(_ v: CGFloat, _ by: CGFloat, _ r: ClosedRange<Double>) -> CGFloat {
+            CGFloat(ScrubNumberField.clean(min(max(r.upperBound, Double(v)), max(min(r.lowerBound, Double(v)), Double(v + by)))))
+        }
+        point = CGPoint(x: moved(point.x, dx, xRange), y: moved(point.y, dy, yRange))
+        settle()
     }
 
     // MARK: accessibility
@@ -239,6 +267,9 @@ final class XYPad: NSControl, InspectorControl, Hovering {
     override func accessibilityRole() -> NSAccessibility.Role? { .slider }
     override func accessibilityLabel() -> String? { super.accessibilityLabel() ?? "Position" }
     override func accessibilityValue() -> Any? {
-        "X \(Int((point.x * 100).rounded()))%, Y \(Int((point.y * 100).rounded()))%"
+        isMixed ? "Different values" : "X \(Int((point.x * 100).rounded()))%, Y \(Int((point.y * 100).rounded()))%"
     }
+    /// Left and right; up and down are the Y field's.
+    override func accessibilityPerformIncrement() -> Bool { guard isEnabled else { return false }; nudge(0.01, 0); return true }
+    override func accessibilityPerformDecrement() -> Bool { guard isEnabled else { return false }; nudge(-0.01, 0); return true }
 }

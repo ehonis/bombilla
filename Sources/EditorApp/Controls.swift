@@ -314,7 +314,14 @@ class SoftField: NSTextField, Hovering {
         }
         return ok
     }
-    override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); isEditingText = false }
+    /// Return ends editing and starts it again at once, with the text selected.
+    override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); isEditingText = currentEditor() != nil }
+
+    /// Stops typing without setting what was typed.
+    func abandon() {
+        abortEditing()
+        isEditingText = false
+    }
 }
 
 /// The value beside a slider. Click it to type one.

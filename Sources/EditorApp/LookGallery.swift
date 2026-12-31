@@ -125,7 +125,6 @@ final class LookGallery: NSView {
     func look(_ name: String) -> Look? { looks[name] }
 
     /// The cached ungraded frame for the current clip, if ready.
-    var originalImage: CGImage? { pictures[""] }
 
     /// Shows the looks on this clip; nil when none is picked.
     func show(on f: Frame?, chosen name: String?) {
@@ -166,7 +165,7 @@ final class LookGallery: NSView {
         }
     }
 
-    private static func picture(_ f: Frame, _ look: Look?) async -> CGImage? {
+    static func picture(_ f: Frame, _ look: Look?) async -> CGImage? {
         var p = f.project, c = f.clip
         c.start = .zero
         c.effects = []

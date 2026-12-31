@@ -1,0 +1,210 @@
+import AppKit
+import EditorCore
+import EditorKit
+import MediaEngine
+
+/// The self-test's part on the inspector's controls, worked as a person does:
+/// text goes through the real field editor, keys through the window's queue,
+/// drags in small steps. Whatever is set is one undo step, and only one.
+/// A control that is missing fails its check.
+extension MainWindowController {
+    /// Puts a key in the app's queue, so it passes the window's key monitor.
+    func post(key code: UInt16) {
+        let text: [UInt16: String] = [36: "\r", 48: "\t", 51: "\u{7f}", 53: "\u{1b}", 123: "\u{f702}", 124: "\u{f703}", 125: "\u{f701}", 126: "\u{f700}"]
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
+                                           context: nil, characters: text[code] ?? "", charactersIgnoringModifiers: text[code] ?? "", isARepeat: false, keyCode: code) else { continue }
+            NSApp.postEvent(e, atStart: false)
+        }
+    }
+
+    func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in v: NSView, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: v.convert(p, to: nil), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    private func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+    private func steps() async -> Int { Int(await runtime.editor.session?.revision ?? 0) }
+
+    /// Clicks into a number, types and presses a key; returns the undo steps it made.
+    private func type(_ text: String, into key: String, end code: UInt16) async -> Int? {
+        guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
+        let before = await steps(), p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
+        f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
+        f.mouseUp(with: mouse(.leftMouseUp, p, in: f))
+        guard let editor = window?.firstResponder as? NSTextView, editor.delegate === f else { return nil }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        post(key: code)
+        _ = await until { await self.steps() != before }
+        await pause(0.4)
+        return await steps() - before
+    }
+
+    /// Drags a number sideways, a point at a time; returns the undo steps it made.
+    private func scrub(_ key: String, by dx: Int) async -> Int? {
+        guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
+        let before = await steps(), p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
+        f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
+        for i in 1...dx {
+            f.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: p.x + CGFloat(i), y: p.y), in: f))
+            if i % 5 == 0 { await pause(0.02) }
+        }
+        f.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: p.x + CGFloat(dx), y: p.y), in: f))
+        _ = await until { await self.steps() != before }
+        await pause(0.4)
+        return await steps() - before
+    }
+
+    func testControls(_ check: (String, Bool, String) -> Void) async throws {
+        guard let main = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first else { return check("a clip for the controls", false, "") }
+        let ids: JSONValue = .array([.string(main.id.raw)])
+        let t = main.start + Time(seconds: min(0.5, main.duration.seconds / 2)).snapped(to: .fps30)
+        _ = try await call("player.seek", ["time": .number(t.seconds)])
+        _ = await until { self.timeline.playhead == t }
+        window?.makeKeyAndOrderFront(nil)
+        try await testNumbers(main, ids, check)
+        try await testControlKeys(main, ids, check)
+        try await testCrop(main, ids, check)
+        _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
+        playerView.overlay.exitSpecialMode()
+        timeline.select([])
+    }
+
+    // MARK: numbers
+
+    private func testNumbers(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        showTab("Clip")
+        func made(_ args: [String: JSONValue]) async throws -> (layer: EntityID, clip: EntityID) {
+            let r = try await call("layer.create", args.merging(["start": .number(main.start.seconds), "duration": .number(1)]) { $1 })
+            return (EntityID(r["layer"]?["id"]?.stringValue ?? ""), EntityID(r["layer"]?["clips"]?.arrayValue?.first?["id"]?.stringValue ?? ""))
+        }
+        let title = try await made(["engine": .string("text")])
+        let page = try await made(["engine": .string("html"), "files": .object(["index.html": .string("<!DOCTYPE html><p>hit</p>")]),
+                                   "params": .array([.object(["name": .string("hit"), "kind": .string("time"), "value": .number(0.2)])])])
+        func param(_ layer: EntityID, _ name: String) async -> ParamValue? { await currentProject()?.media.first { $0.id == layer }?.layer?[name] }
+        func open(_ id: EntityID, _ key: String) async {
+            _ = await until { self.clip(self.project, id) != nil }
+            timeline.select([id])
+            _ = await until { self.lastPanelTarget == [id] && self.clipPanel.controls[key] is ScrubNumberField }
+            await pause(0.3)
+        }
+        await open(title.clip, "param.size")
+        var n = [await type("144", into: "param.size", end: 36), await type("150", into: "param.size", end: 48)]
+        var kept = await param(title.layer, "size")
+        check("a typed title size is one step, with Return and with Tab", n == [1, 1] && kept == .number(150), "\(n), \(String(describing: kept))")
+        let size = await scrub("param.size", by: 20)
+        check("a scrub over a number is one step", size == 1, "\(String(describing: size))")
+        await open(page.clip, "param.hit")
+        n = [await type("0.4", into: "param.hit", end: 36), await type("0.5", into: "param.hit", end: 48)]
+        kept = await param(page.layer, "hit")
+        check("so is a layer's time", n == [1, 1] && kept?.double == 0.5, "\(n), \(String(describing: kept))")
+
+        _ = try await call("clip.setMask", ["ids": ids, "shape": .string("rectangle"), "width": .number(0.5), "height": .number(0.6)])
+        _ = await until { self.clip(self.project, main.id)?.mask != nil }
+        timeline.select([main.id])
+        _ = await until { self.clipPanel.controls["mask.x"] != nil }
+        for key in ["mask.x", "mask.y", "mask.width", "mask.height"] {
+            let n = [await type("41%", into: key, end: 36), await type("42", into: key, end: 48)]
+            let m = clip(await currentProject(), main.id)?.mask
+            let v = ["mask.x": m?.x, "mask.y": m?.y, "mask.width": m?.width, "mask.height": m?.height][key] ?? nil
+            check("\(key): a typed number is one step, and percent", n == [1, 1] && abs((v ?? 0) - 0.42) < 1e-9, "\(n), \(String(describing: v))")
+        }
+        let wide = await scrub("mask.width", by: 20)
+        check("a scrub over the mask's width is one step", wide == 1, "\(String(describing: wide))")
+        let before = await steps()
+        await pause(2)
+        let after = await steps()
+        check("nothing goes on being set after a number was", after == before, "\(after - before) more")
+        _ = try await call("clip.remove", ["ids": .array([.string(title.clip.raw), .string(page.clip.raw)])])
+    }
+
+    // MARK: keys
+
+    private func testControlKeys(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        // Delete is the picked curve point's while there is one.
+        timeline.select([main.id])
+        showTab("Color")
+        _ = await until { self.lastPanelTarget == [main.id] }
+        inspector.showTab("Curves")
+        let curve = inspector.curveEditor
+        curve.layoutSubtreeIfNeeded()
+        func points() -> Int { inspector.shownLook?.curves["all"]?.count ?? 0 }
+        let start = curve.place([0.5, 0.5])
+        window?.makeFirstResponder(curve)
+        curve.mouseDown(with: mouse(.leftMouseDown, start, in: curve))
+        for y in [0.54, 0.58, 0.62] { curve.mouseDragged(with: mouse(.leftMouseDragged, curve.place([0.5, y]), in: curve)) }
+        curve.mouseUp(with: mouse(.leftMouseUp, curve.place([0.5, 0.62]), in: curve))
+        let drawn = await until { points() == 3 }
+        let clips = await currentProject()?.tracks.flatMap(\.clips).count
+        post(key: 51)
+        let gone = await until { points() != 3 }
+        await pause(0.4)
+        let left = await currentProject()?.tracks.flatMap(\.clips).count
+        check("Delete takes the picked curve point and leaves the clip", drawn && gone && left == clips, "drawn \(drawn), gone \(gone), clips \(clips ?? -1) then \(left ?? -1)")
+
+        // Arrows change the focused control, not the playhead.
+        showTab("Effects")
+        for id in ["scale", "rotation", "position"] {
+            _ = await until { self.effectsPanel.controls[id] != nil }
+            guard let v = effectsPanel.controls[id] else { check("arrows on \(id)", false, "no such control"); continue }
+            let at = timeline.playhead, before = await steps()
+            window?.makeFirstResponder(v)
+            post(key: 124)
+            let set = await until { await self.steps() == before + 1 }
+            await pause(0.3)
+            check("the right arrow changes the focused \(id) and leaves the playhead", set && timeline.playhead == at, "\(await steps() - before) steps, playhead \(timeline.playhead.seconds - at.seconds) s")
+        }
+        _ = try await call("clip.setTransform", ["ids": ids, "scale": .number(1), "rotation": .number(0), "x": .number(0.5), "y": .number(0.5)])
+        _ = await until { self.clip(self.project, main.id)?.transform.scale == 1 }
+        inspector.showTab("Adjust")
+    }
+
+    // MARK: crop on the picture
+
+    private func testCrop(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        showTab("Clip")
+        let view = playerView.overlay
+        func box() -> [NSPoint]? { view.outlines.first { $0.part == .clip }.map(\.corners).flatMap { $0.count == 4 ? $0 : nil } }
+        for fit in ["fit", "fill"] {
+            _ = try await call("clip.setTransform", ["ids": ids, "fit": .string(fit), "cropLeft": .number(0), "cropRight": .number(0), "cropTop": .number(0), "cropBottom": .number(0)])
+            timeline.select([main.id])
+            _ = await until { self.clip(self.project, main.id)?.transform.fit.rawValue == fit && self.timeline.selection == [main.id] }
+            view.mode = .crop
+            _ = await until { box() != nil && self.previewShown }
+            guard view.isCropping, let c = box() else { check("crop on the picture in \(fit)", false, "crop mode did not start"); continue }
+            let before = await steps(), y = (c[0].y + c[3].y) / 2
+            view.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: c[0].x, y: y), in: view))
+            var off: CGFloat = 0
+            // The first two points are a click's.
+            for d in stride(from: CGFloat(4), through: 40, by: 2) {
+                view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: c[0].x + d, y: y), in: view))
+                if Int(d) % 10 == 0 { await pause(0.05) }
+                guard let k = box() else { off = 999; break }
+                off = max(off, abs(k[0].x - c[0].x - d), abs(k[1].x - c[1].x), abs(k[0].y - c[0].y), abs(k[2].y - c[2].y))
+            }
+            check("crop in \(fit): the edge follows the pointer and the others stand still", off <= 1, "off by \(off) pt")
+            // Escape gives the drag up; the mode and the selection stay.
+            window?.makeFirstResponder(view)
+            post(key: 53)
+            let put = await until { box().map { abs($0[0].x - c[0].x) < 1 } == true }
+            view.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: c[0].x + 40, y: y), in: view))
+            await pause(0.4)
+            var n = await steps() - before
+            check("Escape in the drag sets nothing and keeps the clip selected", put && n == 0 && view.isCropping && timeline.selection == [main.id], "\(n) steps, box back \(put)")
+            view.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: c[0].x, y: y), in: view))
+            for d in stride(from: CGFloat(4), through: 40, by: 4) { view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: c[0].x + d, y: y), in: view)) }
+            view.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: c[0].x + 40, y: y), in: view))
+            _ = await until { (self.clip(await self.currentProject(), main.id)?.transform.cropLeft ?? 0) > 0 }
+            await pause(0.3)
+            n = await steps() - before
+            let tr = clip(await currentProject(), main.id)?.transform
+            check("a drag of the left edge crops the left, in one step", n == 1 && (tr?.cropLeft ?? 0) > 0.02 && tr?.cropRight == 0 && tr?.cropTop == 0, "\(n) steps, \(String(describing: tr))")
+            window?.makeFirstResponder(view)
+            post(key: fit == "fit" ? 53 : 36)
+            let out = await until { !view.isCropping && !self.previewShown }
+            check("\(fit == "fit" ? "Escape" : "Return") leaves crop mode and shows the real picture", out && timeline.selection == [main.id], "\(view.mode), preview \(previewShown)")
+        }
+        _ = try await call("clip.setTransform", ["ids": ids, "fit": .string("fit"), "cropLeft": .number(0)])
+    }
+}

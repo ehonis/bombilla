@@ -1,21 +1,32 @@
 import AppKit
 
-/// Log2-scaled speed control centered on 1×, paired with a scrubby `×` field,
-/// a 6-stop quick-preset segmented bar, and a muted resulting-duration readout.
+/// Speed: a slider with 1× in the middle, its number, the usual speeds as
+/// buttons, and how long the clip gets.
 @MainActor
 final class SteppedSpeedControl: NSView, InspectorControl {
     static let presets: [Double] = [0.25, 0.5, 1, 1.5, 2, 4]
 
     let slider = TrackSlider(value: 1, minValue: 0.1, maxValue: 4, target: nil, action: nil)
-    let numberField = ScrubNumberField(value: 1, range: 0.1...4, step: 0.05, unit: "×", width: 54)
+    let numberField = ScrubNumberField(value: 1, limits: 0.05...100, step: 0.05, unit: "×", width: 54)
     let quickStops: SegmentedChoice
     let durationLabel = NSTextField(labelWithString: "")
 
     var onChange: ((_ speed: Double, _ isFinal: Bool) -> Void)?
     var onReset: (() -> Void)?
 
-    var speed: Double = 1 {
-        didSet { syncUI() }
+    var speed: Double = 1 { didSet { syncUI() } }
+
+    /// The clips selected run at different speeds: no preset is lit, and any one sets them all.
+    func showMixed() {
+        slider.isMixed = true
+        numberField.isMixed = true
+        quickStops.selectedIndex = nil
+        durationLabel.isHidden = true
+    }
+
+    func letGo() {
+        slider.letGo()
+        numberField.letGo()
     }
 
     /// Source duration in seconds, used to show resulting duration (`"3.0s → 1.5s"`).
@@ -49,6 +60,7 @@ final class SteppedSpeedControl: NSView, InspectorControl {
         slider.fineStep = 0.05
         slider.coarseStep = 0.25
         slider.identifier = .init("speed")
+        quickStops.identifier = .init("speed.presets")
         slider.setAccessibilityLabel("Speed")
         slider.valueFormatter = { "\(ControlDraw.format($0, decimals: 2))×" }
         slider.setContentHuggingPriority(.init(100), for: .horizontal)
@@ -56,7 +68,7 @@ final class SteppedSpeedControl: NSView, InspectorControl {
         slider.target = self
         slider.action = #selector(sliderMoved)
 
-        numberField.follow(slider, unit: "×", step: 0.05, format: { "\(ControlDraw.format($0, decimals: 2))×" }, width: 54)
+        numberField.follow(slider, unit: "×", step: 0.05)
         numberField.setAccessibilityLabel("Speed value")
 
         quickStops.setAccessibilityLabel("Speed presets")
@@ -108,13 +120,13 @@ final class SteppedSpeedControl: NSView, InspectorControl {
 
     private func updateDuration() {
         guard let src = sourceDuration, src > 0 else { durationLabel.isHidden = true; return }
-        let out = src / max(0.1, speed)
+        let out = src / max(0.05, speed)
         durationLabel.stringValue = String(format: "%.1fs", out)
         durationLabel.isHidden = false
     }
 
     @objc private func sliderMoved() {
-        let v = max(0.1, (slider.doubleValue * 100).rounded() / 100)
+        let v = (slider.doubleValue * 100).rounded() / 100
         speed = v
         onChange?(v, slider.isFinal)
     }

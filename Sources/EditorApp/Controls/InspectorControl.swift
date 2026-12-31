@@ -1,14 +1,16 @@
 import AppKit
 import EditorCore
 
-/// Shared contract for every inspector control in the kit: single-undo commit
-/// semantics (`isFinal`), default-value awareness, reset hook and enablement.
+/// What every control of the kit has in common. While it is dragged `isFinal`
+/// is false and its changes are only a preview; the last one sets the value.
 @MainActor
 protocol InspectorControl: NSView {
     var isFinal: Bool { get }
     var isDefault: Bool { get }
     var onReset: (() -> Void)? { get set }
     var isEnabled: Bool { get set }
+    /// Ends a drag without setting anything: the clip it was for is gone, or Esc.
+    func letGo()
 }
 
 /// Shared drawing and color helpers for the inspector control kit.
