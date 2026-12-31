@@ -82,6 +82,8 @@ public struct Part: Codable, Equatable, Sendable, Identifiable {
     public var remote: String?
     /// The step after which it can be out has been taken: find out before sending again.
     public var committed = false
+    /// Instagram: when it was last asked to put its container out.
+    public var published: Date?
     public var sent: Date?
     /// When the platform had all of it.
     public var arrived: Date?

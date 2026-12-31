@@ -185,7 +185,7 @@ public actor Poster {
         }
         if post.parts[i].state == .unsure { try accounts.secrets.remove("upload.\(part)") }
         let goOn: (inout Part) -> Void = { p in
-            if p.state == .unsure { (p.committed, p.remote, p.link) = (false, nil, nil) }
+            if p.state == .unsure { (p.committed, p.remote, p.published, p.link) = (false, nil, nil, nil) }
             (p.state, p.message, p.finished) = (.sending, nil, nil)
         }
         try book.update(id, part, goOn)
@@ -315,7 +315,7 @@ public actor Poster {
         try? book.update(post.id, part.id) { p in
             p.progress = nil
             switch error {
-            case is TurnedDown: (p.state, p.message, p.finished, p.committed, p.remote, p.link) = (.failed, why, Date(), false, nil, nil)
+            case is TurnedDown: (p.state, p.message, p.finished, p.committed, p.remote, p.published, p.link) = (.failed, why, Date(), false, nil, nil, nil)
             // The platform has it: not being able to ask changes nothing about that.
             case _ where [.processing, .waiting].contains(p.state): if !(error is CancellationError) { p.message = "\(name) has it. How far it is could not be asked: \(why)" }
             // Never "not posted" when it can be out.

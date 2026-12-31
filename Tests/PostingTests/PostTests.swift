@@ -446,6 +446,62 @@ private actor Films {
         #expect(await d.fake.out.count == 1)
     }
 
+    /// Meta can take a while to say that it published something. Until then nobody calls it "not posted".
+    @Test(arguments: ["IN_PROGRESS", "FINISHED"]) func aSlowPublishIsWaitedFor(_ state: String) async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
+        await d.fake.set { ($0.lose, $0.lag) = (("media_publish", 1), (state, 3)) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func aVerySlowPublishIsNotKnown() async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
+        await d.fake.set { ($0.lose, $0.lag) = (("media_publish", 1), ("IN_PROGRESS", 999)) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        try await poster.check(post.id, post.parts[0].id)
+        var part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .unsure && part.message?.contains("still publishing") == true, "\(part)")
+        await d.fake.set { $0.lag.reads = 0 }
+        try await poster.check(post.id, part.id)
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .posted, "\(part)")
+        #expect(await d.fake.out.count == 1)
+    }
+
+    /// Meta says no for long enough to be believed, and it is out all the same.
+    @Test(arguments: [false, true]) func aWrongNoNeverMakesTwo(_ forgotten: Bool) async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
+        await d.fake.set { ($0.lose, $0.lag) = (("media_publish", 1), ("FINISHED", 5)) }
+        try await poster.send(post)
+        var part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && part.published != nil, "\(part)")
+        await d.fake.set { $0.vanish = forgotten }
+        try await poster.retry(post.id, part.id)
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == (forgotten ? .unsure : .posted), "\(part)")
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func aRefusalOfASecondPublishIsNotTakenForANo() async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
+        await d.fake.set { ($0.lose, $0.lag) = (("media_publish", 1), ("FINISHED", 9)) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .failed)
+        try await poster.retry(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+        #expect(await d.fake.out.count == 1)
+    }
+
     /// Looking where it stands never publishes it: after an unknown end it takes a click that says so.
     @Test func checkingDoesNotPublish() async throws {
         let d = try Desk()

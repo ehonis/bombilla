@@ -40,6 +40,8 @@ public actor FakePlatforms: Transport {
     var cut = false
     /// What Instagram says of the next video it has: IN_PROGRESS keeps it waiting, ERROR turns it down.
     var verdict = "FINISHED"
+    /// What Instagram says of a container for a while after it was published.
+    var lag: (state: String, reads: Int) = ("", 0)
     /// A published container is gone at once.
     var vanish = false
     private var containers: [String: Container] = [:]
@@ -195,6 +197,7 @@ public actor FakePlatforms: Transport {
             // Ready the second time it is asked about.
             if whole, c.state == "IN_PROGRESS" { c.asked += 1; if c.asked > 1 { c.state = verdict } }
             containers[last] = c
+            if c.media != nil, lag.reads > 0 { lag.reads -= 1; c.state = lag.state }
             return Self.json(200, ["id": last, "status_code": c.state, "status": c.state == "ERROR" ? "Error: 2207026" : c.state,
                                    "video_status": ["uploading_phase": ["status": whole ? "complete" : "in_progress", "bytes_transferred": c.data.count]]])
         }

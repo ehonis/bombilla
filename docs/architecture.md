@@ -385,7 +385,10 @@ settings folder, a draft first and the history afterwards.
 - **Instagram** gets the file from this Mac too: a container that nobody sees
   (`upload_type=resumable`), the file in one request that goes on where it broke off, a
   wait until Meta says `FINISHED`, and then `media_publish`. Only that last request puts it out. A container
-  can say whether it was published, so a lost answer is settled by asking. A caption
+  can say whether it was published, so after a lost answer it is asked: "in progress" is
+  then still on its way out, and "finished" is a no only when it stays so for close to a
+  minute. That it was asked is kept with the part, so a container Meta forgets afterwards
+  is `unsure` and never made again. A caption
   Meta dropped is told. Nothing is ever put on a public address.
 
 ## Color engine
