@@ -8,7 +8,7 @@ public enum CommandRegistry {
         AddMedia.self, SetMediaPath.self, SetMediaMatte.self, RemoveMedia.self,
         AddTrack.self, RemoveTrack.self, ReorderTrack.self, SetTrack.self,
         AddClip.self, MoveClip.self, TrimClip.self, SlipClip.self, RemoveClips.self,
-        ReplaceClipMedia.self, DuplicateClips.self, CopyClipsTo.self, NudgeClips.self, ReorderClips.self, DetachAudio.self, FreezeFrame.self,
+        ReplaceClipMedia.self, DuplicateClips.self, CopyClipsTo.self, PasteClips.self, NudgeClips.self, ReorderClips.self, DetachAudio.self, FreezeFrame.self,
         SetClipSpeed.self, SetClipAudio.self, SetClipTransform.self, SetJoinFades.self,
         SplitAt.self, DeleteToClipEdge.self, DeleteRange.self, CloseGaps.self,
         AddMarker.self, RemoveMarkers.self, SetMarker.self,

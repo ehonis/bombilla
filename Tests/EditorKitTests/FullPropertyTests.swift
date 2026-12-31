@@ -360,6 +360,7 @@ struct FullPropertyTests {
                 if prm.name == "stops" {
                     return .array((0..<Int.random(in: 0...4, using: &g)).map { _ in .string(hex()) })
                 }
+                if command == "clip.paste" { return .array(prm.name == "looks" ? p.looks.filter { _ in chance(0.5) }.compactMap { try? JSONValue(encoding: $0) } : copied()) }
                 if case .object = k { return .array((0..<Int.random(in: 0...4, using: &g)).map { _ in keyframe() }) }
                 let n = Int.random(in: chance(0.1) ? 0...0 : 1...3, using: &g)
                 return .array((0..<n).map { _ in value(prm, k, command) })
@@ -384,6 +385,24 @@ struct FullPropertyTests {
                 }
                 return .object([:])
             case .any: return .null
+            }
+        }
+
+        /// Clips as they were copied, a few changed by a careless hand.
+        mutating func copied() -> [JSONValue] {
+            (0..<Int.random(in: 0...3, using: &g)).compactMap { _ in
+                guard let t = pick(p.tracks.filter { !$0.clips.isEmpty }), var c = pick(t.clips) else { return nil }
+                if chance(0.5) { c.id = EntityID("made_\(Int.random(in: 0..<40, using: &g))") }
+                if chance(0.1) { c.start = Time(seconds: seconds()) }
+                if chance(0.1) { c.duration = Time(seconds: seconds()) }
+                if chance(0.1) { c.sourceStart = Time(seconds: seconds()) }
+                if chance(0.1) { c.gainDB = number("gainDB") }
+                if chance(0.1) { c.fadeIn = Time(seconds: seconds()) }
+                if chance(0.1) { c.transform.scale = number("scale") }
+                if chance(0.1) { c.asset = EntityID(id("asset", "clip.paste")) }
+                if chance(0.1) { c.look = EntityID(id("look", "clip.paste")) }
+                if chance(0.1) { c.anchor = EntityID(id("marker", "clip.paste")) }
+                return try? JSONValue(encoding: CopiedClip(track: chance(0.9) ? t.id : EntityID(id("track", "clip.paste")), clip: c))
             }
         }
 
