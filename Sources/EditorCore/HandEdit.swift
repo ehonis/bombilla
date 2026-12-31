@@ -51,10 +51,4 @@ public enum HandEdit {
         let by = ends ? Time.min(Time.max(delta, .zero - inward), out) : Time.max(Time.min(delta, inward), .zero - out)
         return Trim(by: by, mode: mode, limited: by != delta)
     }
-
-    /// The clip on `track` that clips dropped at `t` go in front of; nil: they
-    /// go to the end. The clips being dragged are not counted.
-    public static func dropBefore(_ t: Time, on track: Track, dragging: Set<EntityID>) -> EntityID? {
-        track.clips.first { !dragging.contains($0.id) && t < $0.start + Time(ticks: $0.duration.ticks / 2) }?.id
-    }
 }

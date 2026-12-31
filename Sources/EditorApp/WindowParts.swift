@@ -193,6 +193,8 @@ final class TimelineBar: NSView {
     let zoom = CommitSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     let landing = LandingSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
+    /// Snapping as the button shows it.
+    private var caught: Bool?
 
     init() {
         super.init(frame: .zero)
@@ -249,13 +251,19 @@ final class TimelineBar: NSView {
 
     @objc private func magnetPressed() { owner?.runBinding(tool: "ui.snap", args: .object(["on": .bool(magnet.state == .on)])) }
 
-    /// What a drag does now.
-    func show(_ mode: Landing.Mode, snapping: Bool) {
+    /// What a drag does now, and the keys that change it.
+    func show(_ mode: Landing.Mode, snapping: Bool, keys: (landing: String, snap: String)) {
         landing.mode = mode
-        guard magnet.image == nil || (magnet.state == .on) != snapping else { return }
+        landing.key = keys.landing
+        let tip = (snapping ? "Clips catch on edges, markers and the playhead" : "Clips do not catch on edges") + "\(keys.snap).\nHold ⌃ while dragging to move freely"
+        if magnet.toolTip != tip { magnet.toolTip = tip }
+        guard caught != snapping else { return }
+        caught = snapping
         magnet.state = snapping ? .on : .off
-        magnet.image = Theme.symbol("align.horizontal.left", 14, .medium, "Snapping")
-        magnet.toolTip = (snapping ? "Clips catch on edges, markers and the playhead (N)." : "Clips do not catch on edges (N).") + "\nHold ⌃ while dragging to move freely"
+        // On, two ends meet at a line and the button is lit; off, they are apart.
+        magnet.image = Theme.symbol(snapping ? "arrowtriangle.right.and.line.vertical.and.arrowtriangle.left" : "arrowtriangle.left.and.line.vertical.and.arrowtriangle.right", 13, .medium, "Snapping")
+        magnet.look = snapping ? .plain : .bare
+        magnet.contentTintColor = snapping ? Theme.you : nil
     }
 
     // Each step of the slider zooms by the same factor.

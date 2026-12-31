@@ -80,7 +80,7 @@ extension Track {
 
     /// Places clips and moves the ones in their way later: each to the first
     /// place at or after its own where it fits, in the order they had.
-    private mutating func push(_ new: [Clip]) {
+    mutating func push(_ new: [Clip]) {
         var out: [Clip] = [], cursor = Time.zero, i = 0
         out.reserveCapacity(clips.count + new.count)
         for var c in clips {

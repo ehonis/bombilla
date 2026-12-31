@@ -112,7 +112,7 @@ final class HandDrag {
     }
 
     func cancel() {
-        if let drop { t.draggingExited(drop) } else { _ = t.cancelDrag() }
+        if let drop { t.draggingExited(drop) } else if !t.cancelDrag() { t.mouseUp(with: w.mouse(.leftMouseUp, at, keys)) }
         t.keysHeld = { NSEvent.modifierFlags }
     }
 }
@@ -125,6 +125,14 @@ extension MainWindowController {
         d.letGo()
     }
 
+    /// A key pressed in the window, through the app's own events.
+    func press(_ code: UInt16, _ text: String, _ keys: NSEvent.ModifierFlags) {
+        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
+                                 context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
+        if let e { NSApp.postEvent(e, atStart: false) }
+    }
+
+    #if DEBUG
     /// `ui.dragTest`: holds a clip or a file over the timeline as the mouse would, to look at it.
     func dragTool() -> Tool {
         let w = AppBox(value: self)
@@ -140,15 +148,20 @@ extension MainWindowController {
             let keys = try args.strings("keys") ?? [], end = try args.string("end") ?? "hold"
             return try await MainActor.run {
                 let me = w.value
+                var flags: NSEvent.ModifierFlags = []
+                for k in keys {
+                    guard let f = ["cmd": NSEvent.ModifierFlags.command, "alt": .option, "ctrl": .control][k] else { throw EditorError.invalid("keys are cmd, alt and ctrl, not \(k)", parameter: "keys") }
+                    flags.formUnion(f)
+                }
+                // One mouse holds one thing.
+                if paths != nil || clip != nil { me.held?.cancel(); me.held = nil }
                 if let paths { me.held = HandDrag(me, urls: paths.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }) }
                 if let clip { me.held = HandDrag(me, clip: EntityID(clip)) }
                 guard let d = me.held else { throw EditorError.invalid("nothing is held; name a clip or paths") }
-                var flags: NSEvent.ModifierFlags = []
-                for k in keys { flags.formUnion(k == "cmd" ? .command : k == "alt" ? .option : .control) }
                 if let time { d.move(to: time, track == "above" ? .above : track == "below" ? .below : .track(EntityID(track ?? "")), flags) }
                 let plan = me.timeline.plan
                 let seen = JSONValue.object([
-                    "takes": .bool(d.takes), "says": .string([plan?.label, plan?.note].compactMap { $0 }.joined(separator: "  ")),
+                    "takes": .bool(d.takes), "says": .string([plan?.label, plan?.note, plan?.cost].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ")),
                     "snappedTo": plan?.snappedTo.map { .number($0.seconds) } ?? .null,
                     "clips": .array((plan?.project.tracks ?? []).flatMap { t in t.clips.map { .object(["id": .string($0.id.raw), "track": .string(t.id.raw), "start": .number($0.start.seconds), "end": .number($0.end.seconds)]) } }),
                 ])
@@ -160,6 +173,77 @@ extension MainWindowController {
                 return seen
             }
         }
+    }
+    #endif
+
+    /// Making room where there is some, and for several clips at once. Each is
+    /// dragged by the mouse, and whole tracks are compared.
+    private func testRoom(_ main: EntityID, _ over: EntityID, _ asset: EntityID, _ a: EntityID, _ b: EntityID, _ c: EntityID, _ o: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        func s(_ x: Double) -> Time { Time(seconds: x) }
+        func id(_ r: JSONValue) -> EntityID { EntityID(r["applied"]?.arrayValue?.first?["args"]?["id"]?.stringValue ?? "") }
+        guard let before = await currentProject() else { return }
+        // Main: a 0-4, a gap, c 8-12, a gap, e 16-18. A track of sound: bed 0-10, tap 14-14.5.
+        _ = try await call("clip.remove", ["ids": .array([.string(b.raw)]), "ripple": .bool(false)])
+        let sound = id(try await call("track.add", ["kind": .string("audio"), "name": .string("Beds")]))
+        func add(_ track: EntityID, _ start: Double, _ length: Double) async throws -> EntityID {
+            let r = try await call("clip.add", ["asset": .string(asset.raw), "track": .string(track.raw), "start": .number(start), "sourceStart": .number(5), "sourceDuration": .number(length)])
+            return id(r)
+        }
+        let e = try await add(main, 16, 2), bed = try await add(sound, 0, 10), tap = try await add(sound, 14, 0.5)
+        guard let start = await currentProject() else { return }
+        _ = await until { self.timeline.project?.tracks == start.tracks }
+        let names = [a: "a", c: "c", e: "e", o: "o", bed: "bed", tap: "tap"]
+        /// "main: a 0-4, c 8-12", every clip in its order with its whole range.
+        func told(_ p: Project?) -> String {
+            (p?.tracks ?? []).map { t in t.clips.map { k in
+                let same = clip(start, k.id).map { $0.duration == k.duration && $0.sourceStart == k.sourceStart } == true
+                return "\(names[k.id] ?? "?") \((k.start.seconds * 100).rounded() / 100)" + (same ? "" : " changed")
+            }.joined(separator: ", ") }.joined(separator: " | ")
+        }
+        /// Drags `held` from the clip `by` and says what the drag showed; the project must become just that.
+        func moved(_ name: String, _ by: EntityID, _ held: [EntityID], to t: Double, _ track: EntityID, _ keys: NSEvent.ModifierFlags = .control, _ want: String) async {
+            timeline.select(held)
+            let revision = await runtime.editor.session?.revision
+            guard let d = HandDrag(self, clip: by) else { return check(name, false, "the clip is not there") }
+            d.move(to: s(t), .track(track), keys)
+            let shown = told(timeline.shown), says = [timeline.plan?.label, timeline.plan?.note, timeline.plan?.cost].compactMap { $0 }.joined(separator: "  "), takes = d.takes
+            check(name, shown == want, "\(shown)  says \(says)")
+            d.letGo()
+            _ = await until { self.timeline.plan == nil }
+            let now = await currentProject()
+            check("  (\(name)) as shown before letting go", told(now) == shown, told(now))
+            let steps = await runtime.editor.session?.revision != revision
+            check("  (\(name)) \(takes ? "one step" : "no step")", steps == takes, "")
+            if steps { _ = handleKey("cmd+z") }
+            _ = await until { let p = await self.currentProject(); return p?.tracks == start.tracks && self.timeline.project?.tracks == start.tracks }
+        }
+        let still = "bed 0.0, tap 14.0"
+        await moved("a clip goes into a gap and nothing else moves", o, [o], to: 4.2, main, .control, "a 0.0, o 4.0, c 8.0, e 16.0 |  | \(still)")
+        await moved("a clip nudged beside a gap stays", a, [a], to: 0.4, main, .control, "a 0.0, c 8.0, e 16.0 | o 2.0 | \(still)")
+        await moved("what comes along goes to the nearer side of a long clip", o, [o, tap], to: 0, over, .control, "a 0.0, c 8.0, e 16.0 | o 0.0 | bed 0.0, tap 12.0")
+        timeline.select([])
+        // The tap would come down on the end of the bed.
+        _ = try await call("clip.move", ["id": .string(o.raw), "start": .number(6)])
+        _ = await until { self.timeline.project.flatMap { self.clip($0, o)?.start } == s(6) }
+        timeline.select([o, tap])
+        if let d = HandDrag(self, clip: o) {
+            d.move(to: s(1.4), .track(over), .control)
+            check("a sound that comes along does not push the bed away", told(timeline.shown) == "a 0.0, c 8.0, e 16.0 | o 1.4 | bed 0.0, tap 10.0", told(timeline.shown))
+            d.cancel()
+        }
+        _ = handleKey("cmd+z")
+        _ = await until { self.timeline.project?.tracks == start.tracks }
+        await moved("a selection goes together when the main clip is grabbed", a, [a, o], to: 11, main, .control, "c 4.0, a 8.0, e 12.0 | o 10.0 | \(still)")
+        await moved("clips of the main track that lay apart go side by side", a, [a, e], to: 11, main, .control, "c 4.0, a 8.0, e 12.0 | o 2.0 | \(still)")
+        await moved("covering, they keep their distance", a, [a, c], to: 1, main, [.control, .command], "a 1.0, c 9.0, e 16.0 | o 2.0 | \(still)")
+        timeline.select([])
+        // Back to three clips on the main track and one over them.
+        for _ in 0..<8 where await currentProject()?.tracks != before.tracks {
+            _ = handleKey("cmd+z")
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        _ = await until { let p = await self.currentProject(); return p?.tracks == before.tracks && self.timeline.project?.tracks == before.tracks }
+        check("undo brings everything back", await currentProject()?.tracks == before.tracks, "")
     }
 
     /// The self-test's part on what is dragged over the timeline.
@@ -199,15 +283,21 @@ extension MainWindowController {
             (p?.tracks ?? []).map { t in "\(t.name): " + t.clips.map { "\($0.id.raw.suffix(4)) \($0.start.seconds)-\($0.end.seconds)" }.joined(separator: ", ") }.joined(separator: " | ")
         }
         func at(_ p: Project?, _ id: EntityID) -> Double { clip(p, id)?.start.seconds ?? -1 }
-        /// What a drop made of the project; then one undo must bring back all of it.
-        func result(_ name: String, held: Bool = true, _ want: (Project) -> Bool) async {
-            let shown = timeline.shown?.tracks
+        /// All that can be seen of the tracks: the clips in order, with their
+        /// start, length and part of the file. Pieces of a cut get new ids.
+        func whole(_ p: Project?) -> [String] {
+            (p?.tracks ?? []).map { t in "\(t.kind) " + t.clips.map { "\($0.asset.raw) \($0.start.ticks) \($0.duration.ticks) \($0.sourceStart.ticks) \($0.sourceDuration.ticks)" }.joined(separator: ", ") }
+        }
+        /// Lets go of what is held; the project must become what was shown just
+        /// before, and one undo must bring back all of it.
+        func result(_ name: String, _ d: HandDrag? = nil, _ want: (Project) -> Bool) async {
+            let shown = whole(timeline.shown)
+            d?.letGo()
             var now: Project?
             let ok = await until { now = await self.currentProject(); return now!.tracks != start.tracks && want(now!) }
             check(name, ok, told(now))
             _ = await until { self.timeline.plan == nil && self.timeline.project?.tracks == now?.tracks }
-            if held { check("  (\(name)) as shown before letting go", now?.tracks.map { $0.clips.map(\.start) } == shown?.map { $0.clips.map(\.start) },
-                  "shown \(shown?.map { $0.clips.map(\.start.seconds) } ?? []), now \(told(now))") }
+            if d != nil { check("  (\(name)) as shown before letting go", whole(now) == shown, "shown \(shown), now \(whole(now))") }
             _ = handleKey("cmd+z")
             let back = await until { let p = await self.currentProject(); return p?.tracks == start.tracks && p?.media == start.media }
             check("  (\(name)) one undo takes it back", back, told(await currentProject()))
@@ -225,23 +315,20 @@ extension MainWindowController {
         check("they go back when it leaves", timeline.shown?.tracks == start.tracks && timeline.drop == nil, told(timeline.shown))
         d = HandDrag(self, urls: [video])
         d.move(to: s(7), .track(main))
-        d.letGo()
-        await result("over the second half of a clip it goes after it") { at($0, b) == 4 && at($0, c) == 8 + long.seconds }
+        await result("over the second half of a clip it goes after it", d) { at($0, b) == 4 && at($0, c) == 8 + long.seconds }
 
         // A picture nobody has imported, over a clip that is in the way.
         d = HandDrag(self, urls: [png])
         d.move(to: s(2.2), .track(over))
         check("on another track the clip in the way moves", at(timeline.shown, o) > 2 && at(timeline.shown, b) == 4, told(timeline.shown))
-        d.letGo()
-        await result("a new file is added and placed in one step") { $0.media.count == start.media.count + 1 && at($0, o) > 2 && at($0, b) == 4 }
+        await result("a new file is added and placed in one step", d) { $0.media.count == start.media.count + 1 && at($0, o) > 2 && at($0, b) == 4 }
 
         // Overwrite, by the switch and by ⌘.
         _ = try await call("ui.landing", ["mode": .string("overwrite")])
         check("the switch shows it", timelineBar.landing.mode == .overwrite, "")
         d = HandDrag(self, urls: [png])
         d.move(to: s(5), .track(main), .control)
-        d.letGo()
-        await result("Overwrite cuts away what it covers and moves nothing") { p in
+        await result("Overwrite cuts away what it covers and moves nothing", d) { p in
             p.duration == start.duration && at(p, c) == 10 && clip(p, c)?.end == s(12) && p.tracks.first?.clips.contains { $0.start == s(5) } == true && clip(p, b)?.end == s(5)
         }
         d = HandDrag(self, urls: [png])
@@ -252,23 +339,20 @@ extension MainWindowController {
         _ = try await call("ui.landing", [:])
         d = HandDrag(self, urls: [png])
         d.move(to: s(5), .track(main), [.option, .control])
-        d.letGo()
-        await result("⌥ goes in exactly there and splits the clip") { p in p.tracks.first?.clips.contains { $0.start == s(5) } == true && at(p, c) > 8 && p.tracks.first?.clips.count == 5 }
+        await result("⌥ goes in exactly there and splits the clip", d) { p in p.tracks.first?.clips.contains { $0.start == s(5) } == true && at(p, c) > 8 && p.tracks.first?.clips.count == 5 }
 
         // New tracks.
         d = HandDrag(self, urls: [png])
         d.move(to: s(1), .track(over))
         d.move(to: s(1), .above, .control)
         check("over the top a new track opens", timeline.openLanes == [.overlay] && timeline.plan?.note.contains("New track") == true, timeline.plan?.note ?? "")
-        d.letGo()
-        await result("dropping there makes the track and places the clip") { $0.tracks.count == start.tracks.count + 1 && $0.tracks.last?.clips.first?.start == s(1) }
+        await result("dropping there makes the track and places the clip", d) { $0.tracks.count == start.tracks.count + 1 && $0.tracks.last?.clips.first?.start == s(1) }
         if let d = HandDrag(self, clip: o) {
             d.move(to: s(6), .above, .control)
-            d.letGo()
-            await result("a clip already here goes to a new track too") { $0.tracks.count == start.tracks.count + 1 && $0.tracks.last?.clips.first?.id == o && at($0, o) == 6 }
+            await result("a clip already here goes to a new track too", d) { $0.tracks.count == start.tracks.count + 1 && $0.tracks.last?.clips.first?.id == o && at($0, o) == 6 }
         }
 
-        // Snapping: caught within 8 points, not with ⌃, not with the magnet off.
+        // Snapping: caught within 8 points, not with ⌃, not with snapping off.
         if let d = HandDrag(self, clip: o) {
             d.move(to: s(8.1), .track(over))
             check("a clip catches on an edge", timeline.plan?.snappedTo == s(8) && at(timeline.shown, o) == 8, "\(timeline.plan?.snappedTo?.seconds ?? -1)")
@@ -276,11 +360,29 @@ extension MainWindowController {
             check("⌃ lets it go", timeline.plan?.snappedTo == nil && abs(at(timeline.shown, o) - 8.1) < 0.04, "")
             _ = try await call("ui.snap", ["on": .bool(false)])
             d.move(to: s(8.1), .track(over))
-            check("so does the magnet", timeline.plan?.snappedTo == nil && timelineBar.magnet.state == .off, "")
+            check("so does the button on the bar", timeline.plan?.snappedTo == nil && timelineBar.magnet.state == .off, "")
             _ = try await call("ui.snap", [:])
             d.cancel()
-            check("Escape puts a clip back", timeline.shown?.tracks == start.tracks, told(timeline.shown))
+            check("a drag that is called off puts the clip back", timeline.shown?.tracks == start.tracks, told(timeline.shown))
         }
+        // Escape, as a key event, also with the keys down that change a drag.
+        for (name, keys) in [("Escape", NSEvent.ModifierFlags()), ("⌘ Escape", .command), ("⌥ Escape", .option), ("⌃ Escape", .control)] {
+            guard let d = HandDrag(self, clip: o) else { continue }
+            d.move(to: s(6), .track(over), keys)
+            let moved = timeline.shown?.tracks != start.tracks
+            press(53, "\u{1b}", keys)
+            let gone = await until(1) { self.timeline.drag == nil && self.timeline.plan == nil }
+            check("\(name) puts a clip back", moved && gone && timeline.shown?.tracks == start.tracks, "moved \(moved), \(told(timeline.shown))")
+            if !gone { d.cancel() }
+        }
+        // Moving over an edge catches once and stays caught, also right on it.
+        if let d = HandDrag(self, clip: o) {
+            var caught: [Time?] = []
+            for t in [7.9, 7.95, 8, 8.05, 8.1] { d.move(to: s(t), .track(over)); caught.append(timeline.plan?.snappedTo) }
+            check("an edge holds a clip while it is moved over it", caught.allSatisfy { $0 == s(8) }, "\(caught.map { $0?.seconds ?? -1 })")
+            d.cancel()
+        }
+        try await testRoom(main, over, asset, a, b, c, o, check)
 
         // At the edge of the window it scrolls, both ways.
         timeline.pixelsPerSecond = 200
@@ -314,6 +416,6 @@ extension MainWindowController {
         _ = await until { self.timeline.playhead == s(3.5) }
         mediaPanel.select([asset])
         mediaPanel.addAtPlayhead()
-        await result("the library puts footage between the clips at the playhead", held: false) { at($0, a) == 0 && at($0, b) == 4 + long.seconds }
+        await result("the library puts footage between the clips at the playhead") { at($0, a) == 0 && at($0, b) == 4 + long.seconds }
     }
 }

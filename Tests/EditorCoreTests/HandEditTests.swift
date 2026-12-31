@@ -104,13 +104,6 @@ import Testing
         #expect(throws: EditorError.self) { try run(&p, ReorderClips(ids: ["b"], before: "b")) }
     }
 
-    @Test func dropsFindTheirPlace() throws {
-        let p = try project()
-        #expect(HandEdit.dropBefore(s(1), on: p.tracks[0], dragging: ["c"]) == "a")
-        #expect(HandEdit.dropBefore(s(3), on: p.tracks[0], dragging: ["c"]) == "b")
-        #expect(HandEdit.dropBefore(s(11), on: p.tracks[0], dragging: ["a"]) == nil)
-    }
-
     @Test func movingOffTheMainTrackClosesTheGap() throws {
         var p = try project()
         try run(&p, MoveClip(id: "b", start: s(20), track: "over"))

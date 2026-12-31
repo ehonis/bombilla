@@ -103,7 +103,8 @@ public struct MoveClip: EditorCommand {
         Parameter("track", .id, "Target track; default the clip's own track"),
         Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),
         Parameter("along", .array(.id), "More clips that keep their distance to it. Those on its track go to the target track with it, the others stay on theirs"),
-        Parameter("ripple", .boolean, "Close the gap the clip leaves behind; default true when it leaves the main track for another, else false. To change the order of clips use clip.reorder"),
+        Parameter("starts", .array(.seconds), "Starts of their own for the clips in along, in the same order, instead of keeping the distance"),
+        Parameter("ripple", .boolean, "Close the gap the clip leaves behind; default true when it leaves the main track for another, else false. With along, only the main track closes. To change the order of clips use clip.reorder"),
     ])
 
     public var id: EntityID
@@ -111,11 +112,13 @@ public struct MoveClip: EditorCommand {
     public var track: EntityID?
     public var mode: PlacementMode?
     public var along: [EntityID]?
+    public var starts: [Time]?
     public var ripple: Bool?
     public var idSeed: String?
 
-    public init(id: EntityID, start: Time, track: EntityID? = nil, mode: PlacementMode? = nil, along: [EntityID]? = nil, ripple: Bool? = nil) {
+    public init(id: EntityID, start: Time, track: EntityID? = nil, mode: PlacementMode? = nil, along: [EntityID]? = nil, starts: [Time]? = nil, ripple: Bool? = nil) {
         self.along = along
+        self.starts = starts
         self.ripple = ripple
         self.id = id
         self.start = start
@@ -125,6 +128,7 @@ public struct MoveClip: EditorCommand {
 
     public mutating func prepare(in p: Project) throws {
         start = try p.snap(start, "start")
+        starts = try starts?.map { try p.snap($0, "starts") }
         idSeed = idSeed ?? IDGenerator.newSeed()
         // Decided once and stored, so an older journal keeps its meaning.
         if ripple == nil, let (ti, _) = try? p.locate(clip: id), p.tracks[ti].kind == .main, let track, track != p.tracks[ti].id { ripple = true }
@@ -135,20 +139,22 @@ public struct MoveClip: EditorCommand {
         let by = start - p.tracks[own].clips[ci].start
         let target = try track.map { try p.trackIndex($0) } ?? own
         let moving = Set([id] + (along ?? []))
+        if let starts, starts.count != along?.count { throw EditorError.invalid("starts needs one time for each clip in along", parameter: "starts") }
+        let set = Dictionary(zip(along ?? [], starts ?? []), uniquingKeysWith: { a, _ in a })
         // The track each clip goes to, and the clip as it will be there.
         var placed: [Int: [Clip]] = [:], left = Set<Int>()
         for m in moving {
             let (t, c) = try p.locate(clip: m)
             try p.tracks[t].ensureUnlocked()
             var clip = p.tracks[t].clips[c]
-            clip.start = clip.start + by
+            clip.start = m == id ? start : set[m] ?? clip.start + by
             guard clip.start >= .zero else { throw EditorError.invalid("clip \(m) would start before 0 s", parameter: "start") }
             let to = t == own ? target : t
             try p.checkAsset(try p.asset(clip.asset), fits: p.tracks[to].kind)
             placed[to, default: []].append(clip)
             left.insert(t)
         }
-        for t in left { p.tracks[t].remove(moving, ripple: t == own && ripple ?? false) }
+        for t in left { p.tracks[t].remove(moving, ripple: ripple ?? false && (p.tracks[t].kind == .main || t == own && moving.count == 1)) }
         var ids = IDGenerator(seed: idSeed!)
         for (t, clips) in placed.sorted(by: { $0.key < $1.key }) {
             try p.tracks[t].ensureUnlocked()

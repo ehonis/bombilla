@@ -83,9 +83,13 @@ import Testing
     }
 
     @Test func oldJournalsStillMoveClips() throws {
-        let old = #"{"id":"y","start":12000000000,"mode":"insert","idSeed":"ab"}"#
+        let old = #"{"id":"y","start":12,"mode":"insert","idSeed":"ab"}"#
         let c = try JSONDecoder().decode(MoveClip.self, from: Data(old.utf8))
-        #expect(c.along == nil && c.mode == .insert)
+        // Replayed as it was written: a journal is never prepared again.
+        var p = try project()
+        try c.apply(to: &p)
+        #expect(map(p, "over") == ["x 2.0-4.0", "z 10.0-12.0", "y 12.0-14.0"])
+        #expect(map(p, "main") == map(try project(), "main"))
     }
 
     // MARK: where a drag lands
@@ -97,7 +101,8 @@ import Testing
         #expect(map(try add("over", p, start: 4.5), "over") == ["x 2.0-4.0", "new0 4.0-7.0", "y 7.0-9.0", "z 10.0-12.0"])
         // In the open it lands at the mouse, and past the end of the main track at its end.
         #expect(map(try add("over", p, start: 6.5), "over") == ["x 2.0-4.0", "y 4.0-6.0", "new0 6.5-9.5", "z 10.0-12.0"])
-        #expect(map(try add("over", p, start: 8), "over") == ["x 2.0-4.0", "y 4.0-6.0", "new0 8.0-11.0", "z 11.0-13.0"])
+        // The room before z is used before z is pushed.
+        #expect(map(try add("over", p, start: 8), "over") == ["x 2.0-4.0", "y 4.0-6.0", "new0 7.0-10.0", "z 10.0-12.0"])
         #expect(map(try add("main", p, start: 30), "main").last == "new0 12.0-15.0")
     }
 
@@ -116,7 +121,7 @@ import Testing
     @Test func aClipOnATrackMakesRoomTheSameWay() throws {
         let p = try project()
         func move(_ id: EntityID, _ held: Set<EntityID>, to t: Double, mouse: Double, _ lane: Landing.Lane, _ way: Landing.Way = .init()) throws -> Project {
-            try apply(Landing.move(id, held: held, to: s(t), mouse: s(mouse), lane: lane, way, ids: .init(), in: p), to: p)
+            try apply(Landing.move(id, held: held, to: s(t), mouse: s(mouse), lane: lane, way, ids: .init(), in: p).commands, to: p)
         }
         // z goes between x and y; nothing closes where it was.
         #expect(map(try move("z", ["z"], to: 4, mouse: 4.5, .track("over")), "over") == ["x 2.0-4.0", "z 4.0-6.0", "y 6.0-8.0"])
@@ -136,11 +141,103 @@ import Testing
         #expect(try move("z", ["z"], to: 1, mouse: 1, .locked("over")) == p)
     }
 
+    /// Main: a 0-3, a gap, b 6-9. Over: t 12-15, u 20-21. Music: bed 0-10, tap 16-16.5.
+    func gapped() throws -> Project {
+        var p = makeProject()
+        p.tracks.insert(Track(id: "over", kind: .overlay, name: "Over"), at: 1)
+        for (track, id, at, length) in [("main", "a", 0.0, 3.0), ("main", "b", 6, 3), ("over", "t", 12, 3), ("over", "u", 20, 1)] {
+            try run(&p, AddClip(track: EntityID(track), asset: "cam", start: s(at), sourceDuration: s(length), id: EntityID(id)))
+        }
+        try run(&p, AddClip(track: "music", asset: "song", start: s(0), sourceDuration: s(10), id: "bed"))
+        try run(&p, AddClip(track: "music", asset: "song", start: s(16), sourceDuration: s(0.5), id: "tap"))
+        return p
+    }
+
+    func moved(_ p: Project, _ id: EntityID, _ held: Set<EntityID>, to t: Double, mouse: Double? = nil, _ lane: EntityID, _ way: Landing.Way = .init()) throws -> (move: Landing.Move, project: Project) {
+        let m = Landing.move(id, held: held, to: s(t), mouse: s(mouse ?? t + 0.5), lane: .track(lane), way, ids: .init(), in: p)
+        return (m, try apply(m.commands, to: p))
+    }
+
+    @Test func aGapIsRoom() throws {
+        let p = try gapped()
+        // What fits goes in and nothing else moves, from another track or from this one.
+        #expect(map(try moved(p, "t", ["t"], to: 3.2, "main").project, "main") == ["a 0.0-3.0", "t 3.0-6.0", "b 6.0-9.0"])
+        var q = p
+        try run(&q, AddClip(track: "main", asset: "cam", start: s(9), sourceDuration: s(3), id: "c"))
+        #expect(map(try moved(q, "c", ["c"], to: 3, mouse: 4, "main").project, "main") == ["a 0.0-3.0", "c 3.0-6.0", "b 6.0-9.0"])
+        // A longer one pushes by what is missing.
+        #expect(map(try add("main", short(p, 4), start: 4), "main") == ["a 0.0-3.0", "new0 3.0-7.0", "b 7.0-10.0"])
+        // Where the order stays as it is, nothing happens: not to the clip before the gap, nor after it.
+        #expect(try moved(p, "a", ["a"], to: 0.3, "main").move.commands.isEmpty)
+        #expect(try moved(p, "a", ["a"], to: 3.5, "main").move.commands.isEmpty)
+        #expect(try moved(p, "b", ["b"], to: 6.3, "main").move.commands.isEmpty)
+        // Held over the gap before it, a clip closes it and takes nothing along.
+        #expect(map(try moved(q, "b", ["b"], to: 3, "main").project, "main") == ["a 0.0-3.0", "b 3.0-6.0", "c 9.0-12.0"])
+    }
+
+    @Test func whatComesAlongGoesToTheNearerSide() throws {
+        let p = try gapped()
+        // The tap lands on the end of the bed: it goes after it, and the bed stays.
+        let q = try moved(p, "u", ["u", "tap"], to: 12.5, mouse: 12.6, "over").project
+        #expect(map(q, "over") == ["u 11.0-12.0", "t 12.0-15.0"])
+        #expect(map(q, "music") == ["bed 0.0-10.0", "tap 10.0-10.5"])
+        // Before 0 s there is no place: the whole group stops there.
+        #expect(map(try moved(p, "tap", ["u", "tap"], to: 0, mouse: 0.1, "music").project, "music") == ["tap 0.0-0.5", "bed 0.5-10.5"])
+    }
+
+    @Test func aSelectionStaysTogether() throws {
+        var p = try gapped()
+        try run(&p, AddClip(track: "main", asset: "cam", start: s(9), sourceDuration: s(3), id: "c"))
+        // Grabbed by the clip on the main track or by the title, both go by the same time.
+        let byMain = try moved(p, "a", ["a", "t"], to: 10.6, mouse: 11.5, "main").project
+        #expect(map(byMain, "main") == ["b 3.0-6.0", "c 6.0-9.0", "a 9.0-12.0"])
+        #expect(map(byMain, "over") == ["u 20.0-21.0", "t 21.0-24.0"])
+        let byTitle = try moved(p, "u", ["u", "tap"], to: 18, "over").project
+        #expect(map(byTitle, "over").last == "u 18.0-19.0" && map(byTitle, "music").last == "tap 14.0-14.5")
+        // Two of the main track that lay apart end up side by side, and it says so.
+        let (m, both) = try moved(p, "a", ["a", "c"], to: 6.5, mouse: 8.5, "main")
+        #expect(map(both, "main") == ["b 3.0-6.0", "a 6.0-9.0", "c 9.0-12.0"] && m.closesUp)
+        // Covering, they keep their distance.
+        let (over, far) = try moved(p, "a", ["a", "c"], to: 6, "main", .init(.overwrite))
+        #expect(map(far, "main") == ["a 6.0-9.0", "c 15.0-18.0"] && !over.closesUp)
+    }
+
+    @Test func itSaysWhatItCosts() throws {
+        let p = try gapped()
+        func told(_ id: EntityID, to t: Double, _ lane: EntityID) throws -> (String, [Landing.Loss]) {
+            let l = Landing.losses([id], p, try moved(p, id, [id], to: t, lane, .init(.overwrite)).project)
+            return (Landing.words(l, in: p), l)
+        }
+        let (cuts, one) = try told("t", to: 2, "main")
+        #expect(cuts == "Cuts cam" && one.map(\.part.range) == [TimeRange(start: s(2), duration: s(1))] && one[0].part.sourceStart == s(2))
+        #expect(try told("t", to: 6, "main").0 == "Replaces cam")
+        #expect(try told("t", to: 3, "main").0 == "")
+        #expect(try told("a", to: 5.5, "over").0 == "")
+        let split = try moved(p, "t", ["t"], to: 7, "main", .init(exact: true)).project
+        #expect(Landing.words(cuttingIn: ["t"], at: s(7), on: "main", p, split) == "Splits cam, everything after it moves")
+    }
+
+    @Test func beingThereIsCaught() {
+        let edges = [s(0), s(3), s(6)], reach = s(0.2)
+        for t in [2.94, 3, 3.06] {
+            let r = Landing.snap(s(t), s(5), to: edges, within: reach)
+            #expect(r.start == s(3) && r.caught == s(3))
+        }
+        // The end is near 6 too, but the start is there already.
+        #expect(Landing.snap(s(3), s(3.05), to: edges, within: reach).start == s(3))
+        // Until the length is known only the start catches.
+        #expect(Landing.snap(s(2.75), nil, to: [s(5.8)], within: reach).start == s(2.75))
+        #expect(Landing.snap(s(2.75), s(3), to: [s(5.8)], within: reach).start == s(2.8))
+    }
+
     @Test func everythingFindsALaneThatTakesIt() throws {
         var p = try project()
         #expect(Landing.lane(sound: false, at: .track("over"), in: p) == .track("over"))
         #expect(Landing.lane(sound: true, at: .track("over"), in: p) == .track("music"))
         #expect(Landing.lane(sound: false, at: .track("music"), in: p) == .track("main"))
+        // A title never goes into the film because a sound track was under the mouse.
+        #expect(Landing.lane(sound: false, at: .track("music"), over: true, in: p) == .track("over"))
+        #expect(Landing.lane(sound: false, at: .track("music"), own: "over", in: p) == .track("over"))
         #expect(Landing.lane(sound: false, at: .above, in: p) == .new(.overlay))
         #expect(Landing.lane(sound: true, at: .below, in: p) == .new(.audio))
         #expect(Landing.lane(sound: true, at: .above, in: p) == .track("music"))
