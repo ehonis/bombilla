@@ -367,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return model
         }
         #endif
-        return AccountsModel(Accounts(book: book, secrets: secrets)) { url in _ = await MainActor.run { NSWorkspace.shared.open(url) } }
+        return AccountsModel(Accounts(book: book, secrets: secrets)) { url in await MainActor.run { NSWorkspace.shared.open(url) } }
     }
 
     private(set) var accountsWindow: NSWindowController?

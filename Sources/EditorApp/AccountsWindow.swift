@@ -7,7 +7,7 @@ import SwiftUI
 final class AccountsModel {
     let accounts: Accounts
     /// Shows a page in the person's browser.
-    @ObservationIgnored let browse: @Sendable (URL) async -> Void
+    @ObservationIgnored let browse: @Sendable (URL) async -> Bool
 
     private(set) var list: [Account] = []
     /// Platforms whose developer app is set up, with its public id.
@@ -17,7 +17,7 @@ final class AccountsModel {
     private(set) var trouble: String?
     private var task: Task<Void, Never>?
 
-    init(_ accounts: Accounts, browse: @escaping @Sendable (URL) async -> Void) {
+    init(_ accounts: Accounts, browse: @escaping @Sendable (URL) async -> Bool) {
         (self.accounts, self.browse) = (accounts, browse)
         reload()
     }
@@ -45,9 +45,9 @@ final class AccountsModel {
                 try await accounts.connect(p, open: browse)
                 NSApp.activate()
             } catch is CancellationError {} catch { said[p] = "\(error)".capitalizedFirst }
-            guard !Task.isCancelled else { return }
-            signingIn = nil
+            // Cancelled at the last moment, the account may be there all the same.
             reload()
+            if !Task.isCancelled { signingIn = nil }
         }
     }
 
@@ -112,7 +112,7 @@ private struct PlatformCard: View {
             HStack(spacing: 8) {
                 Text(platform.name).font(.system(size: 15, weight: .semibold))
                 Spacer()
-                if model.apps[platform] != nil {
+                if model.apps[platform] != nil || settingUp {
                     Button(settingUp ? "Hide app setup" : "App setup") { settingUp.toggle() }.soft(.bare)
                 }
                 if model.signingIn == platform {
@@ -122,9 +122,9 @@ private struct PlatformCard: View {
                 } else if model.apps[platform] == nil {
                     if !settingUp { Button("Set up") { settingUp = true }.soft(.main) }
                 } else if accounts.isEmpty {
-                    Button("Connect") { model.connect(platform) }.soft(.main)
+                    Button("Connect") { model.connect(platform) }.soft(.main).disabled(model.signingIn != nil)
                 } else {
-                    Button("Add account") { model.connect(platform) }.soft(.bare)
+                    Button("Add account") { model.connect(platform) }.soft(.bare).disabled(model.signingIn != nil)
                 }
             }
             ForEach(accounts) { AccountRow(model: model, account: $0) }

@@ -34,12 +34,13 @@ public actor FakePlatforms: Transport {
     }
 
     /// The person in the browser: allows it, and is sent back.
-    public func browser(_ url: URL) async {
+    @discardableResult public func browser(_ url: URL) async -> Bool {
         let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         let code = key("code")
         codes[code] = (q["code_challenge"] ?? "", q["redirect_uri"] ?? "")
-        guard let back = URL(string: "\(q["redirect_uri"] ?? "")?code=\(code)&state=\(q["state"] ?? "")") else { return }
+        guard let back = URL(string: "\(q["redirect_uri"] ?? "")?code=\(code)&state=\(q["state"] ?? "")") else { return false }
         _ = try? await URLSession.shared.data(from: back)
+        return true
     }
 
     func send(_ r: URLRequest, body: Data?, sent: (@Sendable (Int64) -> Void)?) async throws -> Reply {

@@ -34,6 +34,9 @@ public struct PostProblem: Error, Codable, Equatable, Sendable, CustomStringConv
     /// out before a person, a file or an agent sees it.
     static func clean(_ s: String) -> String {
         s.replacingOccurrences(of: #"(?i)((?:access_|refresh_|exchange_|id_)?token|client_secret|secret|upload_id)(["']?\s*[=:]\s*["']?)[^\s&"',}]+"#, with: "$1$2…", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\b(bearer|oauth)\s+[^\s"',}]{8,}"#, with: "$1 …", options: .regularExpression)
+            // Google's refresh tokens and codes have slashes in them.
+            .replacingOccurrences(of: #"\b(1//|4/)[A-Za-z0-9_\-/]{8,}"#, with: "…", options: .regularExpression)
             .replacingOccurrences(of: #"\bcode=[^\s&"']+"#, with: "code=…", options: .regularExpression)
             .replacingOccurrences(of: #"[A-Za-z0-9_\-.|~+%]{32,}"#, with: "…", options: .regularExpression)
     }
@@ -102,9 +105,12 @@ struct Network: Transport {
             return Reply(status: r.statusCode, headers: headers, body: data)
         } catch is CancellationError {
             throw CancellationError()
-        } catch let e as URLError {
-            if e.code == .cancelled { throw CancellationError() }
+        } catch let e as PostProblem {
+            throw e
+        } catch {
             // Never the error itself: it carries the address, and with it what was in the query.
+            guard let e = error as? URLError else { throw PostProblem(.network, "the connection to \(request.url?.host ?? "the platform") was lost") }
+            if e.code == .cancelled { throw CancellationError() }
             let what = e.code == .notConnectedToInternet ? "this Mac is offline" : e.code == .timedOut ? "no answer in time" : "the connection to \(request.url?.host ?? "the platform") was lost"
             throw PostProblem(.network, what)
         }

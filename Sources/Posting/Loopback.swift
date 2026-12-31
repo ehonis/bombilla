@@ -30,8 +30,8 @@ final class Loopback: @unchecked Sendable {
             listener.stateUpdateHandler = { [weak listener] s in
                 guard !told, let listener else { return }
                 switch s {
-                case .ready: told = true; done.resume(returning: listener.port?.rawValue ?? 0)
-                case .failed, .waiting: told = true; listener.cancel(); done.resume(throwing: PostProblem(.network, "Bombilla could not listen for the browser on this Mac"))
+                case .ready where listener.port != nil: told = true; done.resume(returning: listener.port!.rawValue)
+                case .ready, .failed, .waiting: told = true; listener.cancel(); done.resume(throwing: PostProblem(.network, "Bombilla could not listen for the browser on this Mac"))
                 case .cancelled: told = true; done.resume(throwing: CancellationError())
                 default: break
                 }
@@ -42,7 +42,7 @@ final class Loopback: @unchecked Sendable {
 
     /// What the browser brought back, or an error after `timeout` seconds.
     func answer(timeout: Double) async throws -> [String: String] {
-        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(.failure(PostProblem(.cancelled, "nobody signed in within \(Int(timeout / 60)) minutes. Try again"))) }
+        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(.failure(PostProblem(.cancelled, "nobody signed in in time. Try again"))) }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in
                 queue.async { [self] in

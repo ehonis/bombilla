@@ -155,12 +155,14 @@ public actor Accounts {
     /// Opens the platform's own page in the browser and waits for the answer.
     /// Signing in to an account that is there already renews it.
     @discardableResult
-    public func connect(_ p: Platform, timeout: Double = 300, open: @Sendable (URL) async -> Void) async throws -> [Account] {
+    public func connect(_ p: Platform, timeout: Double = 300, open: @Sendable (URL) async -> Bool) async throws -> [Account] {
         let app = try app(p), state = Nonce.make(), verifier = Nonce.make(), before = signOuts[p]
         let browser = try Loopback(state: state)
         defer { browser.stop() }
         let redirect = p.redirect(port: try await browser.start())
-        await open(p.signIn.page(app, redirect: redirect, state: state, verifier: verifier))
+        guard await open(p.signIn.page(app, redirect: redirect, state: state, verifier: verifier)) else {
+            throw PostProblem(.cancelled, "no browser opened. Choose a default browser in System Settings, then try again")
+        }
         let answer = try await browser.answer(timeout: timeout)
         guard let code = answer["code"], !code.isEmpty else {
             let why = answer["error_description"] ?? answer["error_message"] ?? answer["error"] ?? ""

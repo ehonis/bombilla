@@ -116,7 +116,7 @@ struct Desk {
         let d = try Desk(), a = try await d.connect(.youtube)
         let again = Task { try await d.accounts.connect(.youtube, timeout: 10) { url in
             _ = try? await d.accounts.signOut(a.id)
-            await d.fake.browser(url)
+            return await d.fake.browser(url)
         } }
         await #expect(throws: CancellationError.self) { try await again.value }
         #expect(try d.book.accounts().isEmpty)
@@ -195,14 +195,29 @@ struct Desk {
         await #expect(throws: (any Error).self) { try await visit("/callback/?code=again&state=right") }
     }
 
+    @Test func whatAPlatformSaysLosesItsKeys() {
+        for key in ["Bearer ab.cd-efgh", "1//0gAbCd_ef/ghIJ-k", "4/0AbCdEfGh/iJ", "access_token=abc", #""refresh_token":"xyz""#, "code=12/34", "OAuth EAAG12345678"] {
+            let said = PostProblem(.refused, "no: \(key) is not valid").message
+            #expect(said.contains("…") && said.hasSuffix("is not valid"), "\(said)")
+            for piece in ["cd-efgh", "ghIJ", "0AbC", "abc", "xyz", "12/34", "EAAG"] { #expect(!said.contains(piece), "\(said)") }
+        }
+        #expect(PostProblem(.refused, "a title has at most 100 characters, 1/2 of them").message == "a title has at most 100 characters, 1/2 of them")
+    }
+
+    @Test func aBrowserThatDoesNotOpenIsTold() async throws {
+        let d = try Desk()
+        try await d.accounts.setApp(.youtube, id: "a", secret: "b")
+        await #expect(throws: PostProblem.self) { try await d.accounts.connect(.youtube) { _ in false } }
+    }
+
     @Test func aSignInThatIsGivenUpEnds() async throws {
         let d = try Desk()
         try await d.accounts.setApp(.youtube, id: "a", secret: "b")
-        let t = Task { try await d.accounts.connect(.youtube) { _ in } }
+        let t = Task { try await d.accounts.connect(.youtube) { _ in true } }
         try await Task.sleep(nanoseconds: 100_000_000)
         t.cancel()
         await #expect(throws: CancellationError.self) { try await t.value }
-        await #expect(throws: PostProblem.self) { try await d.accounts.connect(.youtube, timeout: 0.1) { _ in } }
+        await #expect(throws: PostProblem.self) { try await d.accounts.connect(.youtube, timeout: 0.1) { _ in true } }
     }
 
     @Test func noKeyReachesAFileOrATool() async throws {
