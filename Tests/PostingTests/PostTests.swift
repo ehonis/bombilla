@@ -496,6 +496,24 @@ private actor Films {
         #expect(await d.fake.out.count == 1)
     }
 
+    /// The app can close while the address of a published video is asked for.
+    @Test func whatIsOutIsNotedBeforeItsAddress() async throws {
+        let d = try Desk()
+        try await d.connect(.instagram)
+        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
+        await d.fake.set { ($0.lose, $0.lag) = (("media_publish", 1), ("FINISHED", 999)) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        await d.fake.set { ($0.lag.reads, $0.hold) = (0, "ig_lantern/media") }
+        try await poster.retry(post.id, post.parts[0].id, isNotThere: true)
+        while await d.fake.held < 1 { try await Task.sleep(nanoseconds: 1_000_000) }
+        let part = try d.posts.post(post.id).parts[0]
+        #expect(part.committed && part.message?.contains("not out") != true, "\(part)")
+        await d.fake.set { $0.hold = "" }
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+        #expect(await d.fake.out.count == 1)
+    }
+
     /// Looking where it stands never publishes it: it takes a click that says it is not there.
     @Test func checkingDoesNotPublish() async throws {
         let d = try Desk()

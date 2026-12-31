@@ -127,7 +127,7 @@ struct InstagramSender: Sender {
 
     private func publish(_ id: String, _ job: Job) async throws -> Outcome {
         let who = try job.remote(), token = try await job.token()
-        try job.keep { $0.committed = true }
+        try job.keep { ($0.committed, $0.message) = (true, "Instagram is asked to post it") }
         do {
             for n in 1... {
                 let r = try await job.web.post("\(Self.graph)/\(who)/media_publish", form: ["creation_id": id], bearer: token)
@@ -157,6 +157,8 @@ struct InstagramSender: Sender {
 
     /// It is out. Its address is nice to have, so nothing here fails.
     private func finish(_ media: String?, _ job: Job, note: String? = nil) async -> Outcome {
+        // On disk before anything else is asked: the app can close at any moment.
+        try? job.keep { $0.committed = true }
         var link: String?
         if let media, let token = try? await job.token() {
             link = try? await job.patiently { try await job.web.get("\(Self.graph)/\(media)", ["fields": "permalink"], bearer: token) }.json["permalink"]?.stringValue
