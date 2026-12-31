@@ -32,7 +32,7 @@ project, at the same time. Built for personal use.
   export there.
 - **Post it from here.** Sign in to your own YouTube, Instagram and TikTok and send a
   finished video from the app, to TikTok as a draft for your phone. An agent can
-  prepare a post; only your click sends it. [How to set it up](docs/posting.md)
+  stage a post for you to send, or post it itself where you allow that. [How to set it up](docs/posting.md)
 - **Made for real footage.** Metal rendering, and an export that re-renders only
   what changed.
 

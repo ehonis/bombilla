@@ -44,7 +44,7 @@ When a sign-in ends or a permission is missing, the account says so and has a
 2. **Write the caption once.** *Its own caption* gives one platform a different one.
 3. **Read what each card says.** A triangle stops the post and says what to change.
 4. **Look over and post…** shows account, file, caption and who can see it. Only
-   **Post** on that sheet sends anything.
+   **Post** on that sheet sends it.
 
 You can go on editing while it goes up. The Mac stays awake for it.
 
@@ -90,9 +90,26 @@ Everything you sent stays in the list on the left, with its links.
 
 ## What an agent can do
 
-An agent can prepare a post (`post_prepare`), show it to you (`ui_post`) and read what
-became of it. It cannot send one, and neither can a batch, a setting or a shortcut.
-If it changes a draft you have open, the window says so.
+An agent can stage a post (`post_prepare`), show it to you (`ui_post`) and read what
+became of it. If it changes a draft you have open, the window says so. Staging never posts.
+
+Whether it can also post is up to you, for each account, under **Bombilla › Accounts**:
+
+| Agents | What happens |
+|---|---|
+| **Only prepare posts** | You send every post. This is how it starts |
+| **Post what I have looked at** | The agent stages it, you open it in the Post window, and then you can say "post it". If the draft changes after that, you look again |
+| **Post when I say so, also unseen** | The same, and "stage and post" sends it in one go |
+
+Beside it you choose who may see what an agent posts on YouTube (private only at first; a time to
+go public counts as public) and how many it may post in 24 hours. Instagram has no private posts:
+what an agent posts there is public at once.
+
+The Mac tells you when an agent posts, and **Stop** in the Post window ends an upload that is still going. The post
+keeps who sent it and what you had said, in the agent's words. An agent cannot change these
+choices, post the same video to an account twice, or try again after something failed. Bombilla
+can only take the agent's word that you asked, so choose what you would be fine with if it
+misunderstood you.
 
 ## What is kept where
 

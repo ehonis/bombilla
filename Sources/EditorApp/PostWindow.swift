@@ -18,6 +18,11 @@ final class PostModel {
     @ObservationIgnored let poster: Poster
     let accounts: AccountsModel
     /// Asks how to export the open project; the export it returns gives the finished file.
+    /// The Post window is the one the person has in front.
+    @ObservationIgnored var inFront: () -> Bool = { false }
+    @ObservationIgnored private let onlooker: Onlooker
+    /// The open draft was looked at as it is, and agents may post it when told to.
+    private(set) var agentsMay = false
     @ObservationIgnored var export: () -> (@MainActor () async -> String?)? = { nil }
 
     private(set) var posts: [Post] = []
@@ -47,7 +52,7 @@ final class PostModel {
     private var book: PostBook { poster.book }
 
     init(_ poster: Poster, accounts: AccountsModel) {
-        (self.poster, self.accounts) = (poster, accounts)
+        (self.poster, self.accounts, onlooker) = (poster, accounts, Onlooker(accounts.accounts))
         reload()
     }
 
@@ -58,8 +63,18 @@ final class PostModel {
         while !Task.isCancelled {
             if book.stamp != stamp { reload(); accounts.reload() }
             if showsQueue { await readQueue() }
+            look()
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
+    }
+
+    /// What is in full before the person: the sheet, or the open draft as it is on disk.
+    private func look() {
+        let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
+        let any = CGEventType(rawValue: ~0)!
+        onlooker.look(at: there.filter(accounts.letsAgents), inFront: inFront(), input: Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)))
+        let may = draft.map { $0 == saved && accounts.letsAgents($0) && onlooker.has($0) } ?? false
+        if may != agentsMay { agentsMay = may }
     }
 
     private func reload() {
@@ -120,7 +135,7 @@ final class PostModel {
     func discard() {
         saving?.cancel()
         saving = nil
-        if let d = draft { try? book.discard(d.id); showsQueue = d.isQueued }
+        if let d = draft { try? book.discard(d.id); accounts.accounts.forgetSeen(d.id); showsQueue = d.isQueued }
         (draft, saved, shown, files) = (nil, nil, nil, [])
         reload()
     }
@@ -457,7 +472,7 @@ final class PostModel {
     }
 }
 
-/// File › Post: drafts, what was sent, and the one button that sends.
+/// File › Post: drafts, what was sent, and the button that sends.
 struct PostView: View {
     @Bindable var model: PostModel
     let showAccounts: () -> Void
@@ -581,6 +596,7 @@ private struct DraftView: View {
                 Button("Discard") { discarding = true }.soft(.bare)
                 Spacer()
                 if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(2) } else if let h = model.hurdle { Text(h).quiet(11).lineLimit(2).multilineTextAlignment(.trailing) }
+                else if model.agentsMay { Text("You have seen it, so an agent can post it when you say so").font(.system(size: 11)).foregroundStyle(Color(Theme.agent)).lineLimit(2).multilineTextAlignment(.trailing) }
                 if model.draft?.isQueued == true {
                     Button("Take out of the queue") { model.queueDraft(false) }.soft()
                     Button("Done") { model.openQueue() }.soft(.main)
@@ -795,6 +811,12 @@ private struct SentView: View {
                     }
                     Spacer()
                     Button("Use for a new post") { model.again(post) }.soft(.bare)
+                }
+                if let who = post.sentBy {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Posted by \(who)").font(.system(size: 11)).foregroundStyle(Color(Theme.agent))
+                        if let a = post.asked { Text("You said: \(a)").textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+                    }
                 }
                 if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)) }
                 ForEach(post.parts) { SentPart(model: model, post: post, part: $0) }

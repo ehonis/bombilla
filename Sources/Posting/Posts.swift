@@ -22,6 +22,9 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
     public var note: String?
     /// Its place in the queue: a draft that is looked over and sent together with the others there.
     public var queue: Int?
+    /// The agent that posted it, and what the person had said to it; nil: the person's own click.
+    public var sentBy: String?
+    public var asked: String?
 
     public init(id: String = Post.newID(), title: String = "", caption: String = "", parts: [Part] = [], created: Date = Date(), by: String? = nil, note: String? = nil) {
         (self.id, self.title, self.caption, self.parts, self.by, self.note) = (id, title, caption, parts, by, note)

@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var disks: DiskWatch?
     /// The person's sign-ins. The app alone has them: no tool is given this.
     private(set) var accounts: AccountsModel!
-    /// Sends posts, from the Post window's button only.
+    /// Sends posts: from the Post window's button, and for agents where the person lets them.
     private(set) var posting: PostModel!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -27,14 +27,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         runtime = EditorRuntime(settings: settings)
+        // Before the window and the server: `post.send` is among their tools.
+        accounts = makeAccounts(settings)
+        posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts)
         window = MainWindowController(runtime: runtime)
         NSApp.mainMenu = buildMenu()
         window.showWindow(nil)
         NSApp.activate()
         startServer(settings)
-        accounts = makeAccounts(settings)
         accounts.check()
-        posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts)
+        posting.inFront = { [weak self] in
+            guard NSApp.isActive, let w = self?.postWindow?.window, !w.isMiniaturized else { return false }
+            return w.isKeyWindow || w.attachedSheet?.isKeyWindow == true
+        }
+        Notices.start { [weak self] id in self?.posting.open(id); self?.showPost(nil) }
         posting.export = { [weak self] in self?.askExport("social", reveal: false) }
         Task { await posting.poster.pickUp() }
         disks = DiskWatch { [weak self] leaving in

@@ -10,6 +10,8 @@ final class AccountsModel {
     @ObservationIgnored let browse: @Sendable (URL) async -> Bool
 
     private(set) var list: [Account] = []
+    /// What agents may do with each account, as the Keychain has it.
+    private(set) var rules: [String: AgentRule] = [:]
     /// Platforms whose developer app is set up, with its public id.
     private(set) var apps: [Platform: String] = [:]
     private(set) var signingIn: Platform?
@@ -25,6 +27,7 @@ final class AccountsModel {
     func reload() {
         do {
             list = try accounts.book.accounts()
+            rules = try Dictionary(uniqueKeysWithValues: list.map { ($0.id, try accounts.agentRule($0.id)) })
             apps = Dictionary(uniqueKeysWithValues: try Platform.allCases.compactMap { p in try accounts.book.app(p).map { (p, $0) } })
             trouble = nil
         } catch { trouble = "\(error)".capitalizedFirst }
@@ -70,6 +73,19 @@ final class AccountsModel {
         reload()
     }
 
+    /// The person's choice, and only here: no tool changes it.
+    func letAgents(_ a: Account, _ rule: AgentRule) {
+        rules[a.id] = rule
+        if rule.posts != .never { Notices.ask() }
+        Task {
+            do { try await accounts.setAgentRule(a.id, rule) } catch { said[a.platform] = "\(error)".capitalizedFirst }
+            reload()
+        }
+    }
+
+    /// Whether agents may post a draft once the person has seen it.
+    func letsAgents(_ p: Post) -> Bool { !p.parts.isEmpty && p.parts.allSatisfy { rules[$0.account ?? ""].map { $0.posts != .never } == true } }
+
     func signOut(_ a: Account) {
         if signingIn == a.platform { cancel() }
         list.removeAll { $0.id == a.id }
@@ -90,7 +106,7 @@ struct AccountsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)) }
                 ForEach(Platform.allCases) { PlatformCard(model: model, platform: $0) }
-                Text("Sign-ins are kept in this Mac's Keychain. Agents see the names here, never a key.").quiet(11).padding(.horizontal, 4)
+                Text("Sign-ins are kept in this Mac's Keychain. Agents see the names and what they may do here, never a key, and cannot change it.").quiet(11).padding(.horizontal, 4)
             }
             .padding(16)
         }
@@ -127,7 +143,10 @@ private struct PlatformCard: View {
                     Button("Add account") { model.connect(platform) }.soft(.bare).disabled(model.signingIn != nil)
                 }
             }
-            ForEach(accounts) { AccountRow(model: model, account: $0) }
+            ForEach(accounts) { a in
+                AccountRow(model: model, account: a)
+                AgentRow(model: model, account: a)
+            }
             if accounts.isEmpty, !settingUp {
                 Text(model.apps[platform] == nil ? "Needs a free developer app of your own, once." : "Nobody is signed in.").quiet()
             }
@@ -163,6 +182,60 @@ private struct AccountRow: View {
             Spacer(minLength: 12)
             if account.state != .connected { Button("Reconnect") { model.connect(account.platform) }.soft(.main).disabled(model.signingIn != nil) }
             Button("Sign out") { model.signOut(account) }.soft()
+        }
+    }
+}
+
+/// What agents may do with one account.
+private struct AgentRow: View {
+    var model: AccountsModel
+    let account: Account
+
+    private var rule: AgentRule { model.rules[account.id] ?? AgentRule() }
+    private func choice<T>(_ path: WritableKeyPath<AgentRule, T>) -> Binding<T> {
+        Binding { rule[keyPath: path] } set: { var r = rule; r[keyPath: path] = $0; model.letAgents(account, r) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Agents").foregroundStyle(Color(Theme.agent))
+                Picker("What agents may do", selection: choice(\.posts)) {
+                    Text("Only prepare posts").tag(AgentRule.Posts.never)
+                    Text("Post what I have looked at").tag(AgentRule.Posts.afterLook)
+                    Text("Post when I say so, also unseen").tag(AgentRule.Posts.whenAsked)
+                }
+                if rule.posts != .never {
+                    if !account.platform.privacies.isEmpty {
+                        Picker("Who may see it", selection: choice(\.upTo)) {
+                            Text("Private only").tag(Privacy.private)
+                            Text("Up to unlisted").tag(Privacy.unlisted)
+                            Text("Also public").tag(Privacy.public)
+                        }
+                    }
+                    Picker("How many", selection: choice(\.perDay)) {
+                        ForEach([1, 3, 5, 10, 20], id: \.self) { Text("\($0) a day").tag($0) }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .labelsHidden()
+            .fixedSize(horizontal: false, vertical: true)
+            Text(words).quiet(11).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, 22)
+    }
+
+    private var words: String {
+        let out = switch account.platform {
+        case .youtube: ""
+        case .instagram: " On Instagram everything is public at once."
+        case .tiktok: " It lands in your TikTok inbox, and you post it on your phone."
+        }
+        return switch rule.posts {
+        case .never: "They stage a post, and you send it."
+        case .afterLook: "They stage a post. Once you have had it open in the Post window, you can tell them to post it. If it changes after that, you look again." + out
+        case .whenAsked: "Staging and posting stay two steps. When you tell them to stage and post in one go, it goes out without you seeing it." + out
         }
     }
 }

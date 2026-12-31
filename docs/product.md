@@ -38,4 +38,4 @@ makes is a dead end for you.**
 
 ## Not goals
 
-An account with Bombilla, telemetry, paid services, posting without the person, plug-in stores, Windows, Intel Macs.
+An account with Bombilla, telemetry, paid services, posting the person did not ask for, plug-in stores, Windows, Intel Macs.

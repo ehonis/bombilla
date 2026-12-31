@@ -3,12 +3,12 @@ import EditorKit
 import Foundation
 
 /// What an agent may do with accounts and posts. These tools get the files
-/// that hold no secret and nothing that could send.
+/// that hold no secret and nothing that could send; `post.send` is apart, in `Agents.swift`.
 public enum PostTools {
     public static func make(settings: URL) -> [Tool] {
         let book = AccountBook(directory: settings), posts = PostBook(directory: settings)
         return [
-            Tool("account.list", .read, "The person's YouTube, Instagram and TikTok accounts: who is signed in, and whether each can post. Only the person signs in, in the app under Bombilla › Accounts (ui.window accounts opens it). Never returns a key or token.") { _, _ in
+            Tool("account.list", .read, "The person's YouTube, Instagram and TikTok accounts: who is signed in, and whether each can post. `agents` is what the person lets you do there with post_send: never, afterLook (only what they have looked at) or whenAsked (also unseen, when they say so), up to which privacy, and how many in 24 hours. Only the person signs in and changes that, in the app under Bombilla › Accounts (ui.window accounts opens it). Never returns a key or token.") { _, _ in
                 let all = try book.accounts()
                 return .object(["platforms": .array(try Platform.allCases.map { p in
                     .object([
@@ -18,12 +18,19 @@ public enum PostTools {
                             var o: [String: JSONValue] = ["id": .string(a.id), "name": .string(a.name), "state": .string(a.state.rawValue)]
                             if let h = a.handle { o["handle"] = .string(h) }
                             if let w = a.problem { o["problem"] = .string(w) }
+                            let r = a.agents ?? AgentRule()
+                            var may: [String: JSONValue] = ["posts": .string(r.posts.rawValue)]
+                            if r.posts != .never {
+                                may["perDay"] = .number(Double(r.perDay))
+                                if !p.privacies.isEmpty { may["upTo"] = .string(r.upTo.rawValue) }
+                            }
+                            o["agents"] = .object(may)
                             return .object(o)
                         }),
                     ])
                 })])
             },
-            Tool("post.prepare", .manage, "Prepare a post of finished exports for the person to look at and send. It stays a draft: nothing you can call sends it, only the person's click in the Post window (ui.post shows it to them). Returns what would stop it on each platform and what to change. With id, replaces a draft that was not sent.", [
+            Tool("post.prepare", .manage, "Stage a post of finished exports. It stays a draft: this never sends anything. ui.post shows it to the person, who looks it over and sends it, or tells you to (post_send, where they allow it). Returns what would stop it on each platform and what to change. With id, replaces a draft that was not sent.", [
                 Parameter("title", .string, "Name of the post, and the title on YouTube (at most 100 characters)", required: true),
                 Parameter("caption", .string, "Caption for every platform that has none of its own; the description on YouTube"),
                 Parameter("platforms", .array(.object), "One for each platform: {\"platform\": \"\(ready)\", \"file\": path of a finished export (each can take another version: tall for Instagram, TikTok and Shorts, wide for a regular YouTube video), \"account\": id from account_list when there are several, \"caption\": its own caption, \"privacy\": YouTube only, private (default), unlisted or public, \"publishAt\": YouTube only, when it goes public, such as 2027-01-31T18:00:00Z (private until then; YouTube does it, also while this Mac is off), \"title\": YouTube only, its own title}. A Short and a long video are two entries for youtube with a file each: a tall or square video of up to 3 minutes becomes a Short", required: true),
@@ -45,7 +52,7 @@ public enum PostTools {
                 }
                 try posts.save(draft: post)
                 return .object(["id": .string(post.id), "state": .string(state(post)), "platforms": .array(said),
-                                "next": .string(post.isQueued ? "Not sent. Fix what stops it. When all are in, show the queue with ui_post and queue true: the person looks them over and sends them" : "Not sent. Fix what stops it, then show it with ui_post: the person looks at it and sends it")])
+                                "next": .string(post.isQueued ? "Not sent. Fix what stops it. When all are in, show the queue with ui_post and queue true: the person looks them over and sends them" : "Not sent. Fix what stops it, then show it with ui_post: the person looks at it and sends it, or tells you to")])
             },
             Tool("post.get", .read, "One post: a draft with what would stop it, or what became of each platform, with links.", [
                 Parameter("id", .string, "Post id", required: true),
@@ -116,6 +123,8 @@ public enum PostTools {
         var o: [String: JSONValue] = ["id": .string(p.id), "title": .string(p.title), "caption": .string(p.caption), "created": .string(p.created.ISO8601Format()), "state": .string(state(p))]
         if let b = p.by { o["preparedBy"] = .string(b) }
         if let n = p.note { o["note"] = .string(n) }
+        if let s = p.sentBy { o["postedBy"] = .string(s) }
+        if let a = p.asked { o["asked"] = .string(a) }
         return o
     }
 
