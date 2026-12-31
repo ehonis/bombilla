@@ -376,9 +376,18 @@ in one batch take about a quarter of a second.
 
 ## Editing rules worth knowing
 
-- A track never has overlapping clips. `clip_add` and `clip_move` use free
-  space by default (`mode: place`); `mode: insert` pushes later clips to make
-  room.
+- A track never has overlapping clips. `clip_add` and `clip_move` take a
+  `mode` for what is in the way: `place` (the default) needs free space, `push`
+  moves later clips only as far as needed and cuts nothing, `insert` moves all
+  later clips by the whole length and splits a clip it lands in, `overwrite` cuts
+  away what it covers and moves nothing. None of them touches another track.
+  One thing does move: a clip that `clip_move` takes off the main track leaves
+  no gap there, whatever the mode; pass `ripple` false to keep the rest in place.
+- `clip_move` with `along` moves more clips by the same distance in one step, or
+  to `starts` of their own.
+- What happens when the person drops a clip is their setting: `ui_landing`
+  (`makeRoom` or `overwrite`) and `ui_snap`, saved as `timeline.landing` and
+  `timeline.snapping`. It changes nothing about your own edits.
 - Deleting on the main track closes the gap (ripple). Other tracks keep their
   timing unless told otherwise, so music and sound effects stay where they
   were placed.

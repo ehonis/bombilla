@@ -1,0 +1,285 @@
+import AppKit
+import EditorCore
+import EditorKit
+import UniformTypeIdentifiers
+
+/// What is being dragged in from the library or Finder. Files of the library
+/// are known at once. New ones are read in the background; until then each is
+/// drawn as a clip of 3 s.
+@MainActor
+final class Incoming {
+    private(set) var items: [Landing.Item] = []
+    /// Those not in the library yet; they are added in the same step as their clips.
+    private(set) var new = Set<EntityID>()
+    /// Those whose length is still a guess.
+    private(set) var unread = Set<EntityID>()
+    private(set) var unreadable: [String] = []
+    /// Reads the new files.
+    private(set) var reading: Task<Void, Never>?
+    /// When the mouse came over the top of the tracks, on its way in.
+    var above: CFTimeInterval?
+    /// The mouse has been on a track: over the top now means a new one.
+    var inside = false
+
+    static let guess = Time(seconds: 3)
+
+    init(urls: [URL], layers: [EntityID], in p: Project, prober: any MediaProber, changed: @escaping @MainActor () -> Void) {
+        for u in urls.map(\.standardizedFileURL) {
+            if let a = p.media.first(where: { $0.layer == nil && $0.path == u.path }) {
+                if !a.isHyperFrames { items.append(.init(a)) }
+            } else if let a = Self.guessed(u) {
+                items.append(.init(a))
+                new.insert(a.id)
+            } else {
+                unreadable.append(u.lastPathComponent)
+            }
+        }
+        items += layers.compactMap { try? p.asset($0) }.map { .init($0) }
+        unread = new
+        guard !new.isEmpty else { return }
+        let files = items.map(\.asset).filter { new.contains($0.id) }
+        reading = Task { [weak self] in
+            for a in files {
+                let url = URL(fileURLWithPath: a.path)
+                let info = try? await prober.probe(url), print = try? Editor.fingerprint(url)
+                guard let self, !Task.isCancelled else { return }
+                if let info, let print {
+                    learn(a.id, info, print)
+                } else {
+                    items.removeAll { $0.asset.id == a.id }
+                    new.remove(a.id)
+                    unreadable.append(a.name)
+                }
+                changed()
+            }
+        }
+    }
+
+    private func learn(_ id: EntityID, _ info: MediaInfo, _ fingerprint: String) {
+        guard let i = items.firstIndex(where: { $0.asset.id == id }) else { return }
+        items[i].asset.info = info
+        items[i].asset.fingerprint = fingerprint
+        unread.remove(id)
+        items[i].asset.kind = info.video?.codec.hasPrefix("image/") == true ? .image : .file
+    }
+
+    /// What a file looks like from its name alone.
+    private static func guessed(_ u: URL) -> MediaAsset? {
+        let type = UTType(filenameExtension: u.pathExtension)
+        if u.hasDirectoryPath || type?.conforms(to: .text) == true { return nil }
+        let sound = type?.conforms(to: .audio) == true, image = type?.conforms(to: .image) == true
+        let info = MediaInfo(duration: image ? MediaAsset.stillDuration : guess,
+                             video: sound ? nil : VideoInfo(width: 1920, height: 1080, frameRate: image ? 0 : 30, codec: image ? "image/\(u.pathExtension)" : "unknown"),
+                             audio: sound ? AudioInfo(sampleRate: 48000, channels: 2, codec: "unknown") : nil)
+        return MediaAsset(id: .random("media"), path: u.path, name: u.lastPathComponent, fingerprint: "", info: info, kind: image ? .image : .file)
+    }
+
+    /// What can be placed in `p`, and what of it goes into the library first.
+    /// A file that got there meanwhile, or came twice, is used from there.
+    func ready(in p: Project) -> (items: [Landing.Item], added: [MediaAsset]) {
+        var known: [String: MediaAsset] = [:], added: [MediaAsset] = [], out: [Landing.Item] = []
+        for a in p.media where a.layer == nil && known[a.path] == nil { known[a.path] = a }
+        for i in items where p.usualLength(of: i.asset) > .zero {
+            if !new.contains(i.asset.id) {
+                if p.media.contains(where: { $0.id == i.asset.id }) { out.append(i) }
+            } else if let a = known[i.asset.path] {
+                out.append(.init(a, clip: i.clip))
+            } else {
+                known[i.asset.path] = i.asset
+                added.append(i.asset)
+                out.append(i)
+            }
+        }
+        return (out, added)
+    }
+
+    /// The commands that bring in what is new and place all of it.
+    func commands(in p: Project, _ place: ([Landing.Item]) -> [any EditorCommand]) -> [any EditorCommand] {
+        let (items, added) = ready(in: p), placed = place(items)
+        return placed.isEmpty ? [] : (added.isEmpty ? [] : [AddMedia(assets: added)]) + placed
+    }
+
+    /// The files that are left out, and why.
+    func trouble(in p: Project) -> String? {
+        let short = items.filter { p.usualLength(of: $0.asset) <= .zero }.map(\.asset.name)
+        func say(_ names: [String], _ one: String, _ many: String) -> String? {
+            names.first.map { names.count == 1 ? "\($0) \(one)" : "\($0) and \(names.count - 1) more \(many)" }
+        }
+        let all = [say(unreadable, "cannot be read as video, sound or a picture", "cannot be read as video, sound or pictures"),
+                   say(short, "is shorter than one frame", "are shorter than one frame")].compactMap { $0 }
+        return all.isEmpty ? nil : all.joined(separator: "\n")
+    }
+}
+
+extension TimelineView {
+    /// Returns what the drag may do, whichever keys are held: files stay where they are.
+    private func answer(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let plan, !plan.commands.isEmpty else { return [] }
+        return [.copy, .generic, .link, .move].first { sender.draggingSourceOperationMask.contains($0) } ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let project, let owner, drag == nil else { return [] }
+        let board = sender.draggingPasteboard
+        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let layers = (board.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }.map { EntityID($0) }
+        guard !urls.isEmpty || !layers.isEmpty else { return [] }
+        endDrag()
+        beginDrag()
+        drop = Incoming(urls: urls, layers: layers, in: project, prober: owner.runtime.editor.prober) { [weak self] in self?.dropLearned() }
+        findFilms()
+        loadWaveforms()
+        // The clip itself is drawn in the timeline; the picture under the mouse would hide it.
+        sender.enumerateDraggingItems(options: [], for: self, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in item.imageComponentsProvider = nil }
+        startTicking()
+        return draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard drop != nil else { return [] }
+        mouseInWindow = sender.draggingLocation
+        modifiers = keysHeld()
+        followMouse()
+        return answer(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { cancelDrop() }
+
+    /// Escape and drags that end elsewhere; a drop has taken `drop` by then.
+    override func draggingEnded(_ sender: NSDraggingInfo) { cancelDrop() }
+
+    private func cancelDrop() {
+        guard let drop else { return }
+        drop.reading?.cancel()
+        self.drop = nil
+        endDrag()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { drop != nil }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        _ = draggingUpdated(sender)
+        guard let drop, let owner else { return false }
+        guard plan?.commands.isEmpty == false else {
+            cancelDrop()
+            return false
+        }
+        let at = dropPoint(), count = dragCount, session = owner.openSession
+        self.drop = nil
+        // The result stays on screen until the project has it.
+        openLanes = []
+        if let plan { show(plan.landed, glides: true) }
+        Task {
+            await drop.reading?.value
+            // Made again from what the files turned out to be and the project as it is now.
+            if await owner.perform(in: session, { p in drop.commands(in: p) { at.commands($0, unread: drop.unread, in: p) } }) {
+                select(drop.items.map(\.clip).filter { c in project?.tracks.contains { $0.clips.contains { $0.id == c } } == true })
+                if let p = project, let trouble = drop.trouble(in: p) { owner.show(trouble) }
+            }
+            if dragCount == count { endDrag() }
+        }
+        return true
+    }
+
+    /// A file has been read: its clip gets its real length and picture.
+    private func dropLearned() {
+        findFilms()
+        guard drop != nil else { return }
+        followMouse()
+    }
+
+    /// Where the mouse holds the files, kept to work it out again when they are read.
+    struct DropPoint {
+        var want: Time, place: Landing.Place, way: Landing.Way, ids: Landing.IDs
+        /// The mouse is over the sound tracks.
+        var sound: Bool
+        /// What it may catch on, within this reach; nothing while snapping is off.
+        var points: [Time], reach: Time
+
+        /// The one the drop is held by: of the kind of track under the mouse.
+        func lead(_ items: [Landing.Item]) -> Landing.Item? { items.first { $0.sound == sound } ?? items.first }
+
+        /// Where the first of them starts. An end catches only once it is known.
+        func start(_ items: [Landing.Item], unread: Set<EntityID>, in p: Project) -> (start: Time, caught: Time?) {
+            Landing.snap(want, lead(items).flatMap { unread.contains($0.asset.id) ? nil : p.usualLength(of: $0.asset) }, to: points, within: reach)
+        }
+
+        func lane(sound: Bool, _ items: [Landing.Item], in p: Project) -> Landing.Lane {
+            Landing.lane(sound: sound, at: place, over: !sound && items.allSatisfy { $0.sound || $0.over }, in: p)
+        }
+
+        func commands(_ items: [Landing.Item], unread: Set<EntityID>, in p: Project) -> [any EditorCommand] {
+            Landing.add(items, at: start(items, unread: unread, in: p).start, mouse: want, way, ids: ids, in: p) { lane(sound: $0, items, in: p) }
+        }
+    }
+
+    private func dropPoint() -> DropPoint {
+        let place = dropPlace()
+        let sound = switch place { case .above: false; case .below: true; case .track(let id): rows.first { $0.track.id == id }?.track.kind == .audio }
+        return DropPoint(want: Time.max(.zero, freeTime(atX: dragPoint.x)), place: place, way: way, ids: ids, sound: sound, points: snaps ? snapPoints(excluding: []) : [], reach: snapReach)
+    }
+
+    /// Coming in from the library the mouse crosses the ruler; only once it
+    /// rests there, or comes back up, does it ask for a new track.
+    private func dropPlace() -> Landing.Place {
+        let there = place(atY: dragPoint.y)
+        guard let drop, there == .above, !drop.inside, !openLanes.contains(.overlay) else {
+            drop?.inside = true
+            return there
+        }
+        let now = CACurrentMediaTime(), since = drop.above ?? now
+        drop.above = since
+        guard now - since < 0.3 else { return there }
+        return rows.first { $0.track.kind != .audio }.map { .track($0.track.id) } ?? there
+    }
+
+    /// Works out where everything would land if the mouse were let go now.
+    func dropPlan(_ p: Project) -> Plan? {
+        guard let drop else { return nil }
+        let at = dropPoint(), (items, added) = drop.ready(in: p), clips = Set(items.map(\.clip))
+        guard let lead = at.lead(items) else {
+            var out = Plan(project: p, clips: [])
+            out.limited = true
+            out.label = drop.trouble(in: p) ?? "Nothing here can be placed"
+            return out
+        }
+        // The files at the mouse, small enough to see whole however close the timeline is.
+        func hand(on track: EntityID, in q: Project) -> [Held] {
+            var start = at.want, room: CGFloat = 180, out: [Held] = []
+            for i in items where i.sound == lead.sound && room > 12 {
+                let d = q.usualLength(of: i.asset), w = min(room, CGFloat(d.seconds) * pps)
+                out.append(Held(clip: Clip(id: i.clip, asset: i.asset.id, start: start, duration: d, sourceStart: .zero, sourceDuration: d), track: track, width: w))
+                start = start + d
+                room -= w
+            }
+            return out
+        }
+        for sound in Set(items.map(\.sound)) {
+            guard case .locked(let t) = at.lane(sound: sound, items, in: p) else { continue }
+            var q = p
+            q.media += added
+            var out = Plan(project: q, clips: clips, lifted: true)
+            out.hand = hand(on: t, in: q)
+            out.refused = t
+            out.label = "Track is locked"
+            return out
+        }
+        guard let done = applied(drop.commands(in: p) { at.commands($0, unread: drop.unread, in: p) }, to: p), let (t, k) = try? done.project.locate(clip: lead.clip) else { return Plan(project: p, clips: []) }
+        var out = Plan(project: done.project, clips: clips, lifted: true)
+        out.commands = done.commands
+        let track = done.project.tracks[t], landed = track.clips[k], (start, caught) = at.start(items, unread: drop.unread, in: p)
+        if landed.start == start { out.snappedTo = caught }
+        let same = items.filter { $0.sound == lead.sound }
+        var words = [same.count > 1 ? "\(same.count) clips" : String(format: "%.2f s", landed.duration.seconds)]
+        // Pictures and sounds land on tracks of their own: say where the others go.
+        if let other = items.first(where: { $0.sound != lead.sound }), let (a, b) = try? done.project.locate(clip: other.clip) {
+            let to = done.project.tracks[a]
+            words.insert("On \(track.name)", at: 0)
+            words.append("\(other.sound ? "Sound" : "Picture") at \(MainWindowController.format(to.clips[b].start)) on \(to.name.isEmpty ? "a new track" : to.name)")
+        }
+        if items.count < drop.items.count { words.append("\(drop.items.count - items.count) left out") }
+        tell(&out, p, lead.clip, words)
+        if isFar(at.want, from: landed.start) { out.hand = hand(on: track.id, in: done.project) }
+        return out
+    }
+}

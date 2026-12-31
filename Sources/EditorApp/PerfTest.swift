@@ -11,7 +11,7 @@ import MediaEngine
 extension MainWindowController {
     func perfTool() -> Tool {
         let w = AppBox(value: self)
-        return Tool("ui.perfTest", .manage, "Measure how smooth the window is on a long timeline: builds a scratch project of many cuts from the given video, then times every redraw while the timeline scrolls, zooms, drags and trims a clip and scrubs, and how closely the player follows a scrub at a person's speed, zoomed in and zoomed out (seeks landed, pictures the compositor made, draw time per event, how late the main thread came back). Reports milliseconds per frame (median, 95th percentile, worst) and frames over the 60 Hz budget. The open project is closed first and opened again at the end.", [
+        return Tool("ui.perfTest", .manage, "Measure how smooth the window is on a long timeline: builds a scratch project of many cuts from the given video, then times every redraw while the timeline scrolls, zooms, drags and trims a clip, holds a file over it and scrubs, and how closely the player follows a scrub at a person's speed, zoomed in and zoomed out (seeks landed, pictures the compositor made, draw time per event, how late the main thread came back). Reports milliseconds per frame (median, 95th percentile, worst) and frames over the 60 Hz budget. The open project is closed first and opened again at the end.", [
             Parameter("media", .string, "A video file to build the scratch project from", required: true),
             Parameter("cuts", .integer, "Clips on the main track; default 500"),
         ]) { _, args in
@@ -110,6 +110,18 @@ extension MainWindowController {
             // Dragging a clip and trimming one, then putting things back.
             timeline.pixelsPerSecond = 60
             let clips = project?.tracks.first?.clips ?? []
+            // A file held over the main track: the gap opens before and after
+            // the clip under it by turns, and all later clips glide.
+            if clips.count > 20 {
+                sv.contentView.scroll(to: .zero)
+                sv.reflectScrolledClipView(sv.contentView)
+                let held = HandDrag(self, urls: [URL(fileURLWithPath: path)]), c = clips[3]
+                out["holdFile"] = Self.summary(timed(120) { i in
+                    held.hold(at: c.start + Time(seconds: c.duration.seconds * (i / 6 % 2 == 0 ? 0.3 : 0.7)), main)
+                    timeline.step(1 / 60.0)
+                })
+                held.cancel()
+            }
             if clips.count > 20, let a = timeline.point(at: clips[10].start + Time(seconds: clips[10].duration.seconds / 2), track: main) {
                 sv.contentView.scroll(to: NSPoint(x: max(0, a.x - 300), y: 0))
                 sv.reflectScrolledClipView(sv.contentView)

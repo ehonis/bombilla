@@ -191,7 +191,10 @@ final class Toast: NSView {
 final class TimelineBar: NSView {
     weak var owner: MainWindowController?
     let zoom = CommitSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
+    let landing = LandingSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
+    /// Snapping as the button shows it.
+    private var caught: Bool?
 
     init() {
         super.init(frame: .zero)
@@ -215,6 +218,12 @@ final class TimelineBar: NSView {
         zoom.toolTip = "How close the timeline is"
         let stretch = NSView()
         stretch.setContentHuggingPriority(.init(1), for: .horizontal)
+        landing.onPick = { [weak self] m in self?.owner?.runBinding(tool: "ui.landing", args: .object(["mode": .string(m.rawValue)])) }
+        magnet.look = .bare
+        magnet.side = 30
+        magnet.setButtonType(.pushOnPushOff)
+        magnet.target = self
+        magnet.action = #selector(magnetPressed)
         let row = NSStackView(views: [
             b("arrow.uturn.backward", "Undo (⌘Z)", "history.undo", ["whole": .bool(true)]), b("arrow.uturn.forward", "Redo (⇧⌘Z)", "history.redo", ["whole": .bool(true)]), space(10),
             b("scissors", "Split at the playhead (⌘B)", "timeline.split", ["time": head, "tracks": .string("$selectedTracks")]),
@@ -223,7 +232,7 @@ final class TimelineBar: NSView {
             b("trash", "Delete the selected clips (⌫)", "clip.remove", ["ids": picked]), space(10),
             b("bookmark", "Marker at the playhead (M)", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead (⇧M)", "ui.comment"),
             b("mic", "Record your voice at the playhead (R)", "audio.record", ["action": .string("toggle")]),
-            stretch,
+            stretch, landing, space(4), magnet, space(10),
             b("minus.magnifyingglass", "Zoom out (⌘−)", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in (⌘=)", "ui.zoom", ["to": .string("in")]),
             b("arrow.left.and.right", "Show the whole film (⇧Z)", "ui.zoom", ["to": .string("fit")])])
         row.spacing = 2
@@ -238,6 +247,23 @@ final class TimelineBar: NSView {
     @objc private func pressed(_ b: NSButton) {
         guard let (tool, args) = tools[ObjectIdentifier(b)] else { return }
         owner?.runBinding(tool: tool, args: args)
+    }
+
+    @objc private func magnetPressed() { owner?.runBinding(tool: "ui.snap", args: .object(["on": .bool(magnet.state == .on)])) }
+
+    /// What a drag does now, and the keys that change it.
+    func show(_ mode: Landing.Mode, snapping: Bool, keys: (landing: String, snap: String)) {
+        landing.mode = mode
+        landing.key = keys.landing
+        let tip = (snapping ? "Clips catch on edges, markers and the playhead" : "Clips do not catch on edges") + "\(keys.snap).\nHold ⌃ while dragging to move freely"
+        if magnet.toolTip != tip { magnet.toolTip = tip }
+        guard caught != snapping else { return }
+        caught = snapping
+        magnet.state = snapping ? .on : .off
+        // On, two ends meet at a line and the button is lit; off, they are apart.
+        magnet.image = Theme.symbol(snapping ? "arrowtriangle.right.and.line.vertical.and.arrowtriangle.left" : "arrowtriangle.left.and.line.vertical.and.arrowtriangle.right", 13, .medium, "Snapping")
+        magnet.look = snapping ? .plain : .bare
+        magnet.contentTintColor = snapping ? Theme.you : nil
     }
 
     // Each step of the slider zooms by the same factor.

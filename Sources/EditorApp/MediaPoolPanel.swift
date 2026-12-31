@@ -4,7 +4,7 @@ import EditorKit
 import MediaEngine
 
 /// The Media panel: every file in the project's media pool. Drag a row onto
-/// the timeline to place it there, double-click to add it at the playhead;
+/// the timeline to place it there, double-click or Return adds it at the playhead;
 /// relink a moved file or remove unused ones.
 @MainActor
 final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
@@ -207,9 +207,13 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     @objc private func fromCard() { (NSApp.delegate as? AppDelegate)?.importFromCard(nil) }
 
     @objc func addAtPlayhead() {
-        guard !selected.isEmpty, let owner, let project else { return }
-        Task { await owner.place(selected, in: project, at: owner.timeline.pendingSeek ?? owner.runtime.player.currentTime, track: nil) }
+        guard !selected.isEmpty, let owner else { return }
+        let files = selected
+        Task { await owner.addAtPlayhead(files) }
     }
+
+    /// The list has the keys: Return adds what is selected.
+    var isListFocused: Bool { window?.firstResponder === table }
 
     @objc private func relink() {
         guard let a = selected.first(where: { $0.layer == nil }) else { owner?.show("select a file in the Media list"); return }

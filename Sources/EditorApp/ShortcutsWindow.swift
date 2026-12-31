@@ -71,7 +71,8 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     }
 
     static func group(_ tool: String) -> String {
-        switch tool.split(separator: ".").first.map(String.init) ?? "" {
+        if ["ui.landing", "ui.snap"].contains(tool) { return "Timeline" }
+        return switch tool.split(separator: ".").first.map(String.init) ?? "" {
         case "player": "Playback"
         case "history": "Edit"
         case "ui": "Selection"
