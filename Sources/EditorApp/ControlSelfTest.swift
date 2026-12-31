@@ -184,8 +184,8 @@ extension MainWindowController {
             timeline.select([main.id])
             _ = await until { self.clip(self.project, main.id)?.transform.fit.rawValue == fit && self.timeline.selection == [main.id] }
             view.mode = .crop
-            _ = await until { box() != nil && self.previewShown }
-            guard view.isCropping, let c = box() else { check("crop on the picture in \(fit)", false, "crop mode did not start"); continue }
+            let shown = await until { box() != nil && self.previewShown }
+            guard view.isCropping, shown, let c = box() else { check("crop on the picture in \(fit)", false, "mode \(view.mode), the whole clip shows \(shown)"); continue }
             let before = await steps(), y = (c[0].y + c[3].y) / 2
             view.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: c[0].x, y: y), in: view))
             var off: CGFloat = 0
@@ -218,6 +218,16 @@ extension MainWindowController {
             let out = await until { !view.isCropping && !self.previewShown }
             check("\(fit == "fit" ? "Escape" : "Return") leaves crop mode and shows the real picture", out && timeline.selection == [main.id], "\(view.mode), preview \(previewShown)")
         }
+        // The second time shows it too, and a change made meanwhile.
+        view.mode = .crop
+        let again = await until { self.previewShown }
+        let count = previewCount
         _ = try await call("clip.setTransform", ["ids": ids, "fit": .string("fit"), "cropLeft": .number(0)])
+        _ = try await call("look.create", ["id": .string("look_crop"), "name": .string("crop")])
+        _ = try await call("look.assign", ["look": .string("look_crop"), "clips": ids])
+        let redrawn = await until { self.previewCount > count }
+        check("crop mode shows the whole clip every time, with the look it has now", again && redrawn, "shown \(again), drawn again \(redrawn)")
+        view.exitSpecialMode()
+        _ = try await call("look.remove", ["id": .string("look_crop")])
     }
 }

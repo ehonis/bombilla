@@ -678,7 +678,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// A preview lies over the player.
     var previewShown = false
     /// Counts the previews, so the end of one does not take away the next.
-    private var previewCount = 0
+    private(set) var previewCount = 0
     private var previewEnds: Task<Void, Never>?
     /// The film under the blade.
     private(set) lazy var filmStill = FilmStill(self)

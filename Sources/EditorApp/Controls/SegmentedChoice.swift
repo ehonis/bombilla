@@ -76,7 +76,7 @@ final class SegmentedChoice: NSControl, TakesKeys {
 
     private func fit() {
         invalidateIntrinsicContentSize()
-        setContentCompressionResistancePriority(.init(480), for: .horizontal)
+        setContentCompressionResistancePriority(.init(240), for: .horizontal)
         narrowest.constant = segments.reduce(CGFloat(4)) { $0 + max(20, neededWidth($1) - 8) }
         narrowest.isActive = true
     }

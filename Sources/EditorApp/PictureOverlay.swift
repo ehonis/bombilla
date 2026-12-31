@@ -24,6 +24,7 @@ final class PictureOverlay: NSView, TakesKeys {
             modeClip = mode == .transform ? nil : owner?.timeline.selection.first
             if oldValue == .crop {
                 stage = nil
+                stagedFor = nil
                 InspectorEdits.cancelPreview(in: owner)
             }
             needsDisplay = true
@@ -89,7 +90,7 @@ final class PictureOverlay: NSView, TakesKeys {
     /// What crop mode shows.
     private(set) var stage: CropStage?
     /// The moment and size `stage` was last drawn for.
-    private var stagedFor: (time: Time, size: CGSize)?
+    private var stagedFor: (project: Project, time: Time, size: CGSize)?
     /// The whole picture's corners in this view, in crop mode.
     private(set) var wholeCorners: [CGPoint] = []
     /// Where the rotate handle is, and the middle of the edge it belongs to.
@@ -148,8 +149,8 @@ final class PictureOverlay: NSView, TakesKeys {
         show(owner?.project, at: t)
         // The clip, its looks or the moment changed: crop mode draws it again.
         if mode == .crop, let owner, let p = owner.project, let clip, let next = CropStage(p, clip: clip.id, at: t, room: stageRoom),
-           next.project != stage?.project || stagedFor?.time != t || stagedFor?.size != bounds.size {
-            stagedFor = (t, bounds.size)
+           next.project != stagedFor?.project || stagedFor?.time != t || stagedFor?.size != bounds.size {
+            stagedFor = (next.project, t, bounds.size)
             owner.preview(p)
         }
     }
