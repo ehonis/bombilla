@@ -32,7 +32,7 @@ class ControlPanel: NSView {
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 10
-        content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        content.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 16, right: 14)
         let doc = TopDownView()
         doc.translatesAutoresizingMaskIntoConstraints = false
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -55,6 +55,12 @@ class ControlPanel: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Adds `view` to `content` stretched cleanly to the panel's inner width (300–420 pt).
+    func addFull(_ view: NSView) {
+        content.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -28).isActive = true
+    }
 
     /// Builds the panel again, or once it is shown: building every control
     /// takes tens of milliseconds, and with nothing selected this runs each
@@ -141,19 +147,18 @@ class ControlPanel: NSView {
         l.font = Theme.heading
         l.textColor = Theme.text
         l.lineBreakMode = .byTruncatingMiddle
-        l.widthAnchor.constraint(lessThanOrEqualToConstant: Theme.row).isActive = true
         return l
     }
 
     /// Starts a group of controls: its name, with room above it.
     func section(_ s: String) {
-        if let last = content.arrangedSubviews.last { content.setCustomSpacing(26, after: last) }
+        if let last = content.arrangedSubviews.last { content.setCustomSpacing(22, after: last) }
         content.addArrangedSubview(title(s))
     }
 
     /// A slider's row: name, slider, and its value, which can be typed.
     func slide(_ name: String, _ s: NSSlider, _ v: ValueField, _ read: @escaping (String) -> Double? = ValueField.number) -> NSView {
-        s.widthAnchor.constraint(equalToConstant: Theme.rowSlider).isActive = true
+        s.setContentHuggingPriority(.defaultLow, for: .horizontal)
         v.follow(s, read)
         if let key = s.identifier?.rawValue {
             v.identifier = .init(key + ".value")
@@ -175,7 +180,6 @@ class ControlPanel: NSView {
         let l = NSTextField(wrappingLabelWithString: s)
         l.textColor = Theme.quiet
         l.font = Theme.small
-        l.preferredMaxLayoutWidth = Theme.row
         return l
     }
 
@@ -184,11 +188,27 @@ class ControlPanel: NSView {
         return v
     }
 
+    func card(_ inner: NSView, inset: CGFloat = 10) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.backgroundColor = Theme.raised.withAlphaComponent(0.65).cgColor
+        box.layer?.cornerRadius = 9
+        box.layer?.cornerCurve = .continuous
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(inner)
+        NSLayoutConstraint.activate([
+            inner.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: inset),
+            inner.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -inset),
+            inner.topAnchor.constraint(equalTo: box.topAnchor, constant: inset),
+            inner.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -inset),
+        ])
+        return box
+    }
+
     func separator() -> NSView {
         let b = NSView()
         b.wantsLayer = true
         b.layer?.backgroundColor = Theme.line.cgColor
-        b.widthAnchor.constraint(equalToConstant: Theme.row).isActive = true
         b.heightAnchor.constraint(equalToConstant: 1).isActive = true
         return b
     }

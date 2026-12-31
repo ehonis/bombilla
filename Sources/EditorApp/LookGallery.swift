@@ -3,8 +3,8 @@ import EditorCore
 import MediaEngine
 
 /// Saved looks as small pictures of the frame at the playhead, each with that
-/// look on it. Point at one to see it on the whole picture, click to use it;
-/// a right-click renames, replaces or deletes one of your own.
+/// look on it. Defaults to a compact horizontal scrollable strip so sliders and
+/// curves below are never clipped; can expand into a 4-column grid.
 @MainActor
 final class LookGallery: NSView {
     /// The clip the pictures are of.
@@ -17,8 +17,19 @@ final class LookGallery: NSView {
         }
     }
 
+    enum LayoutMode: String { case strip, grid }
+
     var onPick: ((String?) -> Void)?, onHover: ((String?) -> Void)?
     var onRename: ((String) -> Void)?, onReplace: ((String) -> Void)?, onDelete: ((String) -> Void)?
+    /// Fires with the captured ungraded frame so `CurveEditor` can draw a histogram without a second decode.
+    var onOriginalFrame: ((CGImage?) -> Void)?
+
+    var layoutMode: LayoutMode = .strip {
+        didSet {
+            guard layoutMode != oldValue else { return }
+            updateScrollMode()
+        }
+    }
 
     private(set) var names: [String] = []
     private var own = Set<String>()
@@ -26,35 +37,76 @@ final class LookGallery: NSView {
     /// The last one used.
     var selected: String?
     /// The look the clip has now, by name; nil is none.
-    private var chosen: String? { didSet { if chosen != oldValue { needsDisplay = true } } }
+    private var chosen: String? { didSet { if chosen != oldValue { canvas.needsDisplay = true } } }
     private var frame_: Frame?
     private var pictures: [String: CGImage] = [:]
     private var making: Task<Void, Never>?
-    private var hovered: Int? {
-        didSet {
-            guard hovered != oldValue else { return }
-            needsDisplay = true
-            resting?.cancel()
-            let name = hovered.flatMap { $0 > 0 && names.indices.contains($0 - 1) ? names[$0 - 1] : nil }
-            // Passing over a tile on the way to another shows nothing.
-            resting = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: name == nil ? 60_000_000 : 140_000_000)
-                guard let self, !Task.isCancelled else { return }
-                if name != nil || tried { tried = name != nil; onHover?(name) }
-            }
+    private var stale = false
+
+    private let scroll = NSScrollView()
+    private let canvas = LookGalleryCanvas()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = canvas
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        canvas.owner = self
+        updateScrollMode()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        switch layoutMode {
+        case .strip:
+            return NSSize(width: NSView.noIntrinsicMetric, height: LookGalleryCanvas.tileHeight + 4)
+        case .grid:
+            let cols = 4
+            let lines = max(1, (names.count + 1 + cols - 1) / cols)
+            let h = CGFloat(lines) * (LookGalleryCanvas.tileHeight + LookGalleryCanvas.space) - LookGalleryCanvas.space + 4
+            return NSSize(width: NSView.noIntrinsicMetric, height: min(168, h))
         }
     }
-    private var resting: Task<Void, Never>?
-    private var tried = false
 
-    private let columns = 4
-    private let space: CGFloat = 8, picture: CGFloat = 54, words: CGFloat = 20
+    override func layout() {
+        super.layout()
+        updateCanvasFrame()
+    }
 
-    override var isFlipped: Bool { true }
-    private var tileWidth: CGFloat { (Theme.row - space * CGFloat(columns - 1)) / CGFloat(columns) }
-    override var intrinsicContentSize: NSSize {
-        let lines = (names.count + 1 + columns - 1) / columns
-        return NSSize(width: Theme.row, height: CGFloat(lines) * (picture + words + space) - space)
+    private func updateScrollMode() {
+        scroll.hasHorizontalScroller = layoutMode == .strip
+        scroll.hasVerticalScroller = layoutMode == .grid
+        invalidateIntrinsicContentSize()
+        updateCanvasFrame()
+        canvas.needsDisplay = true
+    }
+
+    private func updateCanvasFrame() {
+        let count = names.count + 1
+        let viewW = max(240, bounds.width)
+        switch layoutMode {
+        case .strip:
+            let w = max(viewW, CGFloat(count) * (LookGalleryCanvas.stripTileWidth + LookGalleryCanvas.space) - LookGalleryCanvas.space)
+            canvas.frame = NSRect(x: 0, y: 0, width: w, height: LookGalleryCanvas.tileHeight + 2)
+        case .grid:
+            let cols = 4
+            let lines = max(1, (count + cols - 1) / cols)
+            let h = CGFloat(lines) * (LookGalleryCanvas.tileHeight + LookGalleryCanvas.space) - LookGalleryCanvas.space + 2
+            canvas.frame = NSRect(x: 0, y: 0, width: viewW, height: max(bounds.height, h))
+        }
     }
 
     /// The looks there are, and how to read one.
@@ -65,18 +117,26 @@ final class LookGallery: NSView {
         if let s = selected, !names.contains(s) { selected = nil }
         pictures = pictures.filter { $0.key.isEmpty }
         invalidateIntrinsicContentSize()
-        needsDisplay = true
+        updateCanvasFrame()
+        canvas.needsDisplay = true
         make()
     }
 
     func look(_ name: String) -> Look? { looks[name] }
+
+    /// The cached ungraded frame for the current clip, if ready.
+    var originalImage: CGImage? { pictures[""] }
 
     /// Shows the looks on this clip; nil when none is picked.
     func show(on f: Frame?, chosen name: String?) {
         chosen = name
         guard f.map({ !$0.same(frame_) }) ?? (frame_ != nil) else { return }
         frame_ = f
-        if f == nil { pictures = [:]; needsDisplay = true }
+        if f == nil {
+            pictures = [:]
+            onOriginalFrame?(nil)
+            canvas.needsDisplay = true
+        }
         make(again: true)
     }
 
@@ -100,11 +160,11 @@ final class LookGallery: NSView {
                     continue
                 }
                 pictures[name] = i
-                needsDisplay = true
+                if name.isEmpty { onOriginalFrame?(i) }
+                canvas.needsDisplay = true
             }
         }
     }
-    private var stale = false
 
     private static func picture(_ f: Frame, _ look: Look?) async -> CGImage? {
         var p = f.project, c = f.clip
@@ -130,41 +190,93 @@ final class LookGallery: NSView {
         return try? await FrameCapture.timelineFrame(built, at: Time.min(f.at, c.duration - built.frameRate.frameDuration), maxWidth: 240)
     }
 
+    fileprivate var currentChosen: String? { chosen }
+    fileprivate var hasFrame: Bool { frame_ != nil }
+    fileprivate func imageFor(_ key: String) -> CGImage? { pictures[key] }
+    fileprivate func isOwn(_ name: String) -> Bool { own.contains(name) }
+}
+
+@MainActor
+private final class LookGalleryCanvas: NSView {
+    static let space: CGFloat = 8
+    static let stripTileWidth: CGFloat = 72
+    static let pictureHeight: CGFloat = 48
+    static let wordsHeight: CGFloat = 18
+    static var tileHeight: CGFloat { pictureHeight + wordsHeight }
+
+    weak var owner: LookGallery?
+    private var hovered: Int? {
+        didSet {
+            guard hovered != oldValue else { return }
+            needsDisplay = true
+            resting?.cancel()
+            guard let owner else { return }
+            let name = hovered.flatMap { $0 > 0 && owner.names.indices.contains($0 - 1) ? owner.names[$0 - 1] : nil }
+            resting = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: name == nil ? 60_000_000 : 140_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if name != nil || tried { tried = name != nil; self.owner?.onHover?(name) }
+            }
+        }
+    }
+    private var resting: Task<Void, Never>?
+    private var tried = false
+
+    override var isFlipped: Bool { true }
+
     private func tile(_ i: Int) -> NSRect {
-        NSRect(x: CGFloat(i % columns) * (tileWidth + space), y: CGFloat(i / columns) * (picture + words + space), width: tileWidth, height: picture + words)
+        guard let owner else { return .zero }
+        switch owner.layoutMode {
+        case .strip:
+            return NSRect(x: CGFloat(i) * (Self.stripTileWidth + Self.space), y: 1, width: Self.stripTileWidth, height: Self.tileHeight)
+        case .grid:
+            let cols = 4
+            let w = (max(240, bounds.width) - Self.space * CGFloat(cols - 1)) / CGFloat(cols)
+            return NSRect(x: CGFloat(i % cols) * (w + Self.space), y: 1 + CGFloat(i / cols) * (Self.tileHeight + Self.space), width: w, height: Self.tileHeight)
+        }
     }
 
-    private func index(at p: NSPoint) -> Int? { (0...names.count).first { tile($0).contains(p) } }
+    private func index(at p: NSPoint) -> Int? {
+        guard let owner else { return nil }
+        return (0...owner.names.count).first { tile($0).contains(p) }
+    }
 
     override func draw(_ dirty: NSRect) {
-        for i in 0...names.count {
-            let name = i == 0 ? "" : names[i - 1], r = tile(i), box = NSRect(x: r.minX, y: r.minY, width: r.width, height: picture)
-            let on = frame_ != nil && (i == 0 ? chosen == nil : chosen == name)
-            let shape = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)
+        guard let owner else { return }
+        for i in 0...owner.names.count {
+            let name = i == 0 ? "" : owner.names[i - 1], r = tile(i)
+            guard r.intersects(dirty) else { continue }
+            let box = NSRect(x: r.minX, y: r.minY, width: r.width, height: Self.pictureHeight)
+            let on = owner.hasFrame && (i == 0 ? owner.currentChosen == nil : owner.currentChosen == name)
+            let shape = NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7)
             Theme.raised.setFill()
             shape.fill()
-            if let image = pictures[name], let c = NSGraphicsContext.current?.cgContext {
+            if let image = owner.imageFor(name), let c = NSGraphicsContext.current?.cgContext {
                 c.saveGState()
                 shape.addClip()
                 c.translateBy(x: box.midX, y: box.midY)
                 c.scaleBy(x: 1, y: -1)
-                let own = CGFloat(image.width) / CGFloat(max(1, image.height)), fit = own > box.width / box.height ? NSSize(width: box.height * own, height: box.height) : NSSize(width: box.width, height: box.width / own)
+                let ownAspect = CGFloat(image.width) / CGFloat(max(1, image.height))
+                let fit = ownAspect > box.width / box.height
+                    ? NSSize(width: box.height * ownAspect, height: box.height)
+                    : NSSize(width: box.width, height: box.width / ownAspect)
                 c.interpolationQuality = .high
                 c.draw(image, in: CGRect(x: -fit.width / 2, y: -fit.height / 2, width: fit.width, height: fit.height))
                 c.restoreGState()
             }
             if on || hovered == i {
-                let ring = NSBezierPath(roundedRect: box.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7)
+                let ring = NSBezierPath(roundedRect: box.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
                 (on ? Theme.you : Theme.quiet).setStroke()
                 ring.lineWidth = 2
                 ring.stroke()
             }
-            let says = NSAttributedString(string: i == 0 ? "Original" : name, attributes: [.font: Theme.font(11, on ? .semibold : .medium), .foregroundColor: on ? Theme.text : Theme.quiet])
-            says.draw(with: NSRect(x: r.minX + 1, y: box.maxY + 4, width: r.width + 4, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            let says = NSAttributedString(string: i == 0 ? "Original" : name,
+                                          attributes: [.font: Theme.font(11, on ? .semibold : .medium),
+                                                       .foregroundColor: on ? Theme.text : Theme.quiet])
+            says.draw(with: NSRect(x: r.minX + 1, y: box.maxY + 3, width: r.width, height: 15),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
-
-    // MARK: mouse
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -176,25 +288,25 @@ final class LookGallery: NSView {
     override func mouseExited(with e: NSEvent) { hovered = nil }
 
     override func mouseDown(with e: NSEvent) {
-        guard let i = index(at: convert(e.locationInWindow, from: nil)) else { return }
+        guard let owner, let i = index(at: convert(e.locationInWindow, from: nil)) else { return }
         resting?.cancel()
         tried = false
-        onPick?(i == 0 ? nil : names[i - 1])
+        owner.onPick?(i == 0 ? nil : owner.names[i - 1])
     }
 
     override func menu(for e: NSEvent) -> NSMenu? {
-        guard let i = index(at: convert(e.locationInWindow, from: nil)), i > 0, own.contains(names[i - 1]) else { return nil }
+        guard let owner, let i = index(at: convert(e.locationInWindow, from: nil)), i > 0, owner.isOwn(owner.names[i - 1]) else { return nil }
         let m = NSMenu()
         for (title, action) in [("Rename…", #selector(rename(_:))), ("Replace with this clip's color…", #selector(replace(_:))), ("Delete…", #selector(remove(_:)))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
-            item.representedObject = names[i - 1]
+            item.representedObject = owner.names[i - 1]
             m.addItem(item)
         }
         return m
     }
 
-    @objc private func rename(_ i: NSMenuItem) { if let n = i.representedObject as? String { onRename?(n) } }
-    @objc private func replace(_ i: NSMenuItem) { if let n = i.representedObject as? String { onReplace?(n) } }
-    @objc private func remove(_ i: NSMenuItem) { if let n = i.representedObject as? String { onDelete?(n) } }
+    @objc private func rename(_ i: NSMenuItem) { if let n = i.representedObject as? String { owner?.onRename?(n) } }
+    @objc private func replace(_ i: NSMenuItem) { if let n = i.representedObject as? String { owner?.onReplace?(n) } }
+    @objc private func remove(_ i: NSMenuItem) { if let n = i.representedObject as? String { owner?.onDelete?(n) } }
 }

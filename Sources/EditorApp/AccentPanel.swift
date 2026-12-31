@@ -11,7 +11,7 @@ import WebKit
 /// (on the frame, a cinematic scene, a full-screen cutaway). Saving runs
 /// project.setAccent, like an agent's call; agents read it with accent.get.
 @MainActor
-final class AccentPanel: NSView, NSTextFieldDelegate {
+final class AccentPanel: NSView {
     weak var owner: MainWindowController?
     private var project: Project?
     /// The working pick: always three stops, the mode says how many are used.
@@ -20,20 +20,22 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
     private var handHi = "#FFFFFF"
     private var saved: Accent?
 
-    private let mode = SoftTabs(labels: ["Solid", "Gradient", "Three colors"], trackingMode: .selectOne, target: nil, action: nil)
-    private let wells = [NSColorWell(style: .expanded), NSColorWell(style: .expanded), NSColorWell(style: .expanded)]
-    private let hexes = [SoftField(), SoftField(), SoftField()]
+    private let mode = SegmentedChoice(labels: ["Solid", "Gradient", "Three colors"], selected: 0, height: 26)
+    let colorFields = [
+        ColorSwatchField(hex: "#FF2D55", showsAlpha: false),
+        ColorSwatchField(hex: "#7A3CFF", showsAlpha: false),
+        ColorSwatchField(hex: "#2E6BF0", showsAlpha: false),
+    ]
     private var rowLabels: [NSTextField] = []
     private var rows: [NSView] = []
-    private let angle = CommitSlider(value: 135, minValue: 0, maxValue: 360, target: nil, action: nil)
-    private let angleLabel = NSTextField(labelWithString: "135°")
-    private var angleRow: NSView!
-    private let hiMode = SoftTabs(labels: ["Mixed with white", "Picked"], trackingMode: .selectOne, target: nil, action: nil)
-    private let hi = CommitSlider(value: 72, minValue: 30, maxValue: 95, target: nil, action: nil)
-    private let hiLabel = NSTextField(labelWithString: "72%")
-    private var hiAutoRow: NSView!
-    private let hiWell = NSColorWell(style: .expanded)
-    private let hiHex = SoftField()
+    private let angleDial = RotaryDial(angle: 135, range: 0...360, defaultAngle: 135, detents: [0, 45, 90, 135, 180, 225, 270, 315])
+    private let angleField = ScrubNumberField(value: 135, range: 0...360, step: 1, unit: "°", width: 54)
+    private var angleRow: ParameterRow!
+    private let hiMode = SegmentedChoice(labels: ["Mixed with white", "Picked"], selected: 0, height: 24)
+    private let hiSlider = TrackSlider(value: 72, minValue: 30, maxValue: 95, target: nil, action: nil)
+    private let hiField = ScrubNumberField(value: 72, range: 30...95, step: 1, unit: "%", width: 52)
+    private var hiAutoRow: ParameterRow!
+    private let hiColorField = ColorSwatchField(hex: "#FFFFFF", showsAlpha: false)
     private var hiManualRow: NSView!
     private let blank = Toggle(checkboxWithTitle: "Blank frame", target: nil, action: nil)
     private let metrics = NSTextField(labelWithString: "")
@@ -52,7 +54,7 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func label(_ s: String, _ width: CGFloat = Theme.rowName) -> NSTextField {
+    private func label(_ s: String, _ width: CGFloat = 86) -> NSTextField {
         let l = NSTextField(labelWithString: s)
         l.font = Theme.body
         l.textColor = Theme.quiet
@@ -67,76 +69,102 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
         return b
     }
 
-    private func dropper(_ tag: Int) -> NSButton {
-        let b = SoftButton(image: Theme.symbol("eyedropper", 12, .medium, "Eyedropper")!, target: self, action: #selector(eyedropper(_:)))
-        b.bezelStyle = .rounded
-        b.controlSize = .small
-        b.tag = tag
-        b.toolTip = "Pick the color from anywhere on the screen, the video too"
-        return b
-    }
-
-    private func setUp(_ w: NSColorWell, _ f: NSTextField) {
-        w.target = self
-        w.action = #selector(wellChanged(_:))
-        w.widthAnchor.constraint(equalToConstant: 70).isActive = true
-        f.delegate = self
-        f.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        f.widthAnchor.constraint(equalToConstant: 80).isActive = true
-    }
-
     private func build() {
         wantsLayer = true
         layer?.backgroundColor = Theme.pane.cgColor
         let title = NSTextField(labelWithString: "Accent color")
         title.font = Theme.heading
         title.textColor = Theme.text
-        let hint = NSTextField(wrappingLabelWithString: "The color your titles, counters and wipes share. Take it from the picture with the eyedropper; your agent uses it in what it makes next.")
+        let hint = NSTextField(wrappingLabelWithString: "The color your titles, counters and wipes share. Pick from the video with the eyedropper.")
         hint.textColor = Theme.quiet
         hint.font = Theme.small
-        mode.target = self
-        mode.action = #selector(changed)
-        mode.selectedSegment = 0
+
+        mode.onSelect = { [weak self] idx in
+            guard let self, Accent.Mode.allCases.indices.contains(idx) else { return }
+            self.accent.mode = Accent.Mode.allCases[idx]
+            self.refresh()
+        }
+        mode.setAccessibilityLabel("Accent mode")
+
         for i in 0..<3 {
-            setUp(wells[i], hexes[i])
+            colorFields[i].onChange = { [weak self] hex, _ in self?.set(i, hex) }
             let l = label("Color \(i + 1)")
             rowLabels.append(l)
-            rows.append(NSStackView(views: [l, wells[i], hexes[i], dropper(i)]))
+            let r = NSStackView(views: [l, colorFields[i], NSView()])
+            r.spacing = 8
+            r.alignment = .centerY
+            rows.append(r)
         }
-        setUp(hiWell, hiHex)
-        angle.target = self; angle.action = #selector(changed)
-        hi.target = self; hi.action = #selector(changed)
-        hiMode.target = self; hiMode.action = #selector(hiModeChanged)
-        hiMode.selectedSegment = 0
-        for s in [angle, hi] { s.widthAnchor.constraint(equalToConstant: Theme.rowSlider).isActive = true }
+
+        angleDial.target = self
+        angleDial.action = #selector(angleChanged)
+        angleDial.setAccessibilityLabel("Gradient angle")
+        angleField.defaultValue = 135
+        angleField.onValueChange = { [weak self] v, _ in
+            guard let self else { return }
+            self.accent.angle = v.rounded()
+            self.angleDial.angle = self.accent.angle
+            self.refresh()
+        }
+        let dialWrap = NSStackView(views: [angleDial, NSView()])
+        dialWrap.alignment = .centerY
+        angleRow = ParameterRow(label: "Angle", symbol: "angle", labelWidth: 82, control: dialWrap, number: angleField) { [weak self] in
+            guard let self else { return }
+            self.accent.angle = 135
+            self.angleDial.angle = 135
+            self.angleField.value = 135
+            self.refresh()
+        }
+
+        hiMode.onSelect = { [weak self] idx in self?.hiModeChanged(index: idx) }
+        hiMode.setAccessibilityLabel("Lighter version mode")
+
+        hiSlider.origin = 72
+        hiSlider.detents = [72]
+        hiSlider.fineStep = 1
+        hiSlider.coarseStep = 5
+        hiSlider.target = self
+        hiSlider.action = #selector(hiSliderChanged)
+        hiSlider.setAccessibilityLabel("How light")
+        hiField.follow(hiSlider, unit: "%", step: 1, width: 52)
+        hiAutoRow = ParameterRow(label: "How light", symbol: "sun.max", labelWidth: 86, control: hiSlider, number: hiField) { [weak self] in
+            guard let self else { return }
+            self.accent.hiPercent = 72
+            self.hiSlider.doubleValue = 72
+            self.hiField.value = 72
+            self.refresh()
+        }
+
+        hiColorField.onChange = { [weak self] hex, _ in self?.set(3, hex) }
+        hiManualRow = NSStackView(views: [label("Light color"), hiColorField, NSView()])
+
         blank.target = self; blank.action = #selector(blankChanged)
         metrics.font = Theme.digits(11, .regular)
         metrics.maximumNumberOfLines = 4
         status.textColor = Theme.quiet
         status.font = Theme.small
 
-        angleRow = NSStackView(views: [label("Angle"), angle, angleLabel])
         let hiTitle = NSTextField(labelWithString: "Lighter version")
         hiTitle.font = Theme.heading
-        hiAutoRow = NSStackView(views: [label("How light"), hi, hiLabel])
-        hiManualRow = NSStackView(views: [label("Light color"), hiWell, hiHex, dropper(3)])
         let readTitle = NSTextField(labelWithString: "Can it be read?")
         readTitle.font = Theme.heading
-        let frameRow = NSStackView(views: [blank, button("Other image…", #selector(otherImage)), button("Playhead frame", #selector(playheadFrame))])
+        let frameRow = NSStackView(views: [blank, button("Other image…", #selector(otherImage)), button("Playhead", #selector(playheadFrame))])
+        frameRow.spacing = 6
         let keep = button("Save pick", #selector(save))
         keep.look = .main
         let buttons = NSStackView(views: [keep, button("Copy CSS", #selector(copyCSS)), button("Clear", #selector(clear))])
+        buttons.spacing = 6
+
         let stack = NSStackView(views: [title, hint, mode] + rows + [angleRow, hiTitle, hiMode, hiAutoRow, hiManualRow,
                                         frameRow, preview, readTitle, metrics, buttons, status])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        for v in [mode as NSView, hiManualRow!, preview] { stack.setCustomSpacing(22, after: v) }
-        stack.setCustomSpacing(22, after: hiAutoRow)
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        for v in [mode as NSView, hiManualRow!, preview] { stack.setCustomSpacing(18, after: v) }
+        stack.setCustomSpacing(18, after: hiAutoRow)
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 16, right: 14)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        // Taller than the window: the panel scrolls.
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(stack)
@@ -155,8 +183,12 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
             doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor), stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
             stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
-            preview.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
-            hint.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            mode.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+            hiMode.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+            angleRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+            hiAutoRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+            preview.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+            hint.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             previewHeight,
         ])
         show()
@@ -211,16 +243,16 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
     }
 
     private func show() {
-        mode.selectedSegment = Accent.Mode.allCases.firstIndex(of: accent.mode) ?? 0
+        mode.selectedIndex = Accent.Mode.allCases.firstIndex(of: accent.mode) ?? 0
         for i in 0..<3 {
-            wells[i].color = Self.color(accent.stops[i])
-            hexes[i].stringValue = accent.stops[i]
+            colorFields[i].hex = accent.stops[i]
         }
-        angle.doubleValue = accent.angle
-        hi.doubleValue = accent.hiPercent
-        hiMode.selectedSegment = accent.hiManual ? 1 : 0
-        hiWell.color = Self.color(handHi)
-        hiHex.stringValue = handHi
+        angleDial.angle = accent.angle
+        angleField.value = accent.angle
+        hiSlider.doubleValue = accent.hiPercent
+        hiField.value = accent.hiPercent
+        hiMode.selectedIndex = accent.hiManual ? 1 : 0
+        hiColorField.hex = handHi
         refresh()
     }
 
@@ -230,10 +262,11 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
         rowLabels[0].stringValue = accent.mode == .solid ? "Color" : accent.mode == .gradient ? "Start color" : "Color 1"
         rowLabels[1].stringValue = accent.mode == .gradient ? "End color" : "Color 2"
         angleRow.isHidden = accent.mode != .gradient
+        angleRow.isModified = abs(accent.angle - 135) > 0.5
         hiAutoRow.isHidden = accent.hiManual
         hiManualRow.isHidden = !accent.hiManual
-        angleLabel.stringValue = "\(Int(accent.angle))°"
-        hiLabel.stringValue = "\(Int(accent.hiPercent))%"
+        hiAutoRow.isModified = abs(accent.hiPercent - 72) > 0.5
+        hiSlider.style = .gradient([Self.color(accent.stops[0]), .white])
         let ok = accent.inkContrast >= 4.5, glassOK = accent.glassContrast >= 4.5
         var lines = [String(format: "%@ text on it: %@ (%.1f to 1)", accent.ink == Accent.dark ? "Dark" : "White", ok ? "easy to read" : "hard to read", accent.inkContrast),
                      String(format: "As text on a dark panel: %@ (%.1f to 1)", glassOK ? "easy to read" : "hard to read", accent.glassContrast)]
@@ -246,16 +279,20 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
 
     // MARK: actions
 
-    @objc private func changed() {
-        accent.mode = Accent.Mode.allCases[max(0, mode.selectedSegment)]
-        accent.angle = angle.doubleValue.rounded()
-        accent.hiPercent = hi.doubleValue.rounded()
+    @objc private func angleChanged() {
+        accent.angle = angleDial.angle.rounded()
+        angleField.value = accent.angle
         refresh()
     }
 
-    @objc private func hiModeChanged() {
-        if hiMode.selectedSegment == 1 {
-            // Starts from the color the mix gives now, as the skill's picker does.
+    @objc private func hiSliderChanged() {
+        accent.hiPercent = hiSlider.doubleValue.rounded()
+        hiField.value = accent.hiPercent
+        refresh()
+    }
+
+    private func hiModeChanged(index: Int) {
+        if index == 1 {
             if !accent.hiManual { handHi = accent.accHi }
             accent.hiColor = handHi
         } else {
@@ -266,6 +303,10 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
 
     @objc private func blankChanged() { preview.hideKit = blank.state == .on }
 
+    func setStopColor(_ index: Int, _ hex: String) {
+        set(index, hex)
+    }
+
     private func set(_ target: Int, _ hex: String) {
         if target == 3 {
             handHi = hex
@@ -274,24 +315,6 @@ final class AccentPanel: NSView, NSTextFieldDelegate {
             accent.stops[target] = hex
         }
         show()
-    }
-
-    @objc private func wellChanged(_ w: NSColorWell) {
-        if w === hiWell { set(3, Self.hex(w.color)) } else if let i = wells.firstIndex(where: { $0 === w }) { set(i, Self.hex(w.color)) }
-    }
-
-    @objc private func eyedropper(_ b: NSButton) {
-        let target = b.tag
-        NSColorSampler().show { [weak self] c in
-            guard let c else { return }
-            MainActor.assumeIsolated { self?.set(target, Self.hex(c)) }
-        }
-    }
-
-    func controlTextDidEndEditing(_ obj: Notification) {
-        guard let f = obj.object as? NSTextField, let rgb = Accent.rgb(f.stringValue) else { show(); return }
-        let hex = Accent.hex(rgb.0, rgb.1, rgb.2)
-        if f === hiHex { set(3, hex) } else if let i = hexes.firstIndex(where: { $0 === f }) { set(i, hex) }
     }
 
     @objc private func otherImage() {

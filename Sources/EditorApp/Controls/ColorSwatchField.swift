@@ -9,7 +9,7 @@ final class ColorSwatchField: NSView, InspectorControl, NSTextFieldDelegate {
     private static weak var activeColorPanelOwner: ColorSwatchField?
 
     let swatch = SwatchButton()
-    let hexField = SoftField()
+    let hexField = ParamField()
     let dropper: SoftButton
 
     var showsAlpha: Bool = false { didSet { swatch.showsAlpha = showsAlpha; syncDisplay() } }
@@ -68,6 +68,9 @@ final class ColorSwatchField: NSView, InspectorControl, NSTextFieldDelegate {
 
         hexField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         hexField.delegate = self
+        hexField.target = self
+        hexField.action = #selector(hexCommitted)
+        hexField.cell?.sendsActionOnEndEditing = true
         hexField.toolTip = "Hex color (#RRGGBB)"
         hexField.setAccessibilityLabel("Hex color")
         hexField.widthAnchor.constraint(equalToConstant: 82).isActive = true
@@ -98,10 +101,12 @@ final class ColorSwatchField: NSView, InspectorControl, NSTextFieldDelegate {
     private func syncDisplay() {
         swatch.color = NSColor(rgba)
         swatch.showsAlpha = showsAlpha
+        let h = hex
+        hexField.given = h
         if !hexField.isEditingText {
-            hexField.stringValue = hex
+            hexField.stringValue = h
         }
-        swatch.setAccessibilityValue(hex)
+        swatch.setAccessibilityValue(h)
     }
 
     @objc private func openColorPanel() {
@@ -144,7 +149,15 @@ final class ColorSwatchField: NSView, InspectorControl, NSTextFieldDelegate {
         }
     }
 
+    @objc private func hexCommitted() {
+        applyHexText()
+    }
+
     func controlTextDidEndEditing(_ obj: Notification) {
+        applyHexText()
+    }
+
+    private func applyHexText() {
         let raw = hexField.stringValue.trimmingCharacters(in: .whitespaces)
         guard let parsed = RGBA(raw) else { syncDisplay(); return }
         let next = showsAlpha ? parsed : RGBA(r: parsed.r, g: parsed.g, b: parsed.b, a: 1)

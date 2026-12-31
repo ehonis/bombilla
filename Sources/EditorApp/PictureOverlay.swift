@@ -33,6 +33,15 @@ final class PictureOverlay: NSView {
     /// The cover last touched: Delete removes it.
     var picked: EntityID? { didSet { if picked != oldValue { needsDisplay = true } } }
 
+    /// On-picture tool mode (implemented in full in the next commit).
+    enum Mode: Equatable { case transform, crop, mask }
+    var mode: Mode = .transform { didSet { if mode != oldValue { needsDisplay = true } } }
+    var isCropping: Bool { mode == .crop }
+    var isEditingMask: Bool { mode == .mask }
+    func toggleCropMode() { mode = mode == .crop ? .transform : .crop }
+    func toggleMaskMode() { mode = mode == .mask ? .transform : .mask }
+    func exitSpecialMode() { mode = .transform }
+
     private struct Drag {
         var part: Part
         var corner: Int?
