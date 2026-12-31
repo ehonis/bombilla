@@ -131,7 +131,7 @@ final class EffectsInspectorView: NSView {
         easingPopup.selectItem(withTitle: easing.rawValue.capitalized)
         content.addArrangedSubview(NSStackView(views: [label("Move and scale", bold: true), easingPopup, button("Clear all", #selector(clearKeyframes))]))
         for (prop, range, name) in Self.transformRanges { content.addArrangedSubview(transformRow(prop, range, name)) }
-        content.addArrangedSubview(note("◆ remembers a value at the playhead. Set another one later and the clip moves between them."))
+        content.addArrangedSubview(note("Click a diamond to keyframe a value at the playhead. Set another later and the clip moves between them."))
         refreshTransform()
     }
 
@@ -141,10 +141,10 @@ final class EffectsInspectorView: NSView {
         on.state = fx.enabled ? .on : .off
         on.identifier = .init(fx.id.raw)
         var head: [NSView] = [label("\(m?.name ?? fx.effect) · \(fx.kind.rawValue)", bold: true), NSView(), on]
-        for (t, a, enabled) in [("↑", #selector(effectUp(_:)), index > 0), ("↓", #selector(effectDown(_:)), index < count - 1), ("✕", #selector(removeEffect(_:)), true)] {
-            let b = button(t, a)
-            b.look = .bare
-            b.side = 24
+        for (sym, tip, a, enabled) in [("chevron.up", "Move effect up", #selector(effectUp(_:)), index > 0),
+                                       ("chevron.down", "Move effect down", #selector(effectDown(_:)), index < count - 1),
+                                       ("xmark", "Remove effect", #selector(removeEffect(_:)), true)] {
+            let b = iconButton(sym, tip, a)
             b.identifier = .init(fx.id.raw)
             b.isEnabled = enabled
             head.append(b)
@@ -200,22 +200,16 @@ final class EffectsInspectorView: NSView {
     private func transformRow(_ prop: KeyframeProperty, _ range: ClosedRange<Double>, _ name: String) -> NSView {
         let s = CommitSlider(value: 0, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(transformChanged(_:)))
         s.identifier = .init(prop.rawValue)
-        switch prop { case .scale: s.origin = 1; case .x, .y: s.origin = 0.5; default: break }
+        switch prop { case .scale, .opacity: s.origin = 1; case .x, .y: s.origin = 0.5; default: break }
         s.widthAnchor.constraint(equalToConstant: 120).isActive = true
         let v = ValueField(string: "")
         v.follow(s)
-        let k = button("◆", #selector(toggleKeyframe(_:)))
-        k.look = .bare
-        k.side = 24
-        k.toolTip = "Remember this value at the playhead"
+        let k = iconButton("diamond", "Remember this value at the playhead", #selector(toggleKeyframe(_:)))
         k.identifier = .init(prop.rawValue)
         k.setButtonType(.pushOnPushOff)
         transformRows[prop] = (s, v, k)
-        let x = button("✕", #selector(clearProperty(_:)))
-        x.look = .bare
-        x.side = 24
+        let x = iconButton("xmark", "Remove this property's keyframes", #selector(clearProperty(_:)))
         x.identifier = .init(prop.rawValue)
-        x.toolTip = "Remove this property's keyframes"
         clearButtons[prop] = x
         return NSStackView(views: [fixed(label(name), Theme.rowName), s, v, k, x])
     }
@@ -236,7 +230,9 @@ final class EffectsInspectorView: NSView {
             s.doubleValue = value
             v.stringValue = Self.format(value)
             let ks = clip.keyframes[prop.rawValue] ?? []
-            k.state = ks.contains { abs(($0.time - src).seconds) < 0.5 / 60 } ? .on : .off
+            let atHead = ks.contains { abs(($0.time - src).seconds) < 0.5 / 60 }
+            k.state = atHead ? .on : .off
+            k.image = Theme.symbol(atHead ? "diamond.fill" : "diamond", 11, .medium, "Keyframe \(prop.rawValue)")
             k.contentTintColor = ks.isEmpty ? nil : Theme.you
             clearButtons[prop]?.isHidden = ks.isEmpty
         }
@@ -405,6 +401,15 @@ final class EffectsInspectorView: NSView {
         let b = SoftButton(title: t, target: self, action: a)
         b.bezelStyle = .rounded
         b.controlSize = .small
+        return b
+    }
+
+    private func iconButton(_ symbol: String, _ tip: String, _ a: Selector) -> SoftButton {
+        let b = SoftButton(image: Theme.symbol(symbol, 11, .semibold, tip) ?? NSImage(), target: self, action: a)
+        b.look = .bare
+        b.side = 22
+        b.toolTip = tip
+        b.setAccessibilityLabel(tip)
         return b
     }
 }

@@ -48,8 +48,8 @@ final class SoftButton: NSButton, Hovering {
     }
 
     private var hasImage: Bool { image != nil && imagePosition != .noImage }
-    /// A button made from an image alone keeps the system's stock title.
-    private var words: String { side != nil || imagePosition == .imageOnly ? "" : title }
+    /// A button made from an image alone keeps the system's stock title, while a text-only square button still draws its title.
+    private var words: String { imagePosition == .imageOnly || (hasImage && side != nil) ? "" : title }
 
     override var intrinsicContentSize: NSSize {
         if let side { return NSSize(width: side, height: side) }
@@ -78,7 +78,8 @@ final class SoftButton: NSButton, Hovering {
         let s = written, size = s.size(), icon = hasImage ? image : nil
         let iw = icon?.size.width ?? 0, space: CGFloat = icon != nil && !words.isEmpty ? 6 : 0
         // A title too long for its place is cut, never drawn over the edge.
-        let room = max(0, bounds.width - iw - space - 8), tw = min(ceil(size.width), room)
+        let pad: CGFloat = side != nil ? 2 : 8
+        let room = max(0, bounds.width - iw - space - pad), tw = min(ceil(size.width), room)
         var x = ((bounds.width - iw - space - tw) / 2).rounded()
         if let icon {
             let r = NSRect(x: imagePosition == .imageTrailing ? x + tw + space : x, y: ((bounds.height - icon.size.height) / 2).rounded(), width: iw, height: icon.size.height)
