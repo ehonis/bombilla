@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var disks: DiskWatch?
     /// The person's sign-ins. The app alone has them: no tool is given this.
     private(set) var accounts: AccountsModel!
+    /// Sends posts, from the Post window's button only.
+    private(set) var posting: PostModel!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let settings: UserSettingsStore
@@ -32,6 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startServer(settings)
         accounts = makeAccounts(settings)
         accounts.check()
+        posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts)
+        posting.export = { [weak self] in await self?.askExport("social", reveal: false) }
+        Task { await posting.poster.pickUp() }
         disks = DiskWatch { [weak self] leaving in
             guard let self else { return }
             if leaving { await runtime.player.reopen() } else { await runtime.player.rebuild() }
@@ -66,6 +71,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             for w in window.codeWindows.values {
                 guard await w.mayGo() else { return sender.reply(toApplicationShouldTerminate: false) }
+            }
+            if let posting, await posting.poster.isUploading {
+                let a = NSAlert()
+                a.messageText = "A post is still on its way"
+                a.informativeText = "Quit now and it stops. You can go on with it from File › Post."
+                a.addButton(withTitle: "Keep Bombilla Open")
+                a.addButton(withTitle: "Quit")
+                guard a.runModal() == .alertSecondButtonReturn else { return sender.reply(toApplicationShouldTerminate: false) }
             }
             try? await runtime.editor.closeProject()
             sender.reply(toApplicationShouldTerminate: true)
@@ -203,16 +216,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// File › Export: a preset and a file, then the same export.start an agent uses.
-    @objc func exportFile(_ sender: Any?) {
+    @objc func exportFile(_ sender: Any?) { Task { await askExport("reel") } }
+
+    /// Returns the file once it is finished.
+    @discardableResult
+    private func askExport(_ first: String, reveal: Bool = true) async -> String? {
         let presets = runtime.editor.settings.current.exportPresets
         let names = presets.keys.sorted()
-        guard !names.isEmpty else { window.show("no export presets in settings"); return }
+        guard !names.isEmpty else { window.show("no export presets in settings"); return nil }
+        guard window.project != nil else { window.show("open or create a project first"); return nil }
         let panel = NSSavePanel()
         panel.title = "Export"
         panel.nameFieldStringValue = (window.window?.title.components(separatedBy: " — ").first ?? "Export")
         let popup = SoftPopUp(frame: .zero, pullsDown: false)
         popup.addItems(withTitles: names)
-        popup.selectItem(withTitle: names.contains("reel") ? "reel" : names[0])
+        popup.selectItem(withTitle: names.contains(first) ? first : names[0])
         let summary = NSTextField(labelWithString: "")
         summary.textColor = Theme.quiet
         let update = { [weak panel] in
@@ -235,10 +253,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.accessoryView = stack
         let ok = panel.runModal() == .OK
         _ = target
-        guard ok, let url = panel.url, let preset = popup.titleOfSelectedItem else { return }
+        guard ok, let url = panel.url, let preset = popup.titleOfSelectedItem else { return nil }
         // The save panel already asked about replacing an existing file.
         let mac = on.indexOfSelectedItem > 0 ? on.titleOfSelectedItem : nil
-        Task { await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path), on: mac, draft: draft.state == .on) }
+        let done = await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path), reveal: reveal, on: mac, draft: draft.state == .on)
+        return done ? url.path : nil
     }
 
     @objc func saveFrame(_ sender: Any?) { window.saveStill() }
@@ -375,6 +394,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if accountsWindow == nil { accountsWindow = sideWindow("Accounts", NSSize(width: 620, height: 520), least: NSSize(width: 520, height: 360), AccountsView(model: accounts)) }
         accounts.check()
         accountsWindow?.showWindow(nil)
+    }
+
+    private(set) var postWindow: NSWindowController?
+    @objc func showPost(_ sender: Any?) {
+        if postWindow == nil {
+            postWindow = sideWindow("Post", NSSize(width: 900, height: 680), least: NSSize(width: 760, height: 460), PostView(model: posting) { [weak self] in self?.showAccounts(nil) })
+        }
+        if sender is NSMenuItem, posting.draft == nil { posting.new() }
+        accounts.reload()
+        postWindow?.showWindow(nil)
     }
 
     private(set) var historyWindow: HistoryWindow?
@@ -556,6 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ]),
             .separator(),
             item("Export…", #selector(exportFile(_:)), "e"),
+            item("Post…", #selector(showPost(_:)), "p", [.command, .shift]),
             item("Save Frame…", #selector(saveFrame(_:)), "e", [.command, .shift]),
             item("Cancel Export", #selector(cancelExport(_:))),
             item("Verify Exported File…", #selector(verifyExport(_:))),

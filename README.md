@@ -30,6 +30,9 @@ project, at the same time. Built for personal use.
   you want, and edit from small previews inside the project. Copy only what
   the film uses. Or leave the originals on another Mac: edit on the laptop and
   export there.
+- **Post it from here.** Sign in to your own YouTube and send a finished video from the
+  app. An agent can prepare a post; only your click sends it. Instagram and TikTok
+  are next. [How to set it up](docs/posting.md)
 - **Made for real footage.** Metal rendering, and an export that re-renders only
   what changed.
 

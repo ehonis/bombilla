@@ -379,7 +379,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
         recentProjects = try c.decodeIfPresent([String].self, forKey: .recentProjects) ?? []
         projectPresets = try c.decodeIfPresent([String: ProjectSettings].self, forKey: .projectPresets) ?? d.projectPresets
         cutRules = try c.decodeIfPresent(CutRules.self, forKey: .cutRules) ?? d.cutRules
-        exportPresets = try c.decodeIfPresent([String: ExportPreset].self, forKey: .exportPresets) ?? d.exportPresets
+        // Presets that came with a later version are added to an older file.
+        exportPresets = d.exportPresets.merging(try c.decodeIfPresent([String: ExportPreset].self, forKey: .exportPresets) ?? [:]) { $1 }
         export = try c.decodeIfPresent(ExportOptions.self, forKey: .export) ?? d.export
         hyperframes = try c.decodeIfPresent(HyperFramesSettings.self, forKey: .hyperframes) ?? d.hyperframes
         matte = try c.decodeIfPresent(MatteSettings.self, forKey: .matte) ?? d.matte

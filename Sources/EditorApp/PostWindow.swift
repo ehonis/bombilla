@@ -1,0 +1,678 @@
+import AVFoundation
+import EditorCore
+import EditorKit
+import Posting
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// What the Post window shows and does. The only place that calls `Poster.send`.
+@MainActor @Observable
+final class PostModel {
+    @ObservationIgnored let poster: Poster
+    let accounts: AccountsModel
+    /// Exports the open project and returns the finished file.
+    @ObservationIgnored var export: () async -> String? = { nil }
+
+    private(set) var posts: [Post] = []
+    /// The draft being written, which may not be on disk yet; nil while a sent post is shown.
+    var draft: Post? { didSet { if draft != oldValue { save() } } }
+    private(set) var shown: String?
+    /// Videos to choose from in this draft, in the order they were added.
+    private(set) var files: [VideoFile] = []
+    private(set) var pictures: [String: NSImage] = [:]
+    /// An agent changed the draft that is open.
+    private(set) var changedBy: String?
+    private(set) var trouble: String?
+    private(set) var exporting = false
+    /// Exactly what the person is asked to confirm, and what then goes out.
+    var confirming: Post?
+
+    private var saved: Post?
+    private var saving: Task<Void, Never>?
+    private var stamp: Date?
+    private var book: PostBook { poster.book }
+
+    init(_ poster: Poster, accounts: AccountsModel) {
+        (self.poster, self.accounts) = (poster, accounts)
+        reload()
+    }
+
+    var sent: Post? { draft == nil ? posts.first { $0.id == shown } : nil }
+
+    /// Looks for changes while the window is open: an agent's, or how far a post got.
+    func watch() async {
+        while !Task.isCancelled {
+            if book.stamp != stamp { reload() }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+    }
+
+    private func reload() {
+        stamp = book.stamp
+        posts = book.all()
+        guard let id = draft?.id, saving == nil, let there = posts.first(where: { $0.id == id }), there != saved else { return }
+        if there.isDraft { changedBy = there.by ?? "An agent"; show(there) } else { draft = nil }
+    }
+
+    // MARK: choosing
+
+    func new(_ paths: [String] = []) {
+        flush()
+        var p = Post()
+        p.parts = Platform.allCases.filter(\.canPost).compactMap { f in accounts.list.first { $0.platform == f && $0.state == .connected }.map { Part(platform: f, account: $0.id, file: "") } }
+        (saved, files, changedBy, trouble) = (p, [], nil, nil)
+        (draft, shown) = (p, p.id)
+        if !paths.isEmpty { Task { await add(paths) } }
+    }
+
+    func open(_ id: String) {
+        flush()
+        (changedBy, trouble) = (nil, nil)
+        guard let p = posts.first(where: { $0.id == id }) ?? (try? book.post(id)) else { return }
+        show(p)
+    }
+
+    private func show(_ p: Post) {
+        shown = p.id
+        guard p.isDraft else { draft = nil; return }
+        (saved, draft, files) = (p, p, [])
+        Task { await add(p.parts.map(\.file).filter { !$0.isEmpty }, choose: false) }
+    }
+
+    /// A new draft with everything of a post that was sent.
+    func again(_ p: Post) {
+        flush()
+        var d = Post(title: p.title, caption: p.caption)
+        d.parts = p.parts.map { Part(platform: $0.platform, account: $0.account, file: $0.file, caption: $0.caption, privacy: $0.privacy) }
+        saved = nil
+        (draft, shown, files) = (d, d.id, [])
+        Task { await add(d.parts.map(\.file), choose: false) }
+    }
+
+    func discard() {
+        saving?.cancel()
+        saving = nil
+        if let d = draft { try? book.discard(d.id) }
+        (draft, saved, shown, files) = (nil, nil, nil, [])
+        reload()
+    }
+
+    // MARK: the draft
+
+    private func save() {
+        guard let d = draft, d != saved else { return }
+        saving?.cancel()
+        saving = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if !Task.isCancelled { flush() }
+        }
+    }
+
+    private func flush() {
+        saving?.cancel()
+        saving = nil
+        guard let d = draft, d != saved else { return }
+        do { try book.save(draft: d); (saved, trouble) = (d, nil) } catch { trouble = "\(error)".capitalizedFirst }
+        reload()
+    }
+
+    /// Reads videos and gives each platform the one of its shape.
+    func add(_ paths: [String], choose: Bool = true) async {
+        let id = draft?.id
+        for path in paths {
+            do {
+                let f = try await VideoFile.read(path)
+                guard draft?.id == id else { return }
+                if let i = files.firstIndex(where: { $0.path == f.path }) { files[i] = f } else { files.append(f) }
+                if pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
+            } catch { trouble = "\(error)".capitalizedFirst }
+        }
+        guard draft?.id == id, var d = draft else { return }
+        for i in d.parts.indices {
+            if choose || d.parts[i].file.isEmpty { d.parts[i].file = d.parts[i].platform.pick(files)?.path ?? "" }
+            // The person is looking at the file as it is now.
+            d.parts[i].fingerprint = file(d.parts[i])?.fingerprint
+        }
+        if d.title.isEmpty, let f = files.first { d.title = (f.name as NSString).deletingPathExtension }
+        draft = d
+    }
+
+    func remove(_ f: VideoFile) {
+        files.removeAll { $0.path == f.path }
+        guard var d = draft else { return }
+        for i in d.parts.indices where d.parts[i].file == f.path {
+            let other = d.parts[i].platform.pick(files)
+            (d.parts[i].file, d.parts[i].fingerprint) = (other?.path ?? "", other?.fingerprint)
+        }
+        draft = d
+    }
+
+    func choose() {
+        let panel = NSOpenPanel()
+        (panel.allowsMultipleSelection, panel.allowedContentTypes) = (true, [.mpeg4Movie, .quickTimeMovie, .movie])
+        panel.message = "Choose the finished video. Add a vertical and a horizontal version to give each platform its own"
+        guard panel.runModal() == .OK else { return }
+        Task { await add(panel.urls.map(\.path)) }
+    }
+
+    func exportFirst() {
+        exporting = true
+        Task {
+            if let path = await export() { await add([path]) }
+            exporting = false
+        }
+    }
+
+    func add(_ p: Platform, _ a: Account?) {
+        let f = p.pick(files)
+        var part = Part(platform: p, account: a?.id, file: f?.path ?? "")
+        part.fingerprint = f?.fingerprint
+        draft?.parts.append(part)
+    }
+
+    /// Accounts the draft does not go to yet; a platform without one is there once.
+    var more: [(platform: Platform, account: Account?)] {
+        Platform.allCases.filter(\.canPost).flatMap { p -> [(platform: Platform, account: Account?)] in
+            let used = draft?.parts.filter { $0.platform == p } ?? [], there = accounts.list.filter { $0.platform == p }
+            if there.isEmpty { return used.isEmpty ? [(p, nil)] : [] }
+            return there.filter { a in !used.contains { $0.account == a.id } }.map { (p, $0) }
+        }
+    }
+
+    func file(_ p: Part) -> VideoFile? { files.first { $0.path == p.file } }
+    func picture(_ p: Part) -> NSImage? { file(p).flatMap { pictures[$0.fingerprint + $0.path] } }
+    func account(_ p: Part) -> Account? { accounts.list.first { $0.id == p.account } }
+
+    func checks(_ p: Part) -> [Check] {
+        guard let d = draft else { return [] }
+        if p.file.isEmpty { return [Check(stops: true, text: "Choose a video")] }
+        return p.platform.checks(p, of: d, file: file(p), account: account(p))
+    }
+
+    var ready: Bool { draft.map { d in !d.parts.isEmpty && d.parts.allSatisfy { !checks($0).contains(where: \.stops) } } ?? false }
+
+    // MARK: sending
+
+    /// Reads every file once more, then shows what would go out.
+    func askToSend() {
+        flush()
+        Task {
+            await add(draft?.parts.map(\.file) ?? [], choose: false)
+            if ready { confirming = draft }
+        }
+    }
+
+    /// The click. Sends what stood on the sheet, whatever the draft says by now.
+    func send(_ seen: Post) {
+        confirming = nil
+        saving?.cancel()
+        saving = nil
+        Task {
+            do {
+                try await poster.send(seen)
+                (draft, saved, shown) = (nil, nil, seen.id)
+            } catch { trouble = "\(error)".capitalizedFirst }
+            reload()
+        }
+    }
+
+    func retry(_ post: Post, _ part: Part, isNotThere: Bool = false) {
+        Task {
+            do { try await poster.retry(post.id, part.id, isNotThere: isNotThere) } catch { trouble = "\(error)".capitalizedFirst }
+            reload()
+        }
+    }
+
+    func stop(_ part: Part) { Task { await poster.stop(part.id) } }
+    func refresh() { Task { await poster.refresh() } }
+
+    private static func picture(_ f: VideoFile) async -> NSImage? {
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: f.path)))
+        (g.appliesPreferredTrackTransform, g.maximumSize) = (true, CGSize(width: 240, height: 240))
+        guard let (image, _) = try? await g.image(at: CMTime(seconds: min(1, f.seconds / 2), preferredTimescale: 600)) else { return nil }
+        return NSImage(cgImage: image, size: .zero)
+    }
+}
+
+/// File › Post: drafts, what was sent, and the one button that sends.
+struct PostView: View {
+    @Bindable var model: PostModel
+    let showAccounts: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            PostList(model: model).frame(width: 210)
+            Group {
+                if model.draft != nil { DraftView(model: model, showAccounts: showAccounts).id(model.shown) }
+                else if let p = model.sent { SentView(model: model, post: p).id(p.id) }
+                else { Text("Make a new post, or choose one on the left.").quiet().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(Theme.ground))
+        .font(.system(size: 12))
+        .foregroundStyle(Color(Theme.text))
+        .task { await model.watch() }
+        .sheet(item: $model.confirming) { ConfirmView(model: model, post: $0) }
+    }
+}
+
+private struct PostList: View {
+    var model: PostModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { model.new() } label: { Label("New post", systemImage: "plus").frame(maxWidth: .infinity) }.soft()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    section("Drafts", model.posts.filter(\.isDraft))
+                    section("Sent", model.posts.filter { !$0.isDraft })
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxHeight: .infinity)
+        .background(Color(Theme.pane))
+    }
+
+    @ViewBuilder private func section(_ name: String, _ posts: [Post]) -> some View {
+        if !posts.isEmpty {
+            Text(name).quiet(11).padding(.horizontal, 8).padding(.top, 8)
+            ForEach(posts) { p in
+                Button { model.open(p.id) } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(p.title.isEmpty ? "No title" : p.title).lineLimit(1)
+                        HStack(spacing: 4) {
+                            if let s = p.worst { Image(systemName: s.symbol).foregroundStyle(s.color) }
+                            Text(p.isDraft && p.by != nil ? "By \(p.by!)" : p.created.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(Color(p.isDraft && p.by != nil ? Theme.agent : Theme.quiet)).lineLimit(1)
+                        }
+                        .font(.system(size: 11))
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(Theme.control).opacity(model.shown == p.id ? 1 : 0), in: .rect(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: a draft
+
+private struct DraftView: View {
+    @Bindable var model: PostModel
+    let showAccounts: () -> Void
+    @State private var discarding = false
+
+    private var draft: Binding<Post> { Binding { model.draft ?? Post() } set: { if model.draft != nil { model.draft = $0 } } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let w = model.changedBy { Text("\(w) changed this draft. Look at it again.").foregroundStyle(Color(Theme.agent)) }
+                    if let n = model.draft?.note {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("From \(model.draft?.by ?? "an agent")").font(.system(size: 11)).foregroundStyle(Color(Theme.agent))
+                            Text(n).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    videos
+                    field("Title") { TextField("Name of the video, and its title on YouTube", text: draft.title).softInput() }
+                    field("Caption") { CaptionField(text: draft.caption) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Where it goes").quiet(11)
+                        ForEach(draft.parts) { PartCard(model: model, part: $0, showAccounts: showAccounts) }
+                        if !model.more.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(Array(model.more.enumerated()), id: \.offset) { _, m in
+                                    Button { model.add(m.platform, m.account) } label: { Label([m.platform.name, m.account?.handle ?? m.account?.name].compactMap(\.self).joined(separator: " "), systemImage: "plus") }.soft()
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            HStack(spacing: 10) {
+                Button("Discard") { discarding = true }.soft(.bare)
+                Spacer()
+                if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(2) }
+                Button("Look over and post…") { model.askToSend() }.soft(.main).disabled(!model.ready)
+            }
+            .padding(12)
+            .background(Color(Theme.pane))
+        }
+        .confirmationDialog("Discard this draft?", isPresented: $discarding) { Button("Discard", role: .destructive) { model.discard() } }
+    }
+
+    private var videos: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Video").quiet(11)
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(model.files, id: \.path) { f in
+                    HStack(spacing: 10) {
+                        Thumbnail(image: model.pictures[f.fingerprint + f.path], tall: f.isTall)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(f.name).lineLimit(1).truncationMode(.middle)
+                            Text(f.facts).quiet(11).fixedSize(horizontal: false, vertical: true)
+                            Button("Remove") { model.remove(f) }.buttonStyle(.plain).quiet(11)
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+                }
+            }
+            HStack(spacing: 8) {
+                Button(model.files.isEmpty ? "Choose a video…" : "Add another version…") { model.choose() }.soft(model.files.isEmpty ? .main : .plain)
+                Button(model.exporting ? "Exporting…" : "Export the open project…") { model.exportFirst() }.soft().disabled(model.exporting)
+            }
+        }
+    }
+
+    private func field(_ name: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) { Text(name).quiet(11); content() }
+    }
+}
+
+private struct PartCard: View {
+    var model: PostModel
+    @Binding var part: Part
+    let showAccounts: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(part.platform.name).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button { model.draft?.parts.removeAll { $0.id == part.id } } label: { Image(systemName: "xmark") }.soft(.bare).help("Do not post to \(part.platform.name)").accessibilityLabel("Do not post to \(part.platform.name)")
+            }
+            HStack(spacing: 8) {
+                let there = model.accounts.list.filter { $0.platform == part.platform }
+                if there.isEmpty { Button("Connect an account…", action: showAccounts).soft() } else {
+                    Picker("Account", selection: $part.account) {
+                        ForEach(there) { Text($0.label).tag(String?.some($0.id)) }
+                        if model.account(part) == nil { Text("Choose an account").tag(part.account) }
+                    }
+                }
+                if !model.files.isEmpty {
+                    Picker("Video", selection: Binding { part.file } set: { path in
+                        part.file = path
+                        part.fingerprint = model.file(part)?.fingerprint
+                    }) {
+                        ForEach(model.files, id: \.path) { Text($0.name).tag($0.path) }
+                        if model.file(part) == nil { Text(part.file.isEmpty ? "Choose a video" : (part.file as NSString).lastPathComponent).tag(part.file) }
+                    }
+                }
+                if !part.platform.privacies.isEmpty {
+                    Picker("Who can see it", selection: $part.privacy) { ForEach(part.platform.privacies, id: \.self) { Text($0.words).tag(Privacy?.some($0)) } }
+                }
+                Spacer(minLength: 0)
+            }
+            .labelsHidden()
+            .fixedSize(horizontal: false, vertical: true)
+            if part.caption != nil {
+                CaptionField(text: Binding { part.caption ?? "" } set: { part.caption = $0 })
+                Button("Use the shared caption") { part.caption = nil }.buttonStyle(.plain).quiet(11)
+            } else {
+                Button("Its own caption") { part.caption = model.draft?.caption ?? "" }.buttonStyle(.plain).quiet(11)
+            }
+            Checks(list: model.checks(part))
+        }
+        .padding(14)
+        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+    }
+}
+
+private struct Checks: View {
+    let list: [Check]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(list.enumerated()), id: \.offset) { _, c in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: c.stops ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(Color(c.stops ? Theme.wrong : Theme.quiet))
+                    Text(c.text).foregroundStyle(Color(c.stops ? Theme.text : Theme.quiet)).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 11))
+            }
+        }
+    }
+}
+
+private struct CaptionField: View {
+    @Binding var text: String
+    var body: some View { TextField("What to say with it", text: $text, axis: .vertical).lineLimit(3...10).softInput() }
+}
+
+private struct Thumbnail: View {
+    let image: NSImage?
+    let tall: Bool
+    var body: some View {
+        ZStack {
+            Color(Theme.stage)
+            if let image { Image(nsImage: image).resizable().scaledToFill() }
+        }
+        .frame(width: tall ? 45 : 80, height: tall ? 80 : 45)
+        .clipShape(.rect(cornerRadius: 6, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: the last look
+
+/// Account, file, caption and privacy of everything that would go out. No key
+/// presses its button: sending takes the person's click.
+private struct ConfirmView: View {
+    var model: PostModel
+    let post: Post
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(post.parts.count == 1 ? "Post this?" : "Post these \(post.parts.count)?").font(.system(size: 15, weight: .semibold))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(post.parts) { p in
+                        HStack(alignment: .top, spacing: 12) {
+                            Thumbnail(image: model.picture(p), tall: model.file(p)?.isTall ?? true)
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Text(p.platform.name).fontWeight(.semibold)
+                                    Text(model.account(p)?.label ?? "?")
+                                }
+                                Text(p.audience).foregroundStyle(Color(p.privacy == .private || p.platform == .tiktok ? Theme.soundLight : Theme.you))
+                                Text("\((p.file as NSString).lastPathComponent), \(model.file(p)?.facts ?? "")").quiet(11)
+                                if p.platform == .youtube { Text(post.title).fontWeight(.medium) }
+                                Text(post.caption(p).isEmpty ? "No caption" : post.caption(p)).foregroundStyle(Color(post.caption(p).isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+                    }
+                }
+            }
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Go back") { model.confirming = nil }.soft().keyboardShortcut(.cancelAction)
+                Button(post.parts.allSatisfy { $0.platform == .tiktok } ? "Send the draft" : "Post") { model.send(post) }.soft(.main)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .background(Color(Theme.ground))
+        .font(.system(size: 12))
+        .foregroundStyle(Color(Theme.text))
+    }
+}
+
+// MARK: what became of it
+
+private struct SentView: View {
+    var model: PostModel
+    let post: Post
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(post.title.isEmpty ? "No title" : post.title).font(.system(size: 17, weight: .semibold))
+                        Text((post.parts.compactMap(\.sent).min() ?? post.created).formatted(date: .long, time: .shortened)).quiet(11)
+                    }
+                    Spacer()
+                    Button("Use for a new post") { model.again(post) }.soft(.bare)
+                }
+                if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)) }
+                ForEach(post.parts) { SentPart(model: model, post: post, part: $0) }
+            }
+            .padding(20)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .onAppear { model.refresh() }
+    }
+}
+
+private struct SentPart: View {
+    var model: PostModel
+    let post: Post
+    let part: Part
+    @State private var copied = false
+    @State private var asking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: part.state.symbol).foregroundStyle(part.state.color)
+                Text(part.platform.name).font(.system(size: 13, weight: .semibold))
+                Text(part.accountName ?? "").quiet()
+                Spacer()
+                Text(part.state.words(part.platform)).foregroundStyle(part.state.color)
+            }
+            if part.state == .sending {
+                HStack(spacing: 10) {
+                    ProgressView(value: part.progress ?? 0)
+                    Text("\(Int((part.progress ?? 0) * 100))%").font(Font(Theme.digits(11))).foregroundStyle(Color(Theme.quiet))
+                    Button("Stop") { model.stop(part) }.soft()
+                }
+            }
+            if let m = part.message { Text(m.capitalizedFirst).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+            Text("\((part.file as NSString).lastPathComponent), \(part.audience.lowercasedFirst)").quiet(11)
+            if !post.caption(part).isEmpty { Text(post.caption(part)).quiet(11).lineLimit(3).textSelection(.enabled) }
+            HStack(spacing: 8) {
+                if let l = part.link, let u = URL(string: l) {
+                    Button("Open") { NSWorkspace.shared.open(u) }.soft()
+                    Button(copied ? "Copied" : "Copy link") { copy(l) }.soft()
+                }
+                if part.platform == .tiktok, part.state == .waiting {
+                    Button(copied ? "Copied" : "Copy caption") { copy(post.caption(part)) }.soft(.main)
+                    Button("Check again") { model.refresh() }.soft()
+                }
+                switch part.state {
+                case .failed: Button("Try again") { model.retry(post, part) }.soft(.main)
+                case .stopped: Button("Go on") { model.retry(post, part) }.soft(.main)
+                case .unsure:
+                    Button("Check again") { model.retry(post, part) }.soft(.main)
+                    Button("It is not there, send it again…") { asking = true }.soft()
+                default: EmptyView()
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+        .confirmationDialog("Did you look on \(part.platform.name)?", isPresented: $asking) {
+            Button("It is not there. Send it again") { model.retry(post, part, isNotThere: true) }
+        } message: { Text("If the video is there after all, this posts it a second time.") }
+    }
+
+    private func copy(_ s: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
+        copied = true
+    }
+}
+
+// MARK: words
+
+private extension String {
+    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
+}
+
+private extension Privacy {
+    var words: String {
+        switch self {
+        case .private: "Only you"
+        case .unlisted: "Anyone with the link"
+        case .public: "Everyone"
+        }
+    }
+}
+
+private extension Part {
+    /// Who will see it, in a few words.
+    var audience: String {
+        switch platform {
+        case .youtube: "Seen by \(privacy?.words.lowercasedFirst ?? "?") (\(privacy?.rawValue ?? "?"))"
+        case .instagram: "Public at once, as a Reel"
+        case .tiktok: "A draft for your TikTok inbox. You post it on your phone"
+        }
+    }
+}
+
+private extension Part.State {
+    var symbol: String {
+        switch self {
+        case .draft: "pencil"
+        case .sending: "arrow.up.circle"
+        case .processing: "clock"
+        case .waiting: "tray.full.fill"
+        case .posted: "checkmark.circle.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        case .unsure: "questionmark.circle.fill"
+        case .stopped: "pause.circle"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .posted: Color(Theme.soundLight)
+        case .failed: Color(Theme.wrong)
+        case .waiting, .unsure: Color(Theme.you)
+        default: Color(Theme.quiet)
+        }
+    }
+
+    func words(_ p: Platform) -> String {
+        switch self {
+        case .draft: "Draft"
+        case .sending: "Sending"
+        case .processing: "\(p.name) is working on it"
+        case .waiting: p == .tiktok ? "Waiting in your TikTok app" : "Waiting"
+        case .posted: "Posted"
+        case .failed: "Not posted"
+        case .unsure: "Not known"
+        case .stopped: "Stopped"
+        }
+    }
+}
+
+private extension Post {
+    /// The state that most needs a look.
+    var worst: Part.State? {
+        isDraft ? nil : [Part.State.failed, .unsure, .stopped, .sending, .processing, .waiting, .posted].first { s in parts.contains { $0.state == s } }
+    }
+}
+
+private extension VideoFile {
+    var facts: String { "\(width)×\(height), \(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))), \(bytes.formatted(.byteCount(style: .file)))" }
+}

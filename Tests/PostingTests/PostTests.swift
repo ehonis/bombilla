@@ -1,0 +1,347 @@
+import AVFoundation
+import EditorCore
+import EditorKit
+import Foundation
+import MCPServer
+import MediaEngine
+import Testing
+@testable import Posting
+
+extension Desk {
+    var posts: PostBook { PostBook(directory: folder) }
+
+    /// A tall or wide test film; `bytes` pads the file so it goes up in several pieces.
+    func film(_ name: String = "film", tall: Bool = true, seconds: Int = 4, bytes: Int = 0) async throws -> String {
+        let url = folder.appendingPathComponent("\(name).mp4"), w = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        w.shouldOptimizeForNetworkUse = true
+        let size = tall ? (360, 640) : (640, 360)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.0, AVVideoHeightKey: size.1])
+        let pixels = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        w.add(input)
+        w.startWriting()
+        w.startSession(atSourceTime: .zero)
+        var b: CVPixelBuffer?
+        CVPixelBufferCreate(nil, size.0, size.1, kCVPixelFormatType_32BGRA, nil, &b)
+        for i in 0..<(seconds * 30) {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
+            pixels.append(b!, withPresentationTime: CMTime(value: Int64(i), timescale: 30))
+        }
+        input.markAsFinished()
+        await w.finishWriting()
+        if bytes > 0 {
+            // A `free` box at the end: any reader skips it.
+            var box = Data(withUnsafeBytes(of: UInt32(bytes).bigEndian, Array.init)) + Data("free".utf8)
+            box += Data((0..<(bytes - 8)).map { UInt8(truncatingIfNeeded: $0 / 1000) })
+            let f = try FileHandle(forWritingTo: url)
+            try f.seekToEnd()
+            try f.write(contentsOf: box)
+            try f.close()
+        }
+        return url.path
+    }
+
+    func draft(_ platforms: [Platform] = [.youtube], file: String) async throws -> Post {
+        var post = Post(title: "Harbor at six", caption: "First light")
+        for p in platforms {
+            var part = Part(platform: p, account: try book.accounts().first { $0.platform == p }?.id, file: file)
+            part.fingerprint = try await VideoFile.read(file).fingerprint
+            post.parts.append(part)
+        }
+        return post
+    }
+
+    /// Waits until nothing is on its way.
+    func settled(_ poster: Poster, _ id: String) async throws -> Post {
+        for _ in 0..<1000 {
+            if await !poster.isSending { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        return try posts.post(id)
+    }
+
+    var poster: Poster { Poster(accounts: accounts, book: posts, pace: 0.001) }
+}
+
+@Suite struct YouTubePostTests {
+    @Test func aVideoGoesUpWholeAndPrivate() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let file = try await d.film(bytes: 20 << 20), poster = d.poster, post = try await d.draft(file: file)
+        #expect(post.parts[0].privacy == .private)
+        try await poster.send(post)
+        let part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .posted && part.link == "https://www.youtube.com/watch?v=yt1", "\(part)")
+        #expect(await d.fake.out == [.init(platform: .youtube, title: "Harbor at six", caption: "First light", privacy: "private", bytes: try Data(contentsOf: URL(fileURLWithPath: file)))])
+        #expect(d.secrets.names.filter { $0.hasPrefix("upload") }.isEmpty)
+        // Sent once is sent.
+        await #expect(throws: EditorError.self) { try await poster.send(post) }
+        #expect(await d.fake.out.count == 1)
+    }
+
+    /// Wherever the line drops, one video comes of it, with every byte in place.
+    @Test(arguments: ["POST /upload", "PUT piece", "PUT last", "PUT ask", "GET /youtube/v3/videos"], [1, 3, 40]) func aLostAnswerNeverMakesTwo(_ what: String, _ times: Int) async throws {
+        for arrives in [true, false] {
+            let d = try Desk()
+            try await d.connect(.youtube)
+            let file = try await d.film(bytes: 20 << 20), poster = d.poster, post = try await d.draft(file: file)
+            await d.fake.set { if arrives { $0.lose = (what, times) } else { $0.block = (what, times) } }
+            try await poster.send(post)
+            var part = try await d.settled(poster, post.id).parts[0]
+            await d.fake.set { ($0.lose.times, $0.block.times) = (0, 0) }
+            for _ in 0..<3 where part.state.canRetry {
+                try await poster.retry(post.id, part.id)
+                part = try await d.settled(poster, post.id).parts[0]
+            }
+            if part.state == .processing {
+                await poster.refresh()
+                part = try await d.settled(poster, post.id).parts[0]
+            }
+            #expect(part.state == .posted, "\(what) \(times) \(arrives): \(part)")
+            #expect(await d.fake.out.map(\.bytes) == [try Data(contentsOf: URL(fileURLWithPath: file))], "\(what) \(times) \(arrives)")
+        }
+    }
+
+    @Test func anUploadYouTubeForgotIsLookedForBeforeItGoesAgain() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let poster = d.poster, post = try await d.draft(file: try await d.film())
+        // The end arrives, every later answer is lost, and the app is closed.
+        await d.fake.set { $0.lose = ("PUT", 40) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .failed)
+        await d.fake.set { ($0.lose.times, $0.forgetful, $0.unlisted) = (0, true, true) }
+        try await poster.retry(post.id, post.parts[0].id)
+        var part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .unsure && part.message?.contains("YouTube Studio") == true)
+        // Asked again once the channel lists it, it is found.
+        await d.fake.set { $0.unlisted = false }
+        try await poster.retry(post.id, part.id)
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .posted)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func thePersonCanSayItIsNotThere() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let poster = d.poster
+        var post = try await d.draft(file: try await d.film())
+        (post.parts[0].state, post.parts[0].committed, post.parts[0].sent) = (.unsure, true, Date())
+        try d.posts.write(post)
+        try await poster.retry(post.id, post.parts[0].id, isNotThere: true)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func aFileThatChangesIsNotSent() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let file = try await d.film(), poster = d.poster, post = try await d.draft(file: file)
+        try (Data(contentsOf: URL(fileURLWithPath: file)) + Data([0])).write(to: URL(fileURLWithPath: file))
+        await #expect(throws: EditorError.self) { try await poster.send(post) }
+        // Changed after the click: stopped in the middle, nothing out.
+        let other = try await d.film("other", bytes: 20 << 20), second = try await d.draft(file: other)
+        await d.fake.set { $0.delay = 0.1 }
+        try await poster.send(second)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        try Data("x".utf8).write(to: URL(fileURLWithPath: other))
+        let part = try await d.settled(poster, second.id).parts[0]
+        #expect(part.state == .failed && part.message?.contains("changed or moved") == true, "\(part)")
+        #expect(await d.fake.out.isEmpty)
+    }
+
+    @Test func nothingGoesOnByItselfAfterARestart() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        var post = try await d.draft(file: try await d.film())
+        post.parts[0].state = .sending
+        try d.posts.write(post)
+        let poster = d.poster, before = await d.fake.calls.count
+        await poster.pickUp()
+        let part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .stopped)
+        #expect(await d.fake.calls.count == before)
+        try await poster.retry(post.id, part.id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+    }
+
+    @Test func aStopIsAStop() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let poster = d.poster, post = try await d.draft(file: try await d.film(bytes: 20 << 20))
+        await d.fake.set { $0.delay = 0.05 }
+        try await poster.send(post)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        await poster.stop(post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .stopped)
+        #expect(await d.fake.out.isEmpty)
+        try await poster.retry(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func anEndedSignInIsShownOnTheAccount() async throws {
+        let d = try Desk(), a = try await d.connect(.youtube)
+        let poster = d.poster, post = try await d.draft(file: try await d.film())
+        var t = try #require(try d.secrets.value("account.\(a.id)", Tokens.self))
+        t.expires = Date()
+        try d.secrets.set("account.\(a.id)", t)
+        await d.fake.set { $0.ended = true }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .failed)
+        #expect(try d.book.account(a.id)?.state == .expired)
+    }
+}
+
+@Suite struct CheckTests {
+    /// The Post window tells an agent's change from its own by comparing the two.
+    @Test func aDraftReadsBackAsItWasWritten() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        var post = try await d.draft(file: try await d.film())
+        (post.note, post.by, post.parts[0].caption) = ("Look at the end", "an agent", "Its own")
+        try d.posts.save(draft: post)
+        #expect(try d.posts.post(post.id) == post)
+    }
+
+    @Test func theLimitsSayWhatToChange() async throws {
+        let d = try Desk()
+        let a = try await d.connect(.youtube), f = try await VideoFile.read(try await d.film())
+        #expect(f.isTall && f.indexFirst && f.codec == "avc1" && abs(f.seconds - 4) < 0.1)
+        func stops(_ p: Platform, _ change: (inout VideoFile, inout Post) -> Void = { _, _ in }) -> [String] {
+            var file = f, post = Post(title: "A", caption: "B", parts: [Part(platform: p, file: f.path)]), who = a
+            change(&file, &post)
+            who.platform = p
+            return p.checks(post.parts[0], of: post, file: file, account: who).filter(\.stops).map(\.text)
+        }
+        for p in Platform.allCases { #expect(stops(p).isEmpty, "\(stops(p))") }
+        #expect(stops(.youtube) { $1.title = "" } == ["YouTube needs a title"])
+        #expect(stops(.youtube) { $1.title = String(repeating: "x", count: 101) }.count == 1)
+        #expect(stops(.youtube) { $1.caption = "a <b>" }.count == 1)
+        #expect(stops(.instagram) { f, _ in f.megabitsPerSecond = 40 } == ["It has 40 Mbps, and Instagram takes 25. Export it with the social preset"])
+        #expect(stops(.instagram) { f, _ in f.bytes = 300_000_001 }.count == 1)
+        #expect(stops(.instagram) { f, _ in f.width = 2160 }.count == 1)
+        #expect(stops(.instagram) { f, _ in f.indexFirst = false }.count == 1)
+        #expect(stops(.instagram) { f, _ in f.seconds = 2 }.count == 1)
+        #expect(stops(.instagram) { f, _ in f.audio = ("lpcm", 48_000, 2) }.count == 1)
+        #expect(stops(.instagram) { $1.caption = String(repeating: "#a ", count: 31) }.count == 1)
+        #expect(stops(.tiktok) { f, _ in f.seconds = 601 }.count == 1)
+        #expect(stops(.tiktok) { f, _ in f.codec = "apch" }.count == 1)
+        #expect(Platform.youtube.checks(Part(platform: .youtube, file: ""), of: Post(title: "A"), file: nil, account: nil).filter(\.stops).count == 2)
+    }
+
+    @Test func eachPlatformGetsItsShape() async throws {
+        let d = try Desk(), tall = try await VideoFile.read(try await d.film("a")), wide = try await VideoFile.read(try await d.film("b", tall: false))
+        #expect(Platform.youtube.pick([tall, wide]) == wide)
+        #expect(Platform.instagram.pick([wide, tall]) == tall && Platform.tiktok.pick([wide, tall]) == tall)
+        #expect(Platform.youtube.pick([tall]) == tall)
+    }
+
+    @Test func anExportWithTheSocialPresetFits() throws {
+        let p = try #require(ExportPreset.shipped["social"])
+        #expect(p.problems().isEmpty && p.width == 1080 && p.videoBitrateMbps! < 25)
+        // It is there for someone whose settings file is older than it.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-s-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(#"{"exportPresets":{"mine":{"videoCodec":"h264"}}}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
+        let names = try UserSettingsStore(directory: dir).current.exportPresets.keys
+        #expect(names.contains("social") && names.contains("mine"))
+    }
+}
+
+/// An agent prepares, only the person sends.
+@Suite struct AgentPostTests {
+    struct Agent {
+        let handler: MCPHandler, names: [String]
+        init(_ d: Desk) async throws {
+            let r = try await MainActor.run { EditorRuntime(settings: try UserSettingsStore(directory: d.folder)) }
+            handler = await MCPHandler(editor: r.editor, tools: r.tools)
+            names = await r.tools.map { MCPHandler.mcpName($0.name) }
+        }
+
+        func call(_ name: String, _ args: [String: JSONValue] = [:]) async throws -> (failed: Bool, text: String, value: JSONValue) {
+            let m = JSONValue.object(["jsonrpc": .string("2.0"), "id": .number(1), "method": .string("tools/call"), "params": .object(["name": .string(name), "arguments": .object(args)])])
+            let data = await handler.handle(try m.data(), client: "agent") ?? Data()
+            let r = try JSONValue.parse(data)
+            return (r["error"] != nil || r["result"]?["isError"]?.boolValue == true, String(decoding: data, as: UTF8.self), r["result"]?["structuredContent"] ?? .null)
+        }
+    }
+
+    private func platforms(_ file: String, _ more: [String: JSONValue] = [:]) -> JSONValue {
+        .array([.object(["platform": .string("youtube"), "file": .string(file)].merging(more) { $1 })])
+    }
+
+    @Test func anAgentPreparesAndCannotSend() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let file = try await d.film(), agent = try await Agent(d), before = await d.fake.calls.count
+        let r = try await agent.call("post_prepare", ["title": .string("Harbor"), "platforms": platforms(file, ["privacy": .string("public")])])
+        #expect(!r.failed && r.value["state"]?.stringValue == "draft", "\(r.text)")
+        let id = try #require(r.value["id"]?.stringValue)
+
+        // No tool sends, and none takes something that would.
+        #expect(agent.names.filter { $0.hasPrefix("post_") || $0.hasPrefix("account_") }.sorted() == ["account_list", "post_discard", "post_get", "post_list", "post_prepare"])
+        for (name, args) in [
+            ("post_send", ["id": .string(id)]), ("post_retry", ["id": .string(id)]),
+            ("post_prepare", ["title": .string("x"), "platforms": platforms(file), "send": .bool(true)]),
+            ("post_prepare", ["title": .string("x"), "platforms": platforms(file, ["state": .string("sending")])]),
+            ("batch_apply", ["commands": .array([.object(["name": .string("post.prepare"), "args": .object([:])])])]),
+            ("batch_apply", ["commands": .array([.object(["name": .string("post_send"), "args": .object(["id": .string(id)])])])]),
+            ("settings_set", ["key": .string("posts.autoSend"), "value": .bool(true)]),
+            ("post_get", ["id": .string("../accounts")]), ("post_discard", ["id": .string("post_/../../accounts")]),
+        ] as [(String, [String: JSONValue])] {
+            let r = try await agent.call(name, args)
+            #expect(r.failed, "\(name) \(args): \(r.text)")
+        }
+        // A key bound to it does not exist either.
+        #expect(try await agent.call("keymap_set", ["key": .string("f9"), "tool": .string("post.send"), "args": .object(["id": .string(id)])]).failed)
+        #expect(try d.posts.post(id).isDraft)
+        #expect(await d.fake.calls.count == before)
+        #expect(await d.fake.out.isEmpty)
+        // Without a click, the app itself leaves a draft alone.
+        let poster = d.poster
+        await poster.pickUp()
+        #expect(try await d.settled(poster, id).isDraft)
+        #expect(await d.fake.out.isEmpty)
+    }
+
+    @Test func whatThePersonSawIsWhatGoes() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let file = try await d.film(), agent = try await Agent(d), poster = d.poster
+        let id = try #require(try await agent.call("post_prepare", ["title": .string("Harbor"), "platforms": platforms(file)]).value["id"]?.stringValue)
+        let seen = try d.posts.post(id)
+        #expect(seen.by != nil)
+        // Changed behind the person's back between the look and the click.
+        let r = try await agent.call("post_prepare", ["id": .string(id), "title": .string("Something else"), "platforms": platforms(file, ["privacy": .string("public")])])
+        #expect(!r.failed, "\(r.text)")
+        try await poster.send(seen)
+        #expect(try await d.settled(poster, id).parts[0].state == .posted)
+        let out = await d.fake.out
+        #expect(out.map(\.title) == ["Harbor"] && out.map(\.privacy) == ["private"])
+        // And history cannot be rewritten or thrown away.
+        #expect(try await agent.call("post_prepare", ["id": .string(id), "title": .string("x"), "platforms": platforms(file)]).failed)
+        #expect(try await agent.call("post_discard", ["id": .string(id)]).failed)
+        #expect(try await agent.call("post_get", ["id": .string(id)]).value["platforms"]?.arrayValue?.first?["link"]?.stringValue == "https://www.youtube.com/watch?v=yt1")
+    }
+
+    @Test func noKeyShowsAnywhereWhilePosting() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let agent = try await Agent(d), poster = d.poster, file = try await d.film(bytes: 20 << 20)
+        var shown = ""
+        for (what, times) in [("", 0), ("PUT", 40)] {
+            let post = try await d.draft(file: file)
+            await d.fake.set { $0.lose = (what, times) }
+            try await poster.send(post)
+            _ = try await d.settled(poster, post.id)
+            shown += try await agent.call("post_get", ["id": .string(post.id)]).text
+        }
+        for t in ["account_list", "post_list", "settings_get", "app_info", "job_list"] { shown += try await agent.call(t).text }
+        for f in FileManager.default.enumerator(at: d.folder, includingPropertiesForKeys: nil)!.allObjects as! [URL] where ["json", "log"].contains(f.pathExtension) { shown += try String(contentsOf: f, encoding: .utf8) }
+        #expect(shown.contains("Harbor at six"))
+        let keys = await d.fake.keys
+        #expect(keys.contains { $0.hasPrefix("upload") } && keys.contains { $0.hasPrefix("access") })
+        for k in keys { #expect(!shown.contains(k), "\(k)") }
+    }
+}
