@@ -30,7 +30,7 @@ final class AccountsModel {
             rules = try Dictionary(uniqueKeysWithValues: list.map { ($0.id, try accounts.agentRule($0.id)) })
             apps = Dictionary(uniqueKeysWithValues: try Platform.allCases.compactMap { p in try accounts.book.app(p).map { (p, $0) } })
             trouble = nil
-        } catch { trouble = "\(error)".capitalizedFirst }
+        } catch { trouble = error.plain.capitalizedFirst }
     }
 
     /// Asks the platforms whether every sign-in still holds.

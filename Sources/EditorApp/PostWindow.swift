@@ -201,7 +201,7 @@ final class PostModel {
         do {
             if let other = try book.save(draft: d, over: saved) { notice = "\(other.by ?? "an agent") changed this draft while you were in it. Yours was kept.".capitalizedFirst }
             (saved, trouble) = (d, nil)
-        } catch { trouble = "\(error)".capitalizedFirst }
+        } catch { trouble = error.plain.capitalizedFirst }
         reload()
     }
 
@@ -214,7 +214,7 @@ final class PostModel {
                 guard draft?.id == id else { return }
                 if let i = files.firstIndex(where: { $0.path == f.path }) { files[i] = f } else { files.append(f) }
                 if pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
-            } catch { trouble = "\(error)".capitalizedFirst }
+            } catch { trouble = error.plain.capitalizedFirst }
         }
         guard draft?.id == id, var d = draft else { return }
         for i in d.parts.indices {
@@ -399,7 +399,7 @@ final class PostModel {
     func leaveQueue(_ p: Post) { change(p) { $0.queue = nil } }
 
     func change(_ p: Post, _ edit: (inout Post) -> Void) {
-        do { try book.edit(draft: p.id, edit); trouble = nil } catch { trouble = "\(error)".capitalizedFirst }
+        do { try book.edit(draft: p.id, edit); trouble = nil } catch { trouble = error.plain.capitalizedFirst }
         reload()
     }
 
@@ -506,21 +506,21 @@ final class PostModel {
             do {
                 try await poster.send(seen)
                 if !showsQueue, let one = seen.first, draft == nil || draft?.id == one.id { (draft, saved, shown) = (nil, nil, one.id) }
-            } catch { trouble = "\(error)".capitalizedFirst }
+            } catch { trouble = error.plain.capitalizedFirst }
             reload()
         }
     }
 
     func retry(_ post: Post, _ part: Part, isNotThere: Bool = false) {
         Task {
-            do { try await poster.retry(post.id, part.id, isNotThere: isNotThere) } catch { trouble = "\(error)".capitalizedFirst }
+            do { try await poster.retry(post.id, part.id, isNotThere: isNotThere) } catch { trouble = error.plain.capitalizedFirst }
             reload()
         }
     }
 
     func check(_ post: Post, _ part: Part) {
         Task {
-            do { try await poster.check(post.id, part.id) } catch { trouble = "\(error)".capitalizedFirst }
+            do { try await poster.check(post.id, part.id) } catch { trouble = error.plain.capitalizedFirst }
             reload()
         }
     }
