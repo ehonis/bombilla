@@ -3,8 +3,8 @@ import EditorKit
 import Foundation
 
 /// What the person lets agents do with one account. They choose it in the
-/// Accounts window. What counts is in the Keychain, where no other program can
-/// write it; `accounts.json` has a copy, so agents know where they stand.
+/// Accounts window. What counts is in the Keychain, out of reach of every tool;
+/// `accounts.json` has a copy, so agents know where they stand.
 public struct AgentRule: Codable, Equatable, Sendable {
     public enum Posts: String, Codable, CaseIterable, Sendable {
         /// Agents prepare, the person sends.
@@ -22,11 +22,18 @@ public struct AgentRule: Codable, Equatable, Sendable {
     public var perDay: Int
 
     public init(posts: Posts = .never, upTo: Privacy = .private, perDay: Int = 5) { (self.posts, self.upTo, self.perDay) = (posts, upTo, perDay) }
+
+    /// Whether no more people would see it than allowed. One that goes public later is public.
+    public func reaches(_ p: Part) -> Bool { p.platform.privacies.isEmpty || p.audienceAtLast.isWithin(upTo) }
 }
 
 extension Privacy {
     /// Whether no more people see it than with `most`.
     func isWithin(_ most: Privacy) -> Bool { Self.allCases.firstIndex(of: self)! <= Self.allCases.firstIndex(of: most)! }
+}
+
+extension Part {
+    var audienceAtLast: Privacy { publishAt == nil ? privacy ?? .public : .public }
 }
 
 extension Accounts {
@@ -61,8 +68,8 @@ extension Accounts {
 }
 
 /// Notices when a draft has been before the person's eyes: in the front window
-/// for two seconds, with somebody at the Mac. An agent can open the window, so
-/// that alone is not a look.
+/// for two seconds, all of it, with somebody at the mouse or keyboard since it
+/// came up. An agent can open the window, so that alone is not a look.
 @MainActor public final class Onlooker {
     private let accounts: Accounts
     private var shown: [String] = [], since = Date.distantPast
@@ -70,11 +77,13 @@ extension Accounts {
 
     public init(_ accounts: Accounts) { self.accounts = accounts }
 
-    /// To be called again and again. `input`: when the mouse or keyboard was last used.
-    public func look(at posts: [Post], inFront: Bool, input: Date, now: Date = Date()) {
+    /// To be called again and again. `inFull`: its beginning and its end were in sight.
+    /// `input`: when the mouse or keyboard was last used.
+    public func look(at posts: [Post], inFront: Bool, inFull: Bool, input: Date, now: Date = Date()) {
         let all = inFront ? posts.map(\.content) : []
         if all != shown { (shown, since) = (all, now) }
-        guard !all.isEmpty, now.timeIntervalSince(since) >= 2, input > since.addingTimeInterval(-30) else { return }
+        // A second before counts too: a change typed there is saved a moment later.
+        guard !all.isEmpty, inFull, now.timeIntervalSince(since) >= 2, input > since.addingTimeInterval(-1) else { return }
         for p in posts where noted[p.id] != p.content {
             if (try? accounts.note(seen: p)) != nil { noted[p.id] = p.content }
         }
@@ -97,7 +106,7 @@ extension Poster {
         }
         try allow(drafts, withoutLook: withoutLook)
         try await send(drafts) { ready in
-            // Asked again: the person can have changed their mind while the files were read.
+            // Asked again: the person can have changed the rule or the draft, or thrown it away, while the files were read.
             try self.allow(drafts, withoutLook: withoutLook)
             // Counted first, so one that breaks off counts too.
             for a in ready.flatMap(\.parts).compactMap(\.account) { try self.accounts.noteAgentPost(a) }
@@ -105,33 +114,38 @@ extension Poster {
         return try ids.map { try book.post($0) }
     }
 
-    private func allow(_ drafts: [Post], withoutLook: Bool) throws {
-        let sent = book.all().filter { !$0.isDraft }.flatMap(\.parts).filter { $0.state != .failed && $0.state != .stopped }
-        var count: [String: Int] = [:]
+    func allow(_ drafts: [Post], withoutLook: Bool) throws {
+        let sent = book.all().filter { !$0.isDraft }.flatMap(\.parts)
+        var count: [String: Int] = [:], going: Set<String> = []
         for post in drafts {
             func no(_ code: EditorError.Code, _ s: String) -> EditorError { EditorError(code, drafts.count > 1 ? "\(post.title): \(s)" : s) }
+            guard let now = try? book.post(post.id), now.isDraft, now.content == post.content else {
+                throw no(.conflict, "this draft was changed, sent or thrown away just now. Look at it with post_get")
+            }
             for p in post.parts {
                 guard let account = try p.account.flatMap({ try accounts.book.account($0) }) else { throw no(.invalid, "\(p.platform.name): no account is chosen. Prepare it again with one from account_list") }
                 let rule = try accounts.agentRule(account.id), place = "\(p.platform.name) (\(account.name))"
                 guard rule.posts != .never else {
                     throw no(.conflict, "the person does not let agents post to \(place). Only they can change that, under Bombilla › Accounts. Show it with ui_post, and they send it")
                 }
+                guard rule.reaches(p) else {
+                    throw no(.conflict, "agents may post to \(place) as \(rule.upTo.rawValue) at most, and this would be \(p.audienceAtLast.rawValue). Prepare it with privacy \(rule.upTo.rawValue), or show it with ui_post and they send it")
+                }
+                let size = (try? FileManager.default.attributesOfItem(atPath: p.file)[.size] as? NSNumber)?.int64Value
+                // A copy has the same size. What failed or was stopped is for the person to go on with.
+                if let size, sent.contains(where: { $0.platform == p.platform && $0.account == p.account && ($0.bytes == size || $0.target == p.target) }) {
+                    throw no(.conflict, "this video was sent to \(place) before, and only the person can send it there again: with Try again on that post, or as a new one")
+                }
+                guard going.insert("\(account.id) \(size ?? -1)").inserted else {
+                    throw no(.conflict, "\(place) would get the same video twice")
+                }
                 if try !accounts.hasSeen(post) {
                     guard rule.posts == .whenAsked else {
-                        throw no(.conflict, "the person has not looked at this version yet, and \(place) takes from agents only what they have seen. Show it with ui_post, and post it when they say so. A change after their look needs another one")
+                        throw no(.conflict, "the person has not looked at this version yet, and \(place) takes from agents only what they have seen. Show it with ui_post and its id (the list of the queue is not a look), and post it when they say so. They have to see it to its end, and a change after that needs another look")
                     }
                     guard withoutLook else {
-                        throw no(.conflict, "the person has not looked at this version yet. Show it with ui_post first. Only if they told you to stage and post in one go, call again with withoutLook true")
+                        throw no(.conflict, "the person has not looked at this version yet. Show it with ui_post and its id first. Only if they told you to stage and post in one go, call again with withoutLook true")
                     }
-                }
-                if !p.platform.privacies.isEmpty {
-                    let who = p.publishAt == nil ? p.privacy ?? .public : .public
-                    guard who.isWithin(rule.upTo) else {
-                        throw no(.conflict, "agents may post to \(place) as \(rule.upTo.rawValue) at most, and this would be \(who.rawValue). Prepare it with privacy \(rule.upTo.rawValue), or show it with ui_post and they send it")
-                    }
-                }
-                if let t = p.target, sent.contains(where: { $0.target == t }) {
-                    throw no(.conflict, "\(place) has this video already. Only the person can post it there again")
                 }
                 count[account.id, default: 0] += 1
                 let before = try accounts.agentPosts(account.id).count

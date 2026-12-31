@@ -361,15 +361,17 @@ settings folder, a draft first and the history afterwards.
   privacy, where a time to go public counts as public; and how many in 24 hours. It is set in the
   Accounts window and nowhere else. What counts is in the Keychain, with a copy in `accounts.json` for
   `account.list`. `Poster.allow` asks for all of it before the files are read and again right
-  before the first one goes, and the count is written before sending. An agent cannot post the
-  same file to an account twice, and cannot go on with one that failed.
-- **A look is a digest.** When a draft has been in the front window for two seconds, with
-  somebody at the mouse or keyboard, the digest of its content is kept in the Keychain
+  before the first one goes, with the draft as it is on disk by then, and the count is written before
+  sending. An agent cannot send a file to an account that was sent there before (the same file, or one of the
+  same size), whatever became of it: going on with one that failed or was stopped is the person's. A new export of the same
+  film is another file, and is not noticed.
+- **A look is a digest.** When a draft has been in the front window for two seconds, from its
+  beginning to its end, and somebody has used the mouse or keyboard since it came up, the digest of its content is kept in the Keychain
   (`Onlooker`). Any change makes another digest, so it needs another look. An agent can open the
   window with `ui.post`, which is why that alone does not count.
 - **What the app cannot know** is whether the person really said it. `asked` holds their words as the
   agent gives them, shown with the post, and the Mac tells them at once that an agent posts. A program that
-  can click on the Mac's screen can do all that the person can.
+  can click on the Mac's screen, or write to the person's Keychain, can do all that the person can.
 - **What was on the screen goes out.** The button hands over the post the person
   was shown, not the one on disk, so a draft an agent changes meanwhile changes
   nothing. Any program can write the files of posts, so a digest of what was

@@ -220,6 +220,7 @@ struct ConfirmAllView: View {
                         .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
                     }
                 }
+                .edges(of: sight.id, model)
             }
             .frame(height: 400)
             HStack {

@@ -188,6 +188,8 @@ public actor Poster {
             if let c = p.platform.checks(p, of: post, file: file, account: account).first(where: \.stops) { throw EditorError(.invalid, "\(p.platform.name): \(c.text)") }
             (post.parts[i].state, post.parts[i].sent, post.parts[i].accountName, post.parts[i].progress) = (.sending, Date(), account?.label, nil)
             post.parts[i].bytes = file?.bytes
+            // A draft has got nowhere yet, whatever its file says.
+            (post.parts[i].remote, post.parts[i].link, post.parts[i].committed, post.parts[i].arrived, post.parts[i].finished) = (nil, nil, false, nil, nil)
         }
         return post
     }

@@ -98,7 +98,7 @@ Whether it can also post is up to you, for each account, under **Bombilla › Ac
 | Agents | What happens |
 |---|---|
 | **Only prepare posts** | You send every post. This is how it starts |
-| **Post what I have looked at** | The agent stages it, you open it in the Post window, and then you can say "post it". If the draft changes after that, you look again |
+| **Post what I have looked at** | The agent stages it, you open it in the Post window and scroll to its end, and then you can say "post it". If the draft changes after that, you look again |
 | **Post when I say so, also unseen** | The same, and "stage and post" sends it in one go |
 
 Beside it you choose who may see what an agent posts on YouTube (private only at first; a time to
@@ -107,7 +107,7 @@ what an agent posts there is public at once.
 
 The Mac tells you when an agent posts, and **Stop** in the Post window ends an upload that is still going. The post
 keeps who sent it and what you had said, in the agent's words. An agent cannot change these
-choices, post the same video to an account twice, or try again after something failed. Bombilla
+choices, send the same file to an account twice, or go on with something that failed or that you stopped. Bombilla
 can only take the agent's word that you asked, so choose what you would be fine with if it
 misunderstood you.
 

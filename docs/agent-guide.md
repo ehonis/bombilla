@@ -358,7 +358,8 @@ say that something is posted before `post_get` does.
 4. `ui_post` with the `id` shows it to the person. Put what they should know in `note`.
 5. When the person says to post it, `post_send` with its `ids` and in `asked` what they said. It
    works where `agents` is `afterLook` or `whenAsked`, for the exact version they looked at in
-   the Post window: after any change, show it again. Otherwise they send it themselves. `withoutLook` is for one
+   the Post window, to its end: after any change, show it again. Show each one with its own `id`; the list of
+   the queue is not a look, only the sheet behind *Look over and post all…* is. Otherwise they send it themselves. `withoutLook` is for one
    case: they told you to stage and post in one go, and the account has `whenAsked`. A refusal says
    what to do. Do not look for a way around one.
 6. `post_get` tells what became of each platform, with links; `post_list` is the

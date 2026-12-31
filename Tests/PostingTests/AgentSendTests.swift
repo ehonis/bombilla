@@ -30,8 +30,8 @@ import Testing
         #expect(await d.fake.out.count == out, sourceLocation: at)
     }
 
-    private func staged(_ d: Desk, _ platform: Platform = .youtube, name: String = "film", _ change: (inout Post) -> Void = { _ in }) async throws -> Post {
-        var p = try await d.draft([platform], file: try await d.film(name))
+    private func staged(_ d: Desk, _ platform: Platform = .youtube, name: String = "film", bytes: Int = 0, _ change: (inout Post) -> Void = { _ in }) async throws -> Post {
+        var p = try await d.draft([platform], file: try await d.film(name, bytes: bytes))
         p.parts[0].bytes = nil
         change(&p)
         try d.posts.save(draft: p)
@@ -87,12 +87,12 @@ import Testing
 
     @Test func neverToMorePeopleThanAllowed() async throws {
         let d = try Desk(), a = try await d.connect(.youtube), poster = d.poster
-        for (most, who, at, goes) in [(.private, .private, nil, true), (.private, .unlisted, nil, false), (.private, .public, nil, false), (.unlisted, .unlisted, nil, true),
+        for (n, (most, who, at, goes)) in ([(.private, .private, nil, true), (.private, .unlisted, nil, false), (.private, .public, nil, false), (.unlisted, .unlisted, nil, true),
                                       (.unlisted, .public, nil, false), (.public, .public, nil, true), (.private, nil, nil, false),
                                       // Private for now, and public later all the same.
-                                      (.unlisted, .private, Date().addingTimeInterval(86_400), false)] as [(Privacy, Privacy?, Date?, Bool)] {
+                                      (.unlisted, .private, Date().addingTimeInterval(86_400), false)] as [(Privacy, Privacy?, Date?, Bool)]).enumerated() {
             try await d.accounts.setAgentRule(a.id, AgentRule(posts: .whenAsked, upTo: most, perDay: 20))
-            let p = try await staged(d, name: UUID().uuidString) { ($0.parts[0].privacy, $0.parts[0].publishAt) = (who, at) }
+            let p = try await staged(d, name: "film \(n)", bytes: 100 + n) { ($0.parts[0].privacy, $0.parts[0].publishAt) = (who, at) }
             if goes {
                 _ = try await post(d, poster, [p.id], withoutLook: true)
                 #expect(try await d.settled(poster, p.id).parts[0].state == .posted)
@@ -104,7 +104,7 @@ import Testing
         let d = try Desk(), a = try await d.connect(.youtube), poster = d.poster
         try await d.accounts.setAgentRule(a.id, AgentRule(posts: .whenAsked, perDay: 3))
         var all: [Post] = []
-        for n in 0..<5 { all.append(try await staged(d, name: "film \(n)") { $0.title = "Film \(n)" }) }
+        for n in 0..<5 { all.append(try await staged(d, name: "film \(n)", bytes: 100 + n) { $0.title = "Film \(n)" }) }
         // Several at once count each, and none goes when one is too many.
         try await refused(d, poster, all.prefix(4).map(\.id), withoutLook: true, "Film 3: agents may post 3 in 24 hours")
         _ = try await post(d, poster, all.prefix(2).map(\.id), withoutLook: true)
@@ -134,7 +134,7 @@ import Testing
         let d = try Desk(), a = try await d.connect(.youtube), poster = d.poster
         try await d.connect(.instagram)
         try await d.accounts.setAgentRule(a.id, AgentRule(posts: .whenAsked, upTo: .public))
-        let both = try await d.draft([.youtube, .instagram], file: try await d.film()), one = try await staged(d, name: "other")
+        let both = try await d.draft([.youtube, .instagram], file: try await d.film()), one = try await staged(d, name: "other", bytes: 300)
         try d.posts.save(draft: both)
         try await refused(d, poster, [both.id], withoutLook: true, "Instagram")
         try await refused(d, poster, [one.id, both.id], withoutLook: true, "Instagram")
@@ -149,7 +149,22 @@ import Testing
         var again = p
         (again.id, again.parts[0].id) = (Post.newID(), "part_again")
         try d.posts.save(draft: again)
-        try await refused(d, poster, [again.id], withoutLook: true, "has this video already")
+        try await refused(d, poster, [again.id], withoutLook: true, "was sent to YouTube")
+        // Neither as a copy, nor after the person stopped it.
+        let copy = d.folder.appendingPathComponent("copy.mp4").path
+        try FileManager.default.copyItem(atPath: p.parts[0].file, toPath: copy)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: copy)
+        var other = try await d.draft(file: copy)
+        other.parts[0].bytes = nil
+        try d.posts.save(draft: other)
+        for state in [Part.State.posted, .stopped, .failed] {
+            try d.posts.update(p.id, p.parts[0].id) { $0.state = state }
+            try await refused(d, poster, [again.id], withoutLook: true, "was sent to YouTube")
+            try await refused(d, poster, [other.id], withoutLook: true, "was sent to YouTube")
+        }
+        // Two copies in one go neither.
+        let x = try await staged(d, name: "x", bytes: 500), y = try await staged(d, name: "y", bytes: 500)
+        try await refused(d, poster, [x.id, y.id], withoutLook: true, "the same video twice")
     }
 
     @Test func leaveEndsWithTheSignIn() async throws {
@@ -160,6 +175,21 @@ import Testing
         try await d.connect(.youtube)
         #expect(try d.book.account(a.id)?.agents == nil)
         try await refused(d, poster, [p.id], withoutLook: true, "does not let agents post")
+    }
+
+    /// While the files are read, the person changes the draft or throws it away.
+    @Test(arguments: [true, false]) func whatThePersonDoesMeanwhileCounts(_ discards: Bool) async throws {
+        let d = try Desk(), a = try await d.connect(.youtube), poster = d.poster, p = try await staged(d)
+        try await d.accounts.setAgentRule(a.id, AgentRule(posts: .whenAsked))
+        await #expect(throws: (any Error).self) {
+            try await poster.send([p]) { _ in
+                if discards { try d.posts.discard(p.id) } else { try d.posts.edit(draft: p.id) { $0.caption = "Not this" } }
+                try poster.assumeIsolated { try $0.allow([p], withoutLook: true) }
+            }
+        }
+        #expect(await !poster.isSending)
+        #expect(await d.fake.out.isEmpty)
+        #expect((try? d.posts.post(p.id))?.caption == (discards ? nil : "Not this"))
     }
 
     /// The person takes it back while the files are read.
@@ -174,13 +204,24 @@ import Testing
         #expect(try d.accounts.agentPosts(a.id).isEmpty)
     }
 
+    /// A draft's file that claims an upload under way starts from nothing.
+    @Test func aDraftBringsNoUploadWithIt() async throws {
+        let d = try Desk(), poster = d.poster
+        try await d.connect(.instagram)
+        let p = try await staged(d, .instagram) { ($0.parts[0].remote, $0.parts[0].committed, $0.parts[0].link) = ("container_9", true, "https://example.com") }
+        try await poster.send([p])
+        let done = try await d.settled(poster, p.id)
+        #expect(done.parts[0].state == .posted && done.parts[0].remote != "container_9")
+        #expect(await d.fake.out.count == 1)
+    }
+
     @MainActor @Test func aLookTakesTwoSecondsAndSomebodyThere() async throws {
         let d = try Desk()
         try await d.connect(.youtube)
         var p = try await staged(d)
         let eyes = Onlooker(d.accounts), t = Date()
-        func look(_ s: Double, front: Bool = true, input: Double) -> Bool {
-            eyes.look(at: [p], inFront: front, input: t.addingTimeInterval(input), now: t.addingTimeInterval(s))
+        func look(_ s: Double, front: Bool = true, full: Bool = true, input: Double) -> Bool {
+            eyes.look(at: [p], inFront: front, inFull: full, input: t.addingTimeInterval(input), now: t.addingTimeInterval(s))
             return eyes.has(p)
         }
         #expect(!look(0, input: 0))
@@ -189,7 +230,10 @@ import Testing
         #expect(!look(2, front: false, input: 0))
         #expect(!look(3, input: 0))
         #expect(!look(4.5, input: 0))
-        #expect(look(5, input: 0))
+        // Used before it came up, the mouse says nothing about who is there now.
+        #expect(!look(5, input: 1.5))
+        #expect(!look(6, full: false, input: 5.5))
+        #expect(look(7, input: 5.5))
         #expect(try d.accounts.hasSeen(p))
         // Changed, it is another one. Nobody has touched the Mac for a while.
         p.title = "Another"

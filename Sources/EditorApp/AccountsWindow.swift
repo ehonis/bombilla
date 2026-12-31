@@ -84,7 +84,7 @@ final class AccountsModel {
     }
 
     /// Whether agents may post a draft once the person has seen it.
-    func letsAgents(_ p: Post) -> Bool { !p.parts.isEmpty && p.parts.allSatisfy { rules[$0.account ?? ""].map { $0.posts != .never } == true } }
+    func letsAgents(_ p: Post) -> Bool { !p.parts.isEmpty && p.parts.allSatisfy { p in rules[p.account ?? ""].map { $0.posts != .never && $0.reaches(p) } == true } }
 
     func signOut(_ a: Account) {
         if signingIn == a.platform { cancel() }
