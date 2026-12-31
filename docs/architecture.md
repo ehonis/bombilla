@@ -520,7 +520,8 @@ A look holds the parameters below:
   built composition and read at every frame. A change that only moves look
   values (a drag, or `look.update`) updates that table: no composition is
   built, playback picks the values up at the next frame and a paused frame
-  is drawn again. A color slider follows the mouse through ordinary events
+  is drawn again. When a drag ends, is given up or is refused, the table gets
+  the values of the project as it is stored. A color slider follows the mouse through ordinary events
   rather than NSSlider's tracking loop, in which the player would not draw;
   a double click puts it back to where it started.
 - Saturation and vibrance stop at the edge of the color range, so a boost

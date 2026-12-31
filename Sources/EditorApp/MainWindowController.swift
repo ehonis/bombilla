@@ -679,6 +679,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var previewShown = false
     /// Counts the previews, so the end of one does not take away the next.
     private(set) var previewCount = 0
+    /// Whether the player's own table may hold values the project does not have.
+    private var previewedLive = false
     private var previewEnds: Task<Void, Never>?
     /// The film under the blade.
     private(set) lazy var filmStill = FilmStill(self)
@@ -709,6 +711,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let project, runtime.player.built != nil { fast = project.differsOnlyLive(from: p) }
         if fast {
             runtime.player.previewLive(p)
+            previewedLive = true
             // The player draws the paused frame again with the new values;
             // a still left from a slower preview would hide it. On a frame
             // the player cannot show itself (an exact still lies over it),
@@ -806,14 +809,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return (c.id, c.sourceStart, built, room.start)
     }
 
-    /// The drag ended and its change was applied: back to the player once
-    /// it has the new picture.
+    /// The drag ended, and its change was applied, refused or given up: back to
+    /// the player once it has the picture of the project as it is stored.
     func endPreview() {
         stopEdge()
         filmStill.stop()
         twoUp.stop()
         // Crop mode shows its own picture until it is left.
         guard !playerView.overlay.isCropping else { return }
+        endLivePreview()
         guard previewShown || previewTask != nil else { return }
         let count = previewCount
         previewEnds?.cancel()
@@ -860,6 +864,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         (previewShown, stillFor, stillShownAt) = (false, nil, nil)
         playerView.hidePair()
         playerView.showStill(nil)
+    }
+
+    /// Puts the project's values back into the player's table: a drag that
+    /// changed nothing leaves its last ones there, and no rebuild follows to
+    /// replace them. They come from the session: right after a change this
+    /// window still has the project before it, which would flash.
+    private func endLivePreview() {
+        guard previewedLive else { return }
+        let count = previewCount
+        Task { [weak self] in
+            guard let p = await self?.runtime.editor.session?.project, let self, self.previewCount == count else { return }
+            self.previewedLive = false
+            self.runtime.player.previewLive(p)
+        }
     }
 
     /// What was held went back: the picture under the pair never changed.
