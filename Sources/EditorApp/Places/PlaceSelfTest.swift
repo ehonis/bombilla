@@ -77,23 +77,57 @@ extension MainWindowController {
         // Keys that cut do nothing where there is no timeline.
         _ = try await call("player.seek", ["time": .number(at.seconds)])
         timeline.select([first.id])
-        let r = await runtime.editor.session?.revision
+        let r = await runtime.editor.session?.revision, drags = timelineSettings
         var took: [String] = []
         for p in places where p.name != .edit {
             for tab in p.tabs.isEmpty ? [""] : p.tabs {
                 go(to: p.name, tab: tab.isEmpty ? nil : tab)
-                for k in ["delete", "cmd+b", "q", ",", "."] where handleKey(k) { took.append("\(p.name) \(tab): \(k)") }
+                for k in ["delete", "cmd+b", "q", ",", ".", "g", "n"] where handleKey(k) { took.append("\(p.name) \(tab): \(k)") }
                 if p.name == .share { copy(nil) }
                 cut(nil)
             }
         }
         try? await Task.sleep(nanoseconds: 200_000_000)
         let now = await runtime.editor.session?.revision
-        check("Delete, ⌘B and the other keys that cut change nothing where there is no timeline", took.isEmpty && r == now, took.joined(separator: ", "))
+        check("Delete, ⌘B and the other keys that cut change nothing where there is no timeline", took.isEmpty && r == now && drags == timelineSettings, took.joined(separator: ", "))
         go(to: .share, tab: "Export")
         let plays = handleKey("space"), runs = await until { self.runtime.player.isPlaying }
         runtime.player.pause()
         check("Space plays the film where it is exported", plays && runs, "")
+
+        // Something held over the timeline while the window goes elsewhere: a clip, one only taken hold of, a file.
+        let film = await currentProject()?.media.first { $0.info.video != nil && !$0.isImage && $0.layer == nil }
+        var held: [String] = []
+        for what in ["clip", "press", "file"] {
+            go(to: .edit)
+            window?.contentView?.layoutSubtreeIfNeeded()
+            timeline.reveal([first.id])
+            let track = await currentProject()?.tracks.first { $0.kind == .main }?.id ?? first.id
+            guard let d = what == "file" ? film.map({ HandDrag(self, urls: [URL(fileURLWithPath: $0.path)]) }) : HandDrag(self, clip: first.id) else { held.append("\(what): not held"); continue }
+            if what != "press" { d.move(to: Time(seconds: 4), .track(track)) }
+            let carried = timeline.isCarrying
+            go(to: .color)
+            if what != "press", !carried { held.append("\(what): not carried") }
+            if timeline.isCarrying || timeline.plan != nil { held.append("\(what): still held") }
+            if what != "file" { d.move(to: Time(seconds: 4), .track(track)) }
+            d.letGo()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if await runtime.editor.session?.revision != r { held.append("\(what): changed the film") }
+        }
+        check("what is held over the timeline goes back when the window goes elsewhere", held.isEmpty, held.joined(separator: "; "))
+
+        // Return in the list of files, as a real key.
+        go(to: .edit, tab: "Media")
+        if let film, let list = mediaPanel.allSubviews.compactMap({ $0 as? NSTableView }).first {
+            mediaPanel.select([film.id])
+            window?.makeFirstResponder(list)
+            press(36, "\r", [])
+            let came = await until { await self.runtime.editor.session?.revision != r }
+            check("Return in the list puts a file on the timeline", came && here == .edit, "\(mediaPanel.isListFocused)")
+            _ = handleKey("cmd+z")
+            _ = await until { self.project == before }
+            timeline.select([first.id])
+        }
 
         // An undo of something made in another place says where.
         go(to: .edit)
@@ -146,6 +180,16 @@ extension MainWindowController {
         editPlace.show(inspector: was.3)
         (memory.hidesLibrary, memory.hidesInspector) = (was.0, was.1)
         editPlace.resized()
+
+        // Every button of the timeline's bar in the smallest window.
+        let size = window?.frame ?? .zero
+        resize(width: Self.least.width, height: Self.least.height)
+        settle()
+        let bar = timelineBar.subviews.first?.subviews.filter { !$0.isHidden && $0.frame.width > 0 }.sorted { $0.frame.minX < $1.frame.minX } ?? []
+        let last = bar.last.map { $0.convert($0.bounds, to: timelineBar).maxX } ?? .infinity, clash = zip(bar, bar.dropFirst()).contains { $0.frame.maxX > $1.frame.minX + 0.5 }
+        let cutOff = timelineBar.landing.allSubviews.contains { $0 is NSButton && $0.frame.width + 0.5 < $0.intrinsicContentSize.width }
+        check("the timeline's bar fits the smallest window", window?.frame.width == Self.least.width && !bar.isEmpty && last <= timelineBar.bounds.width && !clash && !cutOff, "\(last) of \(timelineBar.bounds.width), \(clash) \(cutOff)")
+        window?.setFrame(size, display: true)
 
         // The room for each side, without a window.
         func plan(_ w: CGFloat, _ h: CGFloat, _ shape: CGFloat, _ l: Bool = true, _ r: Bool = true) -> Columns.Plan { Columns.plan(CGSize(width: w, height: h), shape: shape, left: l, right: r) }

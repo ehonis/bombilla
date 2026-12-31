@@ -91,6 +91,8 @@ final class EditPlace: Place {
         measure()
     }
 
+    func didHide() { owner.timeline.putBack() }
+
     func update() {
         if let s = owner.project?.settings, s.height > 0 { columns.shape = CGFloat(s.width) / CGFloat(s.height) }
         library.count(owner.project?.comments.filter { !$0.resolved }.count ?? 0, on: "Comments")

@@ -1046,6 +1046,7 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
   is done. It turns while a call takes over a second or changed the project just now, and is red when agents cannot connect.
 - Each place says which kinds of keys count in it (`Keys`: window, play, pick, cut), and `keyCounts` asks it for a tool's
   name. A tool nobody sorted counts as a cut, so Delete, ⌘B, nudging and I/O do nothing in Share, where Space still plays. Undo works everywhere.
+- Leaving Edit in the middle of a drag puts back what is held (`TimelineView.putBack`), so letting go never changes a film nobody sees.
 - `ui.selfTest` goes through every place and back and checks that playhead and selection stayed.
 
 ### Plan and comments
