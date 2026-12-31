@@ -348,7 +348,8 @@ say that something is posted before `post_get` does.
    To change the draft, call it again with its `id`.
 4. `ui_post` with the `id` shows it to the person. Put what they should know in `note`.
 5. `post_get` tells what became of each platform, with links; `post_list` is the
-   history. `unsure` means nobody knows whether it arrived: ask the person to look.
+   history. `processing` means the platform has it. `unsure` means nobody knows whether
+   it arrived: ask the person to look, and do not prepare it again before they have.
 
 ## Many edits at once
 

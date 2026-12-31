@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accounts = makeAccounts(settings)
         accounts.check()
         posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts)
-        posting.export = { [weak self] in await self?.askExport("social", reveal: false) }
+        posting.export = { [weak self] in self?.askExport("social", reveal: false) }
         Task { await posting.poster.pickUp() }
         disks = DiskWatch { [weak self] leaving in
             guard let self else { return }
@@ -216,11 +216,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// File › Export: a preset and a file, then the same export.start an agent uses.
-    @objc func exportFile(_ sender: Any?) { Task { await askExport("reel") } }
+    @objc func exportFile(_ sender: Any?) {
+        guard let export = askExport("reel") else { return }
+        Task { _ = await export() }
+    }
 
-    /// Returns the file once it is finished.
-    @discardableResult
-    private func askExport(_ first: String, reveal: Bool = true) async -> String? {
+    /// Asks where to and how. The export it returns gives the file once it is finished.
+    /// The panel must not open inside a task: it would hold up everything else on the main thread.
+    private func askExport(_ first: String, reveal: Bool = true) -> (@MainActor () async -> String?)? {
         let presets = runtime.editor.settings.current.exportPresets
         let names = presets.keys.sorted()
         guard !names.isEmpty else { window.show("no export presets in settings"); return nil }
@@ -256,8 +259,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard ok, let url = panel.url, let preset = popup.titleOfSelectedItem else { return nil }
         // The save panel already asked about replacing an existing file.
         let mac = on.indexOfSelectedItem > 0 ? on.titleOfSelectedItem : nil
-        let done = await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path), reveal: reveal, on: mac, draft: draft.state == .on)
-        return done ? url.path : nil
+        let small = draft.state == .on
+        return { [window] in
+            guard let window else { return nil }
+            return await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path), reveal: reveal, on: mac, draft: small) ? url.path : nil
+        }
     }
 
     @objc func saveFrame(_ sender: Any?) { window.saveStill() }

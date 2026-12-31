@@ -26,10 +26,16 @@ public struct VideoFile: Equatable, Sendable {
 
     public static func == (a: Self, b: Self) -> Bool { a.path == b.path && a.fingerprint == b.fingerprint }
 
+    /// Size, time and the file itself: another one put in its place is another file, even as large and as old.
+    static func mark(_ url: URL) throws -> String {
+        let n = try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber
+        return "\(try Editor.fingerprint(url))-\(n?.uint64Value ?? 0)"
+    }
+
     public static func read(_ path: String) async throws -> VideoFile {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
         guard FileManager.default.fileExists(atPath: url.path) else { throw EditorError(.notFound, "no file at \(url.path)") }
-        let print = try Editor.fingerprint(url)
+        let print = try mark(url)
         let asset = AVURLAsset(url: url)
         guard let v = try? await asset.loadTracks(withMediaType: .video).first else { throw EditorError(.invalid, "\(url.lastPathComponent) is not a video this Mac can read") }
         let (size, turn, fps, rate, kinds) = try await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .estimatedDataRate, .formatDescriptions)
@@ -74,6 +80,26 @@ public struct Check: Codable, Equatable, Sendable {
     public init(stops: Bool, text: String) { (self.stops, self.text) = (stops, text) }
 }
 
+/// A caption as it is shown before it is sent, so that nothing in it goes unseen.
+public enum LastLook {
+    /// Empty lines that would push the rest out of sight are counted instead.
+    public static func shown(_ caption: String) -> String {
+        var out: [String] = [], empty = 0
+        func close() { if empty > 2 { out.append("(\(empty) empty lines)") } else { out += Array(repeating: "", count: empty) }; empty = 0 }
+        for line in caption.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.allSatisfy({ $0.isWhitespace || $0.unicodeScalars.allSatisfy { $0.properties.isDefaultIgnorableCodePoint } }) { empty += 1 } else { close(); out.append(String(line)) }
+        }
+        close()
+        return out.joined(separator: "\n")
+    }
+
+    /// Said beside the platform's name when the caption takes more than a glance.
+    public static func length(_ caption: String) -> String? {
+        let lines = shown(caption).split(separator: "\n", omittingEmptySubsequences: false).count
+        return lines > 6 || caption.count > 400 ? "Long caption: \(caption.count) characters, \(lines) lines. Scroll to its end" : nil
+    }
+}
+
 extension Platform {
     /// The file a platform most likely wants among several versions: a wide one
     /// for YouTube, a tall one for the others.
@@ -90,6 +116,7 @@ extension Platform {
 
         if let account, account.platform == self {
             if account.state != .connected { stop("\(account.name): \(account.problem ?? "connect this account again under Accounts")") }
+            if post.parts.contains(where: { $0.id != part.id && $0.platform == self && $0.account == part.account }) { stop("\(account.name) is there twice, and would get the video twice") }
         } else { stop("Choose an account. Connect one under Accounts") }
 
         let caption = post.caption(part)

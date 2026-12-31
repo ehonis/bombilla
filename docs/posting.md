@@ -52,9 +52,9 @@ You can go on editing while it goes up. The Mac stays awake for it.
 - Instagram and TikTok can be connected already. Posting to them comes next.
 
 **If something goes wrong**, only that platform stops, and its card says why. *Try
-again* goes on where it stopped and never posts twice: it first asks the platform what
-arrived. When the platform cannot say, the card says *Not known*: look there
-before you send it again.
+again* goes on where it stopped. When the last answer was lost, the card says *Not
+known*, and *Check again* asks the platform without sending anything. If the platform
+cannot say either, look there before you choose *It is not there, send it again…*.
 
 Everything you sent stays in the list on the left, with its links.
 

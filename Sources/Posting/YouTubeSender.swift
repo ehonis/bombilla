@@ -10,24 +10,30 @@ struct YouTubeSender: Sender {
 
     private enum Upload { case done(String?), at(Int64), gone }
 
-    func send(_ job: Job) async throws -> Outcome {
-        if try job.now().remote != nil {
-            // An earlier try got through. Only a video YouTube turned down is sent again.
-            do { return try await status(job) } catch let e as PostProblem where e.kind == .refused {}
-            try job.keep { ($0.remote, $0.link, $0.committed) = (nil, nil, false) }
+    func look(_ job: Job) async throws -> Arrival {
+        if try job.now().remote != nil { return .there(try await status(job)) }
+        if let a = try job.address() {
+            switch try await ask(a, job) {
+            case .done(let id): if let id { return .there(try keep(id, job)) }
+            // The upload is open and lacks its end, so there is no video.
+            case .at: return .notThere
+            case .gone: break
+            }
         }
+        let (id, sure) = try await lookFor(job)
+        if let id, sure { return .there(try keep(id, job)) }
+        return .unknown(id == nil ? "The end of the video was sent, but YouTube's answer was lost and it does not list the video. Look in YouTube Studio before you send it again"
+            : "The end of the video was sent, but YouTube's answer was lost. It has a new video of this name: open it to see whether it is this one", link: id.map(Self.link))
+    }
+
+    func send(_ job: Job) async throws -> Outcome {
         var address = try job.address(), offset: Int64 = 0
         if let a = address {
-            let there = try await job.patiently { try await ask(a, job) }
-            switch there {
+            switch try await job.patiently({ try await ask(a, job) }) {
             case .done(let id): return try await finish(id, job)
             case .at(let n): offset = n
             case .gone: address = nil
             }
-        }
-        if address == nil, try job.now().committed {
-            if let id = try await lookFor(job) { return try await finish(id, job) }
-            throw Unsure(message: "The last part of the video was sent, but YouTube's answer was lost and it does not list the video. Look in YouTube Studio before you send it again")
         }
         let to: String
         if let address { to = address } else {
@@ -44,20 +50,18 @@ struct YouTubeSender: Sender {
                 switch try await put(to, start, count, job) {
                 case .done(let id): return try await finish(id, job)
                 case .at(let n):
-                    if n > start { lost = 0 }
                     offset = n
-                case .gone: throw PostProblem(.refused, "YouTube dropped the upload. Try again to start it over")
+                    if n > start, n < job.bytes { lost = 0 } else { throw PostProblem(.busy, "YouTube takes no more of the file") }
+                case .gone: throw PostProblem(.refused, "YouTube dropped the upload")
                 }
             } catch let e as PostProblem where [.network, .busy].contains(e.kind) && lost < 5 {
                 lost += 1
                 try await job.rest(pow(2, Double(lost)))
-                // What arrived decides where it goes on, not what was sent.
-                if let now = try? await ask(to, job) {
-                    switch now {
-                    case .done(let id): return try await finish(id, job)
-                    case .at(let n): offset = n
-                    case .gone: break
-                    }
+                // What arrived decides where it goes on, never what was sent.
+                switch try await job.patiently({ try await ask(to, job) }) {
+                case .done(let id): return try await finish(id, job)
+                case .at(let n): offset = n
+                case .gone: throw PostProblem(.refused, "YouTube dropped the upload")
                 }
             }
         }
@@ -77,7 +81,7 @@ struct YouTubeSender: Sender {
         r.setValue("Bearer \(try await job.token())", forHTTPHeaderField: "Authorization")
         r.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         r.setValue("\(job.bytes)", forHTTPHeaderField: "X-Upload-Content-Length")
-        r.setValue(p.file.lowercased().hasSuffix(".mov") ? "video/quicktime" : "video/mp4", forHTTPHeaderField: "X-Upload-Content-Type")
+        r.setValue(Self.type(job), forHTTPHeaderField: "X-Upload-Content-Type")
         let body = try JSONEncoder().encode(Video(snippet: .init(title: job.post.title, description: job.post.caption(p)), status: .init(privacyStatus: privacy.rawValue)))
         let reply = try await job.web.send(r, body: body, sent: nil)
         guard reply.ok, let to = reply.headers["location"] else { throw YouTubeSignIn.problem(reply) }
@@ -86,10 +90,13 @@ struct YouTubeSender: Sender {
         return to
     }
 
+    private static func type(_ job: Job) -> String { job.part.file.lowercased().hasSuffix(".mov") ? "video/quicktime" : "video/mp4" }
+
     private func put(_ to: String, _ start: Int64, _ count: Int64, _ job: Job) async throws -> Upload {
         var r = URLRequest(url: URL(string: to)!)
         r.httpMethod = "PUT"
         r.timeoutInterval = 300
+        r.setValue(Self.type(job), forHTTPHeaderField: "Content-Type")
         r.setValue("Bearer \(try await job.token())", forHTTPHeaderField: "Authorization")
         r.setValue("bytes \(start)-\(start + count - 1)/\(job.bytes)", forHTTPHeaderField: "Content-Range")
         return try read(try await job.web.send(r, body: try job.piece(start, count)) { job.progress(start + $0) })
@@ -115,10 +122,15 @@ struct YouTubeSender: Sender {
     }
 
     private func finish(_ id: String?, _ job: Job) async throws -> Outcome {
-        var found = id
-        if found == nil { found = try await lookFor(job) }
-        guard let id = found else { throw Unsure(message: "YouTube took the video but did not say where it is. Look in YouTube Studio") }
-        try job.keep { ($0.remote, $0.committed) = (id, true) }
+        if let id { return try keep(id, job) }
+        try job.keep { $0.committed = true }
+        let (found, sure) = try await lookFor(job)
+        guard let found, sure else { throw PostProblem(.busy, "YouTube took the video but did not say where it is") }
+        return try keep(found, job)
+    }
+
+    private func keep(_ id: String, _ job: Job) throws -> Outcome {
+        try job.keep { ($0.remote, $0.committed, $0.arrived) = (id, true, Date()) }
         try job.keep(address: nil)
         return .processing(link: Self.link(id))
     }
@@ -126,36 +138,41 @@ struct YouTubeSender: Sender {
     private static func link(_ id: String) -> String { "https://www.youtube.com/watch?v=\(id)" }
 
     func status(_ job: Job) async throws -> Outcome {
-        guard let id = try job.now().remote else { throw PostProblem(.refused, "YouTube has no such video") }
+        guard let id = try job.now().remote else { throw TurnedDown(message: "YouTube has no such video") }
         let r = try await job.web.get("\(Self.api)/videos", ["part": "status", "id": id], bearer: try await job.token())
         guard r.ok else { throw YouTubeSignIn.problem(r) }
         guard let s = r.json["items"]?.arrayValue?.first?["status"] else {
             // A new video can take a moment to be listed.
-            if let sent = try job.now().sent, sent.timeIntervalSinceNow > -3600 { return .processing(link: Self.link(id)) }
-            throw PostProblem(.refused, "the video is not on YouTube any more")
+            if let at = try job.now().arrived, at.timeIntervalSinceNow > -3600 { return .processing(link: Self.link(id)) }
+            throw TurnedDown(message: "the video is not on YouTube any more")
         }
         switch s["uploadStatus"]?.stringValue {
         case "processed":
             let now = s["privacyStatus"]?.stringValue, asked = job.part.privacy?.rawValue
             return .posted(link: Self.link(id), note: now == asked ? nil : "YouTube shows it as \(now ?? "?"), not \(asked ?? "?"). Change it in YouTube Studio")
-        case "failed": throw PostProblem(.refused, "YouTube could not use the file (\(s["failureReason"]?.stringValue ?? "no reason given"))")
-        case "rejected": throw PostProblem(.refused, "YouTube turned the video down (\(s["rejectionReason"]?.stringValue ?? "no reason given"))")
-        case "deleted": throw PostProblem(.refused, "the video was deleted on YouTube")
+        case "failed": throw TurnedDown(message: "YouTube could not use the file (\(s["failureReason"]?.stringValue ?? "no reason given"))")
+        case "rejected": throw TurnedDown(message: "YouTube turned the video down (\(s["rejectionReason"]?.stringValue ?? "no reason given"))")
+        case "deleted": throw TurnedDown(message: "the video was deleted on YouTube")
         default: return .processing(link: Self.link(id))
         }
     }
 
-    /// The video among the channel's latest, by its title and time.
-    private func lookFor(_ job: Job) async throws -> String? {
+    /// The newest video of this title since it was sent. `sure`: it is as long in bytes as the file.
+    private func lookFor(_ job: Job) async throws -> (id: String?, sure: Bool) {
         let token = try await job.token()
         let c = try await job.web.get("\(Self.api)/channels", ["part": "contentDetails", "mine": "true"], bearer: token)
         guard c.ok, let list = c.json["items"]?.arrayValue?.first?["contentDetails"]?["relatedPlaylists"]?["uploads"]?.stringValue else { throw YouTubeSignIn.problem(c) }
         let r = try await job.web.get("\(Self.api)/playlistItems", ["part": "snippet", "playlistId": list, "maxResults": "20"], bearer: token)
-        if r.status == 404 { return nil }
+        if r.status == 404 { return (nil, false) }
         guard r.ok else { throw YouTubeSignIn.problem(r) }
         let since = (try job.now().sent ?? .distantPast).addingTimeInterval(-60)
-        return r.json["items"]?.arrayValue?.first {
+        let ids = (r.json["items"]?.arrayValue ?? []).filter {
             $0["snippet"]?["title"]?.stringValue == job.post.title && ($0["snippet"]?["publishedAt"]?.stringValue.flatMap { ISO8601DateFormatter().date(from: $0) } ?? .distantPast) >= since
-        }?["snippet"]?["resourceId"]?["videoId"]?.stringValue
+        }.compactMap { $0["snippet"]?["resourceId"]?["videoId"]?.stringValue }.filter { [others = job.others()] in !others.contains($0) }
+        guard !ids.isEmpty else { return (nil, false) }
+        // Another cut can have the same title. The file's size tells them apart; only the owner sees it.
+        let v = try await job.web.get("\(Self.api)/videos", ["part": "fileDetails", "id": ids.joined(separator: ",")], bearer: token)
+        let same = v.json["items"]?.arrayValue?.first { $0["fileDetails"]?["fileSize"]?.stringValue == "\(job.bytes)" }
+        return (same?["id"]?.stringValue ?? ids.first, same != nil)
     }
 }

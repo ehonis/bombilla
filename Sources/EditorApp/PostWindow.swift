@@ -5,13 +5,13 @@ import Posting
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What the Post window shows and does. The only place that calls `Poster.send`.
+/// What the Post window shows and does.
 @MainActor @Observable
 final class PostModel {
     @ObservationIgnored let poster: Poster
     let accounts: AccountsModel
-    /// Exports the open project and returns the finished file.
-    @ObservationIgnored var export: () async -> String? = { nil }
+    /// Asks how to export the open project; the export it returns gives the finished file.
+    @ObservationIgnored var export: () -> (@MainActor () async -> String?)? = { nil }
 
     private(set) var posts: [Post] = []
     /// The draft being written, which may not be on disk yet; nil while a sent post is shown.
@@ -21,7 +21,10 @@ final class PostModel {
     private(set) var files: [VideoFile] = []
     private(set) var pictures: [String: NSImage] = [:]
     /// An agent changed the draft that is open.
-    private(set) var changedBy: String?
+    private(set) var notice: String?
+    /// Parts whose video the person chose by hand.
+    @ObservationIgnored private var picked: Set<String> = []
+    private(set) var asking = false
     private(set) var trouble: String?
     private(set) var exporting = false
     /// Exactly what the person is asked to confirm, and what then goes out.
@@ -51,7 +54,7 @@ final class PostModel {
         stamp = book.stamp
         posts = book.all()
         guard let id = draft?.id, saving == nil, let there = posts.first(where: { $0.id == id }), there != saved else { return }
-        if there.isDraft { changedBy = there.by ?? "An agent"; show(there) } else { draft = nil }
+        if there.isDraft { notice = "\(there.by ?? "An agent") changed this draft. Look at it again."; show(there) } else { draft = nil }
     }
 
     // MARK: choosing
@@ -60,15 +63,15 @@ final class PostModel {
         flush()
         var p = Post()
         p.parts = Platform.allCases.filter(\.canPost).compactMap { f in accounts.list.first { $0.platform == f && $0.state == .connected }.map { Part(platform: f, account: $0.id, file: "") } }
-        (saved, files, changedBy, trouble) = (p, [], nil, nil)
+        (saved, files, notice, trouble) = (p, [], nil, nil)
         (draft, shown) = (p, p.id)
         if !paths.isEmpty { Task { await add(paths) } }
     }
 
     func open(_ id: String) {
         flush()
-        (changedBy, trouble) = (nil, nil)
-        guard let p = posts.first(where: { $0.id == id }) ?? (try? book.post(id)) else { return }
+        (notice, trouble) = (nil, nil)
+        guard let p = try? book.post(id) else { return }
         show(p)
     }
 
@@ -112,7 +115,10 @@ final class PostModel {
         saving?.cancel()
         saving = nil
         guard let d = draft, d != saved else { return }
-        do { try book.save(draft: d); (saved, trouble) = (d, nil) } catch { trouble = "\(error)".capitalizedFirst }
+        do {
+            if let other = try book.save(draft: d, over: saved) { notice = "\(other.by ?? "An agent") changed this draft while you were in it. Yours was kept." }
+            (saved, trouble) = (d, nil)
+        } catch { trouble = "\(error)".capitalizedFirst }
         reload()
     }
 
@@ -129,12 +135,18 @@ final class PostModel {
         }
         guard draft?.id == id, var d = draft else { return }
         for i in d.parts.indices {
-            if choose || d.parts[i].file.isEmpty { d.parts[i].file = d.parts[i].platform.pick(files)?.path ?? "" }
+            if (choose && !picked.contains(d.parts[i].id)) || d.parts[i].file.isEmpty { d.parts[i].file = d.parts[i].platform.pick(files)?.path ?? "" }
             // The person is looking at the file as it is now.
             d.parts[i].fingerprint = file(d.parts[i])?.fingerprint
         }
         if d.title.isEmpty, let f = files.first { d.title = (f.name as NSString).deletingPathExtension }
         draft = d
+    }
+
+    func pick(_ path: String, for part: String) {
+        guard let i = draft?.parts.firstIndex(where: { $0.id == part }) else { return }
+        picked.insert(part)
+        (draft?.parts[i].file, draft?.parts[i].fingerprint) = (path, files.first { $0.path == path }?.fingerprint)
     }
 
     func remove(_ f: VideoFile) {
@@ -156,9 +168,14 @@ final class PostModel {
     }
 
     func exportFirst() {
+        guard let export = export() else { return }
         exporting = true
+        let id = draft?.id
         Task {
-            if let path = await export() { await add([path]) }
+            if let path = await export() {
+                // It belongs to the draft it was made for, open or not by now.
+                if draft?.id == id { await add([path]) } else { trouble = "The export for the other draft is finished: \((path as NSString).lastPathComponent)" }
+            }
             exporting = false
         }
     }
@@ -193,10 +210,16 @@ final class PostModel {
 
     // MARK: sending
 
-    /// Reads every file once more, then shows what would go out.
+    /// Asks the platforms who the accounts are and reads every file once more, then shows what would go out.
     func askToSend() {
+        guard !asking, let id = draft?.id else { return }
+        asking = true
         flush()
         Task {
+            defer { asking = false }
+            await accounts.accounts.check()
+            accounts.reload()
+            guard draft?.id == id else { return }
             await add(draft?.parts.map(\.file) ?? [], choose: false)
             if ready { confirming = draft }
         }
@@ -210,7 +233,7 @@ final class PostModel {
         Task {
             do {
                 try await poster.send(seen)
-                (draft, saved, shown) = (nil, nil, seen.id)
+                if draft == nil || draft?.id == seen.id { (draft, saved, shown) = (nil, nil, seen.id) }
             } catch { trouble = "\(error)".capitalizedFirst }
             reload()
         }
@@ -312,7 +335,7 @@ private struct DraftView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let w = model.changedBy { Text("\(w) changed this draft. Look at it again.").foregroundStyle(Color(Theme.agent)) }
+                    if let n = model.notice { Text(n).foregroundStyle(Color(Theme.agent)) }
                     if let n = model.draft?.note {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("From \(model.draft?.by ?? "an agent")").font(.system(size: 11)).foregroundStyle(Color(Theme.agent))
@@ -342,7 +365,7 @@ private struct DraftView: View {
                 Button("Discard") { discarding = true }.soft(.bare)
                 Spacer()
                 if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(2) }
-                Button("Look over and post…") { model.askToSend() }.soft(.main).disabled(!model.ready)
+                Button(model.asking ? "Checking…" : "Look over and post…") { model.askToSend() }.soft(.main).disabled(!model.ready || model.asking)
             }
             .padding(12)
             .background(Color(Theme.pane))
@@ -401,10 +424,7 @@ private struct PartCard: View {
                     }
                 }
                 if !model.files.isEmpty {
-                    Picker("Video", selection: Binding { part.file } set: { path in
-                        part.file = path
-                        part.fingerprint = model.file(part)?.fingerprint
-                    }) {
+                    Picker("Video", selection: Binding { part.file } set: { model.pick($0, for: part.id) }) {
                         ForEach(model.files, id: \.path) { Text($0.name).tag($0.path) }
                         if model.file(part) == nil { Text(part.file.isEmpty ? "Choose a video" : (part.file as NSString).lastPathComponent).tag(part.file) }
                     }
@@ -466,8 +486,8 @@ private struct Thumbnail: View {
 
 // MARK: the last look
 
-/// Account, file, caption and privacy of everything that would go out. No key
-/// presses its button: sending takes the person's click.
+/// Account, file, caption and privacy of everything that would go out. Its
+/// button has no shortcut: sending takes the person's click.
 private struct ConfirmView: View {
     var model: PostModel
     let post: Post
@@ -475,31 +495,39 @@ private struct ConfirmView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(post.parts.count == 1 ? "Post this?" : "Post these \(post.parts.count)?").font(.system(size: 15, weight: .semibold))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(post.parts) { p in
-                        HStack(alignment: .top, spacing: 12) {
-                            Thumbnail(image: model.picture(p), tall: model.file(p)?.isTall ?? true)
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 6) {
-                                    Text(p.platform.name).fontWeight(.semibold)
-                                    Text(model.account(p)?.label ?? "?")
-                                }
-                                Text(p.audience).foregroundStyle(Color(p.privacy == .private || p.platform == .tiktok ? Theme.soundLight : Theme.you))
-                                Text("\((p.file as NSString).lastPathComponent), \(model.file(p)?.facts ?? "")").quiet(11)
-                                if p.platform == .youtube { Text(post.title).fontWeight(.medium) }
-                                Text(post.caption(p).isEmpty ? "No caption" : post.caption(p)).foregroundStyle(Color(post.caption(p).isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled)
+            // Where it goes and who sees it stays in sight, however long a caption is.
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(post.parts) { p in
+                    HStack(alignment: .top, spacing: 12) {
+                        Thumbnail(image: model.picture(p), tall: model.file(p)?.isTall ?? true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(p.platform.name).fontWeight(.semibold)
+                                Text(model.account(p)?.label ?? "?").lineLimit(1)
                             }
-                            .fixedSize(horizontal: false, vertical: true)
+                            Text(p.audience).foregroundStyle(Color(p.privacy == .private || p.platform == .tiktok ? Theme.soundLight : Theme.you))
+                            Text("\((p.file as NSString).lastPathComponent), \(model.file(p)?.facts ?? "")").quiet(11).lineLimit(2).truncationMode(.middle)
+                            if let l = LastLook.length(post.caption(p)) { Text(l).font(.system(size: 11)).foregroundStyle(Color(Theme.you)) }
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
                     }
                 }
             }
-            .frame(maxHeight: 420)
-            .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(post.parts) { p in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("On \(p.platform.name)").quiet(11)
+                            if p.platform == .youtube { Text(post.title).fontWeight(.medium) }
+                            Text(post.caption(p).isEmpty ? "No caption" : LastLook.shown(post.caption(p))).foregroundStyle(Color(post.caption(p).isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 220)
+            .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
             HStack {
                 Spacer()
                 Button("Go back") { model.confirming = nil }.soft().keyboardShortcut(.cancelAction)
@@ -575,8 +603,8 @@ private struct SentPart: View {
                 }
                 if part.platform == .tiktok, part.state == .waiting {
                     Button(copied ? "Copied" : "Copy caption") { copy(post.caption(part)) }.soft(.main)
-                    Button("Check again") { model.refresh() }.soft()
                 }
+                if part.state == .processing || part.state == .waiting { Button("Check again") { model.refresh() }.soft() }
                 switch part.state {
                 case .failed: Button("Try again") { model.retry(post, part) }.soft(.main)
                 case .stopped: Button("Go on") { model.retry(post, part) }.soft(.main)

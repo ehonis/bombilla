@@ -30,6 +30,10 @@ public actor FakePlatforms: Transport {
     var forgetful = false
     /// The channel's list does not show a new video yet.
     var unlisted = false
+    /// The Google project has no calls left for asking about videos.
+    var overQuota = false
+    /// What YouTube says of a video it has.
+    var state = "processed"
     /// How long every answer takes, so there is something to see in the app.
     public var delay = 0.0
     private var uploads: [String: Upload] = [:]
@@ -104,8 +108,11 @@ public actor FakePlatforms: Transport {
             return Self.json(200, ["items": [["id": "UC_lantern", "contentDetails": ["relatedPlaylists": ["uploads": "UU_lantern"]], "snippet": ["title": "Lantern Street Films", "customUrl": "@lanternstreet"]]]])
         case ("www.googleapis.com", "/upload/youtube/v3/videos"): return youtube(r, q, body ?? Data())
         case ("www.googleapis.com", "/youtube/v3/videos"):
-            guard let u = uploads.values.first(where: { $0.id == q["id"] }) else { return Self.json(200, ["items": []]) }
-            return Self.json(200, ["items": [["id": u.id!, "status": ["uploadStatus": "processed", "privacyStatus": u.privacy]]]])
+            if overQuota { return Self.json(403, ["error": ["message": "quota", "errors": [["reason": "quotaExceeded"]]]]) }
+            let asked = (q["id"] ?? "").split(separator: ",").map(String.init)
+            return Self.json(200, ["items": uploads.values.filter { $0.id.map(asked.contains) == true }.map { u -> [String: Any] in
+                ["id": u.id!, "status": ["uploadStatus": state, "privacyStatus": u.privacy], "fileDetails": ["fileSize": "\(u.data.count)"]]
+            }])
         case ("www.googleapis.com", "/youtube/v3/playlistItems"):
             let now = ISO8601DateFormatter().string(from: Date())
             return Self.json(200, ["items": unlisted ? [] : uploads.values.filter { $0.id != nil }.map { ["snippet": ["title": $0.title, "publishedAt": now, "resourceId": ["videoId": $0.id!]]] }])

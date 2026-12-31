@@ -10,14 +10,24 @@ enum Outcome: Equatable, Sendable {
     case posted(link: String?, note: String? = nil)
 }
 
-/// It may be out: nobody can say. Never sent again without the person.
-struct Unsure: Error { var message: String }
+/// What the platform says about a try that may have arrived.
+enum Arrival: Sendable {
+    case there(Outcome)
+    case notThere
+    /// Nobody can say. `link`: something that could be it.
+    case unknown(String, link: String? = nil)
+}
+
+/// The platform had it and wants it no more: the next try starts from nothing.
+struct TurnedDown: Error { var message: String }
 
 /// How one platform takes a video.
 protocol Sender: Sendable {
-    /// Sends it, or goes on where an earlier try stopped. Asks the platform
-    /// first whenever that try may have arrived.
+    /// Sends it, or goes on where an earlier try stopped. Only called when
+    /// nothing can be out yet. Marks the part `committed` before the step after which it can be.
     func send(_ job: Job) async throws -> Outcome
+    /// What became of a `committed` part. Reads only.
+    func look(_ job: Job) async throws -> Arrival
     /// Where a part stands that the platform has. Reads only.
     func status(_ job: Job) async throws -> Outcome
 }
@@ -37,17 +47,20 @@ extension Platform {
 struct Job: Sendable {
     let post: Post
     let part: Part
-    let bytes: Int64
+    /// The size of the file as it was sent, even if it is gone by now.
+    var bytes: Int64 { part.bytes ?? 0 }
     let web: any Transport
     fileprivate let accounts: Accounts
     fileprivate let book: PostBook
     /// 1; tests wait less.
     fileprivate let pace: Double
+    fileprivate let meter = Meter()
 
     func now() throws -> Part { try book.post(post.id).parts.first { $0.id == part.id } ?? part }
     func keep(_ edit: (inout Part) -> Void) throws { try book.update(post.id, part.id, edit) }
     func token() async throws -> String { try await accounts.tokens(part.account ?? "").access }
-    func remote() throws -> String { try accounts.book.account(part.account ?? "")?.remote ?? "" }
+    /// Videos that other posts are known to be.
+    func others() -> Set<String> { Set(book.all().flatMap(\.parts).filter { $0.id != part.id }.compactMap(\.remote)) }
     func rest(_ seconds: Double) async throws { try await Task.sleep(nanoseconds: UInt64(max(0, seconds * pace) * 1e9)) }
 
     /// An upload address lets anyone who has it write to the upload, so it is kept like a token.
@@ -57,8 +70,8 @@ struct Job: Sendable {
 
     /// A piece of the file, as long as it is still the file that was checked.
     func piece(_ from: Int64, _ count: Int64) throws -> Data {
-        let url = URL(fileURLWithPath: part.file), changed = PostProblem(.refused, "\(url.lastPathComponent) changed or moved while it was being sent. Nothing was posted. Prepare a new post with it")
-        func same() -> Bool { (try? Editor.fingerprint(url)) == part.fingerprint }
+        let url = URL(fileURLWithPath: part.file), changed = PostProblem(.refused, "\(url.lastPathComponent) changed or moved while it was being sent")
+        func same() -> Bool { (try? VideoFile.mark(url)) == part.fingerprint }
         guard same(), let f = try? FileHandle(forReadingFrom: url) else { throw changed }
         defer { try? f.close() }
         try f.seek(toOffset: UInt64(from))
@@ -69,20 +82,33 @@ struct Job: Sendable {
         return d
     }
 
-    func progress(_ sent: Int64) { try? keep { $0.progress = min(1, Double(sent) / Double(max(1, bytes))) } }
+    func progress(_ sent: Int64) {
+        let done = min(1, Double(sent) / Double(max(1, bytes)))
+        // The network tells every few kilobytes; the file is written for each percent.
+        if meter.moved(to: Int(done * 100)) { try? keep { $0.progress = done } }
+    }
 
     /// Tries again after no answer or "busy", waiting longer each time. Only for
     /// what does no harm twice.
-    func patiently<T: Sendable>(_ times: Int = 4, _ work: () async throws -> T) async throws -> T {
+    func patiently<T: Sendable>(_ work: () async throws -> T) async throws -> T {
         for n in 1... {
-            do { return try await work() } catch let e as PostProblem where [.network, .busy].contains(e.kind) && n < times { try await rest(pow(3, Double(n - 1))) }
+            do { return try await work() } catch let e as PostProblem where [.network, .busy].contains(e.kind) && n < 4 { try await rest(pow(3, Double(n - 1))) }
         }
         fatalError("not reached")
     }
 }
 
-/// Sends posts and follows them. Only the app makes one, and calls `send` only from
-/// the button in the Post window. No tool has a way here.
+private final class Meter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = -1
+    func moved(to n: Int) -> Bool { lock.withLock { defer { last = n }; return n != last } }
+}
+
+/// Sends posts and follows them. The app has the only one and gives it to the
+/// Post window; tools get a `PostBook`.
+///
+/// The files of posts can be written by any program, so what the person
+/// approved is sealed in the Keychain, and a part goes on only as it was then.
 public actor Poster {
     public nonisolated let book: PostBook
     private nonisolated let accounts: Accounts
@@ -109,24 +135,33 @@ public actor Poster {
             let file = try? await VideoFile.read(p.file)
             if let c = p.platform.checks(p, of: post, file: file, account: account).first(where: \.stops) { throw EditorError(.invalid, "\(p.platform.name): \(c.text)") }
             (post.parts[i].state, post.parts[i].sent, post.parts[i].accountName, post.parts[i].progress) = (.sending, Date(), account?.label, 0)
+            post.parts[i].bytes = file?.bytes
         }
-        // Another click may have sent it while the files were read.
-        if let there = try? book.post(seen.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") }
-        try book.write(post)
+        // Fails if another click has sent it while the files were read.
+        try approve(post)
+        try book.send(post)
         for p in post.parts { start(post, p) }
     }
 
-    /// Goes on with a part that failed or stopped. `isNotThere`: the person
-    /// looked and it did not arrive, for a part nobody else can tell about.
+    private static func seal(_ id: String) -> String { "approved.\(id)" }
+
+    func approve(_ post: Post) throws { try accounts.secrets.set(Self.seal(post.id), post.content) }
+
+    /// Goes on with a part that failed or stopped. One that may be out is only
+    /// looked for, unless the person looked and it `isNotThere`.
     public func retry(_ id: String, _ part: String, isNotThere: Bool = false) throws {
         guard running[part] == nil else { return }
         let post = try book.post(id)
         guard let p = post.parts.first(where: { $0.id == part }), p.state.canRetry else { return }
-        if isNotThere, p.state == .unsure {
-            try accounts.secrets.remove("upload.\(part)")
-            try book.update(id, part) { ($0.committed, $0.remote) = (false, nil) }
+        guard try accounts.secrets.value(Self.seal(id), String.self) == post.content else {
+            throw EditorError(.conflict, "this post is not the one you sent: something changed its file. Use it for a new post, and look it over")
         }
-        try book.update(id, part) { ($0.state, $0.message, $0.finished) = (.sending, nil, nil) }
+        if p.state == .unsure, !isNotThere { return find(post, p) }
+        if p.state == .unsure { try accounts.secrets.remove("upload.\(part)") }
+        try book.update(id, part) { p in
+            if p.state == .unsure { (p.committed, p.remote, p.link) = (false, nil, nil) }
+            (p.state, p.message, p.finished) = (.sending, nil, nil)
+        }
         start(try book.post(id), p)
     }
 
@@ -137,7 +172,10 @@ public actor Poster {
     public func pickUp() {
         for post in book.all() {
             for p in post.parts where p.state == .sending && running[p.id] == nil {
-                try? book.update(post.id, p.id) { ($0.state, $0.message) = (.stopped, "Bombilla closed before this was finished. Go on, and it first asks \(p.platform.name) what arrived") }
+                try? book.update(post.id, p.id) {
+                    ($0.state, $0.message) = $0.committed ? (.unsure, "Bombilla closed at the last step, so it may have arrived. Check again, and \(p.platform.name) is asked") : (.stopped, "Bombilla closed before this was finished. Nothing was posted")
+                    $0.progress = nil
+                }
             }
         }
         refresh()
@@ -151,15 +189,42 @@ public actor Poster {
     }
 
     private func job(_ post: Post, _ part: Part) throws -> Job {
-        let bytes = (try? FileManager.default.attributesOfItem(atPath: part.file)[.size] as? NSNumber)?.int64Value ?? 0
-        return Job(post: post, part: post.parts.first { $0.id == part.id } ?? part, bytes: bytes, web: accounts.web, accounts: accounts, book: book, pace: pace)
+        Job(post: post, part: post.parts.first { $0.id == part.id } ?? part, web: accounts.web, accounts: accounts, book: book, pace: pace)
     }
 
     private func start(_ post: Post, _ part: Part) {
         run(post, part) { job in
             guard let sender = part.platform.sender else { return }
+            if try job.now().committed {
+                guard try await Self.found(sender, job) == false else { return }
+                try job.keep { ($0.state, $0.message) = (.sending, nil) }
+            }
             try Self.note(try await sender.send(job), job)
             try await Self.watch(sender, job, times: 60)
+        }
+    }
+
+    /// Finds out what became of a part nobody was sure about. Sends nothing.
+    private func find(_ post: Post, _ part: Part) {
+        run(post, part) { job in
+            guard let sender = part.platform.sender, try await Self.found(sender, job) == false else { return }
+            try job.keep { ($0.state, $0.message) = (.failed, "\(part.platform.name) says it did not arrive. Try again to send it") }
+        }
+    }
+
+    /// Whether it is there; nil when nobody can say, which is then on the part.
+    private static func found(_ sender: any Sender, _ job: Job) async throws -> Bool? {
+        switch try await job.patiently({ try await sender.look(job) }) {
+        case .there(let o):
+            try note(o, job)
+            try await watch(sender, job, times: 60)
+            return true
+        case .notThere:
+            try job.keep { $0.committed = false }
+            return false
+        case .unknown(let why, let link):
+            try job.keep { ($0.state, $0.message, $0.link, $0.progress) = (.unsure, why, link, nil) }
+            return nil
         }
     }
 
@@ -176,6 +241,8 @@ public actor Poster {
             let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Sending a post")
             defer { running[part.id] = nil; ProcessInfo.processInfo.endActivity(awake) }
             do { try await work(try job(post, part)) } catch { ended(post, part, error) }
+            // Nothing is left to go on with.
+            if (try? book.post(post.id))?.parts.allSatisfy({ $0.state == .posted }) == true { try? accounts.secrets.remove(Self.seal(post.id)) }
         }
     }
 
@@ -193,7 +260,7 @@ public actor Poster {
         try job.keep { p in
             p.progress = nil
             switch o {
-            case .processing(let link): (p.state, p.message) = (.processing, nil); p.link = link ?? p.link
+            case .processing(let link): (p.state, p.message, p.committed) = (.processing, nil, true); p.link = link ?? p.link
             case .waiting(let what): (p.state, p.message) = (.waiting, what)
             case .posted(let link, let note): (p.state, p.message, p.finished) = (.posted, note, Date()); p.link = link ?? p.link
             }
@@ -201,18 +268,21 @@ public actor Poster {
     }
 
     private func ended(_ post: Post, _ part: Part, _ error: Error) {
-        // Following a part that is out already: an ended sign-in does not undo it.
-        let there = (try? book.post(post.id).parts.first { $0.id == part.id }?.state) == .waiting
         if let e = error as? PostProblem, e.kind == .signIn, let a = part.account.flatMap({ try? accounts.book.account($0) }), a.connected < part.sent ?? .distantPast {
             try? accounts.book.update(a.id) { ($0.state, $0.problem) = (.expired, e.message) }
         }
-        if there { return }
+        let name = part.platform.name, why = (error as? TurnedDown)?.message ?? (error as? PostProblem)?.message ?? (error as? EditorError)?.message ?? "it could not be sent: \(PostProblem.clean(error.localizedDescription))"
+        if error is TurnedDown { try? accounts.secrets.remove("upload.\(part.id)") }
         try? book.update(post.id, part.id) { p in
             p.progress = nil
             switch error {
-            case is CancellationError: if p.state == .sending { (p.state, p.message) = (.stopped, p.committed ? "Stopped at the last step. It may have arrived: go on, and it asks \(p.platform.name) first" : "Stopped. Nothing was posted") }
-            case let u as Unsure: (p.state, p.message) = (.unsure, u.message)
-            default: (p.state, p.message, p.finished) = (.failed, ((error as? PostProblem)?.message ?? (error as? EditorError)?.message ?? "it could not be sent: \(PostProblem.clean(error.localizedDescription))"), Date())
+            case is TurnedDown: (p.state, p.message, p.finished, p.committed, p.remote, p.link) = (.failed, why, Date(), false, nil, nil)
+            // The platform has it: not being able to ask changes nothing about that.
+            case _ where [.processing, .waiting].contains(p.state): if !(error is CancellationError) { p.message = "\(name) has it. How far it is could not be asked: \(why)" }
+            // Never "not posted" when it can be out.
+            case is CancellationError: (p.state, p.message) = p.committed ? (.unsure, "Stopped at the last step, so it may have arrived. Check again, and \(name) is asked") : (.stopped, "Stopped. Nothing was posted")
+            case _ where p.committed: (p.state, p.message) = (.unsure, "It may have arrived: \(why). Check again, and \(name) is asked")
+            default: (p.state, p.message, p.finished) = (.failed, why, Date())
             }
         }
     }

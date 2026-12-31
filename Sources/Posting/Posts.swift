@@ -30,6 +30,13 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
     public static func newID() -> String { "post_" + IDGenerator.newSeed() }
     public var isDraft: Bool { parts.allSatisfy { $0.state == .draft } }
     public func caption(_ p: Part) -> String { p.caption ?? caption }
+
+    /// Everything the person approves, as one digest.
+    var content: String {
+        let all = [title] + parts.flatMap { [$0.id, $0.platform.rawValue, $0.account ?? "", $0.accountName ?? "", $0.file, $0.fingerprint ?? "", caption($0), $0.privacy?.rawValue ?? ""] }
+        // As a list, so no text can pass for two.
+        return Nonce.sha256((try? JSONEncoder().encode(all)).map { String(decoding: $0, as: UTF8.self) } ?? "").map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 /// One platform of a post.
@@ -62,6 +69,8 @@ public struct Part: Codable, Equatable, Sendable, Identifiable {
     public var file: String
     /// Size and time of the file as it was checked: another file under the same name is not sent.
     public var fingerprint: String?
+    /// Its size when it was sent.
+    public var bytes: Int64?
     public var caption: String?
     public var privacy: Privacy?
     public var state = State.draft
@@ -74,6 +83,8 @@ public struct Part: Codable, Equatable, Sendable, Identifiable {
     /// The step after which it can be out has been taken: find out before sending again.
     public var committed = false
     public var sent: Date?
+    /// When the platform had all of it.
+    public var arrived: Date?
     public var finished: Date?
 
     public init(id: String = "part_" + IDGenerator.newSeed(), platform: Platform, account: String? = nil, file: String, caption: String? = nil, privacy: Privacy? = nil) {
@@ -88,11 +99,19 @@ extension Platform {
 
 /// Drafts and the history of posts: one file each in `posts` in the settings
 /// folder, so the app and a `bombilla stdio` never write over each other's.
-public final class PostBook: @unchecked Sendable {
+public final class PostBook: Sendable {
     let folder: URL
-    private let lock = NSLock()
 
     public init(directory: URL) { folder = directory.appendingPathComponent("posts", isDirectory: true) }
+
+    /// One change at a time, whoever makes it: the window, a tool of the app, or another program's.
+    private func locked<T>(_ work: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fd = open(folder.appendingPathComponent(".lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0, flock(fd, LOCK_EX) == 0 else { if fd >= 0 { close(fd) }; throw EditorError(.io, "the posts in \(folder.path) cannot be changed") }
+        defer { close(fd) }
+        return try work()
+    }
 
     private func url(_ id: String) throws -> URL {
         // The id comes from a tool's arguments and becomes a file's name.
@@ -109,47 +128,57 @@ public final class PostBook: @unchecked Sendable {
 
     /// Newest first. A file that cannot be read is left out.
     public func all() -> [Post] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return lock.withLock { files.filter { $0.pathExtension == "json" }.compactMap { try? Self.decoder.decode(Post.self, from: Data(contentsOf: $0)) } }
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }.compactMap { try? Self.decoder.decode(Post.self, from: Data(contentsOf: $0)) }
             .sorted { ($0.created, $0.id) > ($1.created, $1.id) }
     }
 
     public func post(_ id: String) throws -> Post {
         let u = try url(id)
-        return try lock.withLock {
-            guard FileManager.default.fileExists(atPath: u.path) else { throw EditorError(.notFound, "no post \(id); post.list shows them") }
-            return try Self.decoder.decode(Post.self, from: Data(contentsOf: u))
-        }
+        guard FileManager.default.fileExists(atPath: u.path) else { throw EditorError(.notFound, "no post \(id); post.list shows them") }
+        return try Self.decoder.decode(Post.self, from: Data(contentsOf: u))
     }
 
     /// Writes a draft. A post that was sent is history and stays as it is.
-    public func save(draft: Post) throws {
+    /// Returns what was there, when that is not what the writer thought (`over`).
+    @discardableResult
+    public func save(draft: Post, over known: Post? = nil) throws -> Post? {
         guard draft.isDraft else { throw EditorError(.conflict, "only a draft can be changed") }
-        if let there = try? post(draft.id), !there.isDraft { throw EditorError(.conflict, "\(draft.id) was sent already; prepare a new post") }
-        try write(draft)
-    }
-
-    public func discard(_ id: String) throws {
-        guard try post(id).isDraft else { throw EditorError(.conflict, "\(id) was sent; the history keeps it") }
-        try FileManager.default.removeItem(at: url(id))
-    }
-
-    func write(_ p: Post) throws {
-        let u = try url(p.id)
-        try lock.withLock {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try Self.encoder.encode(p).write(to: u, options: .atomic)
+        return try locked {
+            let there = try? post(draft.id)
+            if let there, !there.isDraft { throw EditorError(.conflict, "\(draft.id) was sent already; prepare a new post") }
+            try write(draft)
+            return there == known ? nil : there
         }
     }
 
+    public func discard(_ id: String) throws {
+        try locked {
+            guard try post(id).isDraft else { throw EditorError(.conflict, "\(id) was sent; the history keeps it") }
+            try FileManager.default.removeItem(at: url(id))
+        }
+    }
+
+    /// The draft becomes history. Works once.
+    func send(_ p: Post) throws {
+        try locked {
+            if let there = try? post(p.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") }
+            try write(p)
+        }
+    }
+
+    func write(_ p: Post) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Self.encoder.encode(p).write(to: url(p.id), options: .atomic)
+    }
+
     /// Changes one part of a post that was sent.
-    func update(_ post: String, _ part: String, _ edit: (inout Part) -> Void) throws {
-        let u = try url(post)
-        try lock.withLock {
-            var p = try Self.decoder.decode(Post.self, from: Data(contentsOf: u))
-            guard let i = p.parts.firstIndex(where: { $0.id == part }) else { return }
+    func update(_ id: String, _ part: String, _ edit: (inout Part) -> Void) throws {
+        try locked {
+            var p = try post(id)
+            guard let i = p.parts.firstIndex(where: { $0.id == part }) else { throw EditorError(.notFound, "\(id) has no part \(part) any more") }
             edit(&p.parts[i])
-            try Self.encoder.encode(p).write(to: u, options: .atomic)
+            try write(p)
         }
     }
 

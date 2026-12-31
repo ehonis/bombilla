@@ -356,12 +356,19 @@ settings folder, a draft first and the history afterwards.
   a batch or a key binding cannot reach one either.
 - **What was on the screen goes out.** The button hands over the post the person
   was shown, not the one on disk, so a draft an agent changes meanwhile changes
-  nothing. A file is known by its size and time from the check to the last
-  byte, and another file under the same name is not sent.
+  nothing. Any program can write the files of posts, so a digest of what was
+  approved is kept in the Keychain, and *Try again* goes on only with that. A video is
+  known by its file, size and time from the check to the last byte. Someone who puts
+  other content in the same file and sets its time back is not caught: that takes a
+  program running as the person.
 - **Never twice.** Before the step after which a video can be out, the part is
-  marked `committed` on disk. After a lost answer the platform is asked what
-  arrived before anything is sent again. When nobody can say, the part is `unsure` and
-  waits for the person to look.
+  marked `committed` on disk. From then on it is never called "not posted" unless the
+  platform says so. `Sender.look` asks what arrived and sends nothing; only when the answer
+  is no does a click send it again. When nobody can say, the part is `unsure` and
+  waits for the person to look. A video of the same title counts as this one only if it
+  has the same number of bytes and no other post is known to be it.
+- **One change at a time.** The window, the tools and other programs each have a
+  `PostBook`, so every change holds a lock file across reading and writing.
 - **Nothing goes on by itself.** After a restart an upload stands still until the
   person goes on with it. Only its state is asked for.
 - **Apart from each other.** Every part runs in a task of its own, so one that
