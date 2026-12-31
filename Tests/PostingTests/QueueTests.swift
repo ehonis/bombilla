@@ -61,6 +61,10 @@ import Testing
         var p = Post(parts: [Part(platform: .youtube, account: "a", file: ""), Part(platform: .youtube, account: "a", file: ""), Part(platform: .instagram, account: "b", file: "")])
         for i in p.parts.indices { p.parts[i].file = p.parts[i].platform.pick([tall, wide], for: p.parts[i], of: p)?.path ?? "" }
         #expect(p.parts.map(\.file) == [wide.path, tall.path, tall.path])
+        // Nor does the first card take the second one's when its own is gone.
+        p.parts[0].file = ""
+        #expect(p.parts[0].platform.pick([tall], for: p.parts[0], of: p) == nil)
+        p.parts[0].file = wide.path
         // One video is never given to two cards.
         #expect(p.parts[1].platform.pick([wide], for: p.parts[1], of: p) == nil)
     }
@@ -143,6 +147,65 @@ import Testing
         #expect(await d.fake.out.map(\.title) == ["Video 1", "Video 2", "Video 3"])
     }
 
+    /// Whatever is chosen after whatever, only that is kept.
+    @Test func whoCanSeeItIsKeptWhole() async throws {
+        let d = try Desk(), at = Date(timeIntervalSince1970: 4_000_000_000)
+        try await d.connect(.youtube)
+        let post = try await posts(d, 1)[0], id = post.parts[0].id
+        let choices: [(Privacy, Date?)] = [(.private, nil), (.unlisted, nil), (.public, nil), (.public, at)]
+        for a in choices {
+            for b in choices {
+                for c in [a, b] { try d.posts.edit(draft: post.id) { $0.show(id, to: c.0, from: c.1) } }
+                let p = try d.posts.post(post.id).parts[0]
+                #expect(p.privacy == b.0 && p.publishAt == b.1, "\(a) then \(b): \(p)")
+            }
+        }
+    }
+
+    @Test func oneClickGoesOnOnlyWithWhatIsLeft() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let all = try await posts(d, 4), poster = d.poster
+        // No connection for the first; the second is stopped, the third deleted on YouTube, and the fourth fails and goes out from another post.
+        await d.fake.set { $0.block = ("POST /upload", 4) }
+        try await poster.send([all[0]])
+        _ = try await d.settled(poster, all[0].id)
+        await d.fake.set { $0.hold = "POST /upload" }
+        try await poster.send([all[1]])
+        try await until { await d.fake.held > 0 }
+        await poster.stop(all[1].parts[0].id)
+        await d.fake.set { $0.hold = "" }
+        _ = try await d.settled(poster, all[1].id)
+        await d.fake.set { $0.state = "deleted" }
+        try await poster.send([all[2]])
+        #expect(try await d.settled(poster, all[2].id).parts[0].state == .failed)
+        await d.fake.set { ($0.state, $0.block) = ("processed", ("POST /upload", 4)) }
+        try await poster.send([all[3]])
+        #expect(try await d.settled(poster, all[3].id).parts[0].passes == true)
+        #expect(d.posts.all().goOn(since: .distantPast).map(\.post.title) == ["Video 1", "Video 2", "Video 4"])
+        var again = all[3]
+        (again.id, again.parts[0].id) = (Post.newID(), "part_again")
+        try await poster.send([again])
+        #expect(try await d.settled(poster, again.id).parts[0].state == .posted)
+        #expect(d.posts.all().goOn(since: .distantPast).map(\.post.title) == ["Video 1", "Video 2"])
+        #expect(d.posts.all().goOn(since: Date().addingTimeInterval(60)).isEmpty)
+    }
+
+    @Test func aCopiedPostIsNotSent() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let all = try await posts(d, 2), poster = d.poster
+        var copy = all[1]
+        copy.parts[0].id = all[0].parts[0].id
+        await #expect(throws: EditorError.self) { try await poster.send([all[0], copy]) }
+        #expect(await d.fake.out.isEmpty)
+        // Nor after the other one is out.
+        try await poster.send(all[0])
+        _ = try await d.settled(poster, all[0].id)
+        await #expect(throws: EditorError.self) { try await poster.send(copy) }
+        #expect(await d.fake.out.count == 1)
+    }
+
     @Test func aVideoWithATimeStaysPrivateUntilThen() async throws {
         for kept in [true, false] {
             let d = try Desk()
@@ -156,6 +219,26 @@ import Testing
             #expect(out.privacy == "private" && out.publishAt == (kept ? at.ISO8601Format() : nil))
             #expect(part.state == .posted && part.publishAt == at && (part.message == nil) == kept, "\(part)")
         }
+    }
+
+    /// The upload was half there when the time passed.
+    @Test func aTimeThatPassesDuringAStopStopsTheRest() async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        var post = try await d.draft(file: try await d.film(bytes: 20 << 20))
+        let poster = d.poster
+        await d.fake.set { $0.block = ("PUT", 40) }
+        try await poster.send(post)
+        post = try await d.settled(poster, post.id)
+        #expect(post.parts[0].state == .failed && !d.secrets.names.filter { $0.hasPrefix("upload") }.isEmpty)
+        await d.fake.set { $0.block.times = 0 }
+        (post.parts[0].privacy, post.parts[0].publishAt) = (.public, Date(timeIntervalSince1970: 1_000_000))
+        try await poster.approve(post)
+        try d.posts.write(post)
+        try await poster.retry(post.id, post.parts[0].id)
+        let part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && part.message?.contains("has passed") == true && part.passes == false, "\(part)")
+        #expect(await d.fake.out.isEmpty)
     }
 
     @Test func aTimeThatPassedNeverPublishes() async throws {

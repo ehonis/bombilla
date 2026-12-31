@@ -27,7 +27,7 @@ public struct VideoFile: Equatable, Sendable {
     public static func == (a: Self, b: Self) -> Bool { a.path == b.path && a.fingerprint == b.fingerprint }
 
     /// Size, time and the file itself: another one put in its place is another file, even as large and as old.
-    static func mark(_ url: URL) throws -> String {
+    public static func mark(_ url: URL) throws -> String {
         let n = try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber
         return "\(try Editor.fingerprint(url))-\(n?.uint64Value ?? 0)"
     }
@@ -109,10 +109,10 @@ extension Platform {
         files.first { $0.isTall == (self != .youtube) } ?? files.first
     }
 
-    /// The same for one of several parts: what the account does not get yet comes
-    /// first, so a Short and a long video each find their card.
+    /// The same for one of several parts: only what the account does not get yet,
+    /// so a Short and a long video each find their card.
     public func pick(_ files: [VideoFile], for part: Part, of post: Post) -> VideoFile? {
-        let used = post.parts.prefix { $0.id != part.id }.filter { $0.platform == self && $0.account == part.account }.map(\.file)
+        let used = post.parts.filter { $0.id != part.id && $0.platform == self && $0.account == part.account && !$0.file.isEmpty }.map(\.file)
         return used.isEmpty ? pick(files) : pick(files.filter { !used.contains($0.path) })
     }
 

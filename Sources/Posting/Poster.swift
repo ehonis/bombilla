@@ -61,8 +61,8 @@ struct Job: Sendable {
     func keep(_ edit: (inout Part) -> Void) throws { try book.update(post.id, part.id, edit) }
     func remote() throws -> String { try accounts.book.account(part.account ?? "")?.remote ?? "" }
     func token() async throws -> String { try await accounts.tokens(part.account ?? "").access }
-    /// Videos that other posts are known to be, by id and address.
-    func others() -> Set<String> { Set(book.all().flatMap(\.parts).filter { $0.id != part.id }.flatMap { [$0.remote, $0.link].compactMap(\.self) }) }
+    /// Videos that other posts are known to be, by id and address. A guess is not known.
+    func others() -> Set<String> { Set(book.all().flatMap(\.parts).filter { $0.id != part.id }.flatMap { [$0.remote, $0.state == .unsure ? nil : $0.link].compactMap(\.self) }) }
     func rest(_ seconds: Double) async throws { try await Task.sleep(nanoseconds: UInt64(max(0, seconds * pace) * 1e9)) }
 
     /// An upload address lets anyone who has it write to the upload, so it is kept like a token.
@@ -148,6 +148,11 @@ public actor Poster {
     public func send(_ seen: [Post]) async throws {
         try own()
         guard !seen.isEmpty, Set(seen.map(\.id)).count == seen.count else { throw EditorError(.invalid, "a post is there twice") }
+        // What is on its way, and its upload, goes by the part's id.
+        let ids = seen.flatMap(\.parts).map(\.id), mine = Set(seen.map(\.id))
+        guard Set(ids).count == ids.count, Set(book.all().filter { !mine.contains($0.id) && !$0.isDraft }.flatMap(\.parts).map(\.id)).isDisjoint(with: ids) else {
+            throw EditorError(.invalid, "two posts have a part with the same id: one is a copy of the other's file. Make it as a new post")
+        }
         var posts: [Post] = []
         for p in seen {
             do {
@@ -157,8 +162,9 @@ public actor Poster {
         }
         // Another click can have sent one while the files were read. Nothing waits from here on.
         for p in posts { if let there = try? book.post(p.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") } }
+        // All of what can go wrong for one goes first.
+        for post in posts { try approve(post) }
         for post in posts {
-            try approve(post)
             try book.send(post)
             for p in post.parts { start(post, p) }
         }
@@ -166,11 +172,9 @@ public actor Poster {
 
     /// The post as it goes out, if nothing stops it.
     private func checked(_ seen: Post) async throws -> Post {
-        guard Set(seen.parts.map(\.id)).count == seen.parts.count else { throw EditorError(.invalid, "a part of this post is there twice") }
         guard seen.isDraft, !seen.parts.isEmpty else { throw EditorError(.conflict, "this post was sent already") }
         if let there = try? book.post(seen.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") }
         var post = seen
-        post.queue = nil
         for i in post.parts.indices {
             let p = post.parts[i], account = try p.account.flatMap { try accounts.book.account($0) }
             guard p.platform.canPost else { throw EditorError(.invalid, "\(p.platform.name) is not available yet") }
@@ -212,7 +216,7 @@ public actor Poster {
                 // The same container is asked first, and can still say that it is out.
                 if p.platform != .instagram { p.remote = nil }
             }
-            (p.state, p.message, p.finished) = (.sending, nil, nil)
+            (p.state, p.message, p.finished, p.passes) = (.sending, nil, nil, nil)
         }
         try book.update(id, part, goOn)
         // What was compared goes out, not what the file says by now.
@@ -362,7 +366,9 @@ public actor Poster {
             // Never "not posted" when it can be out.
             case is CancellationError: (p.state, p.message) = p.committed ? (.unsure, "Stopped at the last step, so it may have arrived. Check again, and \(name) is asked") : (.stopped, "Stopped. Nothing was posted")
             case _ where p.committed: (p.state, p.message) = (.unsure, "It may have arrived: \(why). Check again, and \(name) is asked")
-            default: (p.state, p.message, p.finished) = (.failed, why, Date())
+            default:
+                (p.state, p.message, p.finished) = (.failed, why, Date())
+                p.passes = (error as? PostProblem).map { [.network, .busy, .spent, .signIn].contains($0.kind) }
             }
         }
     }

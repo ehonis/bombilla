@@ -3,15 +3,17 @@ import SwiftUI
 
 /// Who can see a YouTube video, now or from a set time on.
 struct WhoSees: View {
-    @Binding var part: Part
+    let part: Part
+    /// Both at once: kept one after the other, a video for one person could be public in between.
+    let show: (Privacy?, Date?) -> Void
     private enum Choice: Hashable { case now(Privacy?), later }
 
     var body: some View {
         Picker("Who can see it", selection: Binding<Choice> { part.publishAt == nil ? .now(part.privacy) : .later } set: { c in
             switch c {
-            case .now(let p): (part.privacy, part.publishAt) = (p, nil)
+            case .now(let p): show(p, nil)
             // The next full hour that leaves time to upload.
-            case .later: (part.privacy, part.publishAt) = (.public, Date(timeIntervalSince1970: ((Date().timeIntervalSince1970 + 3600) / 3600).rounded(.up) * 3600))
+            case .later: show(.public, Date(timeIntervalSince1970: ((Date().timeIntervalSince1970 + 3600) / 3600).rounded(.up) * 3600))
             }
         }) {
             ForEach(part.platform.privacies, id: \.self) { Text($0.words).tag(Choice.now($0)) }
@@ -21,16 +23,13 @@ struct WhoSees: View {
 }
 
 struct GoesPublic: View {
-    @Binding var part: Part
+    let part: Part
+    let show: (Privacy?, Date?) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text("Goes public").quiet(11)
-            // In whole minutes, as it is shown.
-            DatePicker("Goes public", selection: Binding { part.publishAt ?? Date() } set: { part.publishAt = Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 60).rounded(.down) * 60) }, in: Date()..., displayedComponents: [.date, .hourAndMinute])
-                .labelsHidden().fixedSize()
-            Text("YouTube does it, even if this Mac is off").quiet(11)
-        }
+        // In whole minutes, as it is shown.
+        DatePicker("Goes public", selection: Binding { part.publishAt ?? Date() } set: { show(.public, Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 60).rounded(.down) * 60)) }, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+            .labelsHidden().fixedSize()
     }
 }
 
@@ -68,6 +67,7 @@ struct QueueView: View {
                 HStack(spacing: 10) {
                     Button("Add videos…") { model.chooseMany() }.soft()
                     Spacer()
+                    if model.trouble == nil, let n = model.notice { Text(n).font(.system(size: 11)).foregroundStyle(Color(Theme.agent)).lineLimit(2) }
                     if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(3) }
                     else if ready < queue.count { Text("\(queue.count - ready) of \(queue.count) cannot go yet").quiet(11) }
                     if !queue.isEmpty { Button(model.asking ? "Checking…" : ready == 1 ? "Look over and post 1…" : "Look over and post all \(ready)…") { model.askToSendQueue() }.soft(.main).disabled(ready == 0 || model.asking) }
@@ -106,10 +106,9 @@ private struct QueueRow: View {
                     HStack(spacing: 8) {
                         Text(model.queued(p)?.kind(p.platform) ?? p.platform.name).frame(width: 92, alignment: .leading)
                         if p.platform.privacies.isEmpty { Text(p.audience).foregroundStyle(p.audienceColor).lineLimit(1) } else {
-                            WhoSees(part: binding(p)).labelsHidden().fixedSize()
-                            if p.publishAt != nil {
-                                DatePicker("Goes public", selection: Binding { p.publishAt ?? Date() } set: { d in binding(p).wrappedValue.publishAt = Date(timeIntervalSince1970: (d.timeIntervalSince1970 / 60).rounded(.down) * 60) }, in: Date()..., displayedComponents: [.date, .hourAndMinute]).labelsHidden().fixedSize()
-                            }
+                            let show = { (who: Privacy?, at: Date?) in model.change(post) { $0.show(p.id, to: who, from: at) } }
+                            WhoSees(part: p, show: show).labelsHidden().fixedSize()
+                            if p.publishAt != nil { GoesPublic(part: p, show: show) }
                         }
                         Spacer(minLength: 0)
                     }
@@ -130,12 +129,6 @@ private struct QueueRow: View {
 
     private func icon(_ name: String, _ help: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) { Image(systemName: name) }.soft(.bare).help(help).accessibilityLabel(help)
-    }
-
-    private func binding(_ p: Part) -> Binding<Part> {
-        Binding { p } set: { new in
-            model.change(post) { d in if let i = d.parts.firstIndex(where: { $0.id == p.id }) { (d.parts[i].privacy, d.parts[i].publishAt) = (new.privacy, new.publishAt) } }
-        }
     }
 }
 
@@ -205,7 +198,7 @@ struct ConfirmAllView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(sight.rows, id: \.part.id) { row in
+                    ForEach(Array(sight.rows.enumerated()), id: \.offset) { _, row in
                         let p = row.part, caption = row.post.caption(p)
                         HStack(alignment: .top, spacing: 12) {
                             Thumbnail(image: row.picture, tall: row.file.isTall).frame(width: 80)

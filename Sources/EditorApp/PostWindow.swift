@@ -57,6 +57,7 @@ final class PostModel {
     func watch() async {
         while !Task.isCancelled {
             if book.stamp != stamp { reload(); accounts.reload() }
+            if showsQueue { await readQueue() }
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
     }
@@ -64,7 +65,6 @@ final class PostModel {
     private func reload() {
         stamp = book.stamp
         posts = book.all()
-        if showsQueue { Task { await readQueue() } }
         guard let id = draft?.id, saving == nil, let there = posts.first(where: { $0.id == id }), there != saved else { return }
         if there.isDraft { notice = "\(there.by ?? "an agent") changed this draft. Look at it again.".capitalizedFirst; show(there) } else { draft = nil }
     }
@@ -72,13 +72,16 @@ final class PostModel {
     // MARK: choosing
 
     func new(_ paths: [String] = []) {
-        flush()
+        guard leave() else { return }
         var p = Post()
         p.parts = parts()
         (saved, files, notice, trouble, showsQueue) = (p, [], nil, nil, false)
         (draft, shown) = (p, p.id)
         if !paths.isEmpty { Task { await add(paths) } }
     }
+
+    /// Whether the open draft is on disk, so that another page can take its place.
+    private func leave() -> Bool { flush(); return draft == nil || draft == saved }
 
     /// One for each account that works.
     private func parts() -> [Part] {
@@ -87,7 +90,7 @@ final class PostModel {
 
     func open(_ id: String) {
         // What saving had to say is about this draft, so it stays only with it.
-        if draft?.id != id { flush(); (notice, trouble) = (nil, nil) } else { flush() }
+        if draft?.id != id { guard leave() else { return }; (notice, trouble) = (nil, nil) } else { flush() }
         guard let p = try? book.post(id) else { return }
         showsQueue = false
         show(p)
@@ -157,7 +160,9 @@ final class PostModel {
         }
         guard draft?.id == id, var d = draft else { return }
         for i in d.parts.indices {
-            if (choose && !picked.contains(d.parts[i].id)) || d.parts[i].file.isEmpty { d.parts[i].file = d.parts[i].platform.pick(files, for: d.parts[i], of: d)?.path ?? "" }
+            // Two cards of one channel each keep the video their title and caption are about.
+            let alone = !d.parts.contains { $0.id != d.parts[i].id && $0.platform == d.parts[i].platform && $0.account == d.parts[i].account }
+            if (choose && alone && !picked.contains(d.parts[i].id)) || d.parts[i].file.isEmpty { d.parts[i].file = d.parts[i].platform.pick(files, for: d.parts[i], of: d)?.path ?? "" }
             // The person is looking at the file as it is now.
             d.parts[i].fingerprint = file(d.parts[i])?.fingerprint
         }
@@ -222,6 +227,7 @@ final class PostModel {
             await add([path], choose: false)
             guard draft?.id == d.id, let f = files.first(where: { $0.path == path }) else { return }
             (part.file, part.fingerprint) = (f.path, f.fingerprint)
+            picked.insert(part.id)
             draft?.parts.append(part)
         }
     }
@@ -244,7 +250,7 @@ final class PostModel {
                 if mine.isEmpty { return More(platform: p, account: a, name: "\(p.name) \(a.handle ?? a.name)") }
                 guard p == .youtube, mine.allSatisfy({ !$0.file.isEmpty }) else { return nil }
                 if let f = p.pick(files.filter { f in !mine.contains { $0.file == f.path } }) { return More(platform: p, account: a, name: f.kind(p) + name) }
-                return More(platform: p, account: a, name: "Short or another video to YouTube\(name)…", asks: true)
+                return More(platform: p, account: a, name: "Another YouTube video\(name)…", asks: true)
             }
         }
     }
@@ -291,17 +297,18 @@ final class PostModel {
     var queue: [Post] { posts.filter(\.isQueued).sorted { ($0.queue ?? 0, $0.created, $0.id) < ($1.queue ?? 0, $1.created, $1.id) } }
     /// Sent today and not all there: on its way, or stopped somewhere.
     var moving: [Post] {
-        posts.filter { p in !p.isDraft && p.parts.contains { [.sending, .processing].contains($0.state) || ($0.state.canRetry && ($0.sent ?? .distantPast).timeIntervalSinceNow > -86_400) } }.reversed()
+        posts.filter { p in !p.isDraft && p.parts.contains { [.sending, .processing].contains($0.state) || ($0.state.canRetry && ($0.sent ?? .distantPast).timeIntervalSinceNow > -86_400) } }
+            .sorted(by: Post.earlier)
     }
-    /// What goes on with one click. One that may have arrived needs the person to look first.
-    var halted: [(post: Post, part: Part)] { moving.flatMap { p in p.parts.filter { [.failed, .stopped].contains($0.state) }.map { (p, $0) } } }
+    var halted: [(post: Post, part: Part)] { posts.goOn(since: Date().addingTimeInterval(-86_400)) }
 
     func openQueue() {
-        flush()
-        (draft, saved, shown, files, notice, trouble, showsQueue) = (nil, nil, nil, [], nil, nil, true)
+        guard leave() else { return }
+        // What saving had to say is still worth reading.
+        if draft == nil { notice = nil }
+        (draft, saved, shown, files, trouble, showsQueue) = (nil, nil, nil, [], nil, true)
         reload()
-        // A draft that was edited knows its file as it is now; so must the queue.
-        Task { await readQueue(again: true) }
+        Task { await readQueue() }
     }
 
     /// Into the queue or out of it, for the draft that is open.
@@ -353,8 +360,10 @@ final class PostModel {
         reload()
     }
 
-    private func readQueue(again: Bool = false) async {
-        for path in Set(queue.flatMap(\.parts).map(\.file)) where !path.isEmpty && (again || known[path] == nil) {
+    /// Reads what is new or changed: an export under the same name, or a disk that is back.
+    private func readQueue() async {
+        for path in Set(queue.flatMap(\.parts).map(\.file)) where !path.isEmpty {
+            if let there = known[path], there?.fingerprint == (try? VideoFile.mark(URL(fileURLWithPath: path))) { continue }
             let f = try? await VideoFile.read(path)
             known[path] = .some(f)
             if let f, pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
@@ -369,9 +378,12 @@ final class PostModel {
         if p.parts.isEmpty { return "Choose where it goes" }
         // The first of two stays, so only what is before it counts.
         if let t = p.twice(in: Array(all.prefix { $0.id != p.id })) { return "\(t.platform.name) gets the same video from another post in the queue" }
+        let before = all.prefix { $0.id != p.id }.flatMap(\.parts).map(\.id)
+        if p.parts.contains(where: { before.contains($0.id) }) { return "It is a copy of another post's file. Make it as a new post" }
         for part in p.parts {
             if part.file.isEmpty { return "\(part.platform.name): Choose a video" }
             if known[part.file] == nil { return "Reading the video…" }
+            if part.fingerprint == nil, queued(part) != nil { return "\(part.platform.name): The video could not be read before. Open the post and look at it again" }
             if let c = part.platform.checks(part, of: p, file: queued(part), account: account(part)).first(where: \.stops) { return "\(part.platform.name): \(c.text)" }
         }
         return nil
@@ -388,7 +400,7 @@ final class PostModel {
             await accounts.accounts.check()
             accounts.reload()
             reload()
-            await readQueue(again: true)
+            await readQueue()
             let all = sendable
             guard showsQueue, !all.isEmpty else { return }
             confirming = LastSight(posts: all, rows: all.flatMap { d in d.parts.compactMap { p in queued(p).map { .init(post: d, part: p, account: account(p)?.label ?? "?", file: $0, picture: queuedPicture(p)) } } })
@@ -619,6 +631,8 @@ private struct PartCard: View {
     @Binding var part: Part
     let showAccounts: () -> Void
 
+    private func show(_ who: Privacy?, _ at: Date?) { model.draft?.show(part.id, to: who, from: at) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -640,12 +654,18 @@ private struct PartCard: View {
                         if model.file(part) == nil { Text(part.file.isEmpty ? "Choose a video" : (part.file as NSString).lastPathComponent).tag(part.file) }
                     }
                 }
-                if !part.platform.privacies.isEmpty { WhoSees(part: $part) }
+                if !part.platform.privacies.isEmpty { WhoSees(part: part) { show($0, $1) } }
                 Spacer(minLength: 0)
             }
             .labelsHidden()
             .fixedSize(horizontal: false, vertical: true)
-            if part.publishAt != nil { GoesPublic(part: $part) }
+            if part.publishAt != nil {
+                HStack(spacing: 8) {
+                    Text("Goes public").quiet(11)
+                    GoesPublic(part: part) { show($0, $1) }
+                    Text("YouTube does it, even if this Mac is off").quiet(11)
+                }
+            }
             if part.title != nil { TextField("Its title on YouTube", text: Binding { part.title ?? "" } set: { part.title = $0 }).softInput() }
             if part.caption != nil {
                 CaptionField(text: Binding { part.caption ?? "" } set: { part.caption = $0 })
@@ -883,7 +903,7 @@ extension Part {
 
     var words: String {
         if isInLine { return "In line" }
-        if state == .posted, let at = publishAt, at > Date() { return "Goes public \(at.formatted(date: .abbreviated, time: .shortened))" }
+        if state == .posted, message == nil, let at = publishAt, at > Date() { return "Goes public \(at.formatted(date: .abbreviated, time: .shortened))" }
         return state.words(platform)
     }
 }

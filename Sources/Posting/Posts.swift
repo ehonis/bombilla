@@ -31,9 +31,20 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
 
     public static func newID() -> String { "post_" + IDGenerator.newSeed() }
     public var isDraft: Bool { parts.allSatisfy { $0.state == .draft } }
+    /// The order in which posts were sent: by the click, and by their place in the queue.
+    public static func earlier(_ a: Post, _ b: Post) -> Bool {
+        let x = a.parts.compactMap(\.sent).min() ?? a.created, y = b.parts.compactMap(\.sent).min() ?? b.created
+        return x == y ? (a.queue ?? 0) < (b.queue ?? 0) : x < y
+    }
     public var isQueued: Bool { isDraft && queue != nil }
     public func caption(_ p: Part) -> String { p.caption ?? caption }
     public func title(_ p: Part) -> String { p.title ?? title }
+
+    /// Who can see one part, and from when. One change, so that no half of it is ever kept.
+    public mutating func show(_ part: String, to privacy: Privacy?, from at: Date?) {
+        guard let i = parts.firstIndex(where: { $0.id == part }) else { return }
+        (parts[i].privacy, parts[i].publishAt) = (privacy, at)
+    }
 
     /// The account that another post sends the same file to as well.
     public func twice(in others: [Post]) -> Part? {
@@ -117,10 +128,32 @@ public struct Part: Codable, Equatable, Sendable, Identifiable {
         (self.id, self.platform, self.account, self.file, self.caption, self.privacy) = (id, platform, account, file, caption, privacy ?? platform.privacies.first)
     }
 
+    /// It failed for a reason that passes, such as no connection: it can go again as it is.
+    public var passes: Bool?
     /// Approved, and waiting until the uploads before it are through.
     public var isInLine: Bool { state == .sending && progress == nil }
     /// This file to this account.
     var target: String? { account.flatMap { a in fingerprint.map { "\(platform.rawValue) \(a) \($0)" } } }
+}
+
+extension [Post] {
+    /// What one click may go on with, of what was sent since `then`: what was stopped, and what failed for
+    /// a reason that passes. Not what a platform turned down or the person deleted
+    /// there, nor what has gone out from another post since.
+    public func goOn(since then: Date) -> [(post: Post, part: Part)] {
+        let sent = filter { !$0.isDraft }
+        var all: [(post: Post, part: Part)] = []
+        for p in sent {
+            let others = sent.filter { $0.id != p.id }.flatMap(\.parts)
+            let elsewhere = Set(others.filter { $0.state != .failed && $0.state != .stopped }.compactMap(\.target))
+            for part in p.parts where part.state == .stopped || (part.state == .failed && part.passes == true) {
+                guard let at = part.sent, at > then else { continue }
+                if let t = part.target, elsewhere.contains(t) { continue }
+                all.append((p, part))
+            }
+        }
+        return all.sorted { Post.earlier($0.post, $1.post) }
+    }
 }
 
 extension Platform {

@@ -369,7 +369,8 @@ settings folder, a draft first and the history afterwards.
 - **One upload at a time to each platform**, in the order of the clicks (`Poster.turn`). Ten at once would
   share the line until every one is slow. A part without `progress` waits for its turn. One that
   fails or is stopped leaves the line, and one that may be out is asked about
-  without holding a place.
+  without holding a place. *Go on with all* takes what was stopped and what failed for a
+  reason that passes, never what a platform turned down or what went out from another post since.
 - **Never twice.** Before the step after which a video can be out, the part is
   marked `committed` on disk. From then on it is never called "not posted" unless the
   platform says so. `Sender.look` asks what arrived and sends nothing; only when the answer

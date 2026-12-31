@@ -35,6 +35,8 @@ struct YouTubeSender: Sender {
             case .gone: address = nil
             }
         }
+        // YouTube makes a video public at once when the time is over, and nobody may be looking by now.
+        if let at = job.part.publishAt, at <= Date() { throw PostProblem(.refused, "the time it was to go public has passed. Use it for a new post and choose another") }
         let to: String
         if let address { to = address } else {
             to = try await job.patiently { try await begin(job) }
@@ -77,8 +79,6 @@ struct YouTubeSender: Sender {
             struct Status: Encodable { var privacyStatus: String, publishAt: String?, selfDeclaredMadeForKids = false }
             var snippet: Snippet, status: Status
         }
-        // YouTube makes a video public at once when the time is over, and nobody may be looking by now.
-        if let at = p.publishAt, at <= Date() { throw PostProblem(.refused, "the time it was to go public has passed. Use it for a new post and choose another") }
         var r = URLRequest(url: URL(string: "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status")!)
         r.httpMethod = "POST"
         r.setValue("Bearer \(try await job.token())", forHTTPHeaderField: "Authorization")
