@@ -49,6 +49,20 @@ struct Desk {
         #expect(try await d.connect(p).state == .connected)
     }
 
+    /// Facebook leaves such a Page out of the person's list, though it was ticked.
+    @Test func aPageOfABusinessPortfolioIsFound() async throws {
+        let d = try Desk()
+        await d.fake.set { ($0.portfolio, $0.linked) = (true, ["lantern", "harbor"]) }
+        _ = try await d.connect(.instagram)
+        let all = try d.book.accounts()
+        #expect(all.map(\.state) == [.connected, .connected] && Set(all.map(\.remote)) == ["ig_lantern", "ig_harbor"])
+        #expect(try await d.accounts.tokens(all[0].id).access.hasPrefix("page"))
+        await d.accounts.check()
+        #expect(try d.book.accounts().map(\.state) == [.connected, .connected])
+        let text = try d.written()
+        for k in await d.fake.keys { #expect(!text.contains(k)) }
+    }
+
     /// Facebook asks for Pages only the first time, so a sign-in without one is taken back.
     @Test func aSignInWithoutAPageIsAskedAgain() async throws {
         let d = try Desk(), back = "DELETE /\(InstagramSignIn.version)/me/permissions"

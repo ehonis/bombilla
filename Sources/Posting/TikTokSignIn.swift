@@ -39,7 +39,7 @@ struct TikTokSignIn: SignIn {
         }
     }
 
-    func who(_ t: Tokens, _ web: any Transport) async throws -> [(remote: String, name: String, handle: String?, tokens: Tokens)] {
+    func who(_ t: Tokens, _ app: AppKeys?, _ web: any Transport) async throws -> [(remote: String, name: String, handle: String?, tokens: Tokens)] {
         let r = try await web.get("\(Self.api)/user/info/", ["fields": "open_id,display_name"], bearer: t.access)
         guard r.ok, let u = r.json["data"]?["user"], let id = u["open_id"]?.stringValue else { throw Self.problem(r) }
         return [(id, u["display_name"]?.stringValue ?? "TikTok account", nil, t)]

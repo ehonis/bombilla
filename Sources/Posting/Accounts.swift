@@ -83,7 +83,7 @@ protocol SignIn: Sendable {
     /// Trades the code for tokens; says which permissions were given, if the platform tells.
     func exchange(_ code: String, _ app: AppKeys, redirect: String, verifier: String, _ web: any Transport) async throws -> (Tokens, granted: Set<String>?)
     /// Who that is. Instagram: one for each linked account.
-    func who(_ t: Tokens, _ web: any Transport) async throws -> [(remote: String, name: String, handle: String?, tokens: Tokens)]
+    func who(_ t: Tokens, _ app: AppKeys?, _ web: any Transport) async throws -> [(remote: String, name: String, handle: String?, tokens: Tokens)]
     /// The names of an account that is still good; an error says why it is not.
     func look(_ remote: String, _ t: Tokens, _ web: any Transport) async throws -> (name: String, handle: String?)
     func refresh(_ t: Tokens, _ app: AppKeys, _ web: any Transport) async throws -> Tokens
@@ -92,7 +92,7 @@ protocol SignIn: Sendable {
 
 extension SignIn {
     func look(_ remote: String, _ t: Tokens, _ web: any Transport) async throws -> (name: String, handle: String?) {
-        guard let me = try await who(t, web).first(where: { $0.remote == remote }) else { throw PostProblem(.signIn, "Another account answers for this sign-in now. Connect again") }
+        guard let me = try await who(t, nil, web).first(where: { $0.remote == remote }) else { throw PostProblem(.signIn, "Another account answers for this sign-in now. Connect again") }
         return (me.name, me.handle)
     }
 }
@@ -172,7 +172,7 @@ public actor Accounts {
         let (tokens, granted) = try await p.signIn.exchange(code, app, redirect: redirect, verifier: verifier, web)
         let missing = granted.map { g in p.scopes.filter { !g.contains($0) } } ?? []
         let people: [(remote: String, name: String, handle: String?, tokens: Tokens)]
-        do { people = try await p.signIn.who(tokens, web) } catch let e as PostProblem where !missing.isEmpty && e.kind != .network {
+        do { people = try await p.signIn.who(tokens, app, web) } catch let e as PostProblem where !missing.isEmpty && e.kind != .network {
             throw PostProblem(.permission, "\(p.name) signed you in without all permissions. Connect again and leave every box ticked. Missing: \(Self.short(missing))")
         } catch let e as PostProblem where e.kind == .refused {
             // Facebook asks which Pages only the first time an app is allowed. Left in

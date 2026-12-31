@@ -31,10 +31,21 @@ struct InstagramSignIn: SignIn {
         return (Tokens(access: long, login: long, person: person), Set(granted))
     }
 
-    func who(_ t: Tokens, _ web: any Transport) async throws -> [(remote: String, name: String, handle: String?, tokens: Tokens)] {
-        let r = try await web.get("\(Self.graph)/me/accounts", ["fields": "name,access_token,instagram_business_account{id,username,name}", "limit": "100"], bearer: t.access)
+    func who(_ t: Tokens, _ app: AppKeys?, _ web: any Transport) async throws -> [(remote: String, name: String, handle: String?, tokens: Tokens)] {
+        let fields = "name,access_token,instagram_business_account{id,username,name}"
+        let r = try await web.get("\(Self.graph)/me/accounts", ["fields": fields, "limit": "100"], bearer: t.access)
         guard r.ok else { throw Self.problem(r) }
-        let pages = r.json["data"]?.arrayValue ?? []
+        var pages = r.json["data"]?.arrayValue ?? []
+        if let app, !pages.contains(where: { $0["instagram_business_account"] != nil }) {
+            // The list leaves out Pages that a business portfolio owns. The sign-in
+            // itself says which ones the person ticked, and each can be asked for.
+            for id in try await ticked(t, app, web) where !pages.contains(where: { $0["id"]?.stringValue == id }) {
+                let p = try await web.get("\(Self.graph)/\(id)", ["fields": fields], bearer: t.access)
+                guard p.ok else { throw PostProblem(.refused, "you ticked a Page, but Facebook does not hand it over. \(Self.problem(p).message)") }
+                guard p.json["access_token"] != nil else { throw PostProblem(.refused, "you ticked the Page \(p.json["name"]?.stringValue ?? id), but Facebook gives no key for it. You need full control of the Page: look in its settings under Page access") }
+                pages.append(p.json)
+            }
+        }
         let linked = pages.compactMap { p -> (remote: String, name: String, handle: String?, tokens: Tokens)? in
             guard let ig = p["instagram_business_account"], let id = ig["id"]?.stringValue, let token = p["access_token"]?.stringValue else { return nil }
             let user = ig["username"]?.stringValue
@@ -46,6 +57,16 @@ struct InstagramSignIn: SignIn {
                 : "no Instagram account is linked to your Page. In Instagram choose a Creator or Business account, link it in the Page's settings, and connect again")
         }
         return linked
+    }
+
+    /// The Pages the person chose at sign-in, by id.
+    private func ticked(_ t: Tokens, _ app: AppKeys, _ web: any Transport) async throws -> [String] {
+        let r = try await web.get("\(Self.graph)/debug_token", ["input_token": t.access, "access_token": "\(app.id)|\(app.secret)"])
+        guard r.ok else { throw Self.problem(r) }
+        let ids = (r.json["data"]?["granular_scopes"]?.arrayValue ?? []).filter { $0["scope"]?.stringValue?.hasPrefix("pages_") == true }
+            .flatMap { $0["target_ids"]?.arrayValue ?? [] }.compactMap { $0.stringValue ?? $0.intValue.map(String.init) }
+        // Each becomes a part of an address.
+        return Set(ids.filter { $0.range(of: "^[A-Za-z0-9_]+$", options: .regularExpression) != nil }).sorted()
     }
 
     /// With the Page's own token: the login it came from ends after 60 days, and the Page's token does not.
