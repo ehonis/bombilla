@@ -361,6 +361,15 @@ settings folder, a draft first and the history afterwards.
   known by its file, size and time from the check to the last byte. Someone who puts
   other content in the same file and sets its time back is not caught: that takes a
   program running as the person.
+- **The queue is drafts with a number.** `Post.queue` is a place in it, so an agent can
+  fill it and nothing else changes: the person looks over all of them on one sheet, and
+  `Poster.send` takes what stood there. It checks every post first, and when one cannot go
+  none does. Sending from a list without that sheet, or a queue that sends by
+  itself, would break the rule above.
+- **One upload at a time to each platform**, in the order of the clicks (`Poster.turn`). Ten at once would
+  share the line until every one is slow. A part without `progress` waits for its turn. One that
+  fails or is stopped leaves the line, and one that may be out is asked about
+  without holding a place.
 - **Never twice.** Before the step after which a video can be out, the part is
   marked `committed` on disk. From then on it is never called "not posted" unless the
   platform says so. `Sender.look` asks what arrived and sends nothing; only when the answer
@@ -381,7 +390,11 @@ settings folder, a draft first and the history afterwards.
   exports have their index in front, as Instagram asks.
 - **YouTube** takes the file in pieces of 8 MB (resumable upload). The video exists
   once the last byte is there. `privacyStatus` is always sent, since a video
-  without it is public, and starts as private.
+  without it is public, and starts as private. A channel takes several videos in one post,
+  each file once: that is how a Short goes with the long video. YouTube makes the Short, by shape
+  and length. `publishAt` goes with `private`, and YouTube publishes at that time; a time that has
+  passed would publish at once, so it stops the upload instead. Since November 2026 an app
+  without Google's audit can upload public videos, 100 a day.
 - **Instagram** gets the file from this Mac too: a container that nobody sees
   (`upload_type=resumable`), the file in one request that goes on where it broke off, a
   wait until Meta says `FINISHED`, and then `media_publish`. Only that last request puts it out. A container

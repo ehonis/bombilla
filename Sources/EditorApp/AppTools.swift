@@ -122,11 +122,12 @@ extension MainWindowController {
             },
             Tool("ui.post", .manage, "Show the person a draft from post_prepare in the Post window, or the window itself. They look at account, video, caption and privacy, and send it themselves: nothing else can.", [
                 Parameter("id", .string, "Post id"),
+                Parameter("queue", .boolean, "Show the queue, where they send several with one click"),
             ]) { _, args in
-                let id = try args.string("id")
+                let id = try args.string("id"), queue = try args.bool("queue") ?? false
                 return try await MainActor.run {
                     guard let app = NSApp.delegate as? AppDelegate else { return .null }
-                    if let id { _ = try app.posting.poster.book.post(id); app.posting.open(id) }
+                    if let id { _ = try app.posting.poster.book.post(id); app.posting.open(id) } else if queue { app.posting.openQueue() }
                     app.showPost(nil)
                     return .object(["window": .string("Post"), "post": id.map { .string($0) } ?? .null])
                 }

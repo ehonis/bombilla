@@ -19,7 +19,9 @@ public actor FakePlatforms: Transport {
     var person = "fb_1", linked = ["lantern"]
     /// What is out there: every post that got through.
     public private(set) var out: [Out] = []
-    public struct Out: Equatable, Sendable { public var platform: Platform, title: String, caption: String, privacy: String, bytes: Data }
+    public struct Out: Equatable, Sendable { public var platform: Platform, title: String, caption: String, privacy: String, bytes: Data, publishAt: String? = nil }
+    /// YouTube takes a video but not the time it goes public.
+    var dropsTime = false
     /// A request whose name has this in it arrives, but its answer is lost, this many times.
     var lose: (what: String, times: Int) = ("", 0)
     /// A request whose name has this in it never arrives, this many times.
@@ -59,7 +61,7 @@ public actor FakePlatforms: Transport {
     /// How long every answer takes, so there is something to see in the app.
     public var delay = 0.0
     private var uploads: [String: Upload] = [:]
-    private struct Upload { var title = "", caption = "", privacy = "", total = 0, data = Data(), id: String? }
+    private struct Upload { var title = "", caption = "", privacy = "", publishAt: String?, total = 0, data = Data(), id: String? }
     /// Requests with this in their name wait until it is cleared, and are counted. "renewal" is one for a new token.
     var hold = ""
     private(set) var held = 0
@@ -139,7 +141,7 @@ public actor FakePlatforms: Transport {
             if garbled { return Reply(status: 200, body: Data("<html>".utf8)) }
             let asked = (q["id"] ?? "").split(separator: ",").map(String.init)
             return Self.json(200, ["items": uploads.values.filter { $0.id.map(asked.contains) == true }.map { u -> [String: Any] in
-                ["id": u.id!, "status": ["uploadStatus": state, "privacyStatus": u.privacy], "fileDetails": ["fileSize": "\(u.data.count)"]]
+                ["id": u.id!, "status": ["uploadStatus": state, "privacyStatus": u.privacy].merging(u.publishAt.map { ["publishAt": $0] } ?? [:]) { $1 }, "fileDetails": ["fileSize": "\(u.data.count)"]]
             }])
         case ("www.googleapis.com", "/youtube/v3/playlistItems"):
             let now = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: "Z", with: ".123Z")
@@ -253,7 +255,7 @@ public actor FakePlatforms: Transport {
             let v = (try? JSONSerialization.jsonObject(with: body)) as? [String: [String: Any]] ?? [:], id = key("upload")
             uploads[id] = Upload(title: v["snippet"]?["title"] as? String ?? "", caption: v["snippet"]?["description"] as? String ?? "",
                                  // As YouTube has it since November 2026.
-                                 privacy: v["status"]?["privacyStatus"] as? String ?? "public", total: Int(r.value(forHTTPHeaderField: "X-Upload-Content-Length") ?? "") ?? 0)
+                                 privacy: v["status"]?["privacyStatus"] as? String ?? "public", publishAt: dropsTime ? nil : v["status"]?["publishAt"] as? String, total: Int(r.value(forHTTPHeaderField: "X-Upload-Content-Length") ?? "") ?? 0)
             return Reply(status: 200, headers: ["location": "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=\(id)"])
         }
         guard !forgetful, let id = q["upload_id"], var u = uploads[id] else { return Reply(status: 404) }
@@ -263,7 +265,7 @@ public actor FakePlatforms: Transport {
             u.data += body
             if u.data.count == u.total {
                 u.id = "yt\(out.count + 1)"
-                out.append(Out(platform: .youtube, title: u.title, caption: u.caption, privacy: u.privacy, bytes: u.data))
+                out.append(Out(platform: .youtube, title: u.title, caption: u.caption, privacy: u.privacy, bytes: u.data, publishAt: u.publishAt))
             }
             uploads[id] = u
         }

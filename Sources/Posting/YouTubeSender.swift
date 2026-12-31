@@ -74,16 +74,19 @@ struct YouTubeSender: Sender {
         guard let privacy = p.privacy else { throw PostProblem(.refused, "choose who can see it") }
         struct Video: Encodable {
             struct Snippet: Encodable { var title: String, description: String }
-            struct Status: Encodable { var privacyStatus: String, selfDeclaredMadeForKids = false }
+            struct Status: Encodable { var privacyStatus: String, publishAt: String?, selfDeclaredMadeForKids = false }
             var snippet: Snippet, status: Status
         }
+        // YouTube makes a video public at once when the time is over, and nobody may be looking by now.
+        if let at = p.publishAt, at <= Date() { throw PostProblem(.refused, "the time it was to go public has passed. Use it for a new post and choose another") }
         var r = URLRequest(url: URL(string: "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status")!)
         r.httpMethod = "POST"
         r.setValue("Bearer \(try await job.token())", forHTTPHeaderField: "Authorization")
         r.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         r.setValue("\(job.bytes)", forHTTPHeaderField: "X-Upload-Content-Length")
         r.setValue(Self.type(job), forHTTPHeaderField: "X-Upload-Content-Type")
-        let body = try JSONEncoder().encode(Video(snippet: .init(title: job.post.title, description: job.post.caption(p)), status: .init(privacyStatus: privacy.rawValue)))
+        let body = try JSONEncoder().encode(Video(snippet: .init(title: job.post.title(p), description: job.post.caption(p)),
+                                                    status: .init(privacyStatus: (p.publishAt == nil ? privacy : .private).rawValue, publishAt: p.publishAt?.ISO8601Format())))
         let reply = try await job.web.send(r, body: body, sent: nil)
         guard reply.ok, let to = reply.headers["location"] else { throw YouTubeSignIn.problem(reply) }
         // The token goes along with every piece, so only to Google.
@@ -157,6 +160,10 @@ struct YouTubeSender: Sender {
         switch s?["uploadStatus"]?.stringValue {
         case "processed":
             let now = s?["privacyStatus"]?.stringValue, asked = job.part.privacy?.rawValue
+            if let at = job.part.publishAt, now == "private" {
+                let kept = s?["publishAt"]?.stringValue.flatMap(Self.time)
+                return .posted(link: Self.link(id), note: kept.map { abs($0.timeIntervalSince(at)) < 60 } == true ? nil : "YouTube did not keep the time it goes public. It stays private until you set one in YouTube Studio")
+            }
             return .posted(link: Self.link(id), note: now == asked ? nil : "YouTube shows it as \(now ?? "?"), not \(asked ?? "?"). Change it in YouTube Studio")
         case "failed": throw TurnedDown(message: "YouTube could not use the file (\(s?["failureReason"]?.stringValue ?? "no reason given"))")
         case "rejected": throw TurnedDown(message: "YouTube turned the video down (\(s?["rejectionReason"]?.stringValue ?? "no reason given"))")
@@ -175,7 +182,7 @@ struct YouTubeSender: Sender {
         guard r.ok else { throw YouTubeSignIn.problem(r) }
         let since = (try job.now().sent ?? .distantPast).addingTimeInterval(-60)
         let ids = (r.json["items"]?.arrayValue ?? []).filter {
-            $0["snippet"]?["title"]?.stringValue == job.post.title && ($0["snippet"]?["publishedAt"]?.stringValue.flatMap(Self.time) ?? .distantPast) >= since
+            $0["snippet"]?["title"]?.stringValue == job.post.title(job.part) && ($0["snippet"]?["publishedAt"]?.stringValue.flatMap(Self.time) ?? .distantPast) >= since
         }.compactMap { $0["snippet"]?["resourceId"]?["videoId"]?.stringValue }.filter { [others = job.others()] in !others.contains($0) }
         guard !ids.isEmpty else { return (nil, false) }
         // Another cut can have the same title. The file's size tells them apart; only the owner sees it.

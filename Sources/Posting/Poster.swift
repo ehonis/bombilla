@@ -116,6 +116,9 @@ public actor Poster {
     private nonisolated let accounts: Accounts
     private let pace: Double
     private var running: [String: Task<Void, Never>] = [:]
+    /// Parts that go up or wait to: each platform takes one after the other, so
+    /// a long queue does not share the line until every upload is too slow.
+    private var line: [Platform: [String]] = [:]
 
     /// A second Bombilla on the same settings must not send what the first one is sending.
     private let alone: Bool
@@ -139,26 +142,45 @@ public actor Poster {
 
     /// Sends exactly what the person was shown. `seen` is what stood on the
     /// screen, not what is on disk, so a draft changed meanwhile changes nothing.
-    public func send(_ seen: Post) async throws {
+    public func send(_ seen: Post) async throws { try await send([seen]) }
+
+    /// Several at once, as the person was shown them. When one cannot go, none does.
+    public func send(_ seen: [Post]) async throws {
         try own()
+        guard !seen.isEmpty, Set(seen.map(\.id)).count == seen.count else { throw EditorError(.invalid, "a post is there twice") }
+        var posts: [Post] = []
+        for p in seen {
+            do {
+                if let t = p.twice(in: seen) { throw EditorError(.invalid, "\(t.platform.name) would get \((t.file as NSString).lastPathComponent) twice") }
+                posts.append(try await checked(p))
+            } catch let e as EditorError where seen.count > 1 { throw EditorError(e.code, "\(p.title): \(e.message)") }
+        }
+        // Another click can have sent one while the files were read. Nothing waits from here on.
+        for p in posts { if let there = try? book.post(p.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") } }
+        for post in posts {
+            try approve(post)
+            try book.send(post)
+            for p in post.parts { start(post, p) }
+        }
+    }
+
+    /// The post as it goes out, if nothing stops it.
+    private func checked(_ seen: Post) async throws -> Post {
         guard Set(seen.parts.map(\.id)).count == seen.parts.count else { throw EditorError(.invalid, "a part of this post is there twice") }
         guard seen.isDraft, !seen.parts.isEmpty else { throw EditorError(.conflict, "this post was sent already") }
         if let there = try? book.post(seen.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") }
         var post = seen
+        post.queue = nil
         for i in post.parts.indices {
             let p = post.parts[i], account = try p.account.flatMap { try accounts.book.account($0) }
             guard p.platform.canPost else { throw EditorError(.invalid, "\(p.platform.name) is not available yet") }
             guard p.fingerprint != nil else { throw EditorError(.invalid, "\(p.platform.name): the file was not checked") }
             let file = try? await VideoFile.read(p.file)
             if let c = p.platform.checks(p, of: post, file: file, account: account).first(where: \.stops) { throw EditorError(.invalid, "\(p.platform.name): \(c.text)") }
-            (post.parts[i].state, post.parts[i].sent, post.parts[i].accountName, post.parts[i].progress) = (.sending, Date(), account?.label, 0)
+            (post.parts[i].state, post.parts[i].sent, post.parts[i].accountName, post.parts[i].progress) = (.sending, Date(), account?.label, nil)
             post.parts[i].bytes = file?.bytes
         }
-        // Another click can have sent it while the files were read. Nothing waits from here on.
-        if let there = try? book.post(post.id), !there.isDraft { throw EditorError(.conflict, "this post was sent already") }
-        try approve(post)
-        try book.send(post)
-        for p in post.parts { start(post, p) }
+        return post
     }
 
     private static func seal(_ id: String) -> String { "approved.\(id)" }
@@ -235,14 +257,28 @@ public actor Poster {
         Job(post: post, part: post.parts.first { $0.id == part.id } ?? part, web: accounts.web, accounts: accounts, book: book, pace: pace)
     }
 
+    /// Waits until the uploads to this platform that were there before are through.
+    private func turn(_ job: Job) async throws {
+        let p = job.part.platform, id = job.part.id
+        if line[p]?.contains(id) != true { line[p, default: []].append(id) }
+        while line[p]?.first != id { try await job.rest(0.3) }
+    }
+
+    private func leave(_ part: Part) { line[part.platform]?.removeAll { $0 == part.id } }
+
     private func start(_ post: Post, _ part: Part) {
+        // In the order of the clicks. One that may be out is asked about first and keeps nobody waiting.
+        if !part.committed { line[part.platform, default: []].append(part.id) }
         run(post, part) { job in
             guard let sender = part.platform.sender else { return }
             if try job.now().committed {
                 guard try await Self.found(sender, job) == false else { return }
                 try job.keep { ($0.state, $0.message) = (.sending, nil) }
             }
+            try await self.turn(job)
+            try job.keep { $0.progress = 0 }
             try Self.note(try await sender.send(job), job)
+            await self.leave(part)
             try await Self.watch(sender, job, times: 60)
         }
     }
@@ -282,7 +318,7 @@ public actor Poster {
         running[part.id] = Task {
             // The Mac stays awake until it is through.
             let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Sending a post")
-            defer { running[part.id] = nil; ProcessInfo.processInfo.endActivity(awake) }
+            defer { running[part.id] = nil; leave(part); ProcessInfo.processInfo.endActivity(awake) }
             do { try await work(try job(post, part)) } catch { ended(post, part, error, since: began) }
             // Nothing is left to go on with.
             if (try? book.post(post.id))?.parts.allSatisfy({ $0.state == .posted }) == true { try? accounts.secrets.remove(Self.seal(post.id)) }
