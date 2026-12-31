@@ -26,7 +26,7 @@ extension MainWindowController {
         _ = try await call("player.seek", ["time": .number(t.seconds)])
         _ = await until { self.runtime.player.currentTime == t && self.timeline.playhead == t }
         timeline.select([main.id])
-        sideTabs?.selectTabViewItem(at: Self.tabLabels.firstIndex(of: "Clip") ?? 1)
+        showTab("Clip")
         _ = await until { self.clipPanel.controls["cover.box"] != nil }
 
         // A box, moved and resized on the picture.

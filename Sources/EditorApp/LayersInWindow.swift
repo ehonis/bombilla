@@ -106,9 +106,7 @@ extension MainWindowController {
     }
 
     func setGuide(_ g: Guide) {
-        playerView.guide = g
-        guideButton.selectItem(at: Guide.allCases.firstIndex(of: g)! + 1)
-        guideButton.contentTintColor = g == .none ? nil : Theme.you
+        stage.show(g)
     }
 
     func compareVersions() async {

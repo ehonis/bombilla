@@ -104,7 +104,7 @@ class ControlPanel: NSView {
         handlers[ObjectIdentifier(c)]?(c)
     }
 
-    func field(_ key: String, _ value: String, width: CGFloat, _ set: @escaping (String) -> Void) -> ParamField {
+    func field(_ key: String, _ value: String, width: CGFloat? = nil, _ set: @escaping (String) -> Void) -> ParamField {
         let f = ParamField(string: value)
         f.given = value
         f.cell?.sendsActionOnEndEditing = true

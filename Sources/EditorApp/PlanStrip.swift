@@ -6,14 +6,14 @@ import EditorKit
 /// time it was planned for, and under it, joined by a line, where its clips
 /// are in the cut. A card without footage is an empty dashed box.
 ///
-/// Click a card to open it in the Plan panel, double-click to go to its
-/// clips, drag it to another place in the plan, drop footage on it.
+/// Click a card to choose it, double-click to go to its clips, click the
+/// word Plan to go to the cards themselves, drag it to another place in the plan, drop footage on it.
 @MainActor
 final class PlanStrip: NSView {
     weak var owner: MainWindowController?
     private(set) var plan = PlanComparison()
     private var spans: [EntityID: [(start: Time, end: Time)]] = [:]
-    /// The card open in the Plan panel.
+    /// The card open in Plan.
     var selected: EntityID? { didSet { if selected != oldValue { needsDisplay = true } } }
     private var drag: (card: EntityID, from: CGFloat, x: CGFloat)?
     private var target: EntityID?
@@ -159,10 +159,11 @@ final class PlanStrip: NSView {
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         guard let r = row(at: p) else {
-            if p.x < header { owner?.showPlan(card: nil) }
+            if p.x < header { owner?.showPlan(card: selected) }
             return
         }
-        owner?.showPlan(card: r.card.id)
+        // It is open in Plan, for when the person goes there.
+        owner?.planPanel.show(card: r.card.id)
         if e.clickCount == 2 { goTo(r) } else { drag = (r.card.id, p.x, p.x) }
     }
 
@@ -211,15 +212,15 @@ final class PlanStrip: NSView {
 }
 
 extension MainWindowController {
-    /// Opens the Plan panel, on a card when given.
+    /// Goes to Plan, to a card when given.
     func showPlan(card: EntityID?) {
         planPanel.show(card: card)
         showTab("Plan")
     }
 
     func showComment(_ id: EntityID?) {
-        planPanel.show(comment: id)
-        showTab("Plan")
+        commentsPanel.show(comment: id)
+        showTab("Comments")
     }
 
     /// Attaches whole files to a card, adding them to the project first when they are new.

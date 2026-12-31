@@ -3,25 +3,25 @@ import EditorCore
 import EditorKit
 import UniformTypeIdentifiers
 
-/// The Plan panel: the cards of the plan, one open at a time to fill in, and
-/// the comments pinned to the cut.
+/// The cards of the plan, one open at a time to fill in, or the comments
+/// pinned to the cut: the first in Plan, the second in Edit's library.
 @MainActor
 final class PlanPanel: ControlPanel {
     enum Side: Int { case cards, comments }
 
-    private(set) var side = Side.cards
+    let side: Side
     private(set) var open: EntityID?
     private var comment: EntityID?
     private var resolvedToo = false
     private(set) var plan = PlanComparison()
-    private let width = Theme.row
     /// A card just made: its text is ready to be typed over.
     private var fresh: EntityID?
 
     override var subject: EntityID? { side == .cards ? open : nil }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(_ side: Side) {
+        self.side = side
+        super.init(frame: .zero)
         content.spacing = 10
         rebuild()
     }
@@ -37,7 +37,6 @@ final class PlanPanel: ControlPanel {
     }
 
     func show(card: EntityID?) {
-        side = .cards
         if let card { open = card }
         owner?.planStrip.selected = open
         refresh()
@@ -45,7 +44,6 @@ final class PlanPanel: ControlPanel {
     }
 
     func show(comment id: EntityID?) {
-        side = .comments
         comment = id
         if let id, project?.comments.first(where: { $0.id == id })?.resolved == true { resolvedToo = true }
         refresh()
@@ -53,35 +51,33 @@ final class PlanPanel: ControlPanel {
 
     // MARK: building
 
+    /// Marks rows that take the width of their card.
+    private static let stretched = NSUserInterfaceItemIdentifier("stretched")
+
     override func build() {
         guard let p = project else { return content.addArrangedSubview(note("Open or create a project.")) }
-        let waiting = p.comments.filter { !$0.resolved }.count
-        let tabs = SoftTabs(labels: ["Cards", waiting > 0 ? "Comments (\(waiting))" : "Comments"], trackingMode: .selectOne, target: nil, action: nil)
-        tabs.selectedSegment = side.rawValue
-        tabs.widthAnchor.constraint(equalToConstant: width).isActive = true
-        register(tabs, "plan.side") { [weak self] c in
-            self?.side = Side(rawValue: (c as? NSSegmentedControl)?.selectedSegment ?? 0) ?? .cards
-            self?.refresh()
-        }
-        content.addArrangedSubview(tabs)
         if side == .cards { buildCards(p) } else { buildComments(p) }
     }
 
     private func buildCards(_ p: Project) {
-        content.addArrangedSubview(NSStackView(views: [
-            action("plan.add", "Add card") { [weak self] _ in self?.addCard() },
-            action("plan.checklist", "Checklist…") { [weak self] _ in self?.saveChecklist() },
-        ]))
         guard !plan.rows.isEmpty else {
-            return content.addArrangedSubview(wide("A plan is a row of cards, one for each shot the film needs. Start it before there is any footage, by hand or by asking your agent. Cards without footage stay marked until they have some."))
+            return full(wide("A plan is a row of cards, one for each shot the film needs. Start it before there is any footage, by hand or by asking your agent. Cards without footage stay marked until they have some."))
         }
-        content.addArrangedSubview(wide(plan.summary))
-        for (i, r) in plan.rows.enumerated() { content.addArrangedSubview(cardView(i, r, p)) }
+        for (i, r) in plan.rows.enumerated() { full(cardView(i, r, p)) }
     }
 
+    /// As wide as the panel, whatever width that is.
+    private func full(_ v: NSView) {
+        content.addArrangedSubview(v)
+        v.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -content.edgeInsets.left - content.edgeInsets.right).isActive = true
+    }
+
+    /// Words that wrap where their place ends.
     private func wide(_ s: String) -> NSTextField {
         let l = note(s)
-        l.preferredMaxLayoutWidth = width
+        l.font = Theme.body
+        l.preferredMaxLayoutWidth = 0
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return l
     }
 
@@ -136,13 +132,17 @@ final class PlanPanel: ControlPanel {
         stack.alignment = .leading
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
+        for v in rows where v is NSTextField || v.identifier == Self.stretched {
+            (v as? NSTextField)?.preferredMaxLayoutWidth = 0
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26).isActive = true
+        }
         let box = CardBox(color: color, dashed: r.state == .missing || r.state == .suggested, open: isOpen)
         stack.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: box.leadingAnchor), stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             stack.topAnchor.constraint(equalTo: box.topAnchor), stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            box.widthAnchor.constraint(equalToConstant: width), top.widthAnchor.constraint(equalToConstant: width - 26),
+            top.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26),
         ])
         return box
     }
@@ -159,17 +159,20 @@ final class PlanPanel: ControlPanel {
     private func fields(_ c: PlanCard) -> [NSView] {
         let id: JSONValue = .string(c.id.raw)
         func text(_ key: String, _ name: String, _ value: String, lines: Int = 1) -> NSView {
-            let f = field("card.\(key)", value, width: 218) { [weak self] s in if s != value { self?.run("plan.update", ["id": id, key: .string(s)]) } }
+            let f = field("card.\(key)", value) { [weak self] s in if s != value { self?.run("plan.update", ["id": id, key: .string(s)]) } }
             if lines > 1 {
                 f.usesSingleLineMode = false
                 f.cell?.wraps = true
                 f.cell?.isScrollable = false
                 f.lineBreakMode = .byWordWrapping
-                f.preferredMaxLayoutWidth = 218
+                f.preferredMaxLayoutWidth = 0
                 f.maximumNumberOfLines = lines
             }
+            f.setContentHuggingPriority(.init(1), for: .horizontal)
+            f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let row = NSStackView(views: [fixed(label(name), 76), f])
             row.alignment = .firstBaseline
+            row.identifier = Self.stretched
             return row
         }
         let shot = NSComboBox()
@@ -177,7 +180,7 @@ final class PlanPanel: ControlPanel {
         shot.stringValue = c.shot
         shot.completes = true
         shot.cell?.sendsActionOnEndEditing = true
-        register(shot, "card.shot", width: 218) { [weak self] s in if s.stringValue != c.shot { self?.run("plan.update", ["id": id, "shot": .string(s.stringValue)]) } }
+        register(shot, "card.shot", width: 200) { [weak self] s in if s.stringValue != c.shot { self?.run("plan.update", ["id": id, "shot": .string(s.stringValue)]) } }
         let length = c.length.map { Self.number($0.seconds) } ?? ""
         let seconds = field("card.length", length, width: 60) { [weak self] s in
             guard s != length else { return }
@@ -209,7 +212,8 @@ final class PlanPanel: ControlPanel {
         for t in c.takes where t.suggested == nil {
             let l = label(name(t, p))
             l.lineBreakMode = .byTruncatingMiddle
-            out.append(NSStackView(views: [fixed(l, 230), action("take.off.\(t.id)", "Take off") { [weak self] _ in
+            l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            out.append(NSStackView(views: [l, action("take.off.\(t.id)", "Take off") { [weak self] _ in
                 self?.run("plan.detach", ["card": card, "takes": .array([.string(t.id.raw)])])
             }]))
         }
@@ -237,14 +241,14 @@ final class PlanPanel: ControlPanel {
         return out
     }
 
-    private func addCard() {
+    func addCard() {
         let id = EntityID.random("card")
         (open, fresh) = (id, id)
         owner?.planStrip.selected = id
         run("plan.add", ["what": .string("New shot"), "id": .string(id.raw)])
     }
 
-    private func saveChecklist() {
+    func saveChecklist() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.html, .plainText]
         panel.nameFieldStringValue = (project?.name ?? "Plan") + " checklist.html"
@@ -259,24 +263,27 @@ final class PlanPanel: ControlPanel {
     // MARK: comments
 
     private func buildComments(_ p: Project) {
-        let new = field("comment.new", "", width: 230) { [weak self] s in
+        let new = field("comment.new", "") { [weak self] s in
             guard let self, !s.trimmingCharacters(in: .whitespaces).isEmpty, let owner else { return }
             var args: [String: JSONValue] = ["text": .string(s), "time": .number(owner.timeline.playhead.seconds)]
             if let m = owner.timeline.markedRange { (args["time"], args["to"]) = (.number(m.start.seconds), .number(m.end.seconds)) }
             controls["comment.new"]?.stringValue = ""
             run("comment.add", args)
         }
-        new.placeholderString = "Comment at the playhead, then ↩"
+        new.placeholderString = "Comment at the playhead"
         let done = Toggle(checkboxWithTitle: "Resolved", target: nil, action: nil)
         done.state = resolvedToo ? .on : .off
         register(done, "comment.resolvedToo") { [weak self] b in
             self?.resolvedToo = (b as? NSButton)?.state == .on
             self?.refresh()
         }
-        content.addArrangedSubview(NSStackView(views: [new, done]))
+        new.setContentHuggingPriority(.init(1), for: .horizontal)
+        new.toolTip = "Return adds it"
+        full(new)
+        if p.comments.contains(where: \.resolved) { content.addArrangedSubview(done) }
         let shown = p.comments.filter { resolvedToo || !$0.resolved }.map { ($0, p.place(of: $0)) }.sorted { $0.1.range.start < $1.1.range.start }
-        if shown.isEmpty { content.addArrangedSubview(wide("No open comments. Yours and your agent's appear here and on the ruler, and stay on their moment when the cut changes. ⇧M adds one at the playhead.")) }
-        for (c, at) in shown { content.addArrangedSubview(commentView(c, at.range, at.there)) }
+        if shown.isEmpty { full(wide("No open comments. Yours and your agent's appear here and on the ruler, and stay on their moment when the cut changes. ⇧M adds one at the playhead.")) }
+        for (c, at) in shown { full(commentView(c, at.range, at.there)) }
     }
 
     private func commentView(_ c: Comment, _ at: TimeRange, _ there: Bool) -> NSView {
@@ -291,14 +298,14 @@ final class PlanPanel: ControlPanel {
         func says(_ s: String) -> NSTextField {
             let l = note(s)
             l.font = Theme.body
-            l.textColor = c.resolved ? Theme.faint : Theme.text
+            l.textColor = c.resolved ? Theme.quiet : Theme.text
             l.isSelectable = true
             return l
         }
         let top = NSStackView(views: [when, who, NSView(), resolve, remove])
         var rows: [NSView] = [top, says(c.text)]
         for r in c.replies { rows.append(says("\(r.by ?? "You"): \(r.text)")) }
-        let answer = field("comment.reply.\(c.id)", "", width: width - 28) { [weak self] s in
+        let answer = field("comment.reply.\(c.id)", "") { [weak self] s in
             guard !s.trimmingCharacters(in: .whitespaces).isEmpty else { return }
             self?.controls["comment.reply.\(c.id)"]?.stringValue = ""
             self?.run("comment.reply", ["id": id, "text": .string(s)])
@@ -310,13 +317,17 @@ final class PlanPanel: ControlPanel {
         stack.alignment = .leading
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
+        for v in rows where v is NSTextField || v.identifier == Self.stretched {
+            (v as? NSTextField)?.preferredMaxLayoutWidth = 0
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26).isActive = true
+        }
         stack.translatesAutoresizingMaskIntoConstraints = false
         let box = CardBox(color: color, dashed: !there, open: comment == c.id)
         box.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: box.leadingAnchor), stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             stack.topAnchor.constraint(equalTo: box.topAnchor), stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            box.widthAnchor.constraint(equalToConstant: width), top.widthAnchor.constraint(equalToConstant: width - 26),
+            top.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26),
         ])
         return box
     }

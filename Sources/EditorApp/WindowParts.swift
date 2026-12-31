@@ -2,125 +2,6 @@ import AppKit
 import EditorCore
 import EditorKit
 
-/// The top of the window: the project, its versions, what an agent did and
-/// the way out (Export). It stands where the title bar was, so the empty
-/// parts of it move the window.
-@MainActor
-final class TopBar: NSView {
-    let name = NSTextField(labelWithString: "")
-    let export = SoftButton(title: "Export", target: nil, action: nil)
-    let row = NSStackView()
-
-    init(versions: NSView, agent: NSView) {
-        super.init(frame: .zero)
-        name.font = Theme.font(13, .semibold)
-        name.textColor = Theme.text
-        name.lineBreakMode = .byTruncatingMiddle
-        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        export.look = .main
-        let space = NSView()
-        space.setContentHuggingPriority(.init(1), for: .horizontal)
-        row.setViews([name, versions, space, agent, export], in: .leading)
-        row.spacing = 14
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        middle = row.centerYAnchor.constraint(equalTo: topAnchor, constant: 21)
-        lead = row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 92)
-        NSLayoutConstraint.activate([lead, row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Theme.gap - 2),
-                                     middle, heightAnchor.constraint(equalToConstant: 44)])
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    private var lead: NSLayoutConstraint!
-    private var middle: NSLayoutConstraint!
-
-    /// The height of the system's title bar, whose buttons share this line.
-    var titleBar: CGFloat = 42 { didSet { middle.constant = min(22, max(18, titleBar / 2)) } }
-
-    /// Full screen has no window buttons to leave room for.
-    var fullScreen = false { didSet { lead.constant = fullScreen ? 18 : 92 } }
-
-    override func mouseDown(with e: NSEvent) {
-        if e.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: e) }
-    }
-}
-
-/// The panels down the right edge: an icon and a word each.
-@MainActor
-final class Rail: NSView {
-    static let width: CGFloat = 64
-    private var items: [RailItem] = []
-    var onPick: ((Int) -> Void)?
-    var selected = -1 { didSet { for (i, v) in items.enumerated() { v.on = i == selected } } }
-
-    init(_ parts: [(title: String, symbol: String)]) {
-        super.init(frame: .zero)
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = 4
-        for (i, p) in parts.enumerated() {
-            let v = RailItem(p.title, p.symbol) { [weak self] in self?.onPick?(i) }
-            items.append(v)
-            stack.addArrangedSubview(v)
-        }
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: topAnchor), stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-                                     stack.trailingAnchor.constraint(equalTo: trailingAnchor), widthAnchor.constraint(equalToConstant: Self.width)])
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    /// A count on a panel's icon: comments waiting, cards missing.
-    func badge(_ i: Int, _ n: Int) { if items.indices.contains(i) { items[i].count = n } }
-}
-
-private final class RailItem: NSView, Hovering {
-    let title: String, symbol: String, press: () -> Void
-    var on = false { didSet { if on != oldValue { needsDisplay = true; setAccessibilityValue(on) } } }
-    var count = 0 { didSet { if count != oldValue { needsDisplay = true } } }
-    var hovered = false { didSet { needsDisplay = true } }
-
-    init(_ title: String, _ symbol: String, _ press: @escaping () -> Void) {
-        (self.title, self.symbol, self.press) = (title, symbol, press)
-        super.init(frame: .zero)
-        heightAnchor.constraint(equalToConstant: 54).isActive = true
-        widthAnchor.constraint(equalToConstant: Rail.width - 4).isActive = true
-        setAccessibilityElement(true)
-        setAccessibilityRole(.radioButton)
-        setAccessibilityLabel(title)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-    override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
-    override func mouseEntered(with e: NSEvent) { hovered = true }
-    override func mouseExited(with e: NSEvent) { hovered = false }
-    override func mouseDown(with e: NSEvent) { press() }
-    override func accessibilityPerformPress() -> Bool { press(); return true }
-
-    override func draw(_ dirty: NSRect) {
-        if on || hovered {
-            (on ? Theme.control : Theme.pane).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 11, yRadius: 11).fill()
-        }
-        let ink = on ? Theme.you : hovered ? Theme.text : Theme.quiet
-        if let i = Theme.symbol(symbol, 17, ink) {
-            i.draw(in: NSRect(x: ((bounds.width - i.size.width) / 2).rounded(), y: (20 - i.size.height / 2).rounded(), width: i.size.width, height: i.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        }
-        let s = NSAttributedString(string: title, attributes: [.font: Theme.font(11, .medium), .foregroundColor: on ? Theme.text : ink])
-        s.draw(at: NSPoint(x: (bounds.width - s.size().width) / 2, y: 34))
-        guard count > 0 else { return }
-        let n = NSAttributedString(string: "\(count)", attributes: [.font: Theme.digits(10, .bold), .foregroundColor: Theme.onYou])
-        let w = max(16, n.size().width + 8), r = NSRect(x: bounds.midX + 6, y: 4, width: w, height: 16)
-        Theme.you.setFill()
-        NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
-        n.draw(at: NSPoint(x: r.midX - n.size().width / 2, y: r.midY - n.size().height / 2))
-    }
-}
-
 /// Play: the one round amber thing in the window.
 @MainActor
 final class PlayButton: NSButton, Hovering {
@@ -151,12 +32,15 @@ final class PlayButton: NSButton, Hovering {
 @MainActor
 final class Toast: NSView {
     private let label = NSTextField(labelWithString: "")
+    private let press = SoftButton(title: "", target: nil, action: nil)
+    /// Something to do about it.
+    var button: (String, () -> Void)? { didSet { press.title = button?.0 ?? ""; press.isHidden = button == nil } }
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Theme.ground.withAlphaComponent(0.92).cgColor
-        layer?.cornerRadius = 10
+        layer?.backgroundColor = Theme.raised.cgColor
+        layer?.cornerRadius = Theme.cardRadius
         layer?.cornerCurve = .continuous
         label.font = Theme.font(12, .medium)
         label.textColor = Theme.text
@@ -165,17 +49,28 @@ final class Toast: NSView {
         label.cell?.wraps = true
         label.cell?.truncatesLastVisibleLine = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        NSLayoutConstraint.activate([label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-                                     label.topAnchor.constraint(equalTo: topAnchor, constant: 8), label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8)])
+        press.isHidden = true
+        press.target = self
+        press.action = #selector(pressed)
+        let row = NSStackView(views: [label, press])
+        row.spacing = 12
+        cover(row, insets: .init(top: 8, left: 14, bottom: 8, right: 10))
         alphaValue = 0
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Clicks go through to the picture.
-    override func hitTest(_ p: NSPoint) -> NSView? { nil }
+    /// Clicks go through to the picture, except on its button.
+    override func hitTest(_ p: NSPoint) -> NSView? {
+        guard !text.isEmpty, button != nil, let v = super.hitTest(p), v.isDescendant(of: press) else { return nil }
+        return v
+    }
+
+    @objc private func pressed() {
+        let act = button?.1
+        text = ""
+        act?()
+    }
 
     var text = "" {
         didSet {

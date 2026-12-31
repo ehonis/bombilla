@@ -158,7 +158,7 @@ private struct PlatformCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 

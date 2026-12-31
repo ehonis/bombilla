@@ -65,7 +65,20 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("shift+z", "ui.zoom", .object(["to": .string("fit")])),
         Binding(",", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(-1)])),
         Binding(".", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(1)])),
-    ])
+    ] + places)
+
+    /// The way to the places of the window, and Edit's side panes.
+    static let places = ["plan", "footage", "edit", "color", "share"].enumerated().map { Binding("cmd+\($0.offset + 1)", "ui.place", .object(["place": .string($0.element)])) } + [
+        Binding("alt+cmd+[", "ui.place", .object(["place": .string("edit"), "library": .string("toggle")])),
+        Binding("alt+cmd+]", "ui.place", .object(["place": .string("edit"), "inspector": .string("toggle")])),
+    ]
+
+    /// Keys saved before there were places get theirs too, where they are free.
+    var knowingPlaces: Keymap {
+        guard !bindings.contains(where: { $0.tool == "ui.place" }) else { return self }
+        let taken = Set(bindings.map { Self.normalize($0.key) })
+        return Keymap(name: name, bindings: bindings + Self.places.filter { !taken.contains(Self.normalize($0.key)) })
+    }
 
     /// Puts the playhead and selection into a binding's arguments.
     /// `$selectedTracks` becomes the tracks of the selected clips; with
@@ -104,7 +117,7 @@ public final class KeymapStore: @unchecked Sendable {
     public init(settings: UserSettingsStore) {
         url = settings.directory.appendingPathComponent("keymap.json")
         if let d = try? Data(contentsOf: url), let k = try? JSONDecoder().decode(Keymap.self, from: d) {
-            cached = k
+            cached = k.knowingPlaces
         } else {
             cached = .capcut
         }

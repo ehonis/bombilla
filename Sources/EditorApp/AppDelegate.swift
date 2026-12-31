@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startServer(settings)
         accounts.check()
         posting.inFront = { [weak self] in
-            guard NSApp.isActive, let w = self?.postWindow?.window, !w.isMiniaturized else { return false }
+            guard NSApp.isActive, let main = self?.window, main.here == .share, main.sharePlace.showsPosts, let w = main.window, !w.isMiniaturized else { return false }
             return w.isKeyWindow || w.attachedSheet?.isKeyWindow == true
         }
         Notices.start { [weak self] id in self?.posting.open(id); self?.showPost(nil) }
@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if leaving { await runtime.player.reopen() } else { await runtime.player.rebuild() }
             window.mediaPanel.lookAgain()
-            if !leaving { footageWindow?.reload() }
+            if !leaving { window.footagePlace.card.reload() }
         }
         Task { await window.followSessions() }
         Task { await window.followLayers() }
@@ -82,11 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let posting, await posting.poster.isUploading {
                 let a = NSAlert()
                 a.messageText = "A post is still on its way"
-                a.informativeText = "Quit now and it stops. You can go on with it from File › Post."
+                a.informativeText = "Quit now and it stops. You can go on with it under Share."
                 a.addButton(withTitle: "Keep Bombilla Open")
                 a.addButton(withTitle: "Quit")
                 guard a.runModal() == .alertSecondButtonReturn else { return sender.reply(toApplicationShouldTerminate: false) }
             }
+            window.keepMemory()
             try? await runtime.editor.closeProject()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -95,7 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startServer(_ settings: UserSettingsStore) {
         let port = settings.current.mcp.port
-        let handler = MCPHandler(editor: runtime.editor, tools: runtime.tools + window.uiTools)
+        let handler = MCPHandler(editor: runtime.editor, tools: runtime.tools + window.uiTools) { [window] who, busy, tool in
+            let changes = tool?.access == .write
+            Task { @MainActor in window?.agents.note(who, busy, changes: changes) }
+        }
         let s = HTTPTransport(handler: handler, port: port, token: settings.current.mcp.token)
         server = s
         Task {
@@ -154,12 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await window.importAndAppend(urls) }
     }
 
-    private(set) var footageWindow: FootageWindow?
-    @objc func importFromCard(_ sender: Any?) {
-        if footageWindow == nil { footageWindow = FootageWindow(mainWindow: window) }
-        footageWindow?.showWindow(nil)
-        footageWindow?.reload()
-    }
+    @objc func importFromCard(_ sender: Any?) { window.go(to: .footage) }
 
     /// File › Footage › Other Macs: where originals can stay and exports run.
     @objc func otherMacs(_ sender: Any?) {
@@ -222,11 +221,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await window.findFootage(in: f) }
     }
 
-    /// File › Export: a preset and a file, then the same export.start an agent uses.
-    @objc func exportFile(_ sender: Any?) {
-        guard let export = askExport("reel") else { return }
-        Task { _ = await export() }
-    }
+    /// File › Export: Share, where the film is made.
+    @objc func exportFile(_ sender: Any?) { window.go(to: .share, tab: "Export") }
 
     /// Asks where to and how. The export it returns gives the file once it is finished.
     /// The panel must not open inside a task: it would hold up everything else on the main thread.
@@ -350,33 +346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// File › Project Settings: name, canvas size, frame rate, dynamic range.
-    @objc func projectSettings(_ sender: Any?) {
-        guard let p = window.project else { window.show("open or create a project first"); return }
-        let a = NSAlert()
-        a.messageText = "Project Settings"
-        a.informativeText = "Frame rate can change only while the timeline is empty."
-        let name = NSTextField(string: p.name), w = NSTextField(string: String(p.settings.width)), h = NSTextField(string: String(p.settings.height))
-        let fps = NSTextField(string: String(p.settings.frameRate.fps))
-        let hdr = SoftPopUp(frame: .zero, pullsDown: false)
-        hdr.addItems(withTitles: ["sdr", "hlg"])
-        hdr.selectItem(withTitle: p.settings.dynamicRange.rawValue)
-        let grid = NSGridView(views: [[NSTextField(labelWithString: "Name"), name], [NSTextField(labelWithString: "Canvas"), NSStackView(views: [w, h])],
-                                      [NSTextField(labelWithString: "Frame rate"), fps], [NSTextField(labelWithString: "Dynamic range"), hdr]])
-        grid.frame = NSRect(x: 0, y: 0, width: 320, height: 120)
-        name.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
-        a.accessoryView = grid
-        a.addButton(withTitle: "Apply")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        var args: [String: JSONValue] = [:]
-        if name.stringValue != p.name { args["name"] = .string(name.stringValue) }
-        if let v = Int(w.stringValue), v != p.settings.width { args["width"] = .number(Double(v)) }
-        if let v = Int(h.stringValue), v != p.settings.height { args["height"] = .number(Double(v)) }
-        if let v = Int(fps.stringValue), v != p.settings.frameRate.fps { args["frameRate"] = .number(Double(v)) }
-        if let d = hdr.titleOfSelectedItem, d != p.settings.dynamicRange.rawValue { args["dynamicRange"] = .string(d) }
-        if !args.isEmpty { run("project.setSettings", args) }
-    }
+    /// File › Project Settings: the project's own popover.
+    @objc func projectSettings(_ sender: Any?) { window.projectPopup.open(at: window.topRow.project, .minY) }
 
     private func makeAccounts(_ settings: UserSettingsStore) -> AccountsModel {
         // A settings folder of its own, as in tests, has sign-ins of its own.
@@ -402,29 +373,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return AccountsModel(Accounts(book: book, secrets: secrets)) { url in await MainActor.run { NSWorkspace.shared.open(url) } }
     }
 
-    private(set) var accountsWindow: NSWindowController?
     @objc func showAccounts(_ sender: Any?) {
-        if accountsWindow == nil { accountsWindow = sideWindow("Accounts", NSSize(width: 620, height: 520), least: NSSize(width: 520, height: 360), AccountsView(model: accounts)) }
         accounts.check()
-        accountsWindow?.showWindow(nil)
+        window.go(to: .share, tab: "Accounts")
     }
 
-    private(set) var postWindow: NSWindowController?
+    /// File › Post: the draft that is open, or a new one.
     @objc func showPost(_ sender: Any?) {
-        if postWindow == nil {
-            postWindow = sideWindow("Post", NSSize(width: 900, height: 680), least: NSSize(width: 760, height: 460), PostView(model: posting) { [weak self] in self?.showAccounts(nil) })
-        }
         accounts.reload()
-        if sender is NSMenuItem, posting.draft == nil { posting.new() }
-        postWindow?.showWindow(nil)
+        if sender is NSMenuItem, posting.page == .post, posting.draft == nil { posting.new() }
+        window.go(to: .share, tab: sender is NSMenuItem ? "Post" : posting.page.rawValue)
     }
 
-    private(set) var historyWindow: HistoryWindow?
-    @objc func showHistory(_ sender: Any?) {
-        if historyWindow == nil { historyWindow = HistoryWindow(mainWindow: window) }
-        historyWindow?.reload()
-        historyWindow?.showWindow(nil)
-    }
+    @objc func showHistory(_ sender: Any?) { window.historyPopup.open(at: window.rail.foot.history, .maxX) }
 
     private(set) var settingsWindow: SettingsWindow?
     @objc func showSettings(_ sender: Any?) {
@@ -471,6 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let b = bindings.first { $0.tool == e.tool && ($0.args ?? .object([:])) == (e.args ?? .object([:])) }
             item.title = b.map { "\(e.title)    \(Self.glyphs($0.key))" } ?? e.title
         }
+        window?.showKeys()
     }
 
     /// "cmd+shift+z" → "⇧⌘Z".
@@ -495,12 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcutsWindow?.showWindow(nil)
     }
 
-    private(set) var notesWindow: NotesWindow?
-    @objc func showNotes(_ sender: Any?) {
-        if notesWindow == nil { notesWindow = NotesWindow(mainWindow: window) }
-        notesWindow?.reload()
-        notesWindow?.showWindow(nil)
-    }
+    @objc func showNotes(_ sender: Any?) { window.go(to: .plan) }
 
     func showSettings(keys: Bool) {
         showSettings(nil)
@@ -680,7 +637,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Go to End", "player.jump", ["to": .string("end")]),
         ])
 
-        var view: [NSMenuItem] = [
+        var view: [NSMenuItem] = PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
+            .separator(),
+            tool("Library", "ui.place", ["place": .string("edit"), "library": .string("toggle")]),
+            tool("Inspector", "ui.place", ["place": .string("edit"), "inspector": .string("toggle")]),
+            .separator(),
             tool("Zoom In", "ui.zoom", ["to": .string("in")]),
             tool("Zoom Out", "ui.zoom", ["to": .string("out")]),
             tool("Zoom to Fit", "ui.zoom", ["to": .string("fit")]),
@@ -692,7 +653,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             view.append(m)
         }
         view += [
-            .separator(),
             .separator(),
             std("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]

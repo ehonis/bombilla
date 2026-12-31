@@ -1,0 +1,141 @@
+import AppKit
+
+/// Where the film is cut: the library, the picture and the inspector over the timeline.
+@MainActor
+final class EditPlace: Place {
+    let name = PlaceName.edit
+    let view: NSView
+    let library: TabbedPane, inspector: TabbedPane
+    let columns: Columns
+    let split = GapSplitView()
+    private let slot = NSView()
+    private unowned let owner: MainWindowController
+    let libraryButton = SoftButton(), inspectorButton = SoftButton()
+    /// What was chosen while the window is too small to show it by itself.
+    private var smallLibrary = false, drawerOpen = false
+    private var width: CGFloat = 0, placed = false
+
+    init(_ owner: MainWindowController) {
+        self.owner = owner
+        library = TabbedPane([("Media", owner.mediaPanel), ("Words", owner.wordsPanel), ("Comments", owner.commentsPanel)])
+        inspector = TabbedPane([("Clip", owner.clipPanel), ("Effects", owner.effectsPanel)])
+        columns = Columns(library, slot, inspector)
+
+        let scroll = NSScrollView(), timeline = owner.timeline
+        scroll.documentView = timeline
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Theme.pane
+        timeline.scrollView = scroll
+        let lower = Pane(), rows = NSStackView(views: [owner.timelineBar, owner.planStrip, scroll])
+        rows.orientation = .vertical
+        rows.spacing = 0
+        lower.fill(rows)
+        for v in rows.arrangedSubviews { v.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true }
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        columns.heightAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+
+        split.isVertical = false
+        split.addArrangedSubview(columns)
+        split.addArrangedSubview(lower)
+        // The timeline keeps its height; the picture gets what a larger window adds.
+        split.setHoldingPriority(.init(251), forSubviewAt: 1)
+        view = split
+
+        let m = owner.memory
+        library.tab = m.tabs["library"] ?? "Media"
+        inspector.tab = m.tabs["inspector"] ?? "Clip"
+        columns.asked = (m.library.map { CGFloat($0) }, m.inspector.map { CGFloat($0) })
+        library.onPick = { [weak self] _ in self?.keep() }
+        inspector.onPick = { [weak self] _ in self?.keep() }
+        columns.onDrag = { [weak self] in self?.keep() }
+        split.onMove = { [weak self] in
+            guard let self, placed, columns.window != nil else { return }
+            owner.memory.timeline = Double(lower.frame.height)
+        }
+        for (b, symbol, tip, action) in [(libraryButton, "sidebar.left", "Media, words and comments (⌥⌘[)", #selector(MainWindowController.toggleLibrary(_:))),
+                                         (inspectorButton, "sidebar.right", "The clip's controls (⌥⌘])", #selector(MainWindowController.toggleInspector(_:)))] {
+            b.image = Theme.symbol(symbol, 15, .regular, tip)
+            b.look = .bare
+            b.side = 30
+            b.setButtonType(.pushOnPushOff)
+            b.toolTip = tip
+            b.target = owner
+            b.action = action
+        }
+    }
+
+    var actions: [NSView] { [libraryButton, inspectorButton, owner.exportButton] }
+    var showsPicture: Bool { true }
+    var tabs: [String] { library.names + inspector.names }
+
+    /// The part last brought in front, in either pane.
+    private(set) var front = "Clip"
+    var tab: String {
+        get { front }
+        set {
+            if library.names.contains(newValue) { library.tab = newValue; show(library: true) }
+            else if inspector.names.contains(newValue) { inspector.tab = newValue; show(inspector: true) }
+            else { return }
+            front = newValue
+            keep()
+        }
+    }
+
+    func willShow() { slot.cover(owner.stage) }
+
+    func update() {
+        if let s = owner.project?.settings, s.height > 0 { columns.shape = CGFloat(s.width) / CGFloat(s.height) }
+        library.count(owner.project?.comments.filter { !$0.resolved }.count ?? 0, on: "Comments")
+    }
+
+    func resized() {
+        let w = owner.window?.contentView?.bounds.width ?? 0
+        // Back in a large window, a small one starts from the beginning again.
+        if w >= 1180 { smallLibrary = false }
+        if w >= 1000 { drawerOpen = false }
+        width = w
+        arrange()
+        place()
+    }
+
+    /// The timeline's height, once there is a real height to take it from.
+    private func place() {
+        guard !placed, split.window?.isVisible == true else { return }
+        split.layoutSubtreeIfNeeded()
+        let all = split.bounds.height, want = owner.memory.timeline.map { CGFloat($0) } ?? (all > 850 ? 408 : 366)
+        split.setPosition(max(260, all - Theme.gap - want), ofDividerAt: 0)
+        placed = true
+    }
+
+    private var small: Bool { width < 1180 }
+    private var tiny: Bool { width < 1000 }
+    var showsLibrary: Bool { small ? smallLibrary : !owner.memory.hidesLibrary }
+    var showsInspector: Bool { tiny ? drawerOpen : !owner.memory.hidesInspector }
+
+    func show(library on: Bool) {
+        if small { smallLibrary = on } else { owner.memory.hidesLibrary = !on }
+        arrange()
+    }
+
+    func show(inspector on: Bool) {
+        if tiny { drawerOpen = on } else { owner.memory.hidesInspector = !on }
+        arrange()
+    }
+
+    private func arrange() {
+        columns.drawer = tiny
+        columns.showsLeft = showsLibrary
+        columns.showsRight = showsInspector
+        libraryButton.state = showsLibrary ? .on : .off
+        inspectorButton.state = showsInspector ? .on : .off
+    }
+
+    private func keep() {
+        owner.memory.tabs["library"] = library.tab
+        owner.memory.tabs["inspector"] = inspector.tab
+        owner.memory.library = columns.asked.left.map { Double($0) }
+        owner.memory.inspector = columns.asked.right.map { Double($0) }
+    }
+}

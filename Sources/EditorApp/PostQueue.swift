@@ -124,7 +124,7 @@ private struct QueueRow: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     private func icon(_ name: String, _ help: String, _ act: @escaping () -> Void) -> some View {
@@ -166,7 +166,7 @@ private struct Moving: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+            .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 }
@@ -217,7 +217,7 @@ struct ConfirmAllView: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+                        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
                     }
                 }
                 .edges(of: sight.id, model)

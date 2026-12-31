@@ -1,0 +1,322 @@
+import AppKit
+import EditorCore
+import EditorKit
+
+/// The window around the places: the rail, the top row, and the way from one
+/// place to another.
+extension MainWindowController {
+    var places: [any Place] { [planPlace, footagePlace, editPlace, colorPlace, sharePlace] }
+    var place: any Place { places.first { $0.name == here }! }
+
+    func layout() {
+        guard let content = window?.contentView else { return }
+        content.wantsLayer = true
+        content.layer?.backgroundColor = Theme.ground.cgColor
+        stage.owner = self
+        versionTabs.owner = self
+        inspector.owner = self
+        effectsPanel.owner = self
+        accentPanel.owner = self
+        accentTab.skill.owner = self
+        clipPanel.owner = self
+        mediaPanel.owner = self
+        wordsPanel.owner = self
+        planPanel.owner = self
+        commentsPanel.owner = self
+        planStrip.owner = self
+        planStrip.isHidden = true
+        timelineBar.owner = self
+
+        allowBar.isHidden = true
+        allowBar.onLook = { [weak self] in self?.askToAllow() }
+        agentPill.isHidden = true
+        agentPill.onUndo = { [weak self] in Task { await self?.runTool("history.undo", .object(["whole": .bool(true)])) } }
+        agentPill.onClose = { [weak self] in self?.closeAgentRun() }
+        agentPill.onShow = { [weak self] in
+            guard let self, let clips = agentRun?.clips, go(to: .edit) else { return }
+            timeline.reveal(clips)
+        }
+        exportButton.look = .main
+        exportButton.target = self
+        exportButton.action = #selector(exportPressed)
+        showExport(nil)
+        topRow.project.target = self
+        topRow.project.action = #selector(projectPressed)
+        topRow.show(project: nil)
+
+        rail.onPick = { [weak self] in _ = self?.go(to: $0) }
+        rail.foot.agent.press = { [weak self] in if let self { agentPopup.toggle(at: rail.foot.agent, .maxX) } }
+        (rail.foot.history.target, rail.foot.history.action) = (self, #selector(historyPressed))
+        (rail.foot.settings.target, rail.foot.settings.action) = (NSApp.delegate, #selector(AppDelegate.showSettings(_:)))
+        rail.foot.onJob = { [weak self] in _ = self?.go(to: $0.place, tab: $0.tab) }
+
+        welcome.isHidden = true
+        welcome.onNew = { (NSApp.delegate as? AppDelegate)?.newProject(nil) }
+        welcome.onOpen = { (NSApp.delegate as? AppDelegate)?.openProject(nil) }
+        welcome.onPick = { [weak self] p in Task { await self?.runTool("project.open", .object(["path": .string(p)])) } }
+
+        let all = NSStackView(views: [topRow, allowBar, host])
+        all.orientation = .vertical
+        all.spacing = 0
+        all.distribution = .fill
+        all.setCustomSpacing(Theme.gap, after: allowBar)
+        for v in [rail, all, welcome, toast] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(v)
+        }
+        for v in [host, allowBar] as [NSView] {
+            v.widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            rail.leadingAnchor.constraint(equalTo: content.leadingAnchor), rail.topAnchor.constraint(equalTo: content.topAnchor), rail.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            all.leadingAnchor.constraint(equalTo: rail.trailingAnchor), all.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Theme.gap),
+            all.topAnchor.constraint(equalTo: content.topAnchor), all.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Theme.gap),
+            topRow.widthAnchor.constraint(equalTo: all.widthAnchor),
+            welcome.leadingAnchor.constraint(equalTo: host.leadingAnchor), welcome.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            welcome.topAnchor.constraint(equalTo: host.topAnchor), welcome.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            toast.widthAnchor.constraint(lessThanOrEqualToConstant: 620),
+        ])
+        for p in places { p.update() }
+        go(to: memory.place ?? .edit)
+    }
+
+    /// Goes to a place, and to a part of it. Everything the person was at (the
+    /// project, the playhead, the selection, the marked range) stays as it is.
+    /// False when a question is open over the window: what it is about stays behind it.
+    @discardableResult
+    func go(to name: PlaceName, tab: String? = nil) -> Bool {
+        let next = places.first { $0.name == name }!
+        let isThere = name == here && !host.subviews.isEmpty
+        guard !isThere || (tab != nil && tab != next.tab) else { return true }
+        guard window?.attachedSheet == nil else { NSSound.beep(); return false }
+        if !isThere {
+            // What is being typed is done with. The rail keeps the arrow keys.
+            if window?.firstResponder !== rail { window?.makeFirstResponder(nil) }
+            if !host.subviews.isEmpty {
+                let last = place
+                last.view.removeFromSuperview()
+                last.didHide()
+            }
+            here = name
+            next.willShow()
+            host.cover(next.view)
+            rail.selected = name
+            topRow.show(actions: next.actions)
+            memory.place = name
+            showWelcome()
+        }
+        if let tab { next.tab = tab }
+        if !isThere {
+            window?.contentView?.layoutSubtreeIfNeeded()
+            next.resized()
+        }
+        pictureChanged()
+        return true
+    }
+
+    /// The film came into sight or went out of it. It never plays unseen.
+    func pictureChanged() {
+        if !place.showsPicture, runtime.player.isPlaying { runtime.player.pause() }
+        NSLayoutConstraint.deactivate(toastPlace)
+        let v: NSView = place.showsPicture ? stage.player : host
+        guard v.window != nil else { return }
+        toastPlace = [toast.centerXAnchor.constraint(equalTo: v.centerXAnchor), toast.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: place.showsPicture ? -12 : -24),
+                      toast.widthAnchor.constraint(lessThanOrEqualTo: v.widthAnchor, constant: -24)]
+        NSLayoutConstraint.activate(toastPlace)
+    }
+
+    /// Keys that work on the timeline do nothing where the film is not in sight.
+    func keyCounts(_ tool: String) -> Bool {
+        place.showsPicture || tool.hasPrefix("history.") || ["ui.place", "ui.panel", "ui.window"].contains(tool)
+    }
+
+    // MARK: panels by their old names
+
+    /// The panels as they were called when there was one column of them.
+    nonisolated static let tabLabels = ["Media", "Clip", "Color", "Effects", "Accent", "Words", "Plan"]
+
+    func showTab(_ label: String) {
+        switch label {
+        case "Plan": go(to: .plan)
+        case "Color": go(to: .color, tab: "Grade")
+        case "Accent": go(to: .color, tab: "Accent")
+        default: go(to: .edit, tab: label)
+        }
+    }
+
+    /// What is in front, in those names.
+    var panelName: String? {
+        switch here {
+        case .plan: "Plan"
+        case .edit: editPlace.tab
+        case .color: colorPlace.tab == "Accent" ? "Accent" : "Color"
+        case .footage, .share: nil
+        }
+    }
+
+    // MARK: buttons
+
+    @objc func exportPressed() { go(to: .share, tab: "Export") }
+    @objc func projectPressed() { projectPopup.toggle(at: topRow.project, .minY) }
+    @objc func historyPressed() { historyPopup.toggle(at: rail.foot.history, .maxX) }
+    @objc func toggleLibrary(_ sender: Any?) { go(to: .edit); editPlace.show(library: !editPlace.showsLibrary) }
+    @objc func toggleInspector(_ sender: Any?) { go(to: .edit); editPlace.show(inspector: !editPlace.showsInspector) }
+
+    /// The shortcuts as they are now, in the tooltips.
+    func showKeys() {
+        rail.tips { p in
+            let b = self.runtime.keymap.current.bindings.first { $0.tool == "ui.place" && $0.args == .object(["place": .string(p.rawValue)]) }
+            return b.map { " (\(AppDelegate.glyphs($0.key)))" } ?? ""
+        }
+    }
+
+    /// The Export button fills while a film is made.
+    func showExport(_ progress: Double?, _ says: String = "") {
+        exportButton.progress = progress
+        exportButton.title = progress.map { "Exporting \(Int($0 * 100))%" } ?? "Export"
+        exportButton.toolTip = progress == nil ? "Make the finished film (⌘E)" : says.capitalizedFirst
+        exportButton.invalidateIntrinsicContentSize()
+        sharePlace.form.show(progress, says)
+    }
+
+    /// The film without its looks while a key is held, and with them again.
+    func look(without: Bool) {
+        guard without != isWithoutLooks, let p = project else { return }
+        isWithoutLooks = without
+        guard without else { preview(p); return endPreview() }
+        var plain = p
+        for i in plain.looks.indices { plain.looks[i].enabled = false }
+        preview(plain)
+    }
+
+    // MARK: undo made elsewhere
+
+    /// Where what differs between the two is worked on; nil when it is nowhere in particular.
+    static func whatChanged(_ a: Project, _ b: Project) -> PlaceName? {
+        func bare(_ p: Project) -> [Track] {
+            p.tracks.map { t in
+                var t = t
+                t.look = nil
+                for i in t.clips.indices { (t.clips[i].look, t.clips[i].card) = (nil, nil) }
+                return t
+            }
+        }
+        if bare(a) != bare(b) || a.markers != b.markers || a.comments != b.comments || a.versions != b.versions || a.version != b.version || a.covers != b.covers || a.transcripts != b.transcripts { return .edit }
+        if a.looks != b.looks || a.accent != b.accent || a.tracks.map(\.look) != b.tracks.map(\.look) || a.tracks.flatMap(\.clips).map(\.look) != b.tracks.flatMap(\.clips).map(\.look) { return .color }
+        if a.plan != b.plan || a.tracks != b.tracks { return .plan }
+        return a.media != b.media ? .footage : nil
+    }
+
+    /// An undo that changed something out of sight says so.
+    func sayWhere(_ tool: String, from a: Project, to b: Project) {
+        guard let p = Self.whatChanged(a, b), p != here else { return }
+        show((tool == "history.undo" ? "Undid" : "Redid") + " a change in \(p.title)", button: ("Show", { [weak self] in _ = self?.go(to: p) }))
+    }
+
+    // MARK: the window's size
+
+    /// 88% of the screen's width and 90% of its height, in the middle: the first time, and when
+    /// the screen it was on is gone.
+    static func firstFrame(on screen: NSRect) -> NSRect {
+        let size = NSSize(width: max(least.width, (screen.width * 0.88).rounded()), height: max(least.height, (screen.height * 0.9).rounded()))
+        return NSRect(x: (screen.midX - size.width / 2).rounded(), y: (screen.midY - size.height / 2).rounded(), width: size.width, height: size.height)
+    }
+
+    /// Whether enough of the window would be on a screen to take hold of it.
+    static func fits(_ f: NSRect, on screens: [NSRect]) -> Bool {
+        let top = NSRect(x: f.minX, y: f.maxY - Theme.topRow, width: f.width, height: Theme.topRow)
+        return f.width >= least.width && f.height >= least.height && screens.contains { let r = $0.intersection(top); return r.width >= 240 && r.height >= Theme.topRow / 2 }
+    }
+
+    static let least = NSSize(width: 900, height: 600)
+
+    func rememberFrame() {
+        guard placed, !fullScreen, let w = window, w.isVisible, !w.isMiniaturized else { return }
+        memory.frame = [w.frame.minX, w.frame.minY, w.frame.width, w.frame.height].map(Double.init)
+    }
+
+    func windowDidMove(_ n: Notification) { rememberFrame() }
+    func windowDidResize(_ n: Notification) {
+        place.resized()
+        rememberFrame()
+    }
+    func windowWillEnterFullScreen(_ n: Notification) {
+        fullScreen = true
+        window?.toolbar?.isVisible = false
+    }
+    func windowWillExitFullScreen(_ n: Notification) { window?.toolbar?.isVisible = true }
+    func windowDidExitFullScreen(_ n: Notification) { fullScreen = false }
+    func windowWillClose(_ n: Notification) { keepMemory() }
+
+    /// An empty toolbar makes the system's own title bar as tall as the top row,
+    /// which puts the window's buttons on one line with the project's name.
+    func makeRoomForWindowButtons() {
+        guard let window else { return }
+        let bar = NSToolbar(identifier: "Top")
+        bar.allowsUserCustomization = false
+        window.toolbar = bar
+        window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .none
+    }
+
+    // MARK: what goes on
+
+    /// Once a second: what runs, what the agent does and how the posts are.
+    func pulse() async {
+        while !Task.isCancelled {
+            var jobs = await runtime.jobs.list().filter { $0.state == .running }.map(Self.tile)
+            let posts = (NSApp.delegate as? AppDelegate)?.posting.map { $0.poster.book.all() } ?? []
+            for post in posts {
+                let parts = post.parts.filter { $0.state == .sending }
+                guard !parts.isEmpty else { continue }
+                jobs.append(RailJob(id: "post " + post.id, word: "Upload", part: parts.map { $0.progress ?? 0 }.reduce(0, +) / Double(parts.count), message: post.title, place: .share, tab: "Sent"))
+            }
+            rail.foot.show(jobs)
+            rail.badge(.share, posts.filter { $0.parts.contains { $0.state == .failed } }.count, wrong: true)
+            rail.foot.agent.state = agents.state(trouble)
+            if here == .share { sharePlace.count() }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+
+    /// The tile of a job, and the place it belongs to.
+    static func tile(_ j: JobCenter.Info) -> RailJob {
+        let (word, place, tab): (String, PlaceName, String?) = switch j.kind {
+        case "export": ("Export", .share, "Export")
+        case "footage.previews": ("Previews", .footage, nil)
+        case "footage.import": ("Import", .footage, nil)
+        case "footage.copy": ("Copy", .footage, nil)
+        case "layers": ("Layers", .edit, "Clip")
+        case "hyperframes": ("Render", .edit, "Media")
+        case "matte": ("Cut-out", .edit, "Effects")
+        case let k where k.hasPrefix("face"): ("Faces", .edit, "Clip")
+        default: ("Working", .edit, nil)
+        }
+        return RailJob(id: j.id, word: word, part: j.progress > 0 ? j.progress : nil, message: j.message, place: place, tab: tab)
+    }
+}
+
+/// What the agents that talk to this app do, from what they ask of it.
+@MainActor
+final class AgentWatch {
+    private var busy = 0, since = Date.distantPast, last = Date.distantPast, changed = Date.distantPast
+    private var who = "An agent"
+
+    /// `changes`: the tool it calls writes to the project.
+    func note(_ name: String?, _ busy: Bool?, changes: Bool, at now: Date = Date()) {
+        if let name { who = name }
+        last = now
+        guard let busy else { return }
+        if busy, self.busy == 0 { since = now }
+        self.busy = max(0, self.busy + (busy ? 1 : -1))
+        if changes { changed = now }
+    }
+
+    /// Working: something it asked for takes a while, or it changed the project just now. A quick
+    /// look at the project is not a run.
+    func state(_ trouble: String?, now: Date = Date()) -> AgentState {
+        if let trouble { return .blocked(trouble) }
+        if (busy > 0 && now.timeIntervalSince(since) > 1) || now.timeIntervalSince(changed) < 4 { return .working(who) }
+        return now.timeIntervalSince(last) < 300 ? .connected(who) : .none
+    }
+}

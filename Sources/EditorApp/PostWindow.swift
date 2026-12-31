@@ -12,13 +12,13 @@ struct LastSight: Identifiable {
     var id: String { "sheet " + posts.map(\.id).joined() }
 }
 
-/// What the Post window shows and does.
+/// What the posts in Share show and do.
 @MainActor @Observable
 final class PostModel {
     @ObservationIgnored let poster: Poster
     let accounts: AccountsModel
     /// Asks how to export the open project; the export it returns gives the finished file.
-    /// The Post window is the one the person has in front.
+    /// The posts are what the person has in front.
     @ObservationIgnored var inFront: () -> Bool = { false }
     @ObservationIgnored private let onlooker: Onlooker
     /// Whether an agent could post the open draft now, where agents may.
@@ -31,6 +31,11 @@ final class PostModel {
     private(set) var shown: String?
     /// The page with the queue is open.
     private(set) var showsQueue = false
+    /// The parts of the place the posts are in.
+    enum Page: String { case post = "Post", queue = "Queue", sent = "Sent" }
+    /// What is shown with nothing open.
+    private var resting = Page.post
+    var page: Page { showsQueue ? .queue : draft != nil ? .post : sent != nil ? .sent : resting }
     /// The files of the queue as they are now; nil: it cannot be read.
     private(set) var known: [String: VideoFile?] = [:]
     /// Videos to choose from in this draft, in the order they were added.
@@ -90,6 +95,12 @@ final class PostModel {
             return whole || accounts.letsUnseen(d) ? nil : "Scroll to its end, and an agent can post it when you say so"
         }
         if say != forAgents { forAgents = say }
+    }
+
+    /// The posts went out of sight. What the person looks at next starts from the beginning.
+    func left() {
+        lastInSight = []
+        onlooker.look(at: [], inFront: false, inFull: false, input: .distantPast)
     }
 
     private func reload() {
@@ -342,6 +353,21 @@ final class PostModel {
         Task { await readQueue() }
     }
 
+    /// Goes to a part, with what was made last open in it.
+    func turn(to p: Page) {
+        switch p {
+        case .queue: openQueue()
+        case .post:
+            guard draft == nil else { return }
+            (showsQueue, shown, resting) = (false, nil, .post)
+            if let last = posts.first(where: { $0.isDraft && !$0.isQueued }) { open(last.id) }
+        case .sent:
+            guard leave() else { return }
+            (draft, saved, shown, files, notice, trouble, showsQueue, resting) = (nil, nil, posts.first { !$0.isDraft }?.id, [], nil, nil, false, .sent)
+            reload()
+        }
+    }
+
     /// Into the queue or out of it, for the draft that is open.
     func queueDraft(_ on: Bool) {
         draft?.queue = on ? book.end : nil
@@ -488,19 +514,20 @@ final class PostModel {
     }
 }
 
-/// File › Post: drafts, what was sent, and the button that sends.
+/// Share › Post, Queue and Sent: drafts, what was sent, and the button that sends.
 struct PostView: View {
     @Bindable var model: PostModel
     let showAccounts: () -> Void
+    var onPage: (PostModel.Page) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: 0) {
-            PostList(model: model).frame(width: 210)
+            if model.page != .queue { PostList(model: model).frame(width: 230) }
             Group {
                 if model.draft != nil { DraftView(model: model, showAccounts: showAccounts).id(model.shown) }
                 else if model.showsQueue { QueueView(model: model) }
                 else if let p = model.sent { SentView(model: model, post: p).id(p.id) }
-                else { Text("Make a new post, or choose one on the left.").quiet().frame(maxWidth: .infinity, maxHeight: .infinity) }
+                else { Text(model.page == .sent ? "What you post shows here, and how far it is." : "Make a new post, or choose a draft on the left.").quiet().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -508,6 +535,7 @@ struct PostView: View {
         .font(.system(size: 12))
         .foregroundStyle(Color(Theme.text))
         .task { await model.watch() }
+        .onChange(of: model.page) { onPage(model.page) }
         .sheet(item: $model.confirming) { s in
             if s.posts.count == 1, let p = s.posts.first { ConfirmView(model: model, sight: s, post: p) } else { ConfirmAllView(model: model, sight: s) }
         }
@@ -519,23 +547,10 @@ private struct PostList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button { model.new() } label: { Label("New post", systemImage: "plus").frame(maxWidth: .infinity) }.soft()
-            Button { model.openQueue() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "list.number").foregroundStyle(Color(Theme.quiet))
-                    Text("Queue")
-                    Spacer()
-                    if !model.queue.isEmpty { Text("\(model.queue.count)").font(Font(Theme.digits(11))).foregroundStyle(Color(Theme.quiet)) }
-                }
-                .padding(8)
-                .background(Color(Theme.control).opacity(model.showsQueue ? 1 : 0), in: .rect(cornerRadius: Theme.controlRadius, style: .continuous))
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
+            if model.page == .post { Button { model.new() } label: { Label("New post", systemImage: "plus").frame(maxWidth: .infinity) }.soft() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    section("Drafts", model.posts.filter { $0.isDraft && !$0.isQueued })
-                    section("Sent", model.posts.filter { !$0.isDraft })
+                    if model.page == .post { section("Drafts", model.posts.filter { $0.isDraft && !$0.isQueued }) } else { section(nil, model.posts.filter { !$0.isDraft }) }
                 }
             }
         }
@@ -544,9 +559,9 @@ private struct PostList: View {
         .background(Color(Theme.pane))
     }
 
-    @ViewBuilder private func section(_ name: String, _ posts: [Post]) -> some View {
+    @ViewBuilder private func section(_ name: String?, _ posts: [Post]) -> some View {
         if !posts.isEmpty {
-            Text(name).quiet(11).padding(.horizontal, 8).padding(.top, 8)
+            if let name { Text(name).quiet(11).padding(.horizontal, 8).padding(.top, 8) }
             ForEach(posts) { p in
                 Button { model.open(p.id) } label: {
                     VStack(alignment: .leading, spacing: 3) {
@@ -643,7 +658,7 @@ private struct DraftView: View {
                     }
                     .padding(8)
                     .frame(maxWidth: 260, alignment: .leading)
-                    .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+                    .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
             }
             HStack(spacing: 8) {
@@ -712,7 +727,7 @@ private struct PartCard: View {
             Checks(list: model.checks(part))
         }
         .padding(14)
-        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
@@ -811,7 +826,7 @@ private struct ConfirmView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: 220)
-            .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+            .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
             HStack {
                 Spacer()
                 Button("Go back") { model.confirming = nil }.soft().keyboardShortcut(.cancelAction)
@@ -910,7 +925,7 @@ private struct SentPart: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
         .confirmationDialog("Did you look on \(part.platform.name)?", isPresented: $asking) {
             Button("It is not there. Send it again") { model.retry(post, part, isNotThere: true) }
         } message: { Text("If the video is there after all, this posts it a second time.") }

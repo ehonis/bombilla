@@ -14,7 +14,7 @@ final class AllowBar: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Theme.you.withAlphaComponent(0.16).cgColor
+        layer?.backgroundColor = Theme.raised.cgColor
         layer?.cornerRadius = Theme.paneRadius
         layer?.cornerCurve = .continuous
         text.textColor = Theme.text
@@ -43,12 +43,12 @@ final class AllowBar: NSView {
 }
 
 /// The versions of the edit as tabs next to the clock, and a button for
-/// another one. A right-click renames, removes or compares.
+/// another one. The "…" beside them renames, removes or compares.
 @MainActor
 final class VersionTabs: NSStackView {
     weak var owner: MainWindowController?
     let tabs = SoftTabs()
-    let add = SoftButton()
+    let add = SoftButton(), more = SoftButton()
     private var versions: [(id: EntityID, name: String)] = []
     private var current: EntityID?
 
@@ -58,7 +58,7 @@ final class VersionTabs: NSStackView {
         tabs.trackingMode = .selectOne
         tabs.target = self
         tabs.action = #selector(picked)
-        tabs.toolTip = "Versions of the edit. Right-click to rename, remove or compare"
+        tabs.toolTip = "Versions of the edit"
         tabs.isHidden = true
         add.image = Theme.symbol("plus.square.on.square", 13, .medium, "New version")
         add.look = .bare
@@ -66,8 +66,14 @@ final class VersionTabs: NSStackView {
         add.target = self
         add.action = #selector(added)
         add.toolTip = "Try something else: a new version of this edit, keeping this one"
-        addArrangedSubview(tabs)
-        addArrangedSubview(add)
+        more.image = Theme.symbol("ellipsis", 13, .medium, "Versions")
+        more.look = .bare
+        more.side = 28
+        more.target = self
+        more.action = #selector(showMenu)
+        more.toolTip = "Rename, compare or remove a version"
+        more.isHidden = true
+        for v in [tabs, more, add] as [NSView] { addArrangedSubview(v) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -79,6 +85,7 @@ final class VersionTabs: NSStackView {
         versions = now
         current = p?.version
         tabs.isHidden = now.isEmpty
+        more.isHidden = now.isEmpty
         tabs.segmentCount = now.count
         for (i, v) in now.enumerated() {
             tabs.setLabel(v.name.count > 14 ? v.name.prefix(13) + "…" : v.name, forSegment: i)
@@ -98,7 +105,10 @@ final class VersionTabs: NSStackView {
 
     private func run(_ tool: String, _ args: [String: JSONValue]) { Task { await owner?.runTool(tool, .object(args)) } }
 
-    override func menu(for e: NSEvent) -> NSMenu? {
+    @objc private func showMenu() { versionsMenu()?.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.height + 4), in: more) }
+    override func menu(for e: NSEvent) -> NSMenu? { versionsMenu() }
+
+    private func versionsMenu() -> NSMenu? {
         guard !versions.isEmpty else { return nil }
         let m = NSMenu()
         for v in versions {
