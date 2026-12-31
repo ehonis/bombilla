@@ -666,9 +666,9 @@ final class TimelineView: NSView {
                 return out
             }
             guard ids.count == 1 else { return nil }
-            let free = HandEdit.freeStart(near: start, length: c.duration, on: t, ignoring: ids)
+            let (free, mode) = Landing.spot(start, mouse: time(atX: dragPoint.x), on: t, .init(), ignoring: ids)
             guard t.id != from.id || free != c.start else { return still }
-            guard let done = applied(MoveClip(id: id, start: free, track: t.id == from.id ? nil : t.id), to: p) else { return nil }
+            guard let done = applied(MoveClip(id: id, start: free, track: t.id == from.id ? nil : t.id, mode: mode), to: p) else { return nil }
             return Plan(command: done.command, project: done.project, clips: ids, snappedTo: free == start && start != mouse ? free : nil,
                         label: MainWindowController.format(free))
         }

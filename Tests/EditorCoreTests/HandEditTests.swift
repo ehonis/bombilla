@@ -109,10 +109,6 @@ import Testing
         #expect(HandEdit.dropBefore(s(1), on: p.tracks[0], dragging: ["c"]) == "a")
         #expect(HandEdit.dropBefore(s(3), on: p.tracks[0], dragging: ["c"]) == "b")
         #expect(HandEdit.dropBefore(s(11), on: p.tracks[0], dragging: ["a"]) == nil)
-        let over = p.tracks[2]   // taken: 2 to 6
-        #expect(HandEdit.freeStart(near: s(3), length: s(1), on: over) == s(1))
-        #expect(HandEdit.freeStart(near: s(5), length: s(3), on: over) == s(6))
-        #expect(HandEdit.freeStart(near: s(2.5), length: s(1), on: over, ignoring: ["x"]) == s(2.5))
     }
 
     @Test func movingOffTheMainTrackClosesTheGap() throws {

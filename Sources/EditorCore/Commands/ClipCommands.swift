@@ -3,6 +3,14 @@ public enum PlacementMode: String, Codable, Sendable, CaseIterable {
     case place
     /// Push later clips on the track to make room.
     case insert
+    /// Make room with no cut: clips in the way move later whole, each only as
+    /// far as it must, so a clip that is not in the way keeps its time.
+    case push
+    /// Cut away what lies under the clip. Nothing else moves.
+    case overwrite
+
+    /// What a tool says about it.
+    static let explained = "place (default): free space only. push: clips in the way move later, whole, and only as far as needed. insert: split a clip at the start and push every later clip by the new clip's length. overwrite: cut away what lies underneath, nothing moves"
 }
 
 extension Project {
@@ -35,7 +43,7 @@ public struct AddClip: EditorCommand {
         Parameter("sourceStart", .seconds, "Where in the file the clip begins; default 0"),
         Parameter("sourceDuration", .seconds, "How much of the file to use; default the rest of it"),
         Parameter("speed", .number, "Playback speed, 1 is normal; default 1"),
-        Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), "place (free space only, default) or insert (push later clips)"),
+        Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),
         Parameter("id", .id, "Id for the new clip; one is made if omitted"),
     ])
 
@@ -82,22 +90,19 @@ public struct AddClip: EditorCommand {
         guard duration.ticks > 0 else { throw EditorError.invalid("the clip would be shorter than one frame") }
         let clip = Clip(id: id!, asset: asset, start: start!, duration: duration,
                         sourceStart: srcStart, sourceDuration: srcDur)
-        switch mode ?? .place {
-        case .place: try p.tracks[ti].place(clip)
-        case .insert:
-            var ids = IDGenerator(seed: idSeed!)
-            p.tracks[ti].insertRippling(clip, ids: &ids)
-        }
+        var ids = IDGenerator(seed: idSeed!)
+        try p.tracks[ti].put([clip], mode ?? .place, ids: &ids)
     }
 }
 
 public struct MoveClip: EditorCommand {
     public static let name = "clip.move"
-    public static let spec = CommandSpec("Move a clip to another time or track.", [
+    public static let spec = CommandSpec("Move a clip, or several that keep their distances, to another time or track.", [
         Parameter("id", .id, "Clip id", required: true),
         Parameter("start", .seconds, "New timeline start", required: true),
         Parameter("track", .id, "Target track; default the clip's own track"),
-        Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), "place (default) or insert"),
+        Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),
+        Parameter("along", .array(.id), "More clips that keep their distance to it. Those on its track go to the target track with it, the others stay on theirs"),
         Parameter("ripple", .boolean, "Close the gap the clip leaves behind; default true when it leaves the main track for another, else false. To change the order of clips use clip.reorder"),
     ])
 
@@ -105,10 +110,12 @@ public struct MoveClip: EditorCommand {
     public var start: Time
     public var track: EntityID?
     public var mode: PlacementMode?
+    public var along: [EntityID]?
     public var ripple: Bool?
     public var idSeed: String?
 
-    public init(id: EntityID, start: Time, track: EntityID? = nil, mode: PlacementMode? = nil, ripple: Bool? = nil) {
+    public init(id: EntityID, start: Time, track: EntityID? = nil, mode: PlacementMode? = nil, along: [EntityID]? = nil, ripple: Bool? = nil) {
+        self.along = along
         self.ripple = ripple
         self.id = id
         self.start = start
@@ -124,19 +131,28 @@ public struct MoveClip: EditorCommand {
     }
 
     public func apply(to p: inout Project) throws {
-        let (ti, ci) = try p.locate(clip: id)
-        try p.tracks[ti].ensureUnlocked()
-        var clip = p.tracks[ti].clips[ci]
-        let target = try track.map { try p.trackIndex($0) } ?? ti
-        p.tracks[ti].remove([id], ripple: ripple ?? false)
-        try p.tracks[target].ensureUnlocked()
-        try p.checkAsset(try p.asset(clip.asset), fits: p.tracks[target].kind)
-        clip.start = start
-        switch mode ?? .place {
-        case .place: try p.tracks[target].place(clip)
-        case .insert:
-            var ids = IDGenerator(seed: idSeed!)
-            p.tracks[target].insertRippling(clip, ids: &ids)
+        let (own, ci) = try p.locate(clip: id)
+        let by = start - p.tracks[own].clips[ci].start
+        let target = try track.map { try p.trackIndex($0) } ?? own
+        let moving = Set([id] + (along ?? []))
+        // The track each clip goes to, and the clip as it will be there.
+        var placed: [Int: [Clip]] = [:], left = Set<Int>()
+        for m in moving {
+            let (t, c) = try p.locate(clip: m)
+            try p.tracks[t].ensureUnlocked()
+            var clip = p.tracks[t].clips[c]
+            clip.start = clip.start + by
+            guard clip.start >= .zero else { throw EditorError.invalid("clip \(m) would start before 0 s", parameter: "start") }
+            let to = t == own ? target : t
+            try p.checkAsset(try p.asset(clip.asset), fits: p.tracks[to].kind)
+            placed[to, default: []].append(clip)
+            left.insert(t)
+        }
+        for t in left { p.tracks[t].remove(moving, ripple: t == own && ripple ?? false) }
+        var ids = IDGenerator(seed: idSeed!)
+        for (t, clips) in placed.sorted(by: { $0.key < $1.key }) {
+            try p.tracks[t].ensureUnlocked()
+            try p.tracks[t].put(clips, mode ?? .place, ids: &ids)
         }
     }
 }

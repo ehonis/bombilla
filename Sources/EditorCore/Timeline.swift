@@ -48,7 +48,7 @@ extension Track {
         let hits = overlapping(clip.range)
         if let h = hits.first {
             throw EditorError(.conflict,
-                "clip would overlap clip \(h.id) (\(h.start.seconds)-\(h.end.seconds) s) on track \(id); use mode \"insert\" or choose another start")
+                "clip would overlap clip \(h.id) (\(h.start.seconds)-\(h.end.seconds) s) on track \(id); use mode \"push\" to make room, \"overwrite\" to cut it away, or choose another start")
         }
         clips.insert(clip, at: firstClipIndex(startingAtOrAfter: clip.start))
     }
@@ -60,6 +60,58 @@ extension Track {
         let i = firstClipIndex(startingAtOrAfter: clip.start)
         for j in i..<clips.count { clips[j].start = clips[j].start + clip.duration }
         clips.insert(clip, at: i)
+    }
+
+    /// Places clips that keep their times, treating what is already there as `mode` says.
+    public mutating func put(_ new: [Clip], _ mode: PlacementMode, ids: inout IDGenerator) throws {
+        let new = new.sorted { $0.start < $1.start }
+        for (a, b) in zip(new, new.dropFirst()) where a.end > b.start {
+            throw EditorError(.conflict, "clips \(a.id) and \(b.id) would overlap on track \(id)")
+        }
+        switch mode {
+        case .place: for c in new { try place(c) }
+        case .insert: for c in new { insertRippling(c, ids: &ids) }
+        case .push: push(new)
+        case .overwrite:
+            for c in new { clear(c.range, ids: &ids) }
+            for c in new { try place(c) }
+        }
+    }
+
+    /// Places clips and moves the ones in their way later: each to the first
+    /// place at or after its own where it fits, in the order they had.
+    private mutating func push(_ new: [Clip]) {
+        var out: [Clip] = [], cursor = Time.zero, i = 0
+        out.reserveCapacity(clips.count + new.count)
+        for var c in clips {
+            c.start = Time.max(c.start, cursor)
+            while i < new.count, new[i].start < c.end {
+                if new[i].end > c.start { c.start = new[i].end }
+                out.append(new[i])
+                i += 1
+            }
+            cursor = c.end
+            out.append(c)
+        }
+        clips = out + new[i...]
+    }
+
+    /// Cuts away everything inside `range`. A clip that only loses its start
+    /// or its end stays the same clip; one that reaches past both sides
+    /// becomes two.
+    private mutating func clear(_ range: TimeRange, ids: inout IDGenerator) {
+        for c in overlapping(range) {
+            let before = c.start < range.start, after = c.end > range.end
+            if after {
+                split(at: range.end, ids: &ids)
+                if !before, let k = clipIndex(containing: range.end) {
+                    clips[k].id = c.id
+                    clips[k].effects = c.effects.filter { $0.kind != .in }
+                }
+            }
+            if before { split(at: range.start, ids: &ids) }
+        }
+        clips.removeAll { $0.start >= range.start && $0.end <= range.end }
     }
 
     /// Splits the clip that covers `t` into two at `t`. Returns the new clip's

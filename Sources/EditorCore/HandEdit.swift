@@ -57,20 +57,4 @@ public enum HandEdit {
     public static func dropBefore(_ t: Time, on track: Track, dragging: Set<EntityID>) -> EntityID? {
         track.clips.first { !dragging.contains($0.id) && t < $0.start + Time(ticks: $0.duration.ticks / 2) }?.id
     }
-
-    /// The start nearest to `wanted` where `length` is free on a track.
-    public static func freeStart(near wanted: Time, length: Time, on track: Track, ignoring: Set<EntityID> = []) -> Time {
-        let others = track.clips.filter { !ignoring.contains($0.id) }
-        var best: Time?
-        func offer(_ from: Time, _ to: Time?) {
-            if let to, to - from < length { return }
-            var s = Time.max(wanted, from)
-            if let to { s = Time.min(s, to - length) }
-            if best == nil || abs((s - wanted).ticks) < abs((best! - wanted).ticks) { best = s }
-        }
-        var from = Time.zero
-        for c in others { offer(from, c.start); from = c.end }
-        offer(from, nil)
-        return best!
-    }
 }
