@@ -30,8 +30,15 @@ extension MainWindowController {
     private func type(_ text: String, into key: String, end code: UInt16) async -> Int? {
         guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
         let before = await steps(), p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
-        f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
-        f.mouseUp(with: mouse(.leftMouseUp, p, in: f))
+        let up = mouse(.leftMouseUp, p, in: f)
+        if f.isEditingText {
+            // The text itself then waits for the mouse-up, and only looks for it in the queue.
+            NSApp.postEvent(up, atStart: false)
+            f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
+        } else {
+            f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
+            f.mouseUp(with: up)
+        }
         guard let editor = window?.firstResponder as? NSTextView, editor.delegate === f else { return nil }
         editor.selectAll(nil)
         editor.insertText(text, replacementRange: editor.selectedRange())
@@ -44,6 +51,8 @@ extension MainWindowController {
     /// Drags a number sideways, a point at a time; returns the undo steps it made.
     private func scrub(_ key: String, by dx: Int) async -> Int? {
         guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
+        // A number being typed in selects text instead, and waits for a mouse-up.
+        if f.isEditingText { window?.makeFirstResponder(nil) }
         let before = await steps(), p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
         f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
         for i in 1...dx {
@@ -90,7 +99,17 @@ extension MainWindowController {
             await pause(0.3)
         }
         await open(title.clip, "param.size")
-        var n = [await type("144", into: "param.size", end: 36), await type("150", into: "param.size", end: 48)]
+        let idle = (clipPanel.controls["param.size"] as? ScrubNumberField)?.isEditingText
+        check("a number is not typed in before it is clicked", idle == false, "\(String(describing: idle))")
+        var n = [await type("144", into: "param.size", end: 36)]
+        let editor = window?.firstResponder as? NSTextView
+        check("Return keeps the keyboard in the number, all of it selected", editor?.delegate === clipPanel.controls["param.size"] && editor?.selectedRange().length == editor?.string.utf16.count && editor != nil,
+              "\(editor?.string ?? "nobody is typing"), \(String(describing: editor?.selectedRange()))")
+        n.append(await type("150", into: "param.size", end: 48))
+        let now = window?.firstResponder, field = clipPanel.controls["param.size"] as? ScrubNumberField
+        let there = ((now as? NSTextView)?.delegate as? NSView) ?? (now as? NSView)
+        check("Tab takes the keyboard on to the next control", field?.isEditingText == false && there !== field && there?.isDescendant(of: clipPanel) == true,
+              "at \(there.map { "\($0.className) \($0.identifier?.rawValue ?? "")" } ?? "nothing"), typing in size \(String(describing: field?.isEditingText)), next \(String(describing: field?.nextValidKeyView))")
         var kept = await param(title.layer, "size")
         check("a typed title size is one step, with Return and with Tab", n == [1, 1] && kept == .number(150), "\(n), \(String(describing: kept))")
         let size = await scrub("param.size", by: 20)

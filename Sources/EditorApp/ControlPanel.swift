@@ -77,6 +77,9 @@ class ControlPanel: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // A window made in code works out the order of Tab once, and every
+        // control of a panel built after that would have none.
+        window?.autorecalculatesKeyViewLoop = true
         if stale, window != nil { stale = false; rebuild() }
     }
 
