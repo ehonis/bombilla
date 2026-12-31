@@ -177,7 +177,7 @@ struct ExportForm: View {
                 }
                 if model.gone > 0 {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("\(model.gone) file\(model.gone == 1 ? " is" : "s are") missing. The film needs what it uses of \(model.gone == 1 ? "it" : "them").").fixedSize(horizontal: false, vertical: true)
+                        Text("\(model.gone) file\(model.gone == 1 ? " is" : "s are") missing. Find \(model.gone == 1 ? "it" : "them") before you export.").fixedSize(horizontal: false, vertical: true)
                         Button("Find missing files…") { model.find() }.soft()
                     }
                 }
@@ -262,6 +262,7 @@ private struct PresetTile: View {
                     Text(tile.facts).font(Font(Theme.digits(11, .regular))).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
                     Text(tile.more).font(.system(size: 11)).foregroundStyle(Color(Theme.quiet)).lineLimit(1).minimumScaleFactor(0.85)
                 }
+                .layoutPriority(1)
                 Spacer(minLength: 0)
             }
             .padding(10)
