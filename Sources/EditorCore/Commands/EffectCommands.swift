@@ -125,23 +125,29 @@ private func sourceTime(_ t: Time, clip c: Clip, project p: Project, parameter: 
 
 public struct SetKeyframes: EditorCommand {
     public static let name = "clip.setKeyframes"
-    public static let spec = CommandSpec("Replace the keyframes of one transform property of a clip, for zoom and moves. An empty list removes the animation and the clip's fixed transform applies again.", [
+    public static let spec = CommandSpec("Replace the keyframes of one transform property of a clip, for zoom and moves. An empty list removes the animation and the clip's fixed transform applies again. With merge, only the given ones change.", [
         Parameter("clip", .id, "Clip id", required: true),
         Parameter("property", .oneOf(KeyframeProperty.allCases.map(\.rawValue)), "x and y: center as a fraction of the canvas; scale: 1 is the fitted size; rotation: degrees clockwise; opacity: 0 to 1", required: true),
         Parameter("keyframes", .array(.object), "[{\"time\", \"value\", \"easing\"}]: time in seconds (timeline time unless timeBase is source), easing linear, ease (default) or hold toward the next keyframe", required: true),
         Parameter("timeBase", .oneOf(["timeline", "source"]), "What the times count: timeline (default) or seconds into the source file. Stored as source, so keyframes stay on the same picture through trims, splits and speed changes"),
+        Parameter("merge", .boolean, "true: add these and keep the property's others; one on the same frame is replaced. Default false: these are all there are"),
     ])
 
     public var clip: EntityID
     public var property: KeyframeProperty
     public var keyframes: [Keyframe]
     public var timeBase: String?
+    public var merge: Bool?
 
-    public init(clip: EntityID, property: KeyframeProperty, keyframes: [Keyframe], timeBase: String? = nil) {
+    /// Keyframes closer than this are on the same frame.
+    public static let sameFrame = 0.5 / 60
+
+    public init(clip: EntityID, property: KeyframeProperty, keyframes: [Keyframe], timeBase: String? = nil, merge: Bool? = nil) {
         self.clip = clip
         self.property = property
         self.keyframes = keyframes
         self.timeBase = timeBase
+        self.merge = merge
     }
 
     public mutating func prepare(in p: Project) throws {
@@ -162,7 +168,14 @@ public struct SetKeyframes: EditorCommand {
         guard timeBase == "source" else { throw EditorError.invalid("stored keyframes must be in source time", parameter: "timeBase") }
         try ClipLimits.keyframes(keyframes, of: property)
         try p.editClip(clip) { c in
-            c.keyframes[property.rawValue] = keyframes.isEmpty ? nil : keyframes
+            var all = keyframes
+            if merge == true {
+                all += (c.keyframes[property.rawValue] ?? []).filter { old in
+                    !keyframes.contains { abs(($0.time - old.time).seconds) < Self.sameFrame }
+                }
+                all.sort { $0.time < $1.time }
+            }
+            c.keyframes[property.rawValue] = all.isEmpty ? nil : all
         }
     }
 }

@@ -201,6 +201,8 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   (or `x`, `y`, `rotation`, `opacity`) and a list of `{time, value, easing}`
   in timeline seconds. They stay on the same picture if the clip is trimmed,
   split or sped up later.
+  The list replaces the property's keyframes; `merge: true` adds to them, or
+  changes the one already on that frame.
 - Check with `frame_sheet` over the clip, or `frame_capture` at a moment.
 - `clip_freezeFrame` holds the frame at a time for a while (one source
   frame stretched: same look, matte and color, silent).
