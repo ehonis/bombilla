@@ -172,9 +172,10 @@ final class EffectsInspectorView: NSView {
         clear.toolTip = "Remove all keyframes from this clip"
         clearAllButton = clear
         easingChoice.selectedIndex = Keyframe.Easing.allCases.firstIndex(of: easing) ?? 1
-        let keyBar = NSStackView(views: [easingChoice, NSView(), clear])
+        let easingLbl = label("Easing")
+        let keyBar = NSStackView(views: [easingLbl, easingChoice, NSView(), clear])
         keyBar.alignment = .centerY
-        keyBar.spacing = 6
+        keyBar.spacing = 8
         transformSec.add(keyBar)
         keyBar.widthAnchor.constraint(equalTo: transformSec.body.widthAnchor).isActive = true
 
@@ -217,7 +218,7 @@ final class EffectsInspectorView: NSView {
         scField.follow(sc, unit: "%", step: 1, format: { "\(Int($0.rounded()))%" },
                        toSlider: { $0 / 100 }, fromSlider: { $0 * 100 }, width: 52)
         let scKey = makeKeyframeButton(.scale)
-        let scRow = ParameterRow(label: "Scale", labelWidth: 68, control: sc, number: scField, keyframe: scKey) { [weak self] in
+        let scRow = ParameterRow(label: "Scale", labelWidth: 86, control: sc, number: scField, keyframe: scKey) { [weak self] in
             self?.commitTransformValue(.scale, 1)
         }
         scaleSlider = sc; scaleField = scField; scaleRow = scRow
@@ -231,15 +232,18 @@ final class EffectsInspectorView: NSView {
         dial.action = #selector(rotDialChanged(_:))
         dial.setAccessibilityLabel("Rotation")
         let rField = ScrubNumberField(value: 0, range: -180...180, step: 1, unit: "°", width: 54)
+        rField.shy = false
         rField.defaultValue = 0
         rField.onValueChange = { [weak self, weak dial] v, final in
             dial?.angle = v
             self?.applyTransformValue(.rotation, v, isFinal: final)
         }
         let rKey = makeKeyframeButton(.rotation)
-        let dialWrap = NSStackView(views: [dial, NSView()])
+        let dialSpacer = NSView()
+        dialSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let dialWrap = NSStackView(views: [dial, dialSpacer])
         dialWrap.alignment = .centerY
-        let rRow = ParameterRow(label: "Rotation", symbol: "rotate.right", labelWidth: 82, control: dialWrap, number: rField, keyframe: rKey) { [weak self] in
+        let rRow = ParameterRow(label: "Rotation", symbol: "rotate.right", labelWidth: 86, control: dialWrap, number: rField, keyframe: rKey) { [weak self] in
             self?.commitTransformValue(.rotation, 0)
         }
         rotDial = dial; rotField = rField; rotRow = rRow
@@ -260,7 +264,7 @@ final class EffectsInspectorView: NSView {
         opField.follow(op, unit: "%", step: 1, format: { "\(Int($0.rounded()))%" },
                        toSlider: { $0 / 100 }, fromSlider: { $0 * 100 }, width: 52)
         let opKey = makeKeyframeButton(.opacity)
-        let opRow = ParameterRow(label: "Opacity", labelWidth: 68, control: op, number: opField, keyframe: opKey) { [weak self] in
+        let opRow = ParameterRow(label: "Opacity", labelWidth: 86, control: op, number: opField, keyframe: opKey) { [weak self] in
             self?.commitTransformValue(.opacity, 1)
         }
         opacitySlider = op; opacityField = opField; opacityRow = opRow
@@ -278,7 +282,8 @@ final class EffectsInspectorView: NSView {
         let dot = ChangedDotButton()
         dot.onReset = { [weak self] in self?.commitTransformValue(prop, 0.5) }
         dot.toolTip = "Reset position \(title)"
-        let field = ScrubNumberField(value: 50, range: -50...150, step: 1, unit: "%", width: 58)
+        let field = ScrubNumberField(value: 50, range: -50...150, step: 1, unit: "%", width: 62)
+        field.shy = false
         field.defaultValue = 50
         field.setAccessibilityLabel("Position \(title)")
         field.onValueChange = { [weak self] pct, final in

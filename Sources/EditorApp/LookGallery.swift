@@ -199,9 +199,9 @@ final class LookGallery: NSView {
 @MainActor
 private final class LookGalleryCanvas: NSView {
     static let space: CGFloat = 8
-    static let stripTileWidth: CGFloat = 72
-    static let pictureHeight: CGFloat = 48
-    static let wordsHeight: CGFloat = 18
+    static let stripTileWidth: CGFloat = 76
+    static let pictureHeight: CGFloat = 44
+    static let wordsHeight: CGFloat = 16
     static var tileHeight: CGFloat { pictureHeight + wordsHeight }
 
     weak var owner: LookGallery?

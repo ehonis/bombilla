@@ -27,8 +27,7 @@ final class KeyframeButton: NSButton, Hovering {
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled }
     override var intrinsicContentSize: NSSize { NSSize(width: 22, height: 22) }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     convenience init(property: String, target: AnyObject?, action: Selector?) {
         self.init(frame: .zero)

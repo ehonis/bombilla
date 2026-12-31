@@ -177,8 +177,7 @@ final class SwatchButton: NSButton, Hovering {
     override var wantsUpdateLayer: Bool { false }
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: 24, height: 24) }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }

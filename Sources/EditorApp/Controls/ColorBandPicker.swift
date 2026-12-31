@@ -45,8 +45,7 @@ final class ColorBandPicker: NSControl {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     override var intrinsicContentSize: NSSize {
         let h = pickedColors.isEmpty ? rowHeight : rowHeight * 2 + 4

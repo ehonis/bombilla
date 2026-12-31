@@ -114,8 +114,7 @@ private final class FoldingHeaderView: NSView, Hovering {
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 26) }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     init(title: String, symbol: String?, trailing: NSView?) {
         self.titleText = title

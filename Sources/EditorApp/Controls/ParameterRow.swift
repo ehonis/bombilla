@@ -1,9 +1,10 @@
 import AppKit
 
 /// Standard flexible inspector row: optional 13 pt SF Symbol (only where it
-/// helps recognition), label that never truncates at 340 pt, a 5 pt amber dot
-/// when changed from default (turning into a reset arrow on hover), primary
-/// control, optional scrubby number field, and optional keyframe button.
+/// helps recognition), fixed label column that never truncates at 340 pt, a
+/// 5 pt amber dot when changed from default (turning into a reset arrow on
+/// hover), flexible primary control, optional scrubby number field, and
+/// optional keyframe button.
 @MainActor
 final class ParameterRow: NSView, Hovering {
     let iconView: NSImageView?
@@ -47,7 +48,7 @@ final class ParameterRow: NSView, Hovering {
         didSet { resetDot.onReset = onReset }
     }
 
-    init(label: String, symbol: String? = nil, labelWidth: CGFloat = 92,
+    init(label: String, symbol: String? = nil, labelWidth: CGFloat = 96,
          control: NSView, number: ScrubNumberField? = nil, keyframe: KeyframeButton? = nil,
          onReset: (() -> Void)? = nil) {
         self.primaryControl = control
@@ -59,7 +60,7 @@ final class ParameterRow: NSView, Hovering {
             let iv = NSImageView(image: img)
             iv.contentTintColor = Theme.quiet
             iv.setContentHuggingPriority(.required, for: .horizontal)
-            iv.widthAnchor.constraint(equalToConstant: 15).isActive = true
+            iv.widthAnchor.constraint(equalToConstant: 14).isActive = true
             iconView = iv
         } else {
             iconView = nil
@@ -70,32 +71,36 @@ final class ParameterRow: NSView, Hovering {
         labelField.textColor = Theme.quiet
         labelField.lineBreakMode = .byClipping
         labelField.setContentCompressionResistancePriority(.required, for: .horizontal)
-        labelField.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        labelField.setContentHuggingPriority(.required, for: .horizontal)
 
         super.init(frame: .zero)
         resetDot.onReset = onReset
         resetDot.toolTip = "Reset \(label.lowercased())"
         resetDot.setAccessibilityLabel("Reset \(label)")
 
-        // Left group: optional icon + label + changed/reset dot inside fixed label column
-        var leftViews: [NSView] = []
-        if let iconView { leftViews.append(iconView) }
-        leftViews.append(labelField)
-        leftViews.append(resetDot)
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
-        leftViews.append(spacer)
+        // Fixed-width label container so every slider/control starts on the same
+        // vertical column and the label column can never steal width from sliders.
+        let leftContainer = NSView()
+        leftContainer.translatesAutoresizingMaskIntoConstraints = false
+        let leftStack = NSStackView(views: (iconView.map { [$0 as NSView] } ?? []) + [labelField, resetDot])
+        leftStack.spacing = 4
+        leftStack.alignment = .centerY
+        leftStack.translatesAutoresizingMaskIntoConstraints = false
+        leftContainer.addSubview(leftStack)
+        NSLayoutConstraint.activate([
+            leftStack.leadingAnchor.constraint(equalTo: leftContainer.leadingAnchor),
+            leftStack.trailingAnchor.constraint(lessThanOrEqualTo: leftContainer.trailingAnchor),
+            leftStack.centerYAnchor.constraint(equalTo: leftContainer.centerYAnchor),
+            leftContainer.widthAnchor.constraint(equalToConstant: labelWidth),
+            leftContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
+        ])
+        leftContainer.setContentHuggingPriority(.required, for: .horizontal)
+        leftContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let leftGroup = NSStackView(views: leftViews)
-        leftGroup.spacing = 4
-        leftGroup.alignment = .centerY
-        leftGroup.widthAnchor.constraint(greaterThanOrEqualToConstant: labelWidth).isActive = true
+        control.setContentHuggingPriority(.init(100), for: .horizontal)
+        control.setContentCompressionResistancePriority(.init(250), for: .horizontal)
 
-        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        var rowViews: [NSView] = [leftGroup, control]
+        var rowViews: [NSView] = [leftContainer, control]
         if let number { rowViews.append(number) }
         if let keyframe { rowViews.append(keyframe) }
 
@@ -153,8 +158,7 @@ final class ChangedDotButton: NSButton, Hovering {
     override var wantsUpdateLayer: Bool { false }
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: 14, height: 14) }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }

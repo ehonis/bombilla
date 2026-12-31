@@ -227,7 +227,7 @@ extension MainWindowController {
                 // The test works the window as a person does.
                 return await EditContext.$current.withValue(EditContext(author: .person)) { await w.value.selfTest(media: path) }
             },
-        ]
+        ] + debugTestTools()
     }
 
     /// Going elsewhere is refused while the person answers a question.

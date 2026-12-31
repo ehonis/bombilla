@@ -99,6 +99,7 @@ final class AccentPanel: NSView {
         angleDial.target = self
         angleDial.action = #selector(angleChanged)
         angleDial.setAccessibilityLabel("Gradient angle")
+        angleField.shy = false
         angleField.defaultValue = 135
         angleField.onValueChange = { [weak self] v, _ in
             guard let self else { return }
@@ -106,9 +107,11 @@ final class AccentPanel: NSView {
             self.angleDial.angle = self.accent.angle
             self.refresh()
         }
-        let dialWrap = NSStackView(views: [angleDial, NSView()])
+        let dialSpacer = NSView()
+        dialSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let dialWrap = NSStackView(views: [angleDial, dialSpacer])
         dialWrap.alignment = .centerY
-        angleRow = ParameterRow(label: "Angle", symbol: "angle", labelWidth: 82, control: dialWrap, number: angleField) { [weak self] in
+        angleRow = ParameterRow(label: "Angle", symbol: "angle", labelWidth: 86, control: dialWrap, number: angleField) { [weak self] in
             guard let self else { return }
             self.accent.angle = 135
             self.angleDial.angle = 135

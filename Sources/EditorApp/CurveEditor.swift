@@ -40,8 +40,7 @@ final class CurveEditor: NSView {
     }
     override func isAccessibilityElement() -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     private var square: NSRect { bounds.insetBy(dx: 8, dy: 8) }
     func place(_ p: [Double]) -> NSPoint { NSPoint(x: square.minX + p[0] * square.width, y: square.minY + p[1] * square.height) }

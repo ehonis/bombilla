@@ -238,7 +238,7 @@ extension ClipInspectorView {
 
     func buildMask(_ clip: Clip) {
         let m = clip.mask
-        let sec = FoldingSection(key: "clip.mask", title: "Mask", symbol: "rectangle.dashed", defaultOpen: m != nil, showDivider: true) { [weak self] in
+        let sec = FoldingSection(key: "clip.mask", title: "Mask", defaultOpen: m != nil, showDivider: true) { [weak self] in
             guard let self else { return }
             self.run("clip.setMask", ["ids": self.ids, "remove": .bool(true)])
         }
@@ -290,20 +290,24 @@ extension ClipInspectorView {
             if (try? set.apply(to: &p)) != nil { owner?.preview(p) }
         }
 
-        let xField = ScrubNumberField(value: m.x, range: 0...1, step: 0.01, width: 56)
+        let xField = ScrubNumberField(value: m.x, range: 0...1, step: 0.01, width: 54)
+        xField.shy = false
         xField.defaultValue = 0.5
         xField.formatValue = { "\(Int(($0 * 100).rounded()))%" }
         xField.parser = { ValueField.number($0).map { $0 > 1.5 ? $0 / 100 : $0 } }
-        let yField = ScrubNumberField(value: m.y, range: 0...1, step: 0.01, width: 56)
+        let yField = ScrubNumberField(value: m.y, range: 0...1, step: 0.01, width: 54)
+        yField.shy = false
         yField.defaultValue = 0.5
         yField.formatValue = { "\(Int(($0 * 100).rounded()))%" }
         yField.parser = { ValueField.number($0).map { $0 > 1.5 ? $0 / 100 : $0 } }
 
-        let wField = ScrubNumberField(value: m.width, range: 0.01...1.5, step: 0.01, width: 56)
+        let wField = ScrubNumberField(value: m.width, range: 0.01...1.5, step: 0.01, width: 54)
+        wField.shy = false
         wField.defaultValue = 0.8
         wField.formatValue = { "\(Int(($0 * 100).rounded()))%" }
         wField.parser = { ValueField.number($0).map { $0 > 1.5 ? $0 / 100 : $0 } }
-        let hField = ScrubNumberField(value: m.height, range: 0.01...1.5, step: 0.01, width: 56)
+        let hField = ScrubNumberField(value: m.height, range: 0.01...1.5, step: 0.01, width: 54)
+        hField.shy = false
         hField.defaultValue = 0.5
         hField.formatValue = { "\(Int(($0 * 100).rounded()))%" }
         hField.parser = { ValueField.number($0).map { $0 > 1.5 ? $0 / 100 : $0 } }
@@ -434,7 +438,7 @@ extension ClipInspectorView {
     func buildCredit(_ asset: MediaAsset) {
         let c = asset.credit ?? Credit()
         let hasAny = !(c.title ?? "").isEmpty || !(c.author ?? "").isEmpty || !(c.source ?? "").isEmpty || !(c.license ?? "").isEmpty || !(c.note ?? "").isEmpty
-        let sec = FoldingSection(key: "clip.credit", title: "Source and license", symbol: "doc.text", defaultOpen: hasAny || asset.info.video == nil, showDivider: true)
+        let sec = FoldingSection(key: "clip.credit", title: "Source and license", defaultOpen: hasAny || asset.info.video == nil, showDivider: true)
         sec.isDirty = hasAny
         for (key, text, value) in [("title", "Title", c.title), ("author", "By", c.author), ("source", "From", c.source), ("license", "License", c.license), ("note", "Note", c.note)] {
             let f = field("credit." + key, value ?? "") { [weak self] s in

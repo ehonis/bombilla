@@ -76,4 +76,84 @@ extension MainWindowController {
         _ = try await call("look.remove", ["id": .string("look_selftest")])
         inspector.showTab("Adjust")
     }
+
+    func debugTestTools() -> [Tool] {
+        #if DEBUG
+        let w = AppBox(value: self)
+        return [
+            Tool("ui.debugGesture", .manage, "Debug-only helper to drive overlay modes, hover and focus for visual inspection.", [
+                Parameter("overlayMode", .string, "transform, crop, or mask"),
+                Parameter("hoverKind", .string, "View class name or identifier to hover"),
+                Parameter("focusKind", .string, "View class name or identifier to focus"),
+                Parameter("accentMode", .string, "solid, gradient, or three"),
+                Parameter("galleryMode", .string, "strip or grid"),
+                Parameter("openSection", .string, "FoldingSection key to open"),
+            ]) { _, args in
+                let overlayMode = try args.string("overlayMode")
+                let hoverKind = try args.string("hoverKind")
+                let focusKind = try args.string("focusKind")
+                let accentMode = try args.string("accentMode")
+                let galleryMode = try args.string("galleryMode")
+                let openSection = try args.string("openSection")
+                return await MainActor.run {
+                    let ctrl = w.value
+                    if let m = overlayMode {
+                        switch m {
+                        case "crop": ctrl.playerView.overlay.mode = .crop
+                        case "mask": ctrl.playerView.overlay.mode = .mask
+                        default: ctrl.playerView.overlay.mode = .transform
+                        }
+                        ctrl.clipPanel.refresh()
+                    }
+                    if let g = galleryMode {
+                        ctrl.inspector.gallery.layoutMode = g == "grid" ? .grid : .strip
+                    }
+                    if let am = accentMode {
+                        if let seg = ctrl.accentPanel.allSubviews.compactMap({ $0 as? SegmentedChoice }).first {
+                            let idx = am == "gradient" ? 1 : am == "three" ? 2 : 0
+                            seg.selectedIndex = idx
+                            seg.onSelect?(idx)
+                        }
+                    }
+                    if let key = openSection, let root = ctrl.window?.contentView {
+                        for sec in root.allSubviews.compactMap({ $0 as? FoldingSection }) where sec.storageKey == key {
+                            sec.isOpen = true
+                        }
+                    }
+                    @MainActor func findView(_ query: String) -> NSView? {
+                        guard let root = ctrl.window?.contentView else { return nil }
+                        let visible = root.allSubviews.filter { !$0.isHiddenOrHasHiddenAncestor }
+                        return visible.first { $0.identifier?.rawValue == query }
+                            ?? visible.first { String(describing: type(of: $0)) == query }
+                    }
+                    if let fk = focusKind, let v = findView(fk) {
+                        NSApp.activate(ignoringOtherApps: true)
+                        ctrl.window?.makeKeyAndOrderFront(nil)
+                        ctrl.window?.makeFirstResponder(v)
+                        v.needsDisplay = true
+                    }
+                    if let hk = hoverKind, let v = findView(hk) {
+                        let mid = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+                        if let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: mid, modifierFlags: [],
+                                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                                              windowNumber: ctrl.window?.windowNumber ?? 0, context: nil,
+                                                              eventNumber: 0, trackingNumber: 0, userData: nil) {
+                            v.mouseEntered(with: enter)
+                        }
+                        if let move = NSEvent.mouseEvent(with: .mouseMoved, location: mid, modifierFlags: [],
+                                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                                         windowNumber: ctrl.window?.windowNumber ?? 0, context: nil,
+                                                         eventNumber: 0, clickCount: 0, pressure: 0) {
+                            v.mouseMoved(with: move)
+                        }
+                        v.needsDisplay = true
+                    }
+                    return .object(["ok": .bool(true)])
+                }
+            },
+        ]
+        #else
+        return []
+        #endif
+    }
 }

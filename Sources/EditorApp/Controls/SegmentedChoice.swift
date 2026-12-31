@@ -73,8 +73,7 @@ final class SegmentedChoice: NSControl {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius + 1, yRadius: Theme.controlRadius + 1).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     func setIndicatorDot(_ on: Bool, at index: Int) {
         guard segments.indices.contains(index), segments[index].hasIndicatorDot != on else { return }

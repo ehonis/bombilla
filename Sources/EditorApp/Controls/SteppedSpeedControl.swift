@@ -51,6 +51,8 @@ final class SteppedSpeedControl: NSView, InspectorControl {
         slider.identifier = .init("speed")
         slider.setAccessibilityLabel("Speed")
         slider.valueFormatter = { "\(ControlDraw.format($0, decimals: 2))×" }
+        slider.setContentHuggingPriority(.init(100), for: .horizontal)
+        slider.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         slider.target = self
         slider.action = #selector(sliderMoved)
 
@@ -58,6 +60,7 @@ final class SteppedSpeedControl: NSView, InspectorControl {
         numberField.setAccessibilityLabel("Speed value")
 
         quickStops.setAccessibilityLabel("Speed presets")
+        quickStops.setContentHuggingPriority(.init(100), for: .horizontal)
         quickStops.onSelect = { [weak self] idx in
             guard let self, Self.presets.indices.contains(idx) else { return }
             self.speed = Self.presets[idx]

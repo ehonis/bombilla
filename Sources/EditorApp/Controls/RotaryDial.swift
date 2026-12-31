@@ -46,8 +46,7 @@ final class RotaryDial: NSControl, InspectorControl, Hovering {
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled }
     override var intrinsicContentSize: NSSize { NSSize(width: 30, height: 30) }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }

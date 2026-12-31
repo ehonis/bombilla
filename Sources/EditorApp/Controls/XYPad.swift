@@ -40,8 +40,7 @@ final class XYPad: NSControl, InspectorControl, Hovering {
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled }
     override var intrinsicContentSize: NSSize { NSSize(width: 72, height: 72) }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }

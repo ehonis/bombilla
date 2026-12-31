@@ -9,7 +9,7 @@ extension ClipInspectorView {
     func buildCovers(_ clip: Clip, _ asset: MediaAsset) {
         guard let p = project, asset.layer == nil else { return }
         let covers = p.covers.filter { $0.asset == asset.id }
-        let sec = FoldingSection(key: "clip.covers", title: "Cover a face", symbol: "face.dashed", defaultOpen: true, showDivider: true)
+        let sec = FoldingSection(key: "clip.covers", title: "Cover a face", defaultOpen: true, showDivider: true)
         sec.isDirty = !covers.isEmpty
 
         let actionBar = NSStackView(views: [

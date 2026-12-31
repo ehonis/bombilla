@@ -133,7 +133,7 @@ final class ClipInspectorView: ControlPanel {
 
         // Speed: shown for footage, audio, and timed code layers; hidden on still images & native text/shape layers
         if !asset.isImage, !isNativeLayer {
-            let speedSec = FoldingSection(key: "clip.speed", title: "Speed", symbol: "gauge.with.needle", defaultOpen: !isCodeLayer, showDivider: asset.layer != nil) { [weak self] in
+            let speedSec = FoldingSection(key: "clip.speed", title: "Speed", defaultOpen: !isCodeLayer, showDivider: asset.layer != nil) { [weak self] in
                 self?.run("clip.setSpeed", ["ids": self?.ids ?? .array([]), "speed": .number(1)])
             }
             speedSec.isDirty = abs(clip.speed - 1) > 0.005
@@ -155,7 +155,7 @@ final class ClipInspectorView: ControlPanel {
 
         // Sound (clips with audio)
         if asset.info.audio != nil {
-            let soundSec = FoldingSection(key: "clip.sound", title: "Sound", symbol: "speaker.wave.2", defaultOpen: true, showDivider: true) { [weak self] in
+            let soundSec = FoldingSection(key: "clip.sound", title: "Sound", defaultOpen: true, showDivider: true) { [weak self] in
                 guard let self else { return }
                 self.run("clip.setAudio", ["ids": self.ids, "gainDB": .number(0), "fadeIn": .number(0), "fadeOut": .number(0), "muted": .bool(false)])
             }
@@ -183,7 +183,7 @@ final class ClipInspectorView: ControlPanel {
         if asset.info.video != nil, !isNativeLayer {
             let tr = clip.transform
             let hasCrop = tr.cropLeft > 0.001 || tr.cropRight > 0.001 || tr.cropTop > 0.001 || tr.cropBottom > 0.001
-            let fitSec = FoldingSection(key: "clip.crop", title: "Fit and crop", symbol: "crop", defaultOpen: !isCodeLayer || hasCrop, showDivider: true) { [weak self] in
+            let fitSec = FoldingSection(key: "clip.crop", title: "Fit and crop", defaultOpen: !isCodeLayer || hasCrop, showDivider: true) { [weak self] in
                 guard let self else { return }
                 self.run("clip.setTransform", ["ids": self.ids, "fit": .string("fit"), "cropLeft": .number(0), "cropRight": .number(0), "cropTop": .number(0), "cropBottom": .number(0)])
             }
@@ -220,8 +220,9 @@ final class ClipInspectorView: ControlPanel {
             func cropField(_ key: String, _ title: String, _ value: Double) -> NSView {
                 let l = label(title)
                 l.font = Theme.small
-                l.widthAnchor.constraint(equalToConstant: 42).isActive = true
-                let f = ScrubNumberField(value: (value * 100).rounded(), range: 0...90, step: 1, unit: "%", width: 52)
+                l.widthAnchor.constraint(equalToConstant: 44).isActive = true
+                let f = ScrubNumberField(value: (value * 100).rounded(), range: 0...90, step: 1, unit: "%", width: 58)
+                f.shy = false
                 f.defaultValue = 0
                 f.setAccessibilityLabel("Crop \(title.lowercased())")
                 f.identifier = .init(key)
@@ -250,8 +251,12 @@ final class ClipInspectorView: ControlPanel {
                 pair.alignment = .centerY
                 return pair
             }
-            let r1 = NSStackView(views: [cropField("cropLeft", "Left", tr.cropLeft), NSView(), cropField("cropRight", "Right", tr.cropRight)])
-            let r2 = NSStackView(views: [cropField("cropTop", "Top", tr.cropTop), NSView(), cropField("cropBottom", "Bottom", tr.cropBottom)])
+            let r1 = NSStackView(views: [cropField("cropLeft", "Left", tr.cropLeft), cropField("cropRight", "Right", tr.cropRight)])
+            let r2 = NSStackView(views: [cropField("cropTop", "Top", tr.cropTop), cropField("cropBottom", "Bottom", tr.cropBottom)])
+            r1.distribution = .fillEqually
+            r2.distribution = .fillEqually
+            r1.spacing = 12
+            r2.spacing = 12
             let grid = NSStackView(views: [r1, r2])
             grid.orientation = .vertical
             grid.alignment = .leading
@@ -266,7 +271,7 @@ final class ClipInspectorView: ControlPanel {
 
         // Slip and replace (single non-image, non-native clip)
         if count == 1, !asset.isImage, !isNativeLayer {
-            let slipSec = FoldingSection(key: "clip.slip", title: "Slip and replace", symbol: "film.stack", defaultOpen: false, showDivider: true)
+            let slipSec = FoldingSection(key: "clip.slip", title: "Slip and replace", defaultOpen: false, showDivider: true)
             let offsetLabel = NSTextField(labelWithString: String(format: "%.2fs", clip.sourceStart.seconds))
             offsetLabel.font = Theme.digits(11, .medium)
             offsetLabel.textColor = Theme.quiet
@@ -300,7 +305,7 @@ final class ClipInspectorView: ControlPanel {
 
         // Person matte (footage only)
         if isFootage, !asset.isImage {
-            let matteSec = FoldingSection(key: "clip.matte", title: "Person cut-out", symbol: "person.crop.rectangle", defaultOpen: asset.matte != nil, showDivider: true)
+            let matteSec = FoldingSection(key: "clip.matte", title: "Person cut-out", defaultOpen: asset.matte != nil, showDivider: true)
             matteSec.isDirty = asset.matte != nil
             let seg = SegmentedChoice(segments: [
                 SegmentedChoice.Segment("Off"),
@@ -342,7 +347,7 @@ final class ClipInspectorView: ControlPanel {
         let name = track?.name ?? "main track"
         let openByDefault = clip == nil || asset?.info.video == nil
         let sec = FoldingSection(key: "clip.trackSound", title: track?.kind == .audio ? "Sound on \(name)" : "Main track sound",
-                                 symbol: "waveform", defaultOpen: openByDefault, showDivider: true)
+                                 defaultOpen: openByDefault, showDivider: true)
         sec.add(NSStackView(views: [button("Find pauses", #selector(findSilence)), button("Remove pauses", #selector(applySilence)), button("Close gaps", #selector(closeGaps))]))
         sec.add(NSStackView(views: [button("Even loudness", #selector(normalize)), button("Measure", #selector(loudness)), button("Soften cuts", #selector(joinFades))]))
         addFull(sec)

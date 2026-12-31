@@ -862,10 +862,12 @@ final class PictureOverlay: NSView {
         }
         for o in outlines where o.part != .clip {
             let xs = o.corners.map(\.x), ys = o.corners.map(\.y)
-            addCursorRect(CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!).intersection(bounds), cursor: .openHand)
+            let r = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!).intersection(bounds)
+            if !r.isNull && !r.isEmpty { addCursorRect(r, cursor: .openHand) }
         }
         if let rh = rotateHandlePoint {
-            addCursorRect(CGRect(x: rh.x - 10, y: rh.y - 10, width: 20, height: 20).intersection(bounds), cursor: .pointingHand)
+            let r = CGRect(x: rh.x - 10, y: rh.y - 10, width: 20, height: 20).intersection(bounds)
+            if !r.isNull && !r.isEmpty { addCursorRect(r, cursor: .pointingHand) }
         }
     }
 }

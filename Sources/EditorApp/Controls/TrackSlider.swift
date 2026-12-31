@@ -64,10 +64,9 @@ final class TrackSlider: NSSlider, InspectorControl {
 
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled }
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 22) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 120, height: 22) }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

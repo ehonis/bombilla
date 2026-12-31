@@ -93,11 +93,12 @@ final class InspectorView: NSView {
         looksSection = FoldingSection(key: "color.looks", title: "Looks", defaultOpen: true, showDivider: false, trailing: headerRight) { [weak self] in
             self?.resetLook()
         }
-        let save = button("Save look…", #selector(saveProfile)), reset = button("Reset all", #selector(resetLook))
+        let save = button("Save…", #selector(saveProfile)), reset = button("Reset", #selector(resetLook))
         let keep = NSStackView(views: [save, reset])
         keep.spacing = 6
         looksSection.add(gallery)
         looksSection.add(keep)
+        looksSection.body.spacing = 6
         gallery.widthAnchor.constraint(equalTo: looksSection.body.widthAnchor).isActive = true
 
         inputPopup.toolTip = "How the camera recorded color. It holds for every clip of that file and comes before the look"
@@ -178,7 +179,7 @@ final class InspectorView: NSView {
         let grainCard = groupCard("Grain", sliders: ["grain", "grainSize", "grainColor"])
         let glowCard = groupCard("Glow", sliders: ["glow", "glowThreshold", "glowSize"])
         glowTint.onChange = { [weak self] hex, final in self?.tintChanged(hex, final: final) }
-        glowTintRow = ParameterRow(label: "Glow color", control: glowTint) { [weak self] in
+        glowTintRow = ParameterRow(label: "Glow color", labelWidth: 102, control: glowTint) { [weak self] in
             self?.tintChanged(Look.neutral.glowTint, final: true)
         }
         if let stack = glowCard.subviews.first as? NSStackView {
@@ -379,7 +380,7 @@ final class InspectorView: NSView {
         field.follow(s, unit: unit, step: 1, width: 46)
         field.setAccessibilityLabel("\(Self.display(name)) value")
 
-        let row = ParameterRow(label: Self.display(name), symbol: Self.symbol(for: name), labelWidth: 92, control: s, number: field) { [weak self] in
+        let row = ParameterRow(label: Self.display(name), symbol: Self.symbol(for: name), labelWidth: 102, control: s, number: field) { [weak self] in
             guard let self else { return }
             s.doubleValue = start
             field.value = start
@@ -419,8 +420,10 @@ final class InspectorView: NSView {
                               NSColor(srgbRed: 0.45, green: 0.72, blue: 0.92, alpha: 1)])
         case "glowThreshold":
             return .gradient([NSColor(white: 0.20, alpha: 1), NSColor(white: 0.88, alpha: 1)])
-        case "sharpen", "noiseReduction", "vignette", "grain", "grainSize", "glow", "glowSize", "lutAmount":
+        case "sharpen", "noiseReduction", "vignette", "grain", "grainSize", "glow":
             return .unipolar
+        case "glowSize", "lutAmount":
+            return .neutral
         default:
             return .neutral
         }
