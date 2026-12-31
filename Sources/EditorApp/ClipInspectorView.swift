@@ -24,6 +24,11 @@ final class ClipInspectorView: ControlPanel {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        owner?.playerView.overlay.onModeChange = { [weak self] in self?.refresh() }
+    }
+
     func update(project p: Project?, selection: [EntityID]) {
         project = p
         self.selection = selection

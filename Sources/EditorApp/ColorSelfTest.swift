@@ -64,6 +64,15 @@ extension MainWindowController {
         ok = await until { await self.currentProject()?.media.first { $0.id == main.asset }?.input == nil }
         check("and as normal again", ok, "")
         check("the looks that come with the app are in the preset list", inspector.gallery.names.contains("Last light"), inspector.gallery.names.joined(separator: ","))
+
+        // Control kit: HSL ColorBandPicker, changed-dot reset, and log2 scale mapping.
+        inspector.showTab("HSL")
+        let picker = inspector.allSubviews.compactMap { $0 as? ColorBandPicker }.first
+        check("HSL tab uses ColorBandPicker with 8 color bands", picker != nil && HSLBand.allCases.count == 8, "")
+        let logTest = TrackSlider(value: 1, minValue: 0.1, maxValue: 4, target: nil, action: nil)
+        logTest.style = .log2(center: 1)
+        check("log2 TrackSlider centers 1.0 at 50% of the track", abs(logTest.fraction(for: 1) - 0.5) < 0.001 && abs(logTest.value(for: 0.5) - 1) < 0.001, "\(logTest.fraction(for: 1))")
+
         _ = try await call("look.remove", ["id": .string("look_selftest")])
         inspector.showTab("Adjust")
     }
