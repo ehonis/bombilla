@@ -352,7 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let book = AccountBook(directory: settings.directory)
         #if DEBUG
         // Pretended platforms, to look at the app without an account; "connected" signs in to each.
-        if let how = ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"] {
+        if let how = ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"], settings.directory != UserSettingsStore.usualDirectory {
             let fake = FakePlatforms()
             let model = AccountsModel(Accounts(book: book, secrets: MemorySecrets(), fake: fake)) { await fake.browser($0) }
             if how == "connected" {

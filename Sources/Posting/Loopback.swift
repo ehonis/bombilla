@@ -18,7 +18,7 @@ final class Loopback: @unchecked Sendable {
         listener = try NWListener(using: p)
     }
 
-    /// The port it listens on.
+    /// Returns the free port it was given.
     func start() async throws -> UInt16 {
         listener.newConnectionHandler = { [weak self] c in
             guard let self else { return c.cancel() }
@@ -27,11 +27,11 @@ final class Loopback: @unchecked Sendable {
         }
         return try await withCheckedThrowingContinuation { done in
             nonisolated(unsafe) var told = false
-            listener.stateUpdateHandler = { [listener] s in
-                guard !told else { return }
+            listener.stateUpdateHandler = { [weak listener] s in
+                guard !told, let listener else { return }
                 switch s {
                 case .ready: told = true; done.resume(returning: listener.port?.rawValue ?? 0)
-                case .failed, .waiting: told = true; done.resume(throwing: PostProblem(.network, "Bombilla could not listen for the browser on this Mac"))
+                case .failed, .waiting: told = true; listener.cancel(); done.resume(throwing: PostProblem(.network, "Bombilla could not listen for the browser on this Mac"))
                 case .cancelled: told = true; done.resume(throwing: CancellationError())
                 default: break
                 }
@@ -79,7 +79,7 @@ final class Loopback: @unchecked Sendable {
         // Any page in the browser can call this address. Only the sign-in we
         // started knows the state; the rest is ignored and the wait goes on.
         guard query["state"] == state else { return reply(c, "400 Bad Request", "This is not the sign-in Bombilla started") }
-        reply(c, "200 OK", query["code"] == nil ? "Not signed in. Go back to Bombilla" : "Signed in. Go back to Bombilla")
+        reply(c, "200 OK", query["code"] == nil ? "Not signed in. Go back to Bombilla" : "Thank you. Go back to Bombilla")
         finish(.success(query))
     }
 

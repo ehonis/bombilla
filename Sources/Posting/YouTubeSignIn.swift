@@ -10,7 +10,7 @@ struct YouTubeSignIn: SignIn {
             "client_id": app.id, "redirect_uri": redirect, "response_type": "code", "scope": Platform.youtube.scopes.joined(separator: " "),
             "state": state, "code_challenge": Nonce.base64url(Nonce.sha256(verifier)), "code_challenge_method": "S256",
             // Without these a second sign-in gives no refresh token.
-            "access_type": "offline", "prompt": "consent",
+            "access_type": "offline", "prompt": "consent select_account",
         ])
     }
 
@@ -56,10 +56,10 @@ struct YouTubeSignIn: SignIn {
     static func problem(_ r: Reply) -> PostProblem {
         let e = r.json["error"], reason = e?["errors"]?.arrayValue?.first?["reason"]?.stringValue ?? "", why = e?["message"]?.stringValue ?? "status \(r.status)"
         switch (r.status, reason) {
-        case (401, _): return PostProblem(.signIn, "YouTube ended the sign-in. Connect again")
         case (_, "insufficientPermissions"): return PostProblem(.permission, "YouTube was connected without a permission it needs. Connect again and leave every box ticked")
         case (_, "accessNotConfigured"): return PostProblem(.refused, "YouTube Data API v3 is off in your Google project. Turn it on, wait a few minutes and try again")
         case (_, "youtubeSignupRequired"): return PostProblem(.refused, "this Google account has no YouTube channel yet. Create one on youtube.com")
+        case (401, _): return PostProblem(.signIn, "YouTube ended the sign-in. Connect again")
         case (_, "uploadLimitExceeded"): return PostProblem(.refused, "this channel has uploaded as many videos as YouTube allows for now. Try again tomorrow")
         case (_, "quotaExceeded"), (_, "dailyLimitExceeded"): return PostProblem(.refused, "your Google project has used up today's allowance. It starts again at midnight Pacific time")
         case (429, _), (500..., _): return PostProblem(.busy, "YouTube is busy: \(why)")

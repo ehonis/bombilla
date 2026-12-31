@@ -84,6 +84,8 @@ struct Tokens: Codable, Sendable, Equatable {
     var access: String
     var refresh: String?
     var expires: Date?
-    /// Instagram: the login the Page's own token came from, to end it at sign-out.
+    /// Instagram: the Facebook login the Page's own token came from, to end it
+    /// at sign-out, and whose it is. One login can serve several accounts.
     var login: String?
+    var person: String?
 }

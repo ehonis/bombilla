@@ -10,6 +10,8 @@ struct TikTokSignIn: SignIn {
             "client_key": app.id, "redirect_uri": redirect, "response_type": "code", "scope": Platform.tiktok.scopes.joined(separator: ","), "state": state,
             // In hex, unlike everyone else's base64.
             "code_challenge": Nonce.sha256(verifier).map { String(format: "%02x", $0) }.joined(), "code_challenge_method": "S256",
+            // Shows its page even to someone signed in there, so another account can be chosen.
+            "disable_auto_auth": "1",
         ])
     }
 
@@ -32,6 +34,7 @@ struct TikTokSignIn: SignIn {
         switch e {
         case "invalid_grant": throw PostProblem(.signIn, "TikTok ended the sign-in. Connect again")
         case "invalid_client": throw PostProblem(.signIn, "TikTok does not know this Client key and secret. Check them under Accounts: a sandbox has its own")
+        case "server_error", "temporarily_unavailable": throw PostProblem(.busy, "TikTok is busy: \(why)")
         default: throw PostProblem(r.status >= 500 || r.status == 429 ? .busy : .refused, "TikTok did not sign you in: \(why)")
         }
     }
@@ -43,9 +46,10 @@ struct TikTokSignIn: SignIn {
     }
 
     func revoke(_ t: Tokens, _ app: AppKeys?, _ web: any Transport) async throws {
-        guard let app else { return }
+        guard let app else { throw PostProblem(.signIn, "no app key") }
         let r = try await web.post("\(Self.api)/oauth/revoke/", form: ["client_key": app.id, "client_secret": app.secret, "token": t.access])
-        guard r.ok else { throw PostProblem(.busy, "status \(r.status)") }
+        // It answers 200 to a refusal too, with the reason inside.
+        guard r.ok, r.json["error"] == nil else { throw PostProblem(.busy, "status \(r.status)") }
     }
 
     /// An error of TikTok's API, in words that say what to do.

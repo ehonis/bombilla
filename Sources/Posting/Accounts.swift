@@ -84,8 +84,17 @@ protocol SignIn: Sendable {
     func exchange(_ code: String, _ app: AppKeys, redirect: String, verifier: String, _ web: any Transport) async throws -> (Tokens, granted: Set<String>?)
     /// Who that is. Instagram: one for each linked account.
     func who(_ t: Tokens, _ web: any Transport) async throws -> [(remote: String, name: String, handle: String?, tokens: Tokens)]
+    /// The names of an account that is still good; an error says why it is not.
+    func look(_ remote: String, _ t: Tokens, _ web: any Transport) async throws -> (name: String, handle: String?)
     func refresh(_ t: Tokens, _ app: AppKeys, _ web: any Transport) async throws -> Tokens
     func revoke(_ t: Tokens, _ app: AppKeys?, _ web: any Transport) async throws
+}
+
+extension SignIn {
+    func look(_ remote: String, _ t: Tokens, _ web: any Transport) async throws -> (name: String, handle: String?) {
+        guard let me = try await who(t, web).first(where: { $0.remote == remote }) else { throw PostProblem(.signIn, "Another account answers for this sign-in now. Connect again") }
+        return (me.name, me.handle)
+    }
 }
 
 extension Platform {
@@ -105,6 +114,8 @@ public actor Accounts {
     nonisolated let secrets: any SecretStore
     nonisolated let web: any Transport
     private var refreshing: [String: Task<Tokens, Error>] = [:]
+    /// Counts sign-outs, so a sign-in still under way does not bring the account back.
+    private var signOuts: [Platform: Int] = [:]
 
     init(book: AccountBook, secrets: any SecretStore, web: any Transport) {
         (self.book, self.secrets, self.web) = (book, secrets, web)
@@ -120,11 +131,16 @@ public actor Accounts {
     public func setApp(_ p: Platform, id: String, secret: String) throws {
         let id = id.trimmingCharacters(in: .whitespacesAndNewlines), secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, !secret.isEmpty else { throw PostProblem(.refused, "Fill in both: \(p.keyNames.id) and \(p.keyNames.secret)") }
+        // A sign-in belongs to the app it was made with and cannot be renewed with another.
+        if let old = try book.app(p), old != id, try book.accounts().contains(where: { $0.platform == p }) {
+            throw PostProblem(.refused, "Sign out of \(p.name) first: your sign-in belongs to the other app")
+        }
         try secrets.set(Self.key(p), AppKeys(id: id, secret: secret))
         try book.change { $0.apps[p.rawValue] = id }
     }
 
     public func forgetApp(_ p: Platform) throws {
+        guard try !book.accounts().contains(where: { $0.platform == p }) else { throw PostProblem(.refused, "Sign out of \(p.name) first") }
         try secrets.remove(Self.key(p))
         try book.change { $0.apps[p.rawValue] = nil }
     }
@@ -140,10 +156,10 @@ public actor Accounts {
     /// Signing in to an account that is there already renews it.
     @discardableResult
     public func connect(_ p: Platform, timeout: Double = 300, open: @Sendable (URL) async -> Void) async throws -> [Account] {
-        let app = try app(p), state = Nonce.make(), verifier = Nonce.make()
+        let app = try app(p), state = Nonce.make(), verifier = Nonce.make(), before = signOuts[p]
         let browser = try Loopback(state: state)
-        let redirect = p.redirect(port: try await browser.start())
         defer { browser.stop() }
+        let redirect = p.redirect(port: try await browser.start())
         await open(p.signIn.page(app, redirect: redirect, state: state, verifier: verifier))
         let answer = try await browser.answer(timeout: timeout)
         guard let code = answer["code"], !code.isEmpty else {
@@ -152,16 +168,16 @@ public actor Accounts {
             throw PostProblem(.refused, "\(p.name) did not sign you in" + (why.isEmpty ? "" : ": \(why)"))
         }
         let (tokens, granted) = try await p.signIn.exchange(code, app, redirect: redirect, verifier: verifier, web)
-        return try await add(p, tokens, granted: granted)
-    }
-
-    private func add(_ p: Platform, _ tokens: Tokens, granted: Set<String>?) async throws -> [Account] {
         let missing = granted.map { g in p.scopes.filter { !g.contains($0) } } ?? []
-        // Without the permission to see who it is there is nobody to list.
         let people: [(remote: String, name: String, handle: String?, tokens: Tokens)]
         do { people = try await p.signIn.who(tokens, web) } catch let e as PostProblem where !missing.isEmpty && e.kind != .network {
             throw PostProblem(.permission, "\(p.name) signed you in without all permissions. Connect again and leave every box ticked. Missing: \(Self.short(missing))")
         }
+        guard !Task.isCancelled, signOuts[p] == before else { throw CancellationError() }
+        return try add(p, people, missing: missing)
+    }
+
+    private func add(_ p: Platform, _ people: [(remote: String, name: String, handle: String?, tokens: Tokens)], missing: [String]) throws -> [Account] {
         var out: [Account] = []
         for who in people {
             let old = try book.accounts().first { $0.platform == p && $0.remote == who.remote }
@@ -183,13 +199,21 @@ public actor Accounts {
     @discardableResult
     public func signOut(_ id: String) async throws -> String? {
         guard let a = try book.account(id) else { return nil }
+        signOuts[a.platform, default: 0] += 1
         let tokens = try secrets.value(Self.key(id), Tokens.self)
         try secrets.remove(Self.key(id))
         try book.change { $0.accounts.removeAll { $0.id == id } }
-        // One Facebook login serves every linked Instagram account.
-        if a.platform == .instagram, try book.accounts().contains(where: { $0.platform == .instagram }) { return nil }
-        guard let tokens else { return nil }
-        do { try await a.platform.signIn.revoke(tokens, try? app(a.platform), web); return nil } catch {
+        guard var tokens else { return nil }
+        if let person = tokens.person {
+            let others = try book.accounts().filter { $0.platform == a.platform }.compactMap { try secrets.value(Self.key($0.id), Tokens.self)?.person }
+            if others.contains(person) { return nil }
+        }
+        do {
+            let app = try? app(a.platform)
+            if let app, let e = tokens.expires, e.timeIntervalSinceNow < 60 { tokens = try await a.platform.signIn.refresh(tokens, app, web) }
+            try await a.platform.signIn.revoke(tokens, app, web)
+            return nil
+        } catch {
             return "Signed out here. \(a.platform.name) did not answer, so Bombilla may still be listed among the apps in your \(a.platform.name) settings"
         }
     }
@@ -206,38 +230,40 @@ public actor Accounts {
         let task = Task { [secrets, web] in
             let app = try app(a.platform)
             let new = try await a.platform.signIn.refresh(t, app, web)
-            // Kept only while the account is still there: it may have been signed out meanwhile.
-            guard try book.account(id) != nil else { throw PostProblem(.signIn, "this account was signed out") }
+            // The person may have signed out or in again meanwhile: what they did last counts.
+            guard let now = try secrets.value(Self.key(id), Tokens.self) else { throw PostProblem(.signIn, "this account was signed out") }
+            guard now == t else { return now }
             try secrets.set(Self.key(id), new)
             return new
         }
         refreshing[id] = task
         defer { refreshing[id] = nil }
         do { return try await task.value } catch let e as PostProblem {
-            if e.kind == .signIn { try? ended(id, e.message) }
+            if e.kind == .signIn { try? mark(a, .expired, e.message) }
             throw e
         }
     }
 
-    /// The platform refused the sign-in: say so wherever the account is shown.
-    func ended(_ id: String, _ why: String) throws {
-        try book.update(id) { ($0.state, $0.problem) = (.expired, why) }
+    /// Says what is wrong with an account wherever it is shown, unless the
+    /// person has signed in again since `seen`.
+    func mark(_ seen: Account, _ state: Account.State, _ why: String?) throws {
+        try book.update(seen.id) { if $0.connected == seen.connected { ($0.state, $0.problem) = (state, why) } }
     }
 
-    /// Asks each platform who is signed in, so the list tells the truth: names
-    /// are renewed, ended sign-ins are marked. An unreachable platform changes nothing.
+    /// Asks each platform whether its sign-ins still hold. An unreachable
+    /// platform changes nothing.
     public func check() async {
         for a in (try? book.accounts()) ?? [] where a.state != .missingPermission {
             do {
-                let t = try await tokens(a.id)
-                let people = try await a.platform.signIn.who(t, web)
-                let me = people.first { $0.remote == a.remote }
-                try book.update(a.id) {
-                    if let me { ($0.name, $0.handle) = (me.name, me.handle) }
-                    ($0.state, $0.problem) = (.connected, nil)
+                let me = try await a.platform.signIn.look(a.remote, try await tokens(a.id), web)
+                try book.update(a.id) { ($0.name, $0.handle) = (me.name, me.handle) }
+                try mark(a, .connected, nil)
+            } catch let e as PostProblem {
+                switch e.kind {
+                case .signIn, .refused: try? mark(a, .expired, e.message)
+                case .permission: try? mark(a, .missingPermission, e.message)
+                case .network, .busy, .keychain, .cancelled: break
                 }
-            } catch let e as PostProblem where e.kind == .signIn {
-                try? ended(a.id, e.message)
             } catch {}
         }
     }

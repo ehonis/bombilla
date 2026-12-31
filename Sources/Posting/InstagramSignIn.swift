@@ -23,21 +23,22 @@ struct InstagramSignIn: SignIn {
         // 60-day one has no end date, so there is nothing to renew.
         let second = try await web.get("\(Self.graph)/oauth/access_token", ["grant_type": "fb_exchange_token", "client_id": app.id, "client_secret": app.secret, "fb_exchange_token": short])
         guard let long = second.json["access_token"]?.stringValue else { throw Self.problem(second) }
+        let me = try await web.get("\(Self.graph)/me", ["fields": "id"], bearer: long)
+        guard let person = me.json["id"]?.stringValue else { throw Self.problem(me) }
         let p = try await web.get("\(Self.graph)/me/permissions", bearer: long)
         guard p.ok else { throw Self.problem(p) }
         let granted = (p.json["data"]?.arrayValue ?? []).filter { $0["status"]?.stringValue == "granted" }.compactMap { $0["permission"]?.stringValue }
-        return (Tokens(access: long, login: long), Set(granted))
+        return (Tokens(access: long, login: long, person: person), Set(granted))
     }
 
     func who(_ t: Tokens, _ web: any Transport) async throws -> [(remote: String, name: String, handle: String?, tokens: Tokens)] {
-        // `check` comes with the Page's own token, sign-in with the person's: both reach the Pages of the login.
-        let r = try await web.get("\(Self.graph)/me/accounts", ["fields": "name,access_token,instagram_business_account{id,username,name}", "limit": "100"], bearer: t.login ?? t.access)
+        let r = try await web.get("\(Self.graph)/me/accounts", ["fields": "name,access_token,instagram_business_account{id,username,name}", "limit": "100"], bearer: t.access)
         guard r.ok else { throw Self.problem(r) }
         let pages = r.json["data"]?.arrayValue ?? []
         let linked = pages.compactMap { p -> (remote: String, name: String, handle: String?, tokens: Tokens)? in
             guard let ig = p["instagram_business_account"], let id = ig["id"]?.stringValue, let token = p["access_token"]?.stringValue else { return nil }
             let user = ig["username"]?.stringValue
-            return (id, ig["name"]?.stringValue ?? user ?? "Instagram", user.map { "@\($0)" }, Tokens(access: token, login: t.login))
+            return (id, ig["name"]?.stringValue ?? user ?? "Instagram", user.map { "@\($0)" }, Tokens(access: token, login: t.login, person: t.person))
         }
         guard !linked.isEmpty else {
             throw PostProblem(.refused, pages.isEmpty
@@ -45,6 +46,13 @@ struct InstagramSignIn: SignIn {
                 : "no Instagram account is linked to your Page. In Instagram choose a Creator or Business account, link it in the Page's settings, and connect again")
         }
         return linked
+    }
+
+    /// With the Page's own token: the login it came from ends after 60 days, and the Page's token does not.
+    func look(_ remote: String, _ t: Tokens, _ web: any Transport) async throws -> (name: String, handle: String?) {
+        let r = try await web.get("\(Self.graph)/\(remote)", ["fields": "username,name"], bearer: t.access)
+        guard r.ok, let user = r.json["username"]?.stringValue else { throw Self.problem(r) }
+        return (r.json["name"]?.stringValue ?? user, "@\(user)")
     }
 
     func refresh(_ t: Tokens, _ app: AppKeys, _ web: any Transport) async throws -> Tokens { t }
@@ -55,7 +63,7 @@ struct InstagramSignIn: SignIn {
         r.httpMethod = "DELETE"
         r.setValue("Bearer \(login)", forHTTPHeaderField: "Authorization")
         let reply = try await web.send(r, body: nil, sent: nil)
-        guard reply.ok || Self.problem(reply).kind == .signIn else { throw PostProblem(.busy, "status \(reply.status)") }
+        guard reply.ok else { throw PostProblem(.busy, "status \(reply.status)") }
     }
 
     /// An error of the Graph API, in words that say what to do.
@@ -65,7 +73,7 @@ struct InstagramSignIn: SignIn {
         switch code {
         case 190, 102, 463, 467: return PostProblem(.signIn, "Meta ended the sign-in. Connect again")
         case 10, 200...299: return PostProblem(.permission, "Meta says a permission is missing. Connect again and allow everything. \(why)")
-        case 101: return PostProblem(.signIn, "Meta does not know this App ID and secret. Check them under Accounts")
+        case 101, 1 where why.contains("client secret"): return PostProblem(.signIn, "Meta does not know this App ID and secret. Check them under Accounts")
         case 1, 2, 4, 17, 32, 613: return PostProblem(.busy, "Instagram is busy: \(why)")
         case 9: return PostProblem(.refused, "Instagram allows 100 posts in 24 hours through apps, and that is used up")
         default: return PostProblem(r.status >= 500 ? .busy : .refused, "Instagram said: \(why.isEmpty ? "status \(r.status)" : why)")

@@ -11,14 +11,20 @@ public actor FakePlatforms: Transport {
     public private(set) var calls: [String] = []
     /// Permissions the person leaves out at sign-in.
     var refuses: Set<String> = []
-    /// Refresh tokens it no longer takes.
+    /// It no longer takes a refresh token or a Page's token.
     var ended = false
+    /// The 60 days of the Facebook login are over.
+    var loginEnded = false
+    /// Who is on Facebook, and the Instagram accounts linked to their Pages.
+    var person = "fb_1", linked = ["lantern"]
+    /// How long an answer to a renewal takes.
+    var slow = 0.0
     private var codes: [String: (challenge: String, redirect: String)] = [:]
     private var made = 0
 
     public init() {}
 
-    func set(refuses: Set<String> = [], ended: Bool = false) { (self.refuses, self.ended) = (refuses, ended) }
+    func set(_ change: @Sendable (isolated FakePlatforms) -> Void) { change(self) }
 
     private func key(_ what: String) -> String {
         made += 1
@@ -48,6 +54,7 @@ public actor FakePlatforms: Transport {
         case ("oauth2.googleapis.com", "/token"), ("open.tiktokapis.com", "/v2/oauth/token"):
             let google = host.hasPrefix("oauth2")
             if q["grant_type"] == "refresh_token" {
+                try await Task.sleep(nanoseconds: UInt64(slow * 1e9))
                 guard !ended, keys.contains(q["refresh_token"] ?? "") else { return Self.json(400, ["error": "invalid_grant", "error_description": "gone"]) }
             } else {
                 guard let c = codes.removeValue(forKey: q["code"] ?? ""), c.redirect == q["redirect_uri"] else { return Self.json(400, ["error": "invalid_grant", "error_description": "bad code"]) }
@@ -69,11 +76,18 @@ public actor FakePlatforms: Transport {
             }
             return Self.json(200, ["access_token": key("meta"), "expires_in": 5_184_000])
         case ("graph.facebook.com", "/\(InstagramSignIn.version)/me/permissions"):
-            if method == "DELETE" { return Self.json(200, ["success": true]) }
+            if method == "DELETE" { return loginEnded ? Self.json(400, ["error": ["code": 190, "message": "Session has expired"]]) : Self.json(200, ["success": true]) }
             return Self.json(200, ["data": Platform.instagram.scopes.map { ["permission": $0, "status": refuses.contains($0) ? "declined" : "granted"] }])
-        case ("graph.facebook.com", "/\(InstagramSignIn.version)/me/accounts"):
+        case ("graph.facebook.com", "/\(InstagramSignIn.version)/me"): return Self.json(200, ["id": person])
+        case ("graph.facebook.com", let path) where path.hasPrefix("/\(InstagramSignIn.version)/ig_"):
+            let name = String(path.split(separator: "/").last!.dropFirst(3))
             if ended { return Self.json(400, ["error": ["code": 190, "message": "Session has expired"]]) }
-            return Self.json(200, ["data": [["id": "1", "name": "Lantern", "access_token": key("page"), "instagram_business_account": ["id": "ig_lantern", "username": "lantern.street", "name": "Lantern Street"]]]])
+            guard linked.contains(name) else { return Self.json(400, ["error": ["code": 100, "message": "Unsupported get request. Object does not exist"]]) }
+            return Self.json(200, ["id": "ig_\(name)", "username": "\(name).street", "name": "\(name.capitalized) Street"])
+        case ("graph.facebook.com", "/\(InstagramSignIn.version)/me/accounts"):
+            return Self.json(200, ["data": linked.map { name -> [String: Any] in
+                ["id": "page_\(name)", "name": name, "access_token": key("page"), "instagram_business_account": ["id": "ig_\(name)", "username": "\(name).street", "name": "\(name.capitalized) Street"]]
+            }])
         default: return Self.json(404, ["error": ["message": "the fake has no \(url.path)"]])
         }
     }

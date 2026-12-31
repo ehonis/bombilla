@@ -60,12 +60,19 @@ final class AccountsModel {
         do {
             try await accounts.setApp(p, id: id, secret: secret)
             said[p] = nil
-            reload()
+            check()
             return true
         } catch { said[p] = "\(error)".capitalizedFirst; return false }
     }
 
+    func forget(_ p: Platform) async {
+        do { try await accounts.forgetApp(p); said[p] = nil } catch { said[p] = "\(error)".capitalizedFirst }
+        reload()
+    }
+
     func signOut(_ a: Account) {
+        if signingIn == a.platform { cancel() }
+        list.removeAll { $0.id == a.id }
         Task {
             do { said[a.platform] = try await accounts.signOut(a.id) } catch { said[a.platform] = "\(error)".capitalizedFirst }
             reload()
@@ -201,6 +208,7 @@ private struct SetupSteps: View {
                 Button("Save") {
                     Task { if await model.save(platform, id: id, secret: secret) { secret = ""; done() } }
                 }.soft(.main).disabled(id.isEmpty || secret.isEmpty)
+                if model.apps[platform] != nil { Button("Remove") { Task { await model.forget(platform); id = "" } }.soft() }
             }
         }
         .onAppear { id = model.apps[platform] ?? "" }

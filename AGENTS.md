@@ -73,8 +73,8 @@ scripts/install.sh              # the same, into /Applications
    footage, faces or client material in code, docs, tests, screenshots or
    commits. Test with generated media.
 9. **Keys stay in the Keychain, and only the person posts.** No tool, setting,
-   file or log holds a token or client secret, and nothing an agent can call
-   signs in or sends a post. A debug build with `BOMBILLA_FAKE_PLATFORMS=1` (or
+   file or log holds a key of the person's YouTube, Instagram or TikTok
+   accounts, and nothing an agent can call signs in or sends a post. A debug build with `BOMBILLA_FAKE_PLATFORMS=1` (or
    `connected`) and a `BOMBILLA_HOME` of its own shows both without an account.
 10. **Licenses.** MIT code may be borrowed with credit in `NOTICE`. No GPL or
    AGPL code.

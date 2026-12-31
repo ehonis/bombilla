@@ -328,15 +328,16 @@ and there is no server, so no client id or secret can come with the app.
 - **Staying signed in.** Google's and TikTok's short tokens are renewed when they
   are used and each time the app starts. TikTok's renewal ends the refresh
   token it was made with, so uploads running at once share one renewal. A
-  Page's token at Meta has no end date.
+  Page's token at Meta has no end date; the Facebook login it came from ends after
+  60 days, so accounts are checked with the Page's token.
 - **Instagram goes through Facebook Login.** Meta documents an upload from this
   Mac (`upload_type=resumable`) only for that login. With Instagram's own login
   the video must first be on a public address, and it is not ours to put there. The
   price is a Facebook Page linked to the account.
 - **The Keychain and signing.** macOS gives an item only to the program that made
-  it, known by its signature. `build-app.sh` signs with a certificate from the
-  keychain when there is one, so sign-ins survive an update. An ad-hoc build is asked about
-  again after each rebuild. The newer data-protection keychain needs a
+  it, known by its signature. `build-app.sh` signs with the certificate Xcode makes for an Apple
+  account when there is one, so sign-ins survive an update. An ad-hoc build, or one signed
+  with a certificate that has no team, can be asked about again after each rebuild. The newer data-protection keychain needs a
   provisioning profile, which a local build does not have.
 - **Errors** come from the platforms, so anything that looks like a key is cut
   out before a message is shown or saved. Redirects are never followed.

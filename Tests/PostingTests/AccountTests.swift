@@ -51,7 +51,7 @@ struct Desk {
 
     @Test(arguments: Platform.allCases) func aPermissionLeftOutIsNamed(_ p: Platform) async throws {
         let d = try Desk()
-        await d.fake.set(refuses: [p.scopes[1]])
+        await d.fake.set { $0.refuses = [p.scopes[1]] }
         let a = try await d.connect(p)
         #expect(a.state == .missingPermission)
         #expect(a.problem?.contains(p.scopes[1].split(separator: "/").last!) == true)
@@ -61,10 +61,10 @@ struct Desk {
     @Test(arguments: Platform.allCases) func anEndedSignInIsShown(_ p: Platform) async throws {
         let d = try Desk(), a = try await d.connect(p)
         try expire(d, a)
-        await d.fake.set(ended: true)
+        await d.fake.set { $0.ended = true }
         await d.accounts.check()
         #expect(try d.book.account(a.id)?.state == .expired)
-        await d.fake.set()
+        await d.fake.set { $0.ended = false }
         #expect(try await d.connect(p).id == a.id)
         #expect(try d.book.account(a.id)?.state == .connected)
     }
@@ -88,6 +88,96 @@ struct Desk {
         // And the new refresh token was kept: the old one is worth nothing now.
         try expire(d, a)
         #expect(try await d.accounts.tokens(a.id).access != all.first)
+    }
+
+    @Test func signingInAgainWinsOverARenewalUnderWay() async throws {
+        let d = try Desk(), a = try await d.connect(.youtube)
+        try expire(d, a)
+        await d.fake.set { ($0.slow, $0.ended) = (0.3, true) }
+        let late = Task { try? await d.accounts.tokens(a.id) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try await d.connect(.youtube)
+        let fresh = try d.secrets.value("account.\(a.id)", Tokens.self)
+        _ = await late.value
+        #expect(try d.book.account(a.id)?.state == .connected)
+        #expect(try d.secrets.value("account.\(a.id)", Tokens.self) == fresh)
+        // And one that works does not put back the older keys either.
+        try expire(d, a)
+        await d.fake.set { $0.ended = false }
+        let second = Task { try await d.accounts.tokens(a.id) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try await d.connect(.youtube)
+        let newest = try d.secrets.value("account.\(a.id)", Tokens.self)
+        #expect(try await second.value == newest)
+        #expect(try d.secrets.value("account.\(a.id)", Tokens.self) == newest)
+    }
+
+    @Test func signingOutEndsASignInUnderWay() async throws {
+        let d = try Desk(), a = try await d.connect(.youtube)
+        let again = Task { try await d.accounts.connect(.youtube, timeout: 10) { url in
+            _ = try? await d.accounts.signOut(a.id)
+            await d.fake.browser(url)
+        } }
+        await #expect(throws: CancellationError.self) { try await again.value }
+        #expect(try d.book.accounts().isEmpty)
+    }
+
+    @Test func anInstagramAccountOutlivesItsFacebookLogin() async throws {
+        let d = try Desk(), a = try await d.connect(.instagram)
+        await d.fake.set { $0.loginEnded = true }
+        await d.accounts.check()
+        #expect(try d.book.account(a.id)?.state == .connected)
+        // The login cannot be ended any more, and that is said.
+        #expect(try await d.accounts.signOut(a.id)?.contains("Signed out here") == true)
+    }
+
+    @Test func anUnlinkedInstagramAccountIsShown() async throws {
+        let d = try Desk()
+        await d.fake.set { $0.linked = ["lantern", "harbor"] }
+        try await d.connect(.instagram)
+        #expect(try d.book.accounts().count == 2)
+        await d.fake.set { $0.linked = ["lantern"] }
+        await d.accounts.check()
+        #expect(try d.book.accounts().map(\.state) == [.connected, .expired])
+    }
+
+    @Test func eachFacebookLoginIsEndedWithItsLastAccount() async throws {
+        let d = try Desk()
+        await d.fake.set { $0.linked = ["lantern", "harbor"] }
+        try await d.connect(.instagram)
+        await d.fake.set { ($0.person, $0.linked) = ("fb_2", ["meadow"]) }
+        try await d.connect(.instagram)
+        func ended() async -> Int { await d.fake.calls.filter { $0.hasPrefix("DELETE") }.count }
+        for (a, n) in zip(try d.book.accounts(), [0, 1, 2]) {
+            try await d.accounts.signOut(a.id)
+            #expect(await ended() == n)
+        }
+    }
+
+    @Test func signingOutWithAnOldTokenStillEndsIt() async throws {
+        let d = try Desk(), a = try await d.connect(.tiktok)
+        try expire(d, a)
+        #expect(try await d.accounts.signOut(a.id) == nil)
+        try await d.connect(.tiktok)
+        let b = try #require(try d.book.accounts().first)
+        try expire(d, b)
+        await d.fake.set { $0.ended = true }
+        #expect(try await d.accounts.signOut(b.id)?.contains("Signed out here") == true)
+    }
+
+    @Test func anotherDeveloperAppWaitsForTheSignOut() async throws {
+        let d = try Desk(), a = try await d.connect(.tiktok)
+        await #expect(throws: PostProblem.self) { try await d.accounts.setApp(.tiktok, id: "other", secret: "x") }
+        try await d.accounts.setApp(.tiktok, id: "app-tiktok", secret: "a new secret")
+        try await d.accounts.signOut(a.id)
+        try await d.accounts.setApp(.tiktok, id: "other", secret: "x")
+        try await d.accounts.forgetApp(.tiktok)
+        #expect(d.secrets.names.isEmpty)
+    }
+
+    @Test func aGoogleAccountWithoutAChannelIsTold() {
+        let r = FakePlatforms.json(401, ["error": ["message": "Unauthorized", "errors": [["reason": "youtubeSignupRequired"]]]])
+        #expect(YouTubeSignIn.problem(r).message.contains("no YouTube channel"))
     }
 
     @Test func onlyTheSignInWeStartedIsTaken() async throws {
