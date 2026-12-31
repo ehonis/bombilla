@@ -174,8 +174,9 @@ import Testing
         try await poster.send([all[1]])
         try await until { await d.fake.held > 0 }
         await poster.stop(all[1].parts[0].id)
+        // Only then does the line go on, or the upload could be through before it is stopped.
+        #expect(try await d.settled(poster, all[1].id).parts[0].state == .stopped)
         await d.fake.set { $0.hold = "" }
-        _ = try await d.settled(poster, all[1].id)
         await d.fake.set { $0.state = "deleted" }
         try await poster.send([all[2]])
         #expect(try await d.settled(poster, all[2].id).parts[0].state == .failed)
