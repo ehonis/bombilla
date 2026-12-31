@@ -190,6 +190,9 @@ extension TimelineView {
         if !plan.note.isEmpty { text.append(NSAttributedString(string: "  " + plan.note, attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(12)])) }
         let size = text.size(), icon = plan.refused == nil ? nil : Theme.symbol("lock.fill", 11, Theme.wrong), lead = icon.map { $0.size.width + 6 } ?? 0
         var box = NSRect(x: dragPoint.x + 14, y: dragPoint.y - 44, width: ceil(size.width) + lead + 20, height: ceil(size.height) + 10)
+        // Over the clip, not on it: its name stays readable.
+        let lane = plan.hand.first?.track ?? rows.first { r in r.track.clips.contains { plan.clips.contains($0.id) } }?.track.id
+        if let r = rows.first(where: { $0.track.id == lane }) { box.origin.y = min(box.minY, r.y - box.height - (plan.hand.isEmpty ? 4 : 9)) }
         box.origin.x = max(visibleRect.minX + header + 4, min(box.minX, visibleRect.maxX - box.width - 4))
         box.origin.y = min(max(visibleRect.minY + 2, box.minY), visibleRect.maxY - box.height - 2)
         let shape = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)

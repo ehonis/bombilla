@@ -258,7 +258,7 @@ extension MainWindowController {
     // MARK: self-test
 
     func call(_ name: String, _ args: [String: JSONValue]) async throws -> JSONValue {
-        guard let tool = runtime.tool(name) else { throw EditorError(.notFound, "no tool \(name)") }
+        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { throw EditorError(.notFound, "no tool \(name)") }
         return try await tool.call(runtime.editor, arguments: .object(args))
     }
 
@@ -890,6 +890,7 @@ extension MainWindowController {
             await runtime.player.reopen()
             check("a lost file is named and the rest still plays", runtime.player.built?.duration == (await currentProject()?.duration) && runtime.player.lastError?.contains(png.lastPathComponent) == true,
                   runtime.player.lastError ?? "")
+            try await testDrags(asset: EntityID(asset)) { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a color
             // set in the page and its save button (by id) set the accent, and

@@ -254,7 +254,7 @@ final class TimelineBar: NSView {
         landing.mode = mode
         guard magnet.image == nil || (magnet.state == .on) != snapping else { return }
         magnet.state = snapping ? .on : .off
-        magnet.image = Theme.symbol("magnet", 14, .medium, "Snapping")
+        magnet.image = Theme.symbol("align.horizontal.left", 14, .medium, "Snapping")
         magnet.toolTip = (snapping ? "Clips catch on edges, markers and the playhead (N)." : "Clips do not catch on edges (N).") + "\nHold ⌃ while dragging to move freely"
     }
 

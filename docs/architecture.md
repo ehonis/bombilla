@@ -893,16 +893,35 @@ window, or when the person allowed it.
   on displays that have it (preview range, above). Panels added later may use SwiftUI.
 - The MCP server runs inside the app, on the same open project. The window
   follows every change, whoever made it.
-- Dragging works out a command (`HandEdit`, pure and tested by itself), applies
-  it to a copy of the project and draws that copy; letting go applies the same
-  command to the project. What is shown while dragging is what happens, and a
+- Dragging works out commands (`HandEdit` for edges, `Landing` for clips that
+  are moved or come from the library or Finder; both pure and tested by
+  themselves), applies them to a copy of the project and draws that copy;
+  letting go applies the same commands to the project as one step. What is shown while dragging is what happens, and a
   drag never ends in an error. An agent's edit in the middle of a drag is
   taken into account, since the copy is made from the project as it is then.
 - On the main track the rest follows an edge and clips change places, so there
-  are no gaps to clean up. On other tracks clips stay where they are put. While
-  an edge is dragged the player shows the frame at that edge, from a
+  are no gaps to clean up. While an edge is dragged the player shows the frame at that edge, from a
   composition of that one clip made as long as its file, so no composition is
   built per mouse move.
+- **A clip that lands makes room or overwrites**, on every track, by the switch
+  on the timeline's bar (`timeline.landing`; ⌘ does the other one for one drag).
+  *Make room*: over the first half of a clip it goes before it, over the second
+  half after it, and later clips on that track move only as far as they must
+  (`PlacementMode.push`), so a title further on stays with its shot. ⌥ goes in
+  exactly at the mouse and splits the clip there. *Overwrite* cuts away what is
+  covered and moves nothing. Neither touches another track, except that clips
+  held by a marker follow it as always. Only the main track closes behind a clip
+  that leaves, and only when making room.
+- What makes way glides there in 0.14 s (`Glide`, off with Reduce Motion); the
+  project itself is never in between. A drag from outside has the same preview:
+  the file is read while it is held and is a clip of 3 s until then, and the
+  drag's own picture is hidden, since the clip is already drawn where it goes.
+- Over the top picture track or under the last sound track a new track opens. It
+  stays open for the rest of the drag, so the tracks do not jump; a file on its
+  way in from the library crosses the ruler, so there it opens only after 0.3 s.
+- Snapping (`timeline.snapping`, the button beside the switch, N) catches the
+  start or the end of what is held within 8 points; ⌃ skips it for one drag.
+  SF Symbols has no magnet, so its icon is two bars against a line.
 - On a paused picture the covers of the clip in the Clip panel and the selected
   clip have an outline with corners (`PictureOverlay`). Dragging works like on
   the timeline: a copy of the project is changed and shown, letting go sends
@@ -958,10 +977,10 @@ window, or when the person allowed it.
 - Timeline: track headers have lock, mute and hide buttons (double-click
   the name to rename); markers are flags in the ruler that edges snap to;
   ⌥-drag on the ruler marks a range that Delete removes from every track;
-  right-click menus on clips, headers, the ruler and markers. Files
-  dropped on the timeline go on that track at that time, footage dropped
-  on the picture to the end of the main track, pictures and sound to a free
-  overlay or audio track at the playhead.
+  right-click menus on clips, headers, the ruler and markers. Footage
+  dropped on the picture goes to the end of the main track, pictures and sound
+  to a free overlay or audio track at the playhead. Return or a double-click in
+  the library does the same at the playhead, with footage between the clips.
 - The inspector for effects and looks is generated from parameter schemas.
 - The keymap maps key chords to tools with fixed arguments; `$playhead` and
   `$selection` are filled in when the key is pressed. The default follows

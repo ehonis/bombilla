@@ -24,6 +24,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     private let playButton = PlayButton()
     private(set) lazy var topBar = TopBar(versions: versionTabs, agent: agentPill)
     let timelineBar = TimelineBar()
+    /// What `ui.dragTest` holds over the timeline.
+    var held: HandDrag?
     let rail = Rail(zip(MainWindowController.tabLabels, ["film.stack", "slider.horizontal.3", "camera.filters", "wand.and.rays", "paintpalette", "text.quote", "checklist"]).map { (title: $0, symbol: $1) })
     private let toast = Toast()
     private let welcome = Welcome()
@@ -450,7 +452,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     /// Clips copied with Cmd+C, pasted with Cmd+V.
     var copiedClips: [EntityID] = []
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
-    private(set) lazy var uiTools: [Tool] = appTools() + timelineTools() + [perfTool()]
+    private(set) lazy var uiTools: [Tool] = appTools() + timelineTools() + [perfTool(), dragTool()]
 
     /// What the color and effects panels act on: the selected clips, or with
     /// nothing selected the footage clip under the playhead on the topmost

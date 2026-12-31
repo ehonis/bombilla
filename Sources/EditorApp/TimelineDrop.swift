@@ -135,6 +135,7 @@ extension TimelineView {
         let at = dropPoint(), count = dragCount
         self.drop = nil
         // The result stays on screen until the project has it.
+        openLanes = []
         if var p = plan { p.hand = []; show(p, glides: true) }
         Task {
             await drop.reading?.value
@@ -195,7 +196,7 @@ extension TimelineView {
             return out
         }
         let at = dropPoint(), length = p.usualLength(of: first.asset), clips = Set(drop.items.map(\.clip))
-        // The files as they are held, for a place that does not take them where the mouse is.
+        // The files as they are held, over a track that does not take them.
         func hand(_ track: EntityID, in q: Project) -> [Held] {
             var start = at.want
             return drop.items.filter { $0.sound == first.sound }.map { i in
@@ -220,7 +221,6 @@ extension TimelineView {
         let landed = done.project.tracks[t].clips[k]
         finish(&out, Landing.lane(sound: first.sound, at: at.place, in: p), landed, want: at.want, start: at.start,
                caught: snappedStart(at.want, length, excluding: []).1, count: drop.items.count)
-        if CGFloat(abs((at.want - landed.start).seconds)) * pps > snapDistance + 1 { out.hand = hand(done.project.tracks[t].id, in: done.project) }
         return out
     }
 }

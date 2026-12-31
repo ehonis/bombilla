@@ -343,7 +343,7 @@ final class TimelineView: NSView {
 
     func x(_ t: Time) -> CGFloat { header + CGFloat(t.seconds) * pps }
 
-    private func time(atX x: CGFloat) -> Time {
+    func time(atX x: CGFloat) -> Time {
         let rate = project?.settings.frameRate ?? .fps60
         return Time(seconds: max(0, Double((x - header) / pps))).snapped(to: rate)
     }
@@ -611,6 +611,7 @@ final class TimelineView: NSView {
         // The result stays on screen until the project has it.
         var landed = plan
         landed.hand = []
+        openLanes = []
         if case .move = d { show(landed, glides: true) }
         needsDisplay = true
         let count = dragCount
