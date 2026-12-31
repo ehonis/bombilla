@@ -23,7 +23,8 @@ struct TikTokSender: Sender {
             // The last piece can still be on its way into the count.
             if n < 3 { try await job.rest(5) }
         }
-        return .notThere
+        // Without its address the upload was closed after the end was sent, so a short count proves nothing.
+        return try job.address() == nil ? .unknown("The end of the video was sent, but TikTok's answer was lost. Look in your TikTok inbox before you send it again") : .notThere
     }
 
     func status(_ job: Job) async throws -> Outcome { try outcome(try await ask(job)) }

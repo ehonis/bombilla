@@ -612,9 +612,12 @@ private actor Films {
         let d = try Desk()
         try await d.connect(.tiktok)
         let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film())
-        await d.fake.set { ($0.lose, $0.lag, $0.short) = (("PUT last", 1), ("PROCESSING_UPLOAD", 2), 1000); $0.goneAfterEnd = true }
+        await d.fake.set { ($0.lose, $0.lag, $0.short) = (("PUT last", 1), ("PROCESSING_UPLOAD", 99), 1000); $0.goneAfterEnd = true }
         try await poster.send(post)
         #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        try await poster.check(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        await d.fake.set { $0.lag.reads = 0 }
         try await poster.check(post.id, post.parts[0].id)
         #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
         #expect(await d.fake.out.count == 1)
