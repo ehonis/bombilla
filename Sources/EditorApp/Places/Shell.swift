@@ -121,7 +121,8 @@ extension MainWindowController {
         NSLayoutConstraint.deactivate(toastPlace)
         let v: NSView = place.showsPicture ? stage.player : host
         guard v.window != nil else { return }
-        toastPlace = [toast.centerXAnchor.constraint(equalTo: v.centerXAnchor), toast.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: place.showsPicture ? -12 : -24),
+        // Over the buttons along the bottom of a page.
+        toastPlace = [toast.centerXAnchor.constraint(equalTo: v.centerXAnchor), toast.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: place.showsPicture ? -12 : -68),
                       toast.widthAnchor.constraint(lessThanOrEqualTo: v.widthAnchor, constant: -24)]
         NSLayoutConstraint.activate(toastPlace)
     }
@@ -241,11 +242,12 @@ extension MainWindowController {
         place.resized()
         rememberFrame()
     }
-    func windowWillEnterFullScreen(_ n: Notification) {
-        fullScreen = true
-        window?.toolbar?.isVisible = false
+    func windowWillEnterFullScreen(_ n: Notification) { fullScreen = true }
+    /// The empty toolbar comes and goes with the menu bar there; hiding it by hand moves the
+    /// window's buttons when it is back.
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions o: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
+        [.fullScreen, .autoHideToolbar, .autoHideMenuBar, .autoHideDock]
     }
-    func windowWillExitFullScreen(_ n: Notification) { window?.toolbar?.isVisible = true }
     func windowDidExitFullScreen(_ n: Notification) { fullScreen = false }
     func windowWillClose(_ n: Notification) { keepMemory() }
 
@@ -276,7 +278,8 @@ extension MainWindowController {
             rail.badge(.share, posts.filter { $0.parts.contains { $0.state == .failed } }.count, wrong: true)
             rail.foot.agent.state = agents.state(trouble)
             if here == .share { sharePlace.count() }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            // As often as the export's own number while something runs, so the two agree.
+            try? await Task.sleep(nanoseconds: jobs.isEmpty ? 1_000_000_000 : 300_000_000)
         }
     }
 

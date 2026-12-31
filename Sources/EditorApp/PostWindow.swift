@@ -522,7 +522,7 @@ struct PostView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if model.page != .queue { PostList(model: model).frame(width: 230) }
+            if model.page == .post || (model.page == .sent && model.posts.contains { !$0.isDraft }) { PostList(model: model).frame(width: 230) }
             Group {
                 if model.draft != nil { DraftView(model: model, showAccounts: showAccounts).id(model.shown) }
                 else if model.showsQueue { QueueView(model: model) }
@@ -555,7 +555,7 @@ private struct PostList: View {
             }
         }
         .padding(12)
-        .frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(Theme.pane))
     }
 

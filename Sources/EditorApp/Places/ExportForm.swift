@@ -179,7 +179,11 @@ struct ExportForm: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack { Text("Exporting \(Int(p * 100))%").font(Font(Theme.digits(13, .semibold))); Spacer(); Text(model.says).quiet(11).lineLimit(1) }
-                        ProgressView(value: p).tint(Color(Theme.main))
+                        // The system's bar glides after its number and says less than it.
+                        Capsule().fill(Color(Theme.control)).frame(height: 5).overlay(alignment: .leading) {
+                            GeometryReader { g in Capsule().fill(Color(Theme.main)).frame(width: max(5, g.size.width * p)) }
+                        }
+                        .accessibilityHidden(true)
                     }
                     Button("Stop") { model.stop() }.soft()
                 }
@@ -188,11 +192,10 @@ struct ExportForm: View {
                 .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
             } else {
                 Button { model.start() } label: {
-                    Text("Export").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(Theme.onMain)).frame(maxWidth: .infinity).frame(height: 44)
-                        .background(Color(Theme.main), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous)).contentShape(.rect)
+                    Text("Export").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(model.ready ? Theme.onMain : Theme.quiet)).frame(maxWidth: .infinity).frame(height: 44)
+                        .background(Color(model.ready ? Theme.main : Theme.raised), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous)).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .opacity(model.ready ? 1 : 0.4)
                 .disabled(!model.ready)
                 if !model.hasProject { Text("Open a project to export it.").quiet(11) }
             }

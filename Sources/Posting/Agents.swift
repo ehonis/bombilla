@@ -3,7 +3,7 @@ import EditorKit
 import Foundation
 
 /// What the person lets agents do with one account. They choose it in the
-/// Accounts window. What counts is in the Keychain, out of reach of every tool;
+/// accounts under Share. What counts is in the Keychain, out of reach of every tool;
 /// `accounts.json` has a copy, so agents know where they stand.
 public struct AgentRule: Codable, Equatable, Sendable {
     public enum Posts: String, Codable, CaseIterable, Sendable {
@@ -45,7 +45,7 @@ extension Accounts {
 
     public nonisolated func agentRule(_ account: String) throws -> AgentRule { try secrets.value(Self.rule(account)) ?? AgentRule() }
 
-    /// Only the Accounts window calls this.
+    /// Only Share › Accounts calls this.
     public func setAgentRule(_ account: String, _ rule: AgentRule) throws {
         guard try book.account(account) != nil else { return }
         try secrets.set(Self.rule(account), rule)
@@ -190,7 +190,7 @@ extension PostTools {
             let posts = try await poster.send(ids, by: who, asked: try args.requiredString("asked"), withoutLook: try args.bool("withoutLook") ?? false, before: before)
             await after(posts, who)
             return .object(["posts": .array(posts.map { p in .object(["id": .string(p.id), "title": .string(p.title), "state": .string("sent")]) }),
-                            "next": .string("On its way, not posted yet. post_get tells what became of it, with links. If something fails, the person goes on with it in the Post window")])
+                            "next": .string("On its way, not posted yet. post_get tells what became of it, with links. If something fails, the person goes on with it under Share")])
         }
     }
 }

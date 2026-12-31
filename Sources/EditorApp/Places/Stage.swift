@@ -93,6 +93,9 @@ final class Stage: Pane {
         guide.frame = NSRect(x: (room > s.width + 16 ? edge + 8 : edge - s.width - 8).rounded(), y: (top - s.height - (room > s.width + 16 ? 0 : 8)).rounded(), width: s.width, height: s.height)
     }
 
+    /// Without a film there is nothing to play or to frame.
+    var hasFilm = true { didSet { (bar.isHidden, guide.isHidden) = (!hasFilm, !hasFilm) } }
+
     func show(time: String, of duration: String) {
         if now.stringValue != time { now.stringValue = time }
         if length.stringValue != duration { length.stringValue = duration }

@@ -75,7 +75,7 @@ scripts/install.sh              # the same, into /Applications
 9. **Keys stay in the Keychain, and the person decides what is posted.** No tool, setting,
    file or log holds a key of the person's YouTube, Instagram or TikTok
    accounts, and nothing an agent can call signs in. Staging never posts. `post.send` is the only
-   tool that does, within what the person allowed for that account in the Accounts window
+   tool that does, within what the person allowed for that account under Share › Accounts
    (off at first), and no tool changes that. A debug build with `BOMBILLA_FAKE_PLATFORMS=1` (or
    `connected`) and a `BOMBILLA_HOME` of its own shows both without an account.
 10. **Licenses.** MIT code may be borrowed with credit in `NOTICE`. No GPL or

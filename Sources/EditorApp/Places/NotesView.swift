@@ -125,7 +125,7 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
         box.orientation = .vertical
         box.alignment = .leading
         box.spacing = 1
-        box.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        box.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
         return box
     }
 

@@ -32,8 +32,11 @@ final class TopRow: NSView {
     func show(actions: [NSView]) {
         guard places.arrangedSubviews != actions else { return }
         places.setViews(actions, in: .leading)
-        places.isHidden = actions.isEmpty
+        places.isHidden = !offers || actions.isEmpty
     }
+
+    /// What a place does to a project is not offered without one.
+    var offers = true { didSet { places.isHidden = !offers || places.arrangedSubviews.isEmpty } }
 
     override func mouseDown(with e: NSEvent) {
         if e.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: e) }

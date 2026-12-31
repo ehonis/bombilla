@@ -141,6 +141,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// With no project there is nothing to cut: a way in instead.
     func showWelcome() {
+        stage.hasFilm = project != nil
+        topRow.offers = project != nil || !place.needsProject
         guard project == nil, place.needsProject else { welcome.isHidden = true; return }
         Task { [weak self] in
             // At launch the last project is on its way; do not flash.
@@ -221,7 +223,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // The icon beside the title is the title bar's; ours has none.
         window?.standardWindowButton(.documentIconButton)?.isHidden = true
         topRow.show(project: p.name)
-        welcome.isHidden = true
+        showWelcome()
         if codeMayDiffer { checkCode(p, session.url) }
         versionTabs.update(p)
         playerView.canvas = CGSize(width: p.settings.width, height: p.settings.height)

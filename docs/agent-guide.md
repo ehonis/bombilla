@@ -36,7 +36,14 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
 - **"This", "here".** `ui_state` says what the person is looking at: the clips
   they selected, the clip under the playhead, the playhead, the part of the
   timeline in view and a range they marked. "Make this longer" is the selected
-  clip, or with none selected the one under the playhead.
+  clip, or with none selected the one under the playhead. `place` and `tab` say which
+  part of the window is in front.
+- **The window has five places**: Plan, Footage, Edit, Color and Share. `ui_place` with
+  `place`, and `tab` for a part of it, goes there: `{"place": "color", "tab": "Accent"}`,
+  `{"place": "share", "tab": "Export"}`. The playhead and the selection stay. The person is
+  working in that window, so go somewhere when they asked to see it or when what you made is
+  there; tools work the same whatever is in front. `ui_window` opens the history, the project's
+  settings and the app's own windows. `ui_screenshot` shows you what they see.
 - **Say what you do.** Call `edit_begin` with a few words when you start on a
   request. The clips you change are marked on their timeline under that title,
   and one undo (⌘Z) takes back everything you did since.
@@ -114,7 +121,7 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 ## Footage from a card or another Mac
 
 - `footage_cards` lists what is connected; `footage_list` with `path` lists
-  every clip on it. `ui_footage` opens the same list with pictures, for the
+  every clip on it. `ui_footage` shows the same list with pictures in Footage, for the
   person to choose from.
 - `footage_import` with `paths` adds them and makes small previews, as a job.
   Then the card can be taken out: editing goes on with the previews.
@@ -341,8 +348,8 @@ sends it, or tells you to. "Get this ready for YouTube" asks for the first step 
 say that something is posted before `post_get` does.
 
 1. `account_list` says which accounts there are, whether they work, and in `agents` what you
-   may do there. Only the person signs in and changes that: `ui_window` with `accounts` opens the
-   place for it.
+   may do there. Only the person signs in and changes that: `ui_place` with `share` and
+   `Accounts` shows them where.
 2. Export with the `social` preset, one file for each shape the platforms need.
 3. `post_prepare` with a `title`, a `caption` and one entry in `platforms` for each:
    `{"platform": "youtube", "file": "/path/film.mp4", "privacy": "private"}`. Each can have
@@ -355,10 +362,10 @@ say that something is posted before `post_get` does.
    private until then.
    For several videos, prepare each with `"queue": true` and show them together with
    `ui_post` and `"queue": true`: the person sends them with one click.
-4. `ui_post` with the `id` shows it to the person. Put what they should know in `note`.
+4. `ui_post` with the `id` shows it to the person, in Share. Put what they should know in `note`.
 5. When the person says to post it, `post_send` with its `ids` and in `asked` what they said. It
-   works where `agents` is `afterLook` or `whenAsked`, for the exact version they looked at in
-   the Post window, to its end: after any change, show it again. Show each one with its own `id`; the list of
+   works where `agents` is `afterLook` or `whenAsked`, for the exact version they looked at
+   under Share, to its end: after any change, show it again. Show each one with its own `id`; the list of
    the queue is not a look, only the sheet behind *Look over and post all…* is. Otherwise they send it themselves. `withoutLook` is for one
    case: they told you to stage and post in one go, and the account has `whenAsked`. A refusal says
    what to do. Do not look for a way around one.

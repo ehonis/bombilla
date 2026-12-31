@@ -354,21 +354,22 @@ settings folder, a draft first and the history afterwards.
 
 - **The person decides what goes out.** Tools get `PostBook`: they write drafts and read
   what happened. `Poster` sends, and only the app makes one. A button in the
-  Post window calls `send` or `retry`; for agents there is one tool, `post.send`, which only the
+  post under Share calls `send` or `retry`; for agents there is one tool, `post.send`, which only the
   app has. `post.prepare` never sends, whatever it is given.
 - **An agent posts only within the person's rule** (`Agents.swift`). Each account has one: never
   (the default), what the person has looked at, or also unseen when they say so; up to which
   privacy, where a time to go public counts as public; and how many in 24 hours. It is set in the
-  Accounts window and nowhere else. What counts is in the Keychain, with a copy in `accounts.json` for
+  accounts under Share and nowhere else. What counts is in the Keychain, with a copy in `accounts.json` for
   `account.list`. `Poster.allow` asks for all of it before the files are read and again right
   before the first one goes, with the draft as it is on disk by then, and the count is written before
   sending. An agent cannot send a file to an account that was sent there before (the same file, or one of the
   same size), whatever became of it: going on with one that failed or was stopped is the person's. A new export of the same
   film is another file, and is not noticed.
-- **A look is a digest.** When a draft has been in the front window for two seconds, from its
+- **A look is a digest.** When a draft has been in sight for two seconds, with Share the place that shows and the
+  window in front, from its
   beginning to its end, and somebody has used the mouse or keyboard since it came up, the digest of its content is kept in the Keychain
-  (`Onlooker`). Any change makes another digest, so it needs another look. An agent can open the
-  window with `ui.post`, which is why that alone does not count.
+  (`Onlooker`). Any change makes another digest, so it needs another look. Going to another place starts
+  the look over. An agent can open the draft with `ui.post`, which is why that alone does not count.
 - **What the app cannot know** is whether the person really said it. `asked` holds their words as the
   agent gives them, shown with the post, and the Mac tells them at once that an agent posts. A program that
   can click on the Mac's screen, or write to the person's Keychain, can do all that the person can.
@@ -891,6 +892,8 @@ window, or when the person allowed it.
 - AppKit window. The timeline is a custom view that draws only the clips in
   view, and the player is an `AVPlayerLayer`, which shows HDR footage in HDR
   on displays that have it (preview range, above). Panels added later may use SwiftUI.
+- One window with five places (*Places*, below). Only what is about the app rather than the film
+  is a window of its own: Settings, Keyboard Shortcuts, and the code editor.
 - The MCP server runs inside the app, on the same open project. The window
   follows every change, whoever made it.
 - Dragging works out commands (`HandEdit` for edges, `Landing` for clips that
@@ -952,32 +955,28 @@ window, or when the person allowed it.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and
-  applied from the Color panel; the last one used stays selected across
+  applied in Color; the last one used stays selected across
   launches (a per-viewer UI preference in user defaults).
-- Window › Agent Notes shows the notes agents write, as formatted Markdown,
-  with search and a way to the clips and time a note is about.
-- The window opens centered on the screen. The timeline zooms from 6000 px a
+- The notes agents write are beside the plan, as formatted Markdown, with
+  search and a way to the clips and time a note is about.
+- The timeline zooms from 6000 px a
   second (a 60 fps frame 100 px wide) to 0.02 px a second (hours on one
   screen); times show hours from an hour on. Sound shows as CapCut-style
   bars: across sound clips, along the bottom of picture clips.
 - Every menu item and key runs a tool from the same catalog agents use. A
   menu item runs its tool directly (not through a key), and its title shows
   the key bound to that tool and those arguments in the current keymap.
-- Layout: the picture with its transport on the left, one panel beside it, an
-  icon rail that picks the panel (Media, Clip, Color, Effects, Accent, Words,
-  Plan), and the timeline below with the plan above it when there is one. With
-  no project open the window asks what to cut.
 - **Two colors, for the two who edit** (`Theme.swift`). Amber is the person:
   the playhead, play, what is selected, a value that was moved, their comments,
   a shot still to film. Sky is the agent: its clips while it works, its comments,
-  its Undo. Everything else is a warm dark gray, so the footage is the brightest
-  thing on screen. Numbers and times are set in the rounded system font with
+  its Undo. Everything else is a neutral dark gray, so it does not tint what the eye
+  makes of the footage. Text is at least 4.5:1 on what is under it. Numbers and times are set in the rounded system font with
   digits of equal width; nothing else is.
 - Controls are the app's own drawing on AppKit's classes (`Controls.swift`,
   `CommitSlider`), so keys, VoiceOver and the self-test work as with stock ones.
   A slider's value can be typed: click it.
-- The Export button fills while a film is made, whoever started the export, and
-  stops it. Nothing shows a status that is as it should be: no server address, no
+- An export shows as a tile in the rail while it runs, whoever started it, on
+  the Export button and under Share, which stops it. Nothing shows a status that is as it should be: no server address, no
   "rendered", no revision number.
 - Clips show their pictures (`Filmstrips.swift`). They are read in the background
   at a few sizes, wait while the film plays, and a clip draws what is there: the
@@ -991,8 +990,7 @@ window, or when the person allowed it.
   fit and crop, slip, replace, the footage's person matte, a HyperFrames
   layer's render, status and lint, and the track-wide sound tools (pauses,
   loudness, gaps, join fades); Words shows a transcript at its timeline
-  places (click a word to go there, search). History and Settings (every
-  setting, and the keymap) are windows.
+  places (click a word to go there, search). History opens from the rail.
 - Timeline: track headers have lock, mute and hide buttons (double-click
   the name to rename); markers are flags in the ruler that edges snap to;
   ⌥-drag on the ruler marks a range that Delete removes from every track;
@@ -1006,6 +1004,33 @@ window, or when the person allowed it.
   CapCut; a user `keymap.json` next to the settings file replaces it, and
   the `keymap` tools change it.
 - The person sees agent work live: timeline edits, and jobs with progress.
+
+### Places
+
+`Sources/EditorApp/Places`. The film is planned, brought in, cut, colored and sent
+out, and each of those has a place in the one window: Plan, Footage, Edit, Color and Share.
+
+- A place is a type behind `Place`: its view, its buttons for the top row, its tabs, whether
+  the film is in sight there, and `willShow`, `didHide`, `update` and `resized`. `Shell.swift` holds
+  the rest: the rail, the top row and `go(to:tab:)`. To add one, write the type, name it in
+  `PlaceName` and list it in `places`.
+- **Going somewhere changes only the view.** Project, version, undo, playhead, selection
+  and marked range belong to the window, so all of it is there in the next place. The film stops only
+  when the new place has no picture. Undoing something made in another place says where, with a button to it.
+- There is one picture with one transport (`Stage`). Edit, Color and Share › Export take turns having
+  it, so going between them starts no second player.
+- **The picture pane is as wide as the film needs.** In Edit a tall film gets its own width and 96 points
+  at each side, and the panes beside it get the rest, up to 420 each. The picture pane is the last to give way:
+  under 1180 the left pane starts hidden, under 1000 the right one lies over the picture.
+- What is in the panes never decides the size of the window: their constraints are weaker than
+  the 500 that holds a window at its size.
+- `WindowMemory` writes `window.json` in the settings folder: frame, place, tab in each, the
+  timeline's height once it was dragged, and panes hidden by hand. It is not a setting (no tool writes it) and
+  not in user defaults, so a run with its own `BOMBILLA_HOME` never moves the installed app's window.
+- The agent item in the rail shows what really goes on: `MCPHandler` tells who calls and when a call
+  is done. It turns while a call takes over a second or changed the project just now, and is red when agents cannot connect.
+- Keys that work on the timeline do nothing where the film is not in sight; undo works everywhere.
+- `ui.selfTest` goes through every place and back and checks that playhead and selection stayed.
 
 ### Plan and comments
 

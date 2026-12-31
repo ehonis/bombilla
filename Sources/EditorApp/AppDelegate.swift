@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var disks: DiskWatch?
     /// The person's sign-ins. The app alone has them: no tool is given this.
     private(set) var accounts: AccountsModel!
-    /// Sends posts: from the Post window's button, and for agents where the person lets them.
+    /// Sends posts: from the button in Share › Post, and for agents where the person lets them.
     private(set) var posting: PostModel!
 
     func applicationDidFinishLaunching(_ notification: Notification) {

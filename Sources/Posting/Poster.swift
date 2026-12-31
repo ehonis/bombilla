@@ -107,7 +107,7 @@ private final class Meter: @unchecked Sendable {
 }
 
 /// Sends posts and follows them. The app has the only one and gives it to the
-/// Post window and to `post.send`, which asks `allow` first; other tools get a `PostBook`.
+/// posts under Share and to `post.send`, which asks `allow` first; other tools get a `PostBook`.
 ///
 /// The files of posts can be written by any program, so what the person
 /// approved is sealed in the Keychain, and a part goes on only as it was then.
