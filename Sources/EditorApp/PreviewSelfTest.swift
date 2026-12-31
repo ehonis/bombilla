@@ -251,4 +251,39 @@ extension MainWindowController {
         _ = try await call("clip.setTransform", ["ids": ids, "x": .number(0.5), "y": .number(0.5), "scale": .number(1)])
         _ = await until { self.clip(self.project, main.id)?.transform.x == 0.5 }
     }
+
+    // MARK: the timeline first
+
+    /// Escape in a drag on the timeline puts the clip back, whatever has the keyboard by then.
+    func testEscapeOnTimeline(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        guard let p = await currentProject(), let (ti, _) = try? p.locate(clip: main.id) else { return check("a clip to drag", false, "") }
+        let view = playerView.overlay, track = p.tracks[ti].id
+        _ = try await call("clip.setMask", ["ids": ids, "shape": .string("rectangle"), "width": .number(0.5), "height": .number(0.5)])
+        timeline.select([main.id])
+        showTab("Clip")
+        _ = await until { self.clip(self.project, main.id)?.mask != nil && self.clipPanel.controls["mask.x"] != nil }
+        // The start of the clip in view, where the mouse takes it.
+        timeline.pixelsPerSecond = 40
+        timeline.scrollView?.contentView.scroll(to: .zero)
+        let tracks = await currentProject()?.tracks
+        for who in ["the mask on the picture", "a number being typed", "a control"] {
+            view.mode = who == "the mask on the picture" ? .mask : .transform
+            let before = await steps(), mode = view.mode
+            guard let d = HandDrag(self, clip: main.id) else { check("Escape on the timeline with \(who)", false, "nothing held"); continue }
+            d.move(to: main.start + Time(seconds: 0.7), .track(track))
+            let held = timeline.plan != nil
+            let v: NSView? = who == "a control" ? clipPanel.controls["mask.xy"] : who == "a number being typed" ? clipPanel.controls["mask.x"] : view
+            window?.makeFirstResponder(v)
+            post(key: 53)
+            let back = await until { self.timeline.plan == nil }
+            d.cancel()
+            await pause(0.3)
+            let n = await steps() - before, same = await currentProject()?.tracks == tracks
+            check("Escape in a drag on the timeline puts the clip back while \(who) has the keyboard", held && back && n == 0 && same && view.mode == mode,
+                  "held \(held), back \(back), \(n) steps, mode \(view.mode)")
+            view.exitSpecialMode()
+        }
+        window?.makeFirstResponder(timeline)
+        _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
+    }
 }

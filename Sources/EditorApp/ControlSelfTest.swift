@@ -78,6 +78,7 @@ extension MainWindowController {
         try await testLivePreview(main, ids, check)
         try await testEffectControls(main, ids, check)
         try await testOutOfView(main, ids, check)
+        try await testEscapeOnTimeline(main, ids, check)
         _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
         playerView.overlay.exitSpecialMode()
         timeline.select([])

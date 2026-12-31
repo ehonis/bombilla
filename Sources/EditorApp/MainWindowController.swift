@@ -557,10 +557,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, windowNumber == self.window?.windowNumber else { return false }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
+                // Also with ⌘, ⌥ or ⌃ down, which change what a drag does. First: a
+                // drag on the timeline is put back whatever has the keyboard, text too.
+                if escape, self.timeline.cancelDrag() { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
                 if held, self.takesOnce(key) { return true }
-                // Also with ⌘, ⌥ or ⌃ down, which change what a drag does.
-                if escape, self.timeline.cancelDrag() { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
                 if (self.window?.firstResponder as? TakesKeys)?.takes(key) == true { return false }
                 if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
