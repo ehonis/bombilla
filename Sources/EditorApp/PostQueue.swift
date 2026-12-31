@@ -70,7 +70,7 @@ struct QueueView: View {
                     if model.trouble == nil, let n = model.notice { Text(n).font(.system(size: 11)).foregroundStyle(Color(Theme.agent)).lineLimit(2) }
                     if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(3) }
                     else if ready < queue.count { Text("\(queue.count - ready) of \(queue.count) cannot go yet").quiet(11) }
-                    if !queue.isEmpty { Button(model.asking ? "Checking…" : ready == 1 ? "Look over and post 1…" : "Look over and post all \(ready)…") { model.askToSendQueue() }.soft(.main).disabled(ready == 0 || model.asking) }
+                    if !queue.isEmpty { Button(model.asking ? "Checking…" : ready < 2 ? "Look over and post…" : "Look over and post all \(ready)…") { model.askToSendQueue() }.soft(.main).disabled(ready == 0 || model.asking) }
                 }
                 .padding(12)
                 .background(Color(Theme.pane))

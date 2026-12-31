@@ -166,7 +166,7 @@ final class PostModel {
             // The person is looking at the file as it is now.
             d.parts[i].fingerprint = file(d.parts[i])?.fingerprint
         }
-        if d.title.isEmpty, let f = files.first { d.title = (f.name as NSString).deletingPathExtension }
+        if d.title.isEmpty, let f = files.first { d.title = f.title }
         draft = d
     }
 
@@ -269,7 +269,7 @@ final class PostModel {
     var hurdle: String? {
         guard let d = draft, !d.parts.isEmpty else { return "Choose where it goes" }
         if d.parts.allSatisfy(\.file.isEmpty) { return "Choose a video" }
-        return d.parts.compactMap { p in self.checks(p).first(where: \.stops).map { "\(p.platform.name): \($0.text)" } }.first
+        return d.parts.compactMap { p in self.checks(p).first(where: \.stops).map { p.platform.says($0.text) } }.first
     }
     var ready: Bool { hurdle == nil }
 
@@ -347,9 +347,8 @@ final class PostModel {
         for path in paths {
             do {
                 let f = try await VideoFile.read(path)
-                known[f.path] = f
                 // Only tall ones go to the platforms that show nothing else.
-                var p = Post(title: (f.name as NSString).deletingPathExtension, parts: parts().filter { $0.platform == .youtube || f.isTall })
+                var p = Post(title: f.title, parts: parts().filter { $0.platform == .youtube || f.isTall })
                 for i in p.parts.indices { (p.parts[i].file, p.parts[i].fingerprint) = (f.path, f.fingerprint) }
                 if p.parts.isEmpty { p.parts = [Part(platform: .youtube, file: f.path)] }
                 p.queue = book.end
@@ -384,7 +383,7 @@ final class PostModel {
             if part.file.isEmpty { return "\(part.platform.name): Choose a video" }
             if known[part.file] == nil { return "Reading the video…" }
             if part.fingerprint == nil, queued(part) != nil { return "\(part.platform.name): The video could not be read before. Open the post and look at it again" }
-            if let c = part.platform.checks(part, of: p, file: queued(part), account: account(part)).first(where: \.stops) { return "\(part.platform.name): \(c.text)" }
+            if let c = part.platform.checks(part, of: p, file: queued(part), account: account(part)).first(where: \.stops) { return part.platform.says(c.text) }
         }
         return nil
     }
@@ -952,7 +951,14 @@ private extension Post {
     }
 }
 
+extension Platform {
+    /// What stops a card, away from the card: with its platform's name, once.
+    func says(_ s: String) -> String { s.contains(name) ? s : "\(name): \(s)" }
+}
+
 extension VideoFile {
+    /// A title to start from.
+    var title: String { (name as NSString).deletingPathExtension.replacingOccurrences(of: "_", with: " ") }
     /// What becomes of it there.
     func kind(_ p: Platform) -> String { p == .youtube ? isShort ? "YouTube Short" : "YouTube video" : p.name }
     var facts: String { "\(width)×\(height), \(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))), \(bytes.formatted(.byteCount(style: .file)))" }
