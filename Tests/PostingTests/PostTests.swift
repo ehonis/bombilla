@@ -12,22 +12,8 @@ extension Desk {
 
     /// A tall or wide test film; `bytes` pads the file so it goes up in several pieces.
     func film(_ name: String = "film", tall: Bool = true, seconds: Int = 4, bytes: Int = 0) async throws -> String {
-        let url = folder.appendingPathComponent("\(name).mp4"), w = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        w.shouldOptimizeForNetworkUse = true
-        let size = tall ? (360, 640) : (640, 360)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.0, AVVideoHeightKey: size.1])
-        let pixels = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
-        w.add(input)
-        w.startWriting()
-        w.startSession(atSourceTime: .zero)
-        var b: CVPixelBuffer?
-        CVPixelBufferCreate(nil, size.0, size.1, kCVPixelFormatType_32BGRA, nil, &b)
-        for i in 0..<(seconds * 30) {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
-            pixels.append(b!, withPresentationTime: CMTime(value: Int64(i), timescale: 30))
-        }
-        input.markAsFinished()
-        await w.finishWriting()
+        let url = folder.appendingPathComponent("\(name).mp4")
+        try await Films.all.film(tall: tall, seconds: seconds).write(to: url)
         if bytes > 0 {
             // A `free` box at the end: any reader skips it.
             var box = Data(withUnsafeBytes(of: UInt32(bytes).bigEndian, Array.init)) + Data("free".utf8)
@@ -61,6 +47,40 @@ extension Desk {
     }
 
     var poster: Poster { Poster(accounts: accounts, book: posts, pace: 0.001) }
+}
+
+/// Encodes each shape once. Forty tests that each want an encoder are too many for a small machine.
+private actor Films {
+    static let all = Films()
+    private var made: [String: Task<Data, Error>] = [:]
+
+    func film(tall: Bool, seconds: Int) async throws -> Data {
+        let key = "\(tall) \(seconds)", t = made[key] ?? Task { try await Self.encode(tall, seconds) }
+        made[key] = t
+        return try await t.value
+    }
+
+    private static func encode(_ tall: Bool, _ seconds: Int) async throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("film-\(UUID().uuidString).mp4"), w = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        defer { try? FileManager.default.removeItem(at: url) }
+        w.shouldOptimizeForNetworkUse = true
+        let size = tall ? (360, 640) : (640, 360)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.0, AVVideoHeightKey: size.1])
+        let pixels = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        w.add(input)
+        w.startWriting()
+        w.startSession(atSourceTime: .zero)
+        var b: CVPixelBuffer?
+        CVPixelBufferCreate(nil, size.0, size.1, kCVPixelFormatType_32BGRA, nil, &b)
+        for i in 0..<(seconds * 30) {
+            while !input.isReadyForMoreMediaData, w.status == .writing { try await Task.sleep(nanoseconds: 1_000_000) }
+            guard pixels.append(b!, withPresentationTime: CMTime(value: Int64(i), timescale: 30)) else { break }
+        }
+        input.markAsFinished()
+        await w.finishWriting()
+        guard w.status == .completed else { throw EditorError(.io, "the test film was not written: \(w.error?.localizedDescription ?? "no reason")") }
+        return try Data(contentsOf: url)
+    }
 }
 
 @Suite struct YouTubePostTests {
