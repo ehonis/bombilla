@@ -549,7 +549,7 @@ struct PostView: View {
                 if model.draft != nil { DraftView(model: model, showAccounts: showAccounts).id(model.shown) }
                 else if model.showsQueue { QueueView(model: model) }
                 else if let p = model.sent { SentView(model: model, post: p).id(p.id) }
-                else { Text(model.page == .sent ? "What you post shows here, and how far it is." : "Make a new post, or choose a draft on the left.").quiet().frame(maxWidth: .infinity, maxHeight: .infinity) }
+                else { Text(model.page == .sent ? "What you post shows here, and how far it is." : "Make a new post, or choose a draft on the left.").quiet().padding(.horizontal, 24).padding(.top, 14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

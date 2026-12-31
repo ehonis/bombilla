@@ -241,15 +241,15 @@ private struct PresetTile: View {
 
     var body: some View {
         Button { pick(tile.id) } label: {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 // The picture's shape, at one area for all.
                 RoundedRectangle(cornerRadius: 2, style: .continuous).strokeBorder(Color(on ? Theme.text : Theme.quiet), lineWidth: 1.5)
                     .frame(width: 20 * sqrt(tile.shape), height: 20 / sqrt(max(0.1, tile.shape)))
-                    .frame(width: 30)
+                    .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tile.id == "youtube" ? "YouTube" : tile.id.capitalizedFirst).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Text(tile.facts).font(Font(Theme.digits(11, .regular))).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
-                    Text(tile.more).font(.system(size: 11)).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
+                    Text(tile.more).font(.system(size: 11)).foregroundStyle(Color(Theme.quiet)).lineLimit(1).minimumScaleFactor(0.85)
                 }
                 Spacer(minLength: 0)
             }
