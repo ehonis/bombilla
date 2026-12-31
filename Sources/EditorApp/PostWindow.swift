@@ -303,9 +303,9 @@ final class PostModel {
     var halted: [(post: Post, part: Part)] { posts.goOn(since: Date().addingTimeInterval(-86_400)) }
 
     func openQueue() {
+        // Only what saving has to say now is about more than the draft that closes.
+        notice = nil
         guard leave() else { return }
-        // What saving had to say is still worth reading.
-        if draft == nil { notice = nil }
         (draft, saved, shown, files, trouble, showsQueue) = (nil, nil, nil, [], nil, true)
         reload()
         Task { await readQueue() }
@@ -393,7 +393,7 @@ final class PostModel {
 
     func askToSendQueue() {
         guard !asking else { return }
-        asking = true
+        (asking, notice) = (true, nil)
         Task {
             defer { asking = false }
             await accounts.accounts.check()
