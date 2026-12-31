@@ -186,6 +186,8 @@ extension ClipInspectorView {
         }
         if pop.item(withTitle: now) == nil { pop.addItem(withTitle: now) }
         pop.selectItem(withTitle: now)
+        // As wide as its longest name by itself; that one may be cut.
+        pop.setContentCompressionResistancePriority(.init(240), for: .horizontal)
         register(pop, key) { set(($0 as? NSPopUpButton)?.titleOfSelectedItem ?? now) }
         return pop
     }

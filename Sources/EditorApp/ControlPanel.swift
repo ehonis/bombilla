@@ -218,6 +218,27 @@ class ControlPanel: NSView {
         return v
     }
 
+    /// Buttons side by side, in as many rows as they need in the narrowest panel (300 pt).
+    func buttonRows(_ buttons: [NSButton]) -> NSView {
+        let rows = NSStackView()
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = 6
+        var row = NSStackView(), used: CGFloat = .infinity
+        for b in buttons {
+            let w = b.fittingSize.width
+            if used + 6 + w > 272 {
+                row = NSStackView()
+                row.spacing = 6
+                rows.addArrangedSubview(row)
+                used = -6
+            }
+            row.addArrangedSubview(b)
+            used += 6 + w
+        }
+        return rows
+    }
+
     /// A raised box around some controls that belong together.
     static func card(_ inner: NSView, inset: CGFloat = 10) -> NSView {
         let box = NSView()

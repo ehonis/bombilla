@@ -277,8 +277,8 @@ final class ClipInspectorView: ControlPanel {
         let openByDefault = clip == nil || asset?.info.video == nil
         let sec = FoldingSection(key: "clip.trackSound", title: track?.kind == .audio ? "Sound on \(name)" : "Main track sound",
                                  defaultOpen: openByDefault, showDivider: true)
-        sec.add(NSStackView(views: [button("Find pauses", #selector(findSilence)), button("Remove pauses", #selector(applySilence)), button("Close gaps", #selector(closeGaps))]))
-        sec.add(NSStackView(views: [button("Even loudness", #selector(normalize)), button("Measure", #selector(loudness)), button("Soften cuts", #selector(joinFades))]))
+        sec.add(buttonRows([button("Find pauses", #selector(findSilence)), button("Remove pauses", #selector(applySilence)), button("Close gaps", #selector(closeGaps)),
+                            button("Even loudness", #selector(normalize)), button("Measure", #selector(loudness)), button("Soften cuts", #selector(joinFades))]))
         addFull(sec)
     }
 
