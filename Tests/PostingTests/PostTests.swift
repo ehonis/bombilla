@@ -552,6 +552,179 @@ private actor Films {
     }
 }
 
+@Suite struct TikTokPostTests {
+    @Test func aDraftWaitsInTheInboxUntilThePhonePostsIt() async throws {
+        let d = try Desk()
+        try await d.connect(.tiktok)
+        let file = try await d.film(bytes: 1 << 20), poster = d.poster, post = try await d.draft([.tiktok], file: file)
+        try await poster.send(post)
+        var part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .waiting && part.message == TikTokSender.inInbox && part.finished == nil, "\(part)")
+        #expect(await d.fake.out.map(\.bytes) == [try Data(contentsOf: URL(fileURLWithPath: file))])
+        #expect(d.secrets.names.filter { $0.hasPrefix("upload") }.isEmpty)
+        // Asking and not getting an answer changes nothing.
+        await d.fake.set { $0.block = ("status", 9) }
+        await poster.refresh()
+        #expect(try await d.settled(poster, post.id).parts[0].message == TikTokSender.inInbox)
+        await d.fake.set { ($0.block.times, $0.postedOnPhone) = (0, true) }
+        await poster.refresh()
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .posted && part.message == nil && part.finished != nil, "\(part)")
+        #expect(await d.fake.out.count == 1)
+    }
+
+    /// Wherever the line drops, one draft comes of it, with every byte in place.
+    @Test(arguments: ["init", "PUT piece", "PUT last", "status"], [1, 3, 40]) func aLostAnswerNeverMakesTwo(_ what: String, _ times: Int) async throws {
+        for arrives in [true, false] {
+            let d = try Desk()
+            try await d.connect(.tiktok)
+            let file = try await d.film(bytes: 70 << 20), poster = d.poster, post = try await d.draft([.tiktok], file: file)
+            await d.fake.set { if arrives { $0.lose = (what, times) } else { $0.block = (what, times) } }
+            try await poster.send(post)
+            var part = try await d.settled(poster, post.id).parts[0]
+            await d.fake.set { ($0.lose.times, $0.block.times) = (0, 0) }
+            for _ in 0..<5 where part.state.canRetry {
+                try await poster.retry(post.id, part.id)
+                part = try await d.settled(poster, post.id).parts[0]
+            }
+            if part.state == .processing {
+                await poster.refresh()
+                part = try await d.settled(poster, post.id).parts[0]
+            }
+            #expect(part.state == .waiting, "\(what) \(times) \(arrives): \(part)")
+            #expect(await d.fake.out.map(\.bytes) == [try Data(contentsOf: URL(fileURLWithPath: file))], "\(what) \(times) \(arrives)")
+        }
+    }
+
+    @Test(arguments: [0, 1000]) func aDraftTikTokIsSlowToCountIsNotSentAgain(_ short: Int) async throws {
+        let d = try Desk()
+        try await d.connect(.tiktok)
+        let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film())
+        await d.fake.set { ($0.lose, $0.lag, $0.short) = (("PUT last", 1), ("PROCESSING_UPLOAD", 3), short) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
+        #expect(await d.fake.out.count == 1)
+        #expect(d.secrets.names.filter { $0.hasPrefix("upload") }.isEmpty)
+    }
+
+    /// The last answer is lost, the count is behind, and the address is gone: nobody can say.
+    @Test func anEndNobodyConfirmsIsNotKnown() async throws {
+        let d = try Desk()
+        try await d.connect(.tiktok)
+        let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film())
+        await d.fake.set { ($0.lose, $0.lag, $0.short) = (("PUT last", 1), ("PROCESSING_UPLOAD", 99), 1000); $0.goneAfterEnd = true }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        try await poster.check(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        await d.fake.set { $0.lag.reads = 0 }
+        try await poster.check(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func anAnswerWithoutAStateKeepsTheUpload() async throws {
+        let d = try Desk()
+        try await d.connect(.tiktok)
+        let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film(bytes: 70 << 20))
+        await d.fake.set { ($0.block, $0.garbled) = (("PUT piece", 1), true) }
+        try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .failed)
+        await d.fake.set { $0.garbled = false }
+        try await poster.retry(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
+        #expect(await d.fake.calls.filter { $0.contains("init") }.count == 1)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    /// TikTok's hour for the upload is over halfway: nothing arrived, and the next click starts a new one.
+    @Test func anUploadTikTokForgotStartsOver() async throws {
+        let d = try Desk()
+        try await d.connect(.tiktok)
+        let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film())
+        await d.fake.set { $0.forgetful = true }
+        try await poster.send(post)
+        let part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && !part.committed && part.message?.contains("hour") == true, "\(part)")
+        await d.fake.set { $0.forgetful = false }
+        try await poster.retry(post.id, part.id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
+        #expect(await d.fake.out.count == 1)
+    }
+
+    @Test func thePiecesFollowTikToksRule() {
+        for bytes in [1, 4_999_999, 5_000_000, 64_000_000, 64_000_001, 95_999_999, 96_000_000, 4_000_000_000] as [Int64] {
+            let (size, count) = TikTokSender.pieces(bytes), last = bytes - size * (count - 1)
+            #expect(count == bytes / size && (1...1000).contains(count) && size <= 64_000_000 && (size >= 5_000_000 || size == bytes))
+            #expect(last >= size && last <= 128_000_000)
+        }
+    }
+
+    @Test func whatTikTokTurnsDownIsToldAndCanGoAgain() async throws {
+        let d = try Desk()
+        try await d.connect(.tiktok)
+        let poster = d.poster, post = try await d.draft([.tiktok], file: try await d.film())
+        await d.fake.set { $0.refusing = [.tiktok] }
+        try await poster.send(post)
+        var part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && part.message?.contains("five drafts") == true, "\(part)")
+        await d.fake.set { ($0.refusing, $0.verdict) = ([], "ERROR") }
+        try await poster.retry(post.id, part.id)
+        part = try await d.settled(poster, post.id).parts[0]
+        #expect(part.state == .failed && part.message?.contains("frame rate") == true && part.remote == nil, "\(part)")
+        await d.fake.set { $0.verdict = "FINISHED" }
+        try await poster.retry(post.id, part.id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .waiting)
+    }
+}
+
+@Suite struct AllThreeTests {
+    /// One that fails leaves the others right, each gets the version of its shape, and the last one goes again alone.
+    @Test(arguments: Platform.allCases) func oneFailsAndTheOthersAreRight(_ bad: Platform) async throws {
+        let d = try Desk()
+        for p in Platform.allCases { try await d.connect(p) }
+        let tall = try await d.film("tall"), wide = try await d.film("wide", tall: false), poster = d.poster
+        let files = [try await VideoFile.read(wide), try await VideoFile.read(tall)]
+        var post = try await d.draft(Platform.allCases, file: tall)
+        for i in post.parts.indices {
+            let f = try #require(post.parts[i].platform.pick(files))
+            (post.parts[i].file, post.parts[i].fingerprint) = (f.path, f.fingerprint)
+        }
+        await d.fake.set { $0.refusing = [bad] }
+        try await poster.send(post)
+        var now = try await d.settled(poster, post.id)
+        for p in now.parts { #expect(p.state == (p.platform == bad ? .failed : p.platform == .tiktok ? .waiting : .posted), "\(p)") }
+        #expect(Set(await d.fake.out.map(\.platform)) == Set(Platform.allCases).subtracting([bad]))
+        await d.fake.set { $0.refusing = [] }
+        let part = try #require(now.parts.first { $0.platform == bad })
+        try await poster.retry(post.id, part.id)
+        now = try await d.settled(poster, post.id)
+        #expect(now.parts.allSatisfy { $0.state == .posted || $0.state == .waiting }, "\(now)")
+        let out = await d.fake.out
+        #expect(out.count == 3 && Set(out.map(\.platform)).count == 3)
+        for o in out { #expect(o.bytes == (try Data(contentsOf: URL(fileURLWithPath: o.platform == .youtube ? wide : tall)))) }
+    }
+
+    /// Every last answer is lost: nobody says "not posted", and asking again finds each one.
+    @Test func aRetryAfterALostReplyPostsNothingTwice() async throws {
+        let d = try Desk()
+        for p in Platform.allCases { try await d.connect(p) }
+        let poster = d.poster, post = try await d.draft(Platform.allCases, file: try await d.film())
+        await d.fake.set { $0.muteOnceOut = true }
+        try await poster.send(post)
+        var now = try await d.settled(poster, post.id)
+        #expect(await d.fake.out.count == 3)
+        #expect(now.parts.allSatisfy { $0.state == .unsure }, "\(now)")
+        await d.fake.set { $0.muteOnceOut = false }
+        for p in now.parts where p.state.canRetry { try await poster.retry(post.id, p.id) }
+        now = try await d.settled(poster, post.id)
+        await poster.refresh()
+        now = try await d.settled(poster, post.id)
+        #expect(now.parts.allSatisfy { $0.state == .posted || $0.state == .waiting }, "\(now)")
+        #expect(await d.fake.out.count == 3)
+    }
+}
+
 @Suite struct CheckTests {
     /// The Post window tells an agent's change from its own by comparing the two.
     @Test func aDraftReadsBackAsItWasWritten() async throws {

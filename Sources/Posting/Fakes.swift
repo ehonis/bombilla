@@ -30,6 +30,8 @@ public actor FakePlatforms: Transport {
     var forgetful = false
     /// The channel's list does not show a new video yet.
     var unlisted = false
+    /// A platform that has the post answers nothing any more.
+    var muteOnceOut = false
     /// The Google project has no calls left for asking about videos.
     var overQuota = false
     /// YouTube answers with something that is not an answer.
@@ -40,8 +42,16 @@ public actor FakePlatforms: Transport {
     var cut = false
     /// What Instagram says of the next video it has: IN_PROGRESS keeps it waiting, ERROR turns it down.
     var verdict = "FINISHED"
-    /// What Instagram says of a container for a while after it was published.
+    /// What Instagram says of a container for a while after it was published, and TikTok of a draft it has.
     var lag: (state: String, reads: Int) = ("", 0)
+    /// TikTok: drafts by their id, and whether the person posted them on the phone.
+    var postedOnPhone = false
+    /// The upload's address ends with its last piece.
+    var goneAfterEnd = false
+    /// How many bytes TikTok's count is behind during a `lag`.
+    var short = 0
+    private var drafts: [String: Draft] = [:]
+    private struct Draft { var address = "", total = 0, size = 0, count = 0, data = Data() }
     /// A published container is gone at once.
     var vanish = false
     private var containers: [String: Container] = [:]
@@ -86,6 +96,8 @@ public actor FakePlatforms: Transport {
         if block.times > 0, what.contains(block.what) { block.times -= 1; throw PostProblem(.network, "the connection was lost") }
         let reply = try await answer(r, body: body)
         sent?(Int64(body?.count ?? 0))
+        let host = r.url?.host ?? "", of: Platform = host.contains("google") ? .youtube : host.contains("tiktok") ? .tiktok : .instagram
+        if muteOnceOut, out.contains(where: { $0.platform == of }) { throw PostProblem(.network, "the connection was lost") }
         if lose.times > 0, what.contains(lose.what) { lose.times -= 1; throw PostProblem(.network, "the connection was lost") }
         return reply
     }
@@ -134,6 +146,7 @@ public actor FakePlatforms: Transport {
             return Self.json(200, ["items": unlisted ? [] : uploads.values.filter { $0.id != nil }.map { ["snippet": ["title": $0.title, "publishedAt": now, "resourceId": ["videoId": $0.id!]]] }])
         case ("open.tiktokapis.com", "/v2/user/info"):
             return Self.json(200, ["data": ["user": ["open_id": "tt_lantern", "display_name": "Lantern Street"]], "error": ["code": "ok"]])
+        case ("open.tiktokapis.com", let path) where path.hasPrefix("/v2/post/publish/"), ("open-upload.tiktokapis.com", let path): return tiktok(r, path, q, body ?? Data())
         case ("graph.facebook.com", "/\(InstagramSignIn.version)/oauth/access_token"):
             if let code = q["code"] {
                 guard let c = codes.removeValue(forKey: code), c.redirect == q["redirect_uri"] else { return Self.json(400, ["error": ["code": 100, "message": "bad code"]]) }
@@ -158,6 +171,36 @@ public actor FakePlatforms: Transport {
             }])
         default: return Self.json(404, ["error": ["message": "the fake has no \(url.path)"]])
         }
+    }
+
+    private func tiktok(_ r: URLRequest, _ path: String, _ q: [String: String], _ body: Data) -> Reply {
+        func no(_ status: Int, _ code: String) -> Reply { Self.json(status, ["error": ["code": code, "message": code]]) }
+        if r.httpMethod == "PUT" {
+            guard r.value(forHTTPHeaderField: "Authorization") == nil, let (id, d) = drafts.first(where: { $0.value.address == q["upload_id"] }), !forgetful, !(goneAfterEnd && d.data.count == d.total) else { return Reply(status: 404) }
+            let n = (r.value(forHTTPHeaderField: "Content-Range") ?? "").split { !$0.isNumber }.compactMap { Int($0) }
+            let have = ["content-range": "bytes 0-\(d.data.count - 1)/\(d.total)"]
+            guard n.count == 3, n[0] == d.data.count else { return Reply(status: 416, headers: have) }
+            let last = n[1] + 1 == d.total
+            guard n[1] - n[0] + 1 == body.count, n[2] == d.total, last || body.count == d.size, (n[0] / d.size == d.count - 1) == last else { return Reply(status: 400) }
+            drafts[id]!.data += body
+            if last { out.append(Out(platform: .tiktok, title: "", caption: "", privacy: "draft", bytes: drafts[id]!.data)) }
+            return Reply(status: last ? 201 : 206)
+        }
+        guard keys.contains(String((r.value(forHTTPHeaderField: "Authorization") ?? "").dropFirst(7))) else { return no(401, "access_token_invalid") }
+        let v = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        if path.contains("init") {
+            if refusing.contains(.tiktok) { return no(403, "spam_risk_too_many_pending_share") }
+            let s = v["source_info"] as? [String: Any] ?? [:], total = s["video_size"] as? Int ?? 0, size = s["chunk_size"] as? Int ?? 0, count = s["total_chunk_count"] as? Int ?? 0
+            guard s["source"] as? String == "FILE_UPLOAD", size > 0, count == max(1, total / size), total < 5_000_000 ? size == total : (5_000_000...64_000_000).contains(size) else { return no(400, "invalid_param") }
+            let id = "v_inbox_file~\(drafts.count + 1)", address = key("upload")
+            drafts[id] = Draft(address: address, total: total, size: size, count: count)
+            return Self.json(200, ["data": ["publish_id": id, "upload_url": "https://open-upload.tiktokapis.com/video/?upload_id=\(address)"], "error": ["code": "ok"]])
+        }
+        guard let d = drafts[v["publish_id"] as? String ?? ""] else { return no(400, "invalid_publish_id") }
+        if garbled { return Self.json(200, ["data": [:], "error": ["code": "ok"]]) }
+        if d.data.count == d.total, lag.reads > 0 { lag.reads -= 1; return Self.json(200, ["data": ["status": lag.state, "uploaded_bytes": d.total - short], "error": ["code": "ok"]]) }
+        let state = d.data.count < d.total ? "PROCESSING_UPLOAD" : verdict == "ERROR" ? "FAILED" : postedOnPhone ? "PUBLISH_COMPLETE" : "SEND_TO_USER_INBOX"
+        return Self.json(200, ["data": ["status": state, "uploaded_bytes": d.data.count, "fail_reason": state == "FAILED" ? "frame_rate_check_failed" : ""], "error": ["code": "ok"]])
     }
 
     private func instagram(_ r: URLRequest, _ q: [String: String], _ body: Data) throws -> Reply {
