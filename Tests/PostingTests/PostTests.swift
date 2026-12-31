@@ -17,7 +17,8 @@ extension Desk {
         if bytes > 0 {
             // A `free` box at the end: any reader skips it.
             var box = Data(withUnsafeBytes(of: UInt32(bytes).bigEndian, Array.init)) + Data("free".utf8)
-            box += Data((0..<(bytes - 8)).map { UInt8(truncatingIfNeeded: $0 / 1000) })
+            // In blocks, each of another value: byte by byte takes seconds in a debug build.
+            for i in 0...(bytes / 1000) { box.append(Data(repeating: UInt8(truncatingIfNeeded: i), count: min(1000, bytes - box.count))) }
             let f = try FileHandle(forWritingTo: url)
             try f.seekToEnd()
             try f.write(contentsOf: box)
@@ -39,7 +40,7 @@ extension Desk {
 
     /// Waits until nothing is on its way.
     func settled(_ poster: Poster, _ id: String) async throws -> Post {
-        for _ in 0..<1000 {
+        for _ in 0..<6000 {
             if await !poster.isSending { break }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
@@ -248,11 +249,12 @@ private actor Films {
         try await d.connect(.youtube)
         var first: Poster? = Poster(accounts: d.accounts, book: d.posts, pace: 0.001, alone: true)
         let second = Poster(accounts: d.accounts, book: d.posts, pace: 0.001, alone: true), post = try await d.draft(file: try await d.film(bytes: 20 << 20))
-        await d.fake.set { $0.delay = 0.05 }
+        await d.fake.set { $0.hold = "PUT piece" }
         try await first!.send(post)
         await second.pickUp()
         #expect(try d.posts.post(post.id).parts[0].state == .sending)
         await #expect(throws: EditorError.self) { try await second.send(try await d.draft(file: post.parts[0].file)) }
+        await d.fake.set { $0.hold = "" }
         #expect(try await d.settled(first!, post.id).parts[0].state == .posted)
         first = nil
         // What the first left behind is not stuck in the second.
@@ -325,10 +327,11 @@ private actor Films {
         await #expect(throws: EditorError.self) { try await poster.send(post) }
         // Changed after the click: stopped in the middle, nothing out.
         let other = try await d.film("other", bytes: 20 << 20), second = try await d.draft(file: other)
-        await d.fake.set { $0.delay = 0.1 }
+        await d.fake.set { $0.hold = "PUT piece" }
         try await poster.send(second)
-        try await Task.sleep(nanoseconds: 150_000_000)
+        while await d.fake.held < 1 { try await Task.sleep(nanoseconds: 1_000_000) }
         try Data("x".utf8).write(to: URL(fileURLWithPath: other))
+        await d.fake.set { $0.hold = "" }
         let part = try await d.settled(poster, second.id).parts[0]
         #expect(part.state == .failed && part.message?.contains("changed or moved") == true, "\(part)")
         #expect(await d.fake.out.isEmpty)
@@ -354,12 +357,13 @@ private actor Films {
         let d = try Desk()
         try await d.connect(.youtube)
         let poster = d.poster, post = try await d.draft(file: try await d.film(bytes: 20 << 20))
-        await d.fake.set { $0.delay = 0.05 }
+        await d.fake.set { $0.hold = "PUT piece" }
         try await poster.send(post)
-        try await Task.sleep(nanoseconds: 80_000_000)
+        while await d.fake.held < 1 { try await Task.sleep(nanoseconds: 1_000_000) }
         await poster.stop(post.parts[0].id)
         #expect(try await d.settled(poster, post.id).parts[0].state == .stopped)
         #expect(await d.fake.out.isEmpty)
+        await d.fake.set { $0.hold = "" }
         try await poster.retry(post.id, post.parts[0].id)
         #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
         #expect(await d.fake.out.count == 1)

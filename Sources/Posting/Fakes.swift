@@ -40,8 +40,9 @@ public actor FakePlatforms: Transport {
     public var delay = 0.0
     private var uploads: [String: Upload] = [:]
     private struct Upload { var title = "", caption = "", privacy = "", total = 0, data = Data(), id: String? }
-    /// How long an answer to a renewal takes.
-    var slow = 0.0
+    /// Requests with this in their name wait until it is cleared, and are counted. "renewal" is one for a new token.
+    var hold = ""
+    private(set) var held = 0
     private var codes: [String: (challenge: String, redirect: String)] = [:]
     private var made = 0
 
@@ -67,7 +68,10 @@ public actor FakePlatforms: Transport {
     }
 
     func send(_ r: URLRequest, body: Data?, sent: (@Sendable (Int64) -> Void)?) async throws -> Reply {
-        let what = Self.name(r)
+        let what = Self.name(r), full = what + (body.map { String(decoding: $0.prefix(2000), as: UTF8.self).contains("grant_type=refresh_token") } == true ? " renewal" : "")
+        func waits() -> Bool { !hold.isEmpty && full.contains(hold) }
+        if waits() { held += 1 }
+        while waits() { try await Task.sleep(nanoseconds: 2_000_000) }
         if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
         if block.times > 0, what.contains(block.what) { block.times -= 1; throw PostProblem(.network, "the connection was lost") }
         let reply = try await answer(r, body: body)
@@ -94,7 +98,6 @@ public actor FakePlatforms: Transport {
         case ("oauth2.googleapis.com", "/token"), ("open.tiktokapis.com", "/v2/oauth/token"):
             let google = host.hasPrefix("oauth2")
             if q["grant_type"] == "refresh_token" {
-                try await Task.sleep(nanoseconds: UInt64(slow * 1e9))
                 guard !ended, keys.contains(q["refresh_token"] ?? "") else { return Self.json(400, ["error": "invalid_grant", "error_description": "gone"]) }
             } else {
                 guard let c = codes.removeValue(forKey: q["code"] ?? ""), c.redirect == q["redirect_uri"] else { return Self.json(400, ["error": "invalid_grant", "error_description": "bad code"]) }

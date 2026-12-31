@@ -93,21 +93,23 @@ struct Desk {
     @Test func signingInAgainWinsOverARenewalUnderWay() async throws {
         let d = try Desk(), a = try await d.connect(.youtube)
         try expire(d, a)
-        await d.fake.set { ($0.slow, $0.ended) = (0.3, true) }
+        await d.fake.set { ($0.hold, $0.ended) = ("renewal", true) }
         let late = Task { try? await d.accounts.tokens(a.id) }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        while await d.fake.held < 1 { try await Task.sleep(nanoseconds: 1_000_000) }
         try await d.connect(.youtube)
         let fresh = try d.secrets.value("account.\(a.id)", Tokens.self)
+        await d.fake.set { $0.hold = "" }
         _ = await late.value
         #expect(try d.book.account(a.id)?.state == .connected)
         #expect(try d.secrets.value("account.\(a.id)", Tokens.self) == fresh)
         // And one that works does not put back the older keys either.
         try expire(d, a)
-        await d.fake.set { $0.ended = false }
+        await d.fake.set { ($0.hold, $0.ended) = ("renewal", false) }
         let second = Task { try await d.accounts.tokens(a.id) }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        while await d.fake.held < 2 { try await Task.sleep(nanoseconds: 1_000_000) }
         try await d.connect(.youtube)
         let newest = try d.secrets.value("account.\(a.id)", Tokens.self)
+        await d.fake.set { $0.hold = "" }
         #expect(try await second.value == newest)
         #expect(try d.secrets.value("account.\(a.id)", Tokens.self) == newest)
     }
