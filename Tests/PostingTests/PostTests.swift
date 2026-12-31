@@ -406,7 +406,7 @@ private actor Films {
             var part = try await d.settled(poster, post.id).parts[0]
             await d.fake.set { ($0.lose.times, $0.block.times) = (0, 0) }
             for _ in 0..<5 where part.state.canRetry {
-                try await poster.retry(post.id, part.id)
+                try await poster.retry(post.id, part.id, isNotThere: part.state == .unsure && !arrives)
                 part = try await d.settled(poster, post.id).parts[0]
             }
             #expect(part.state == .posted && part.link != nil, "\(what) \(times) \(arrives): \(part)")
@@ -466,7 +466,7 @@ private actor Films {
         #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
         try await poster.check(post.id, post.parts[0].id)
         var part = try await d.settled(poster, post.id).parts[0]
-        #expect(part.state == .unsure && part.message?.contains("still publishing") == true, "\(part)")
+        #expect(part.state == .unsure && part.message?.contains("does not say yet") == true, "\(part)")
         await d.fake.set { $0.lag.reads = 0 }
         try await poster.check(post.id, part.id)
         part = try await d.settled(poster, post.id).parts[0]
@@ -474,49 +474,43 @@ private actor Films {
         #expect(await d.fake.out.count == 1)
     }
 
-    /// Meta says no for long enough to be believed, and it is out all the same.
-    @Test(arguments: [false, true]) func aWrongNoNeverMakesTwo(_ forgotten: Bool) async throws {
+    /// Meta calls it ready although it is out: that is never "not posted", and sending again comes to the same one.
+    @Test func aWrongNoNeverMakesTwo() async throws {
         let d = try Desk()
         try await d.connect(.instagram)
         let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
-        await d.fake.set { ($0.lose, $0.lag) = (("media_publish", 1), ("FINISHED", 5)) }
+        await d.fake.set { ($0.lose, $0.lag) = (("media_publish", 1), ("FINISHED", 999)) }
         try await poster.send(post)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        try await poster.check(post.id, post.parts[0].id)
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        // The person looked too early.
+        await d.fake.set { $0.lag.reads = 2 }
+        try await poster.retry(post.id, post.parts[0].id, isNotThere: true)
         var part = try await d.settled(poster, post.id).parts[0]
-        #expect(part.state == .failed && part.published != nil, "\(part)")
-        await d.fake.set { $0.vanish = forgotten }
-        try await poster.retry(post.id, part.id)
-        part = try await d.settled(poster, post.id).parts[0]
-        #expect(part.state == (forgotten ? .unsure : .posted), "\(part)")
+        if part.state == .failed {
+            try await poster.retry(post.id, part.id)
+            part = try await d.settled(poster, post.id).parts[0]
+        }
+        #expect(part.state == .posted, "\(part)")
         #expect(await d.fake.out.count == 1)
     }
 
-    @Test func aRefusalOfASecondPublishIsNotTakenForANo() async throws {
-        let d = try Desk()
-        try await d.connect(.instagram)
-        let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
-        await d.fake.set { ($0.lose, $0.lag) = (("media_publish", 1), ("FINISHED", 9)) }
-        try await poster.send(post)
-        #expect(try await d.settled(poster, post.id).parts[0].state == .failed)
-        try await poster.retry(post.id, post.parts[0].id)
-        #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
-        #expect(await d.fake.out.count == 1)
-    }
-
-    /// Looking where it stands never publishes it: after an unknown end it takes a click that says so.
+    /// Looking where it stands never publishes it: it takes a click that says it is not there.
     @Test func checkingDoesNotPublish() async throws {
         let d = try Desk()
         try await d.connect(.instagram)
         let poster = d.poster, post = try await d.draft([.instagram], file: try await d.film())
         await d.fake.set { $0.block = ("media_publish", 1) }
         try await poster.send(post)
-        var part = try await d.settled(poster, post.id).parts[0]
-        #expect(part.state == .failed && !part.committed && part.message?.contains("did not post it") == true, "\(part)")
-        try d.posts.update(post.id, part.id) { ($0.state, $0.committed) = (.unsure, true) }
-        try await poster.retry(post.id, part.id)
-        part = try await d.settled(poster, post.id).parts[0]
-        #expect(part.state == .failed && part.message?.contains("did not arrive") == true, "\(part)")
+        #expect(try await d.settled(poster, post.id).parts[0].state == .unsure)
+        for again in [false, true] {
+            if again { try await poster.retry(post.id, post.parts[0].id) } else { try await poster.check(post.id, post.parts[0].id) }
+            let part = try await d.settled(poster, post.id).parts[0]
+            #expect(part.state == .unsure && part.message?.contains("does not say yet") == true, "\(part)")
+        }
         #expect(await d.fake.out.isEmpty)
-        try await poster.retry(post.id, part.id)
+        try await poster.retry(post.id, post.parts[0].id, isNotThere: true)
         #expect(try await d.settled(poster, post.id).parts[0].state == .posted)
         #expect(await d.fake.out.count == 1)
     }

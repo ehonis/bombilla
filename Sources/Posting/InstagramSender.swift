@@ -16,13 +16,13 @@ struct InstagramSender: Sender {
 
     func look(_ job: Job) async throws -> Arrival {
         if let id = try job.now().remote {
-            try job.keep { $0.message = "Asking Instagram what became of it. That can take a few minutes" }
-            switch try await settled(id, job).state {
+            switch try await ask(id, job).state {
             case "PUBLISHED": return .there(await finish(nil, job))
-            // Expired: Meta drops a container that was not published within a day.
-            case "FINISHED", "ERROR", "EXPIRED": return .notThere
+            // Expired: it was not published within a day.
+            case "ERROR", "EXPIRED": return .notThere
             case nil: break
-            default: return .unknown("Instagram is still publishing it. Check again in a few minutes")
+            // Meta can take a while to say that it is out, so this is not a no.
+            default: return .unknown("Instagram has the video and does not say yet that it is out. Check again in a few minutes, and look in the Instagram app before you send it again")
             }
         }
         let link = try await lookFor(job).first
@@ -34,8 +34,7 @@ struct InstagramSender: Sender {
         if let id = try job.now().remote {
             switch try await job.patiently({ try await ask(id, job) }).state {
             case "PUBLISHED": return await finish(nil, job)
-            case nil: try gone(job); try job.keep { $0.remote = nil }
-            case "ERROR", "EXPIRED": try job.keep { ($0.remote, $0.published) = (nil, nil) }
+            case nil, "ERROR", "EXPIRED": try job.keep { $0.remote = nil }
             default: break
             }
         }
@@ -49,28 +48,6 @@ struct InstagramSender: Sender {
         // An earlier try can turn out to have worked after all.
         if try await ready(id, job) == "PUBLISHED" { return await finish(nil, job) }
         return try await publish(id, job)
-    }
-
-    /// Meta does not know the container any more. If it was ever asked to publish it, nobody can say whether it did.
-    private func gone(_ job: Job) throws {
-        guard try job.now().published != nil else { return }
-        try job.keep { $0.committed = true }
-        throw PostProblem(.refused, "Instagram was asked to post it and has forgotten the upload since")
-    }
-
-    /// What became of a container after Meta was asked to publish it. IN_PROGRESS is then
-    /// on its way out, and FINISHED is a no only when it stays that way for a while.
-    private func settled(_ id: String, _ job: Job) async throws -> Container {
-        var still = 0, now = Container()
-        for n in 1...8 {
-            now = try await job.patiently { try await ask(id, job) }
-            guard ["FINISHED", "IN_PROGRESS"].contains(now.state) else { return now }
-            still = now.state == "FINISHED" ? still + 1 : 0
-            if still == 5 { return now }
-            try await job.rest(Double(n) * 5)
-        }
-        // Too short a while to say no.
-        return now.state == "FINISHED" ? Container(state: "IN_PROGRESS") : now
     }
 
     /// Reads only: a video that is ready is not published from here.
@@ -139,7 +116,6 @@ struct InstagramSender: Sender {
             switch now.state {
             case "FINISHED"?, "PUBLISHED"?: return now.state!
             case nil:
-                try gone(job)
                 throw TurnedDown(message: "Instagram dropped the upload. Try again to start it over")
             case "IN_PROGRESS": try await job.rest(min(60, Double(n) * 5))
             default:
@@ -150,8 +126,8 @@ struct InstagramSender: Sender {
     }
 
     private func publish(_ id: String, _ job: Job) async throws -> Outcome {
-        let who = try job.remote(), token = try await job.token(), before = try job.now().published
-        try job.keep { ($0.committed, $0.published) = (true, Date()) }
+        let who = try job.remote(), token = try await job.token()
+        try job.keep { $0.committed = true }
         do {
             for n in 1... {
                 let r = try await job.web.post("\(Self.graph)/\(who)/media_publish", form: ["creation_id": id], bearer: token)
@@ -165,16 +141,17 @@ struct InstagramSender: Sender {
             }
             fatalError("not reached")
         } catch let e as PostProblem {
-            // A clear no, unless an earlier request can have put it out.
-            if before == nil, ![.network, .busy].contains(e.kind) {
-                try job.keep { ($0.committed, $0.published) = (false, nil) }
+            guard [.network, .busy].contains(e.kind) else {
+                // A clear no.
+                try job.keep { $0.committed = false }
                 throw e
             }
-            let now = try? await settled(id, job)
-            if now?.state == "PUBLISHED" { return await finish(nil, job) }
-            guard now?.state == "FINISHED" else { throw e }
-            try job.keep { $0.committed = false }
-            throw PostProblem(e.kind, "Instagram did not post it: \(e.message). It has the video, so try again")
+            for n in 1...4 {
+                try await job.rest(Double(n) * 5)
+                if (try? await ask(id, job))?.state == "PUBLISHED" { return await finish(nil, job) }
+            }
+            // Still "ready" is no proof that it is not on its way out: the person looks.
+            throw e
         }
     }
 
