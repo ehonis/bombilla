@@ -19,7 +19,11 @@ extension MainWindowController {
         }
         for a in app.accounts.list { try await app.accounts.accounts.setAgentRule(a.id, AgentRule(posts: .afterLook, upTo: .public, perDay: 50)) }
         app.accounts.reload()
-        // The app may be behind others here, and has no hand at its mouse.
+        // In front if it can be, as it is for a person: the menu bar is then among its windows.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        for _ in 0..<20 where !NSApp.isActive { try? await Task.sleep(nanoseconds: 100_000_000) }
+        // It may be behind others here all the same, and has no hand at its mouse.
         sharePlace.pretend = { ($0.isActive, $0.isKey) = (true, true) }
         posting.onlooker.pretendedInput = .distantPast
         var drafts: [String] = []
