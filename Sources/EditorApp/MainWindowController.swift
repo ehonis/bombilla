@@ -80,7 +80,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var codeWindows: [EntityID: CodeWindow] = [:]
     var compareWindow: PictureWindow?
     private var projectWatch: Task<Void, Never>?
-    private var keyMonitor: Any?
+    private var keyMonitor: Any?, keyUpMonitor: Any?
     private(set) var message: (String, Date)?
     /// Something that stays wrong until it is put right, like an agent port that is taken.
     var trouble: String? { didSet { if let trouble { show(trouble) } } }
@@ -327,13 +327,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private(set) var lastPanelTarget: [EntityID] = []
-    /// Clips copied with Cmd+C, pasted with Cmd+V.
-    var copiedClips: [EntityID] = []
+    var clipboard: Clipboard?
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = {
-        var all = appTools() + timelineTools() + [perfTool()]
+        var all = appTools() + timelineTools() + editTools() + [perfTool()]
         #if DEBUG
-        all.append(dragTool())
+        all += [dragTool(), handTool()]
         #endif
         return all.map(Self.startsLooksOver)
     }()
@@ -492,6 +491,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a key binding: fills in the playhead and the selection first.
     func runBinding(tool: String, args: JSONValue?) {
+        if timelineBinding(tool, args) { return }
         let b = Keymap.Binding("", tool, args)
         // While a seek from scrubbing is on its way, the playhead as shown;
         // otherwise the player's own time (it can move without the timeline,
@@ -525,6 +525,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: keys
 
     private func installKeys() {
+        keyUpMonitor = watchHeldKeys()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Local monitors run on the main thread; only plain values cross into the actor.
             let key = Keymap.normalize(MainWindowController.keyString(event))
@@ -575,11 +576,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: standard edit actions (the Edit menu, when no text field takes them)
 
     @objc func copy(_ sender: Any?) { edit("ui.copy", nil) }
-    @objc func cut(_ sender: Any?) {
-        edit("ui.copy", nil)
-        edit("clip.remove", .object(["ids": .string("$selection")]))
-    }
-    @objc func paste(_ sender: Any?) { edit("clip.copyTo", .object(["ids": .string("$copied"), "start": .string("$playhead")])) }
+    /// Cutting takes the clips out, so it counts only where taking out does.
+    @objc func cut(_ sender: Any?) { if keyCounts("clip.remove") { cutClips() } }
+    @objc func paste(_ sender: Any?) { edit("ui.paste", nil) }
     override func selectAll(_ sender: Any?) { edit("ui.select", .object(["ids": .string("$all")])) }
     private func edit(_ tool: String, _ args: JSONValue?) { if keyCounts(tool) { runBinding(tool: tool, args: args) } }
 
@@ -750,7 +749,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard previewShown else { return }
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
-            guard let self, self.previewTask == nil else { return }
+            guard let self, self.previewTask == nil, self.edgeTask == nil, self.edgeClip == nil else { return }
             self.previewShown = false
             self.stillFor = nil
             // On a frame the player cannot show, the preview still stays

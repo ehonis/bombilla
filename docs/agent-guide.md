@@ -399,6 +399,13 @@ in one batch take about a quarter of a second.
   no gap there, whatever the mode; pass `ripple` false to keep the rest in place.
 - `clip_move` with `along` moves more clips by the same distance in one step, or
   to `starts` of their own.
+- `clip_paste` puts whole clips on the timeline, `[{"track", "clip"}]` as `ui_copy`
+  returns them: with every property, a new id where one is taken, and `mode` as above. Use it to bring
+  clips to another version (pass their `looks` as well), or back after they were
+  deleted. `clip_copyTo` and `clip_duplicate` copy clips that are still there.
+- `ui_copy`, `ui_paste`, `ui_duplicate` and `ui_split` do what the person's ⌘C, ⌘V,
+  ⌘D and ⌘B do, with their selection, playhead and switch. `ui_tool` gives the mouse
+  the pointer or the blade.
 - What happens when the person drops a clip is their setting: `ui_landing`
   (`makeRoom` or `overwrite`) and `ui_snap`, saved as `timeline.landing` and
   `timeline.snapping`. It changes nothing about your own edits.

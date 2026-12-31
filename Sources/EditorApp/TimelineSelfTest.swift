@@ -47,14 +47,35 @@ final class HandDrag {
     /// From the clip's start to where the mouse holds it.
     private var grab: CGFloat = 0
 
+    /// Presses the button somewhere on the timeline.
+    init(_ w: MainWindowController, at p: NSPoint, _ keys: NSEvent.ModifierFlags = [], clicks: Int = 1) {
+        (self.w, drop, at, self.keys) = (w, nil, p, keys)
+        t.mouseDown(with: w.mouse(.leftMouseDown, p, keys, clicks: clicks))
+    }
+
+    /// Goes to a place in steps.
+    func go(_ to: NSPoint, _ keys: NSEvent.ModifierFlags = []) {
+        self.keys = keys
+        let from = at
+        for step in 1...6 {
+            let f = CGFloat(step) / 6
+            at = NSPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)
+            t.mouseDragged(with: w.mouse(.leftMouseDragged, at, keys))
+        }
+    }
+
+    /// The same, from where it is.
+    func go(by dx: CGFloat, _ dy: CGFloat, _ keys: NSEvent.ModifierFlags = []) { go(NSPoint(x: at.x + dx, y: at.y + dy), keys) }
+
     /// Takes hold of a clip a quarter into it.
-    init?(_ w: MainWindowController, clip: EntityID) {
+    init?(_ w: MainWindowController, clip: EntityID, _ keys: NSEvent.ModifierFlags = []) {
         (self.w, drop) = (w, nil)
         guard let (i, k) = try? w.timeline.project?.locate(clip: clip), let track = w.timeline.project?.tracks[i],
               let p = w.timeline.point(at: track.clips[k].start, track: track.id) else { return nil }
         grab = min(60, w.timeline.xPosition(track.clips[k].end) - p.x) / 4 + 6
         at = NSPoint(x: p.x + grab, y: p.y)
-        t.mouseDown(with: w.mouse(.leftMouseDown, at))
+        self.keys = keys
+        t.mouseDown(with: w.mouse(.leftMouseDown, at, keys))
     }
 
     /// Brings files in from the right.
@@ -138,6 +159,7 @@ extension MainWindowController {
         let w = AppBox(value: self)
         return Tool("ui.dragTest", .manage, "Work the timeline's drags like a person and stop in the middle, to look at what is shown with ui.screenshot: picks up a clip, or files as from Finder or the library, holds it so that it starts at time on a track, and lets go or cancels. Call it again without clip and paths to go on with the one held.", [
             Parameter("clip", .string, "A clip on the timeline to pick up"),
+            Parameter("copy", .boolean, "Pick it up with ⌥ down, for a copy"),
             Parameter("paths", .array(.string), "Files to bring in"),
             Parameter("time", .number, "Where its start is held, in seconds"),
             Parameter("track", .string, "A track, or above or below for past the first and last one"),
@@ -145,7 +167,7 @@ extension MainWindowController {
             Parameter("end", .oneOf(["hold", "drop", "cancel"]), "Default hold"),
         ]) { _, args in
             let clip = try args.string("clip"), paths = try args.strings("paths"), time = try args.time("time"), track = try args.string("track")
-            let keys = try args.strings("keys") ?? [], end = try args.string("end") ?? "hold"
+            let copy = try args.bool("copy") ?? false, keys = try args.strings("keys") ?? [], end = try args.string("end") ?? "hold"
             return try await MainActor.run {
                 let me = w.value
                 var flags: NSEvent.ModifierFlags = []
@@ -156,7 +178,7 @@ extension MainWindowController {
                 // One mouse holds one thing.
                 if paths != nil || clip != nil { me.held?.cancel(); me.held = nil }
                 if let paths { me.held = HandDrag(me, urls: paths.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }) }
-                if let clip { me.held = HandDrag(me, clip: EntityID(clip)) }
+                if let clip { me.held = HandDrag(me, clip: EntityID(clip), copy ? .option : []) }
                 guard let d = me.held else { throw EditorError.invalid("nothing is held; name a clip or paths") }
                 if let time { d.move(to: time, track == "above" ? .above : track == "below" ? .below : .track(EntityID(track ?? "")), flags) }
                 let plan = me.timeline.plan
@@ -246,16 +268,9 @@ extension MainWindowController {
         check("undo brings everything back", await currentProject()?.tracks == before.tracks, "")
     }
 
-    /// The self-test's part on what is dragged over the timeline.
-    func testDrags(asset: EntityID, _ check: (String, Bool, String) -> Void) async throws {
-        let before = timelineSettings
-        defer {
-            try? runtime.editor.settings.update { $0.timeline = before }
-            dragSettingsChanged()
-        }
-        try runtime.editor.settings.update { $0.timeline = .init() }
-        // Three clips on the main track and one over them, with nothing else around.
-        guard let old = await currentProject(), let main = old.tracks.first(where: { $0.kind == .main })?.id, let file = try? old.asset(asset) else { return }
+    /// Three clips on the main track and one over them, with nothing else around.
+    func stage(_ asset: EntityID) async throws -> (main: EntityID, over: EntityID, a: EntityID, b: EntityID, c: EntityID, o: EntityID, start: Project)? {
+        guard let old = await currentProject(), let main = old.tracks.first(where: { $0.kind == .main })?.id else { return nil }
         for t in old.tracks where t.id != main { _ = try await call("track.remove", ["id": .string(t.id.raw), "force": .bool(true)]) }
         let clips = await currentProject()?.tracks.first?.clips.map(\.id.raw) ?? []
         if !clips.isEmpty { _ = try await call("clip.remove", ["ids": .array(clips.map { .string($0) })]) }
@@ -266,11 +281,23 @@ extension MainWindowController {
         let a = try await add(main, 0, 4), b = try await add(main, 4, 4), c = try await add(main, 8, 4)
         let over = made(try await call("track.add", ["kind": .string("overlay"), "name": .string("Over")]))
         let o = try await add(over, 2, 3)
-        guard let start = await currentProject() else { return }
+        guard let start = await currentProject() else { return nil }
         _ = await until { self.timeline.project?.tracks == start.tracks }
         timeline.select([])
         timeline.pixelsPerSecond = 40
         timeline.scrollView?.contentView.scroll(to: .zero)
+        return (main, over, a, b, c, o, start)
+    }
+
+    /// The self-test's part on what is dragged over the timeline.
+    func testDrags(asset: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        let before = timelineSettings
+        defer {
+            try? runtime.editor.settings.update { $0.timeline = before }
+            dragSettingsChanged()
+        }
+        try runtime.editor.settings.update { $0.timeline = .init() }
+        guard let (main, over, a, b, c, o, start) = try await stage(asset), let file = try? start.asset(asset) else { return }
         // A picture that the library does not have, 3 s long on the timeline or so.
         let png = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).png")
         defer { try? FileManager.default.trashItem(at: png, resultingItemURL: nil) }

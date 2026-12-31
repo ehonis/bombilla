@@ -46,15 +46,6 @@ extension MainWindowController {
                     return w.value.uiState()
                 }
             },
-            Tool("ui.copy", .manage, "Copy the selected clips (Cmd+C), or the given ones, for a paste at the playhead (Cmd+V runs clip.copyTo).", [
-                Parameter("ids", .array(.id), "Clip ids; default the selection"),
-            ]) { _, args in
-                let ids = (try args.strings("ids")).map { $0.map { EntityID($0) } }
-                return await MainActor.run {
-                    w.value.copiedClips = ids ?? w.value.timeline.selection.sorted()
-                    return .object(["copied": .array(w.value.copiedClips.map { .string($0.raw) })])
-                }
-            },
             Tool("ui.deleteRange", .write, "Delete the range marked on the timeline (⌥-drag on the ruler) from every unlocked track, closing the gap; or the given range.", [
                 Parameter("start", .seconds, "Range start; default the marked range"),
                 Parameter("end", .seconds, "Range end; default the marked range"),
@@ -360,10 +351,10 @@ extension MainWindowController {
         return await ok()
     }
 
-    func mouse(_ type: NSEvent.EventType, _ p: NSPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    func mouse(_ type: NSEvent.EventType, _ p: NSPoint, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: timeline.convert(p, to: nil), modifierFlags: flags,
                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
-                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                           context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
     }
 
     func drag(_ a: NSPoint, _ b: NSPoint, _ flags: NSEvent.ModifierFlags = []) {
@@ -826,7 +817,7 @@ extension MainWindowController {
 
             // Menus run their tools and show the current keys.
             if let app = NSApp.delegate as? AppDelegate {
-                let split = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "timeline.split" }
+                let split = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.split" }
                 check("menu titles show the bound key", split?.title.hasSuffix("⌘B") == true, split?.title ?? "")
                 check("key glyphs", AppDelegate.glyphs("cmd+shift+z") == "⇧⌘Z" && AppDelegate.glyphs("shift+left") == "⇧←")
                 let n = await currentProject()?.markers.count ?? 0
@@ -981,6 +972,7 @@ extension MainWindowController {
                   runtime.player.lastError ?? "")
             try await testDrags(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testAgentPresence { check($0, $1, $2) }
+            try await testHands(asset: EntityID(asset)) { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a color
             // set in the page and its save button (by id) set the accent, and

@@ -977,6 +977,39 @@ window, or when the person allowed it.
   Being right on an edge counts, so the line and the tick stay steady.
   SF Symbols has no magnet, so its icon is two arrows that meet at a line, and
   point away from it when it is off.
+- **Every gesture is one step or none.** Escape takes back whatever is held, and
+  a gesture that ends where it began applies nothing. The code of each is a file
+  of its own (`TimelineBox`, `TimelineBlade`, `TimelineSound`, `TimelineClipboard`)
+  beside the view, which only passes the mouse on.
+- A drag from empty track space is a box: it lights what it touches at once and
+  selects when the mouse lets go, so the panels are not filled again for every
+  clip on the way. A click there clears the selection and moves the playhead.
+- The blade (B, the switch on the bar; A is the pointer) cuts at the frame its
+  line shows and leaves the playhead alone. Ends of the clip's own track do not
+  pull it, since there is nothing to cut. While the film is paused the picture
+  shows that frame, from the same composition of one clip as when trimming. B
+  held for longer than 0.3 s, or while something was cut, is only for as long as
+  it is held.
+- ⌘B cuts the selected clips under the playhead, else the clip under it on the
+  main track, and says why when it cuts nothing (`Blade.atPlayhead`).
+- **⌥ when a clip is picked up drags a copy, ⌥ pressed later means exactly
+  here.** The first is what Final Cut and Finder do. Letting ⌥ go and pressing it
+  again during a copy also means exactly here, so nothing is lost.
+- **Copies are whole clips** (`clip.paste`, `Landing.paste`): the clipboard keeps
+  the clips themselves, not their ids, so they can be pasted when the originals
+  are gone and in another version. Effects, keyframes, masks, speed, sound and
+  crop come along. The look comes along too, and is added to a version that
+  lacks it. A link to a marker or a card of the plan stays only where that marker
+  or card is. A layer is shared, not copied: its text changes in both places.
+  Comments belong to a moment of the footage and are not copied. Each clip goes
+  to the track it was on, or, when that is gone, to a free one of its kind or a
+  new one. Clips of the main track go between others, the rest keep their
+  distance to them.
+- Volume and fades are shaped on the clip: a line over the sound, a handle at
+  each end, both through `clip.setAudio`. They show on the clip under the mouse
+  and on selected ones that are wide enough, never over the edge that trims. The
+  waveform follows the volume and the fades. A fade ends at half the clip, as it
+  does in playback. A muted clip is dimmed, has a mark and no line.
 - On a paused picture the covers of the clip in the Clip panel and the selected
   clip have an outline with corners (`PictureOverlay`). Dragging works like on
   the timeline: a copy of the project is changed and shown, letting go sends

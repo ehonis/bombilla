@@ -86,7 +86,7 @@ final class Toast: NSView {
 final class TimelineBar: NSView {
     weak var owner: MainWindowController?
     let zoom = CommitSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
-    let landing = LandingSwitch(), magnet = SoftButton()
+    let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
     /// Snapping as the button shows it.
     private var caught: Bool?
@@ -113,15 +113,17 @@ final class TimelineBar: NSView {
         zoom.toolTip = "How close the timeline is"
         let stretch = NSView()
         stretch.setContentHuggingPriority(.init(1), for: .horizontal)
-        landing.onPick = { [weak self] m in self?.owner?.runBinding(tool: "ui.landing", args: .object(["mode": .string(m.rawValue)])) }
+        landing.onChoose = { [weak self] m in self?.owner?.runBinding(tool: "ui.landing", args: .object(["mode": .string(m)])) }
+        hands.onChoose = { [weak self] t in self?.owner?.runBinding(tool: "ui.tool", args: .object(["tool": .string(t)])) }
         magnet.look = .bare
         magnet.side = 30
         magnet.setButtonType(.pushOnPushOff)
         magnet.target = self
         magnet.action = #selector(magnetPressed)
         let row = NSStackView(views: [
-            b("arrow.uturn.backward", "Undo (⌘Z)", "history.undo", ["whole": .bool(true)]), b("arrow.uturn.forward", "Redo (⇧⌘Z)", "history.redo", ["whole": .bool(true)]), space(10),
-            b("scissors", "Split at the playhead (⌘B)", "timeline.split", ["time": head, "tracks": .string("$selectedTracks")]),
+            b("arrow.uturn.backward", "Undo (⌘Z)", "history.undo", ["whole": .bool(true)]), b("arrow.uturn.forward", "Redo (⇧⌘Z)", "history.redo", ["whole": .bool(true)]), space(8),
+            hands, space(8),
+            b("square.and.line.vertical.and.square", "Split at the playhead (⌘B)", "ui.split"),
             b("arrow.left.to.line", "Cut away what is before the playhead (Q)", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
             b("arrow.right.to.line", "Cut away what is after the playhead (W)", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
             b("trash", "Delete the selected clips (⌫)", "clip.remove", ["ids": picked]), space(10),
@@ -146,10 +148,16 @@ final class TimelineBar: NSView {
 
     @objc private func magnetPressed() { owner?.runBinding(tool: "ui.snap", args: .object(["on": .bool(magnet.state == .on)])) }
 
+    /// What the mouse does, and the keys for it.
+    func show(_ tool: HandTool, keys: [String]) {
+        hands.value = tool.rawValue
+        hands.keys = keys
+    }
+
     /// What a drag does now, and the keys that change it.
     func show(_ mode: Landing.Mode, snapping: Bool, keys: (landing: String, snap: String)) {
         landing.mode = mode
-        landing.key = keys.landing
+        landing.keys = [keys.landing, keys.landing]
         let tip = (snapping ? "Clips catch on edges, markers and the playhead" : "Clips do not catch on edges") + "\(keys.snap).\nHold ⌃ while dragging to move freely"
         if magnet.toolTip != tip { magnet.toolTip = tip }
         guard caught != snapping else { return }

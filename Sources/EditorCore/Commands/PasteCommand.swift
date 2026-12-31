@@ -32,7 +32,8 @@ public struct PasteClips: EditorCommand {
     public mutating func prepare(in p: Project) throws {
         idSeed = idSeed ?? IDGenerator.newSeed()
         start = try start.map { try p.snap($0, "start") }
-        var gen = IDGenerator(seed: idSeed!), taken = p.allIDs
+        // Not the seed the pieces of a cut are named from.
+        var gen = IDGenerator(seed: idSeed! + "p"), taken = p.allIDs
         let by = start.flatMap { at in clips.map(\.clip.start).min().map { at - $0 } } ?? .zero
         for i in clips.indices {
             // Both ends on the frames of this version, so clips that touch still do.
