@@ -32,7 +32,10 @@ final class FootagePlace: Place {
     var actions: [NSView] { [find, previews] }
     var needsProject: Bool { false }
 
-    func willShow() { card.reload() }
+    func willShow() {
+        owner.mediaPanel.lookAgain()
+        card.reload()
+    }
 
     func update() {
         let files = owner.mediaPanel.rows.filter { $0.layer == nil }, places = owner.mediaPanel.places

@@ -95,6 +95,7 @@ final class SharePlace: Place {
     func mayLeave() -> Bool { !showsPosts || app.posting.leave() }
 
     func willShow() {
+        owner.mediaPanel.lookAgain()
         form.refresh()
         app.accounts.reload()
         turnPage()

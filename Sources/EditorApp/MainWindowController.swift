@@ -461,7 +461,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             _ = try await tool.call(runtime.editor, arguments: args)
             if let before, let now = await currentProject() { sayWhere(name, from: before, to: now) }
         } catch {
-            show("\(name): \(error)")
+            // A post that holds the window says why itself, where it stands.
+            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { show("\(name): \(error)") }
             NSSound.beep()
         }
     }

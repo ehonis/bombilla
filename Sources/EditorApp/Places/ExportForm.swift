@@ -18,6 +18,8 @@ final class ExportModel {
     private(set) var macs: [String] = []
     /// Originals that are not here, though their previews are.
     private(set) var missing = 0
+    /// Files of which there is nothing here.
+    private(set) var gone = 0
     private(set) var preset = ""
     var name = ""
     private(set) var folder: URL
@@ -70,6 +72,8 @@ final class ExportModel {
         if let mac, !there.contains(mac) { self.mac = nil }
         let away = owner.mediaPanel.places.values.filter { $0 == .preview }.count
         if away != missing { missing = away }
+        let lost = owner.mediaPanel.places.values.filter { $0 == .missing }.count
+        if lost != gone { gone = lost }
         if away == 0 { draft = false }
     }
 
@@ -128,6 +132,7 @@ final class ExportModel {
     var goesInto: String? { posting?.waiting.map { $0.title.isEmpty ? "your draft" : "the draft “\($0.title)”" } }
 
     func stop() { owner.cancelExport() }
+    func find() { (NSApp.delegate as? AppDelegate)?.findFootage(nil) }
     func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
     /// A draft with the film in it. Nothing goes out before the person looks it over.
     func post(_ path: String) {
@@ -168,6 +173,12 @@ struct ExportForm: View {
                             ForEach(model.macs, id: \.self) { Text($0).tag(String?.some($0)) }
                         }
                         .labelsHidden().fixedSize()
+                    }
+                }
+                if model.gone > 0 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\(model.gone) file\(model.gone == 1 ? " is" : "s are") missing. The film needs what it uses of \(model.gone == 1 ? "it" : "them").").fixedSize(horizontal: false, vertical: true)
+                        Button("Find missing files…") { model.find() }.soft()
                     }
                 }
                 if model.missing > 0 {
@@ -245,7 +256,7 @@ private struct PresetTile: View {
                 // The picture's shape, at one area for all.
                 RoundedRectangle(cornerRadius: 2, style: .continuous).strokeBorder(Color(on ? Theme.text : Theme.quiet), lineWidth: 1.5)
                     .frame(width: 20 * sqrt(tile.shape), height: 20 / sqrt(max(0.1, tile.shape)))
-                    .frame(width: 28)
+                    .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tile.id == "youtube" ? "YouTube" : tile.id.capitalizedFirst).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Text(tile.facts).font(Font(Theme.digits(11, .regular))).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
