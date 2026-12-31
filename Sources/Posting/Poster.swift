@@ -37,7 +37,7 @@ extension Platform {
         switch self {
         case .youtube: YouTubeSender()
         case .instagram: InstagramSender()
-        case .tiktok: nil
+        case .tiktok: TikTokSender()
         }
     }
 
@@ -321,7 +321,8 @@ public actor Poster {
             switch error {
             case is TurnedDown: (p.state, p.message, p.finished, p.committed, p.remote, p.link) = (.failed, why, Date(), false, nil, nil)
             // The platform has it: not being able to ask changes nothing about that.
-            case _ where [.processing, .waiting].contains(p.state): if !(error is CancellationError) { p.message = "\(name) has it. How far it is could not be asked: \(why)" }
+            case _ where p.state == .waiting: break
+            case _ where p.state == .processing: if !(error is CancellationError) { p.message = "\(name) has it. How far it is could not be asked: \(why)" }
             // Never "not posted" when it can be out.
             case is CancellationError: (p.state, p.message) = p.committed ? (.unsure, "Stopped at the last step, so it may have arrived. Check again, and \(name) is asked") : (.stopped, "Stopped. Nothing was posted")
             case _ where p.committed: (p.state, p.message) = (.unsure, "It may have arrived: \(why). Check again, and \(name) is asked")
