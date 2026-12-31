@@ -18,16 +18,16 @@ extension MainWindowController {
         }
     }
 
-    func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in v: NSView, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in v: NSView, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: v.convert(p, to: nil), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                           windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                           windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
     }
 
-    private func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
-    private func steps() async -> Int { Int(await runtime.editor.session?.revision ?? 0) }
+    func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+    func steps() async -> Int { Int(await runtime.editor.session?.revision ?? 0) }
 
     /// Clicks into a number, types and presses a key; returns the undo steps it made.
-    private func type(_ text: String, into key: String, end code: UInt16) async -> Int? {
+    func enter(_ text: String, into key: String, end code: UInt16) async -> Int? {
         guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
         let before = await steps(), p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
         let up = mouse(.leftMouseUp, p, in: f)
@@ -75,6 +75,9 @@ extension MainWindowController {
         try await testNumbers(main, ids, check)
         try await testControlKeys(main, ids, check)
         try await testCrop(main, ids, check)
+        try await testLivePreview(main, ids, check)
+        try await testEffectControls(main, ids, check)
+        try await testOutOfView(main, ids, check)
         _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
         playerView.overlay.exitSpecialMode()
         timeline.select([])
@@ -101,11 +104,11 @@ extension MainWindowController {
         await open(title.clip, "param.size")
         let idle = (clipPanel.controls["param.size"] as? ScrubNumberField)?.isEditingText
         check("a number is not typed in before it is clicked", idle == false, "\(String(describing: idle))")
-        var n = [await type("144", into: "param.size", end: 36)]
+        var n = [await enter("144", into: "param.size", end: 36)]
         let editor = window?.firstResponder as? NSTextView
         check("Return keeps the keyboard in the number, all of it selected", editor?.delegate === clipPanel.controls["param.size"] && editor?.selectedRange().length == editor?.string.utf16.count && editor != nil,
               "\(editor?.string ?? "nobody is typing"), \(String(describing: editor?.selectedRange()))")
-        n.append(await type("150", into: "param.size", end: 48))
+        n.append(await enter("150", into: "param.size", end: 48))
         let now = window?.firstResponder, field = clipPanel.controls["param.size"] as? ScrubNumberField
         let there = ((now as? NSTextView)?.delegate as? NSView) ?? (now as? NSView)
         check("Tab takes the keyboard on to the next control", field?.isEditingText == false && there !== field && there?.isDescendant(of: clipPanel) == true,
@@ -115,7 +118,7 @@ extension MainWindowController {
         let size = await scrub("param.size", by: 20)
         check("a scrub over a number is one step", size == 1, "\(String(describing: size))")
         await open(page.clip, "param.hit")
-        n = [await type("0.4", into: "param.hit", end: 36), await type("0.5", into: "param.hit", end: 48)]
+        n = [await enter("0.4", into: "param.hit", end: 36), await enter("0.5", into: "param.hit", end: 48)]
         kept = await param(page.layer, "hit")
         check("so is a layer's time", n == [1, 1] && kept?.double == 0.5, "\(n), \(String(describing: kept))")
 
@@ -124,7 +127,7 @@ extension MainWindowController {
         timeline.select([main.id])
         _ = await until { self.clipPanel.controls["mask.x"] != nil }
         for key in ["mask.x", "mask.y", "mask.width", "mask.height"] {
-            let n = [await type("41%", into: key, end: 36), await type("42", into: key, end: 48)]
+            let n = [await enter("41%", into: key, end: 36), await enter("42", into: key, end: 48)]
             let m = clip(await currentProject(), main.id)?.mask
             let v = ["mask.x": m?.x, "mask.y": m?.y, "mask.width": m?.width, "mask.height": m?.height][key] ?? nil
             check("\(key): a typed number is one step, and percent", n == [1, 1] && abs((v ?? 0) - 0.42) < 1e-9, "\(n), \(String(describing: v))")
