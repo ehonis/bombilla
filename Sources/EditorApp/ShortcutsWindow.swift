@@ -88,7 +88,9 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         var out = app.runtime.keymap.current.bindings.map { b in
             (group: Self.group(b.tool), key: AppDelegate.glyphs(b.key), action: Self.describe(b, entries: app.entries))
         }
-        out.sort { (order.firstIndex(of: $0.group) ?? 9, $0.action) < (order.firstIndex(of: $1.group) ?? 9, $1.action) }
+        // By name, and the places in the order of the rail, which is that of their keys.
+        func rank(_ r: (group: String, key: String, action: String)) -> (Int, String) { (order.firstIndex(of: r.group) ?? 9, r.group == "Places" ? r.key : r.action) }
+        out.sort { rank($0) < rank($1) }
         // Keys of the menus themselves.
         var menuKeys: [(String, String, String)] = []
         for top in NSApp.mainMenu?.items ?? [] {

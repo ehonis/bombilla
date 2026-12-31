@@ -230,7 +230,7 @@ final class AgentPanel: NSView {
         case .none:
             rows = [words("No agent connected", Theme.heading, Theme.text), words("An agent such as Claude edits this project beside you, and you can take back all it did in one go. Give it the address below.")]
         case .connected, .working: rows = [words(state.says, Theme.heading, Theme.text)]
-        case .blocked(let why): rows = [words("Agents cannot connect", Theme.heading, Theme.wrong), words(why)]
+        case .blocked(let why): rows = [words("Agents cannot connect", Theme.heading, Theme.wrong), words(why.replacingOccurrences(of: "Agents cannot connect: ", with: "").capitalizedFirst)]
         }
         if let run = owner.agentRun {
             let undo = MenuRow("Undo all of it", "arrow.uturn.backward") { done(); Task { await owner.runTool("history.undo", .object(["whole": .bool(true)])) } }

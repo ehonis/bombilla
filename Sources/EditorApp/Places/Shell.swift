@@ -319,6 +319,14 @@ final class AgentWatch {
     /// Working: something it asked for takes a while, or it changed the project just now. A quick
     /// look at the project is not a run.
     func state(_ trouble: String?, now: Date = Date()) -> AgentState {
+        #if DEBUG
+        // A picture is asked for by an agent, which is connected then: the other two are held to be looked at.
+        switch ProcessInfo.processInfo.environment["BOMBILLA_SHOW_AGENT"] {
+        case "none": return .none
+        case "blocked": return .blocked("Agents cannot connect: port 7337 is in use. Quit the other Bombilla or `bombilla serve`, then open this one again.")
+        default: break
+        }
+        #endif
         if let trouble { return .blocked(trouble) }
         if (busy > 0 && now.timeIntervalSince(since) > 1) || now.timeIntervalSince(changed) < 4 { return .working(who) }
         return now.timeIntervalSince(last) < 300 ? .connected(who) : .none
