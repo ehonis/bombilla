@@ -149,7 +149,8 @@ final class ClipStrip: NSView {
             }
             if t >= c.start, t < c.end {
                 Theme.you.setFill()
-                NSRect(x: r.minX + r.width * (t - c.start) / max(0.001, c.end - c.start) - 1, y: r.minY, width: 2, height: r.height).fill()
+                let part = CGFloat((t - c.start) / max(0.001, c.end - c.start))
+                NSRect(x: r.minX + r.width * part - 1, y: r.minY, width: 2, height: r.height).fill()
             }
             NSGraphicsContext.restoreGraphicsState()
             if was?.1.contains(c.id) == true {
