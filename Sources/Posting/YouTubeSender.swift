@@ -44,7 +44,6 @@ struct YouTubeSender: Sender {
         var lost = 0
         while true {
             let count = min(Self.chunk, job.bytes - offset), start = offset
-            if start + count == job.bytes { try job.keep { $0.committed = true } }
             job.progress(start)
             do {
                 switch try await put(to, start, count, job) {
@@ -69,6 +68,8 @@ struct YouTubeSender: Sender {
 
     private func begin(_ job: Job) async throws -> String {
         let p = job.part
+        // An upload costs a good part of the day's quota, so not for a file that is gone.
+        _ = try job.piece(0, 1)
         // Left out, YouTube makes the video public.
         guard let privacy = p.privacy else { throw PostProblem(.refused, "choose who can see it") }
         struct Video: Encodable {
@@ -99,7 +100,9 @@ struct YouTubeSender: Sender {
         r.setValue(Self.type(job), forHTTPHeaderField: "Content-Type")
         r.setValue("Bearer \(try await job.token())", forHTTPHeaderField: "Authorization")
         r.setValue("bytes \(start)-\(start + count - 1)/\(job.bytes)", forHTTPHeaderField: "Content-Range")
-        return try read(try await job.web.send(r, body: try job.piece(start, count)) { job.progress(start + $0) })
+        let data = try job.piece(start, count)
+        if start + count == job.bytes { try job.keep { $0.committed = true } }
+        return try read(try await job.web.send(r, body: data) { job.progress(start + $0) })
     }
 
     /// How much of it YouTube has.
@@ -135,6 +138,9 @@ struct YouTubeSender: Sender {
         return .processing(link: Self.link(id))
     }
 
+    /// Google leaves out the parts of a second or gives them, as it likes.
+    static func time(_ s: String) -> Date? { ISO8601DateFormatter().date(from: s.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)) }
+
     private static func link(_ id: String) -> String { "https://www.youtube.com/watch?v=\(id)" }
 
     func status(_ job: Job) async throws -> Outcome {
@@ -167,7 +173,7 @@ struct YouTubeSender: Sender {
         guard r.ok else { throw YouTubeSignIn.problem(r) }
         let since = (try job.now().sent ?? .distantPast).addingTimeInterval(-60)
         let ids = (r.json["items"]?.arrayValue ?? []).filter {
-            $0["snippet"]?["title"]?.stringValue == job.post.title && ($0["snippet"]?["publishedAt"]?.stringValue.flatMap { ISO8601DateFormatter().date(from: $0) } ?? .distantPast) >= since
+            $0["snippet"]?["title"]?.stringValue == job.post.title && ($0["snippet"]?["publishedAt"]?.stringValue.flatMap(Self.time) ?? .distantPast) >= since
         }.compactMap { $0["snippet"]?["resourceId"]?["videoId"]?.stringValue }.filter { [others = job.others()] in !others.contains($0) }
         guard !ids.isEmpty else { return (nil, false) }
         // Another cut can have the same title. The file's size tells them apart; only the owner sees it.

@@ -114,7 +114,7 @@ public actor FakePlatforms: Transport {
                 ["id": u.id!, "status": ["uploadStatus": state, "privacyStatus": u.privacy], "fileDetails": ["fileSize": "\(u.data.count)"]]
             }])
         case ("www.googleapis.com", "/youtube/v3/playlistItems"):
-            let now = ISO8601DateFormatter().string(from: Date())
+            let now = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: "Z", with: ".123Z")
             return Self.json(200, ["items": unlisted ? [] : uploads.values.filter { $0.id != nil }.map { ["snippet": ["title": $0.title, "publishedAt": now, "resourceId": ["videoId": $0.id!]]] }])
         case ("open.tiktokapis.com", "/v2/user/info"):
             return Self.json(200, ["data": ["user": ["open_id": "tt_lantern", "display_name": "Lantern Street"]], "error": ["code": "ok"]])

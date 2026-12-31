@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for w in window.codeWindows.values {
                 guard await w.mayGo() else { return sender.reply(toApplicationShouldTerminate: false) }
             }
+            posting?.flush()
             if let posting, await posting.poster.isUploading {
                 let a = NSAlert()
                 a.messageText = "A post is still on its way"
@@ -407,8 +408,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if postWindow == nil {
             postWindow = sideWindow("Post", NSSize(width: 900, height: 680), least: NSSize(width: 760, height: 460), PostView(model: posting) { [weak self] in self?.showAccounts(nil) })
         }
-        if sender is NSMenuItem, posting.draft == nil { posting.new() }
         accounts.reload()
+        if sender is NSMenuItem, posting.draft == nil { posting.new() }
         postWindow?.showWindow(nil)
     }
 

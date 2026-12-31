@@ -39,13 +39,14 @@ public struct VideoFile: Equatable, Sendable {
         let asset = AVURLAsset(url: url)
         guard let v = try? await asset.loadTracks(withMediaType: .video).first else { throw EditorError(.invalid, "\(url.lastPathComponent) is not a video this Mac can read") }
         let (size, turn, fps, rate, kinds) = try await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .estimatedDataRate, .formatDescriptions)
-        let shown = size.applying(turn)
+        let shown = size.applying(turn), seconds = try await asset.load(.duration).seconds
+        guard seconds.isFinite else { throw EditorError(.invalid, "\(url.lastPathComponent) does not say how long it is") }
         var audio: (String, Double, Int)?
         if let a = try await asset.loadTracks(withMediaType: .audio).first, let f = try await a.load(.formatDescriptions).first, let d = CMAudioFormatDescriptionGetStreamBasicDescription(f)?.pointee {
             audio = (four(d.mFormatID), d.mSampleRate, Int(d.mChannelsPerFrame))
         }
         return VideoFile(path: url.path, bytes: (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0,
-                         seconds: try await asset.load(.duration).seconds, width: Int(abs(shown.width).rounded()), height: Int(abs(shown.height).rounded()), fps: Double(fps),
+                         seconds: seconds, width: Int(abs(shown.width).rounded()), height: Int(abs(shown.height).rounded()), fps: Double(fps),
                          codec: kinds.first.map { four(CMFormatDescriptionGetMediaSubType($0)) } ?? "?", megabitsPerSecond: Double(rate) / 1e6, audio: audio,
                          indexFirst: indexFirst(url), fingerprint: print)
     }
@@ -64,7 +65,8 @@ public struct VideoFile: Equatable, Sendable {
             if kind == "mdat" { return false }
             var size = b[0..<4].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
             if size == 1, b.count == 16 { size = b[8..<16].reduce(UInt64(0)) { $0 << 8 | UInt64($1) } }
-            guard size >= 8 else { return false }
+            // A broken file can claim any size.
+            guard size >= 8, size < 1 << 56 else { return false }
             at += size
         }
         return false

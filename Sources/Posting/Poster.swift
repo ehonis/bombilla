@@ -236,11 +236,12 @@ public actor Poster {
     }
 
     private func run(_ post: Post, _ part: Part, _ work: @escaping @Sendable (Job) async throws -> Void) {
+        let began = Date()
         running[part.id] = Task {
             // The Mac stays awake until it is through.
             let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Sending a post")
             defer { running[part.id] = nil; ProcessInfo.processInfo.endActivity(awake) }
-            do { try await work(try job(post, part)) } catch { ended(post, part, error) }
+            do { try await work(try job(post, part)) } catch { ended(post, part, error, since: began) }
             // Nothing is left to go on with.
             if (try? book.post(post.id))?.parts.allSatisfy({ $0.state == .posted }) == true { try? accounts.secrets.remove(Self.seal(post.id)) }
         }
@@ -267,8 +268,8 @@ public actor Poster {
         }
     }
 
-    private func ended(_ post: Post, _ part: Part, _ error: Error) {
-        if let e = error as? PostProblem, e.kind == .signIn, let a = part.account.flatMap({ try? accounts.book.account($0) }), a.connected < part.sent ?? .distantPast {
+    private func ended(_ post: Post, _ part: Part, _ error: Error, since began: Date) {
+        if let e = error as? PostProblem, e.kind == .signIn, let a = part.account.flatMap({ try? accounts.book.account($0) }), a.connected < began {
             try? accounts.book.update(a.id) { ($0.state, $0.problem) = (.expired, e.message) }
         }
         let name = part.platform.name, why = (error as? TurnedDown)?.message ?? (error as? PostProblem)?.message ?? (error as? EditorError)?.message ?? "it could not be sent: \(PostProblem.clean(error.localizedDescription))"

@@ -5,6 +5,13 @@ import Posting
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// What the last sheet shows. Nothing that changes under it changes the sheet.
+struct LastSight: Identifiable {
+    struct Row { var part: Part, account: String, file: VideoFile, picture: NSImage? }
+    let post: Post, rows: [Row]
+    var id: String { post.id }
+}
+
 /// What the Post window shows and does.
 @MainActor @Observable
 final class PostModel {
@@ -28,7 +35,7 @@ final class PostModel {
     private(set) var trouble: String?
     private(set) var exporting = false
     /// Exactly what the person is asked to confirm, and what then goes out.
-    var confirming: Post?
+    var confirming: LastSight?
 
     private var saved: Post?
     private var saving: Task<Void, Never>?
@@ -45,7 +52,7 @@ final class PostModel {
     /// Looks for changes while the window is open: an agent's, or how far a post got.
     func watch() async {
         while !Task.isCancelled {
-            if book.stamp != stamp { reload() }
+            if book.stamp != stamp { reload(); accounts.reload() }
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
     }
@@ -69,8 +76,8 @@ final class PostModel {
     }
 
     func open(_ id: String) {
-        flush()
-        (notice, trouble) = (nil, nil)
+        // What saving had to say is about this draft, so it stays only with it.
+        if draft?.id != id { flush(); (notice, trouble) = (nil, nil) } else { flush() }
         guard let p = try? book.post(id) else { return }
         show(p)
     }
@@ -111,7 +118,7 @@ final class PostModel {
         }
     }
 
-    private func flush() {
+    func flush() {
         saving?.cancel()
         saving = nil
         guard let d = draft, d != saved else { return }
@@ -144,9 +151,10 @@ final class PostModel {
     }
 
     func pick(_ path: String, for part: String) {
-        guard let i = draft?.parts.firstIndex(where: { $0.id == part }) else { return }
+        guard var d = draft, let i = d.parts.firstIndex(where: { $0.id == part }) else { return }
         picked.insert(part)
-        (draft?.parts[i].file, draft?.parts[i].fingerprint) = (path, files.first { $0.path == path }?.fingerprint)
+        (d.parts[i].file, d.parts[i].fingerprint) = (path, files.first { $0.path == path }?.fingerprint)
+        draft = d
     }
 
     func remove(_ f: VideoFile) {
@@ -221,7 +229,9 @@ final class PostModel {
             accounts.reload()
             guard draft?.id == id else { return }
             await add(draft?.parts.map(\.file) ?? [], choose: false)
-            if ready { confirming = draft }
+            if ready, let d = draft {
+                confirming = LastSight(post: d, rows: d.parts.compactMap { p in file(p).map { .init(part: p, account: account(p)?.label ?? "?", file: $0, picture: picture(p)) } })
+            }
         }
     }
 
@@ -276,7 +286,7 @@ struct PostView: View {
         .font(.system(size: 12))
         .foregroundStyle(Color(Theme.text))
         .task { await model.watch() }
-        .sheet(item: $model.confirming) { ConfirmView(model: model, post: $0) }
+        .sheet(item: $model.confirming) { ConfirmView(model: model, sight: $0) }
     }
 }
 
@@ -490,23 +500,25 @@ private struct Thumbnail: View {
 /// button has no shortcut: sending takes the person's click.
 private struct ConfirmView: View {
     var model: PostModel
-    let post: Post
+    let sight: LastSight
+    private var post: Post { sight.post }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(post.parts.count == 1 ? "Post this?" : "Post these \(post.parts.count)?").font(.system(size: 15, weight: .semibold))
             // Where it goes and who sees it stays in sight, however long a caption is.
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(post.parts) { p in
+                ForEach(sight.rows, id: \.part.id) { row in
+                    let p = row.part
                     HStack(alignment: .top, spacing: 12) {
-                        Thumbnail(image: model.picture(p), tall: model.file(p)?.isTall ?? true)
+                        Thumbnail(image: row.picture, tall: row.file.isTall)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Text(p.platform.name).fontWeight(.semibold)
-                                Text(model.account(p)?.label ?? "?").lineLimit(1)
+                                Text(row.account).lineLimit(1)
                             }
                             Text(p.audience).foregroundStyle(Color(p.privacy == .private || p.platform == .tiktok ? Theme.soundLight : Theme.you))
-                            Text("\((p.file as NSString).lastPathComponent), \(model.file(p)?.facts ?? "")").quiet(11).lineLimit(2).truncationMode(.middle)
+                            Text("\(row.file.name), \(row.file.facts)").quiet(11).lineLimit(2).truncationMode(.middle)
                             if let l = LastLook.length(post.caption(p)) { Text(l).font(.system(size: 11)).foregroundStyle(Color(Theme.you)) }
                         }
                     }
