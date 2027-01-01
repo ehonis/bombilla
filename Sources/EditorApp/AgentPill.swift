@@ -11,9 +11,6 @@ final class AgentPill: NSView {
     var onClose: (() -> Void)?
     /// A click on the text: bring the clips into view.
     var onShow: (() -> Void)?
-    /// A click on the text while the run is in flight: true when it went to
-    /// the agent's playhead, so the clips are not looked for as well.
-    var onShowLive: (() -> Bool)?
     /// The last change of a run in flight, in the words History uses.
     private(set) var doing: String?
     private var run: AgentRun?

@@ -65,7 +65,6 @@ final class AgentPresence: NSObject {
         self.owner = owner
         super.init()
         view.onClick = { [weak self] in self?.goThere() }
-        owner.agentPill.onShowLive = { [weak self] in self?.goThere() ?? false }
     }
 
     // MARK: what happened
@@ -92,6 +91,7 @@ final class AgentPresence: NSObject {
         run = nil
         ended = CACurrentMediaTime()
         owner?.agentPill.live(nil)
+        owner?.topRow.needsLayout = true
         start()
     }
 
@@ -151,7 +151,7 @@ final class AgentPresence: NSObject {
     /// The change in the words History uses.
     private func words(_ r: HistoryRecord) -> String? {
         guard let owner else { return nil }
-        let said = HistoryWindow.words((r.commands ?? []).map(\.name)) { owner.runtime.tool($0)?.summary }
+        let said = HistoryList.words((r.commands ?? []).map(\.name)) { owner.runtime.tool($0)?.summary }
         if r.op == .apply { return said.isEmpty ? nil : said }
         return said.isEmpty ? r.op.rawValue.capitalized : "\(r.op.rawValue.capitalized): \(said)"
     }
@@ -197,7 +197,9 @@ final class AgentPresence: NSObject {
     /// the edge mark). False when no run is in flight.
     @discardableResult
     func goThere() -> Bool {
-        guard isLive, let t = target, let owner, let sv = owner.timeline.scrollView else { return false }
+        guard isLive, let t = target, let owner else { return false }
+        guard owner.window?.attachedSheet == nil, owner.go(to: .edit), let sv = owner.timeline.scrollView else { return false }
+        sv.layoutSubtreeIfNeeded()
         let clip = sv.contentView, seen = clip.bounds, x = owner.timeline.x(Time(seconds: t))
         let left = seen.minX + TimelineView.headerWidth
         guard x < left + 24 || x > seen.maxX - 24 else { return true }

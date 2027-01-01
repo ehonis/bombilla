@@ -34,7 +34,9 @@ extension MainWindowController {
         agentPill.onUndo = { [weak self] in Task { await self?.runTool("history.undo", .object(["whole": .bool(true)])) } }
         agentPill.onClose = { [weak self] in self?.closeAgentRun() }
         agentPill.onShow = { [weak self] in
-            guard let self, let clips = agentRun?.clips, go(to: .edit) else { return }
+            guard let self, let clips = agentRun?.clips, window?.attachedSheet == nil else { return }
+            if presence.isLive { presence.goThere(); return }
+            guard go(to: .edit) else { return }
             timeline.reveal(clips)
         }
         exportButton.look = .main
