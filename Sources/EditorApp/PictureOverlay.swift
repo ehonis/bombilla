@@ -119,6 +119,8 @@ final class PictureOverlay: NSView, TakesKeys {
         var clip: Clip
         var place: PicturePlace
         var time: Time
+        var keys: KeyframeNavigation
+        var easing: Keyframe.Easing
         var id = UUID()
         var moved = false
         /// Let go, and on its way to the project.
@@ -405,7 +407,9 @@ final class PictureOverlay: NSView, TakesKeys {
             return
         }
         if case .cover(let id) = part { picked = id } else { picked = nil }
-        drag = Drag(part: part, corner: corner, from: v, clip: clip, place: place, time: owner.timeline.playhead)
+        let time = owner.timeline.playhead
+        drag = Drag(part: part, corner: corner, from: v, clip: clip, place: place, time: time,
+                    keys: KeyframeNavigation([clip], at: time, rate: p.settings.frameRate), easing: owner.effectsPanel.easing)
         needsDisplay = true
     }
 
@@ -568,24 +572,15 @@ final class PictureOverlay: NSView, TakesKeys {
         let id: JSONValue = .string(d.clip.id.raw)
         var commands: [JSONValue] = [], fixed: [String: JSONValue] = [:]
         for (k, value) in set {
-            guard let ks = d.clip.keyframes[k.rawValue] else { fixed[k.rawValue] = .number(value); continue }
-            commands.append(.object(["name": .string("clip.setKeyframes"),
-                                     "args": .object(Self.keyframe(value, k, of: d.clip.id, at: d.clip.sourceTime(at: d.time), in: ks,
-                                                                  easing: owner?.effectsPanel.easing ?? .ease))]))
+            guard d.clip.keyframes[k.rawValue] != nil else { fixed[k.rawValue] = .number(value); continue }
+            let args = d.keys.keyframe(value, k, of: d.clip, easing: d.easing)
+            commands.append(.object(["name": .string("clip.setKeyframes"), "args": .object(args)]))
         }
         if !fixed.isEmpty {
             fixed["ids"] = .array([id])
             commands.append(.object(["name": .string("clip.setTransform"), "args": .object(fixed)]))
         }
         return ("batch.apply", ["commands": .array(commands)], says)
-    }
-
-    /// The arguments that set one keyframe and leave the others: the one on this frame if there is one.
-    static func keyframe(_ v: Double, _ k: KeyframeProperty, of clip: EntityID, at t: Time, in ks: [Keyframe],
-                         easing: Keyframe.Easing = .ease) -> [String: JSONValue] {
-        let near = ks.first { abs(($0.time - t).seconds) < SetKeyframes.sameFrame }
-        return ["clip": .string(clip.raw), "property": .string(k.rawValue), "timeBase": .string("source"), "merge": .bool(true),
-                "keyframes": .array([.object(["time": .number((near?.time ?? t).seconds), "value": .number(v), "easing": .string((near?.easing ?? easing).rawValue)])])]
     }
 
     override func mouseUp(with e: NSEvent) {

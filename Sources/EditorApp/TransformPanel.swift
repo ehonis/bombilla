@@ -41,9 +41,6 @@ extension EffectsInspectorView {
         }
     }
 
-    /// The playhead, or the end of `c` nearest to it.
-    private func moment(_ c: Clip) -> Time { Time.max(c.start, Time.min(playhead, c.end)) }
-
     func buildTransform() {
         let sec = FoldingSection(key: "effects.transform", title: "Move and scale", defaultOpen: true, showDivider: true) { [weak self] in self?.resetTransform() }
 
@@ -177,8 +174,8 @@ extension EffectsInspectorView {
     func refreshTransform() {
         guard let c = place, !clips.isEmpty, PanelFocus.held(in: content) == nil else { return }
         let navigation = self.navigation
-        c.showKeys(navigation, new: easing)
-        let now = clips.map { $0.animated(at: moment($0)) }
+        c.showKeys(navigation, new: preferredEasing)
+        let now = clips.map { $0.animated(at: navigation.moment($0)) }
         for p in KeyframeProperty.allCases {
             let values = now.map { Self.value(p, $0) }
             show(p, values[0], mixed: values.contains { $0 != values[0] })
@@ -222,12 +219,11 @@ extension EffectsInspectorView {
         for (p, v) in values { show(p, v, mixed: false) }
         var steps: [(String, [String: JSONValue])] = []
         var plain: [Set<String>: [EntityID]] = [:]
-        let hits = navigation.here
+        let keys = navigation, ease = easing(for: keys)
         for c in clips {
             for (p, v) in values {
-                guard let ks = c.keyframes[p.rawValue] else { continue }
-                let source = hits.first { $0.clip == c.id && $0.property == p }?.key.time ?? c.sourceTime(at: moment(c))
-                steps.append(("clip.setKeyframes", PictureOverlay.keyframe(v, p, of: c.id, at: source, in: ks, easing: easing)))
+                guard c.keyframes[p.rawValue] != nil else { continue }
+                steps.append(("clip.setKeyframes", keys.keyframe(v, p, of: c, easing: ease)))
             }
             plain[Set(values.map(\.0.rawValue).filter { c.keyframes[$0] == nil }), default: []].append(c.id)
         }
@@ -256,11 +252,13 @@ extension EffectsInspectorView {
     @objc private func toggleKeyframe(_ b: KeyframeButton) {
         guard let p = KeyframeProperty(rawValue: b.identifier?.rawValue ?? "") else { return }
         let adding = b.keyframeState != .here
-        let hits = navigation.here.filter { $0.property == p }
+        let keys = navigation, ease = easing(for: keys)
         batch(clips.compactMap { c in
-            let src = c.sourceTime(at: moment(c)), ks = c.keyframes[p.rawValue] ?? []
-            if adding { return ("clip.setKeyframes", PictureOverlay.keyframe(Self.value(p, c.animated(at: moment(c))), p, of: c.id, at: src, in: ks, easing: easing)) }
-            guard let k = hits.first(where: { $0.clip == c.id })?.key else { return nil }
+            if adding {
+                let value = Self.value(p, c.animated(at: keys.moment(c)))
+                return ("clip.setKeyframes", keys.keyframe(value, p, of: c, easing: ease))
+            }
+            guard let k = keys.here.first(where: { $0.clip == c.id && $0.property == p })?.key else { return nil }
             return ("clip.removeKeyframes", ["clip": .string(c.id.raw), "property": .string(p.rawValue), "timeBase": .string("source"),
                                              "from": .number(k.time.seconds), "to": .number(k.time.seconds)])
         }, final: true)
@@ -269,7 +267,7 @@ extension EffectsInspectorView {
     private func setEasing(_ i: Int) {
         guard Keyframe.Easing.allCases.indices.contains(i) else { return }
         let keys = navigation, choice = Keyframe.Easing.allCases[i]
-        if keys.here.isEmpty { easing = choice }
-        else { batch(keys.changes(to: choice), final: true) }
+        preferredEasing = choice
+        batch(keys.changes(to: choice), final: true)
     }
 }
