@@ -73,7 +73,7 @@ else
     timed='timed[A-Z]'
     sweep='^MediaEngineTests\.LookSweep'
     pictures='^MediaEngineTests\.(Look|Accent|HLG|SDR|Preview|Source|Still|Effect)'
-    playback='^MediaEngineTests\.(Player|Shuttle|OpenGOP|FrameTimes|Color)'
+    playback='^MediaEngineTests\.(Player|OpenGOP|FrameTimes|Color|Face|AudioRender)'
     # A small machine renders one thing at a time: the tests block a thread
     # while they read and write video, and with three threads they all wait.
     small=(); if (($(sysctl -n hw.ncpu) < ${BOMBILLA_SMALL:-6})); then small=(--no-parallel); fi
