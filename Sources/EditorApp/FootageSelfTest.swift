@@ -52,6 +52,16 @@ extension MainWindowController {
         tile.mouseMoved(with: footageMouse(tile, .mouseMoved, r.minX + fraction * r.width, r.midY))
     }
 
+    private func lift(_ tile: FootageTile) -> FakeDrag {
+        let drag = FakeDrag([], in: window)
+        let grid = tile.grid
+        grid?.testBoard = drag.board
+        tile.mouseDown(with: footageMouse(tile, .leftMouseDown, tile.picture.midX, tile.picture.midY))
+        tile.mouseDragged(with: footageMouse(tile, .leftMouseDragged, tile.picture.midX, tile.picture.maxY + 20))
+        grid?.testBoard = nil
+        return drag
+    }
+
     private func testBrowser(_ id: EntityID, track: EntityID, _ check: (String, Bool, String) -> Void) async throws {
         let card = footagePlace.card, b = card.browser
         card.showProject()
@@ -85,13 +95,11 @@ extension MainWindowController {
         let marked = await until { (tile.item.asset.marks?.end.seconds ?? .infinity) < tile.item.length }
         check("I and O mark the hovered file", marked && (tile.item.asset.marks?.start.seconds ?? 0) > 0, "\(String(describing: tile.item.asset.marks))")
         guard let range = tile.item.asset.marks else { b.showAll(); return }
-        tile.mouseDown(with: footageMouse(tile, .leftMouseDown, tile.picture.midX, tile.picture.midY))
         tile.mouseExited(with: footageMouse(tile, .mouseMoved, -1, -1))
         check("Leaving the picture stops the skim", b.grid.hovered == nil && tile.fraction == nil, "")
-        let d = FakeDrag([], in: window)
-        d.board.writeObjects(mediaPanel.selected.map(MediaPoolPanel.writer))
+        let d = lift(tile)
+        check("Dragging from Footage reveals Edit", here == .edit, here.rawValue)
         b.showAll()
-        go(to: .edit, tab: "Media")
         window?.contentView?.layoutSubtreeIfNeeded()
         let before = project
         guard let at = timeline.point(at: .zero, track: track), let rate = project?.settings.frameRate else { return check("Timeline ready for marked file", false, "") }
@@ -115,10 +123,11 @@ extension MainWindowController {
             Parameter("filter", .string, "Filter title"),
             Parameter("search", .string, "Search text"),
             Parameter("hover", .number, "Fraction across the first tile"),
+            Parameter("hold", .boolean, "Hold the first file over the main track, or cancel"),
             Parameter("measure", .boolean, "Measure opening, scrolling and skimming"),
         ]) { _, args in
             let project = try args.bool("project"), filter = try args.string("filter"), search = try args.string("search")
-            let hover = try args.double("hover"), measure = try args.bool("measure")
+            let hover = try args.double("hover"), measure = try args.bool("measure"), hold = try args.bool("hold")
             return await MainActor.run {
                 let me = w.value, card = me.footagePlace.card
                 let start = CACurrentMediaTime()
@@ -143,9 +152,28 @@ extension MainWindowController {
                     }
                     result["scroll"] = time { i in b.grid.scroll(NSPoint(x: 0, y: CGFloat(i) * max(0, b.grid.frame.height - b.scroll.contentSize.height) / 100)) }
                     b.grid.scroll(.zero)
-                    if let tile = b.grid.tiles[0] { result["skim"] = time { i in me.skim(tile, Double(i) / 100) } }
+                    if let tile = b.grid.tiles.values.first(where: { $0.item.canMark && !$0.item.sound && $0.item.local != nil }) {
+                        result["video"] = .string(tile.item.name)
+                        result["skim"] = time { i in
+                            me.skim(tile, Double(i) / 100)
+                            tile.displayIfNeeded()
+                        }
+                        b.grid.leave(tile)
+                    }
                 }
                 if let hover, let tile = b.grid.tiles[0] { me.skim(tile, min(0.99, max(0, hover))) }
+                if let hold {
+                    me.timeline.cancelDrop()
+                    if hold, let tile = b.grid.tiles[0], let track = me.project?.tracks.first(where: { $0.kind == .main }) {
+                        let drag = me.lift(tile)
+                        me.window?.contentView?.layoutSubtreeIfNeeded()
+                        if let point = me.timeline.point(at: track.end, track: track.id) {
+                            drag.draggingLocation = me.timeline.convert(point, to: nil)
+                            _ = me.timeline.draggingEntered(drag)
+                            result["preview"] = .string(me.timeline.plan?.label ?? "")
+                        }
+                    }
+                }
                 return .object(result)
             }
         }]

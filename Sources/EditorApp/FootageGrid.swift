@@ -38,6 +38,9 @@ final class FootageGrid: NSView, NSDraggingSource {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidHide() { super.viewDidHide(); clear() }
+    override func viewDidUnhide() { super.viewDidUnhide(); showVisible() }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
@@ -215,10 +218,19 @@ final class FootageGrid: NSView, NSDraggingSource {
         scrollToVisible(rect(i))
     }
 
+    /// The self-test supplies the pasteboard AppKit would give the destination.
+    var testBoard: NSPasteboard?
+
     func drag(_ event: NSEvent, tile: FootageTile) {
         guard tile.item.source == nil, let pool, !pool.selected.isEmpty else { return }
-        let held = pool.selected.map { a -> NSDraggingItem in
-            let d = NSDraggingItem(pasteboardWriter: MediaPoolPanel.writer(a))
+        let writers = pool.selected.map(MediaPoolPanel.writer)
+        if let testBoard {
+            testBoard.writeObjects(writers)
+            revealDestination()
+            return
+        }
+        let held = writers.map { writer -> NSDraggingItem in
+            let d = NSDraggingItem(pasteboardWriter: writer)
             let image = tile.image.map { NSImage(cgImage: $0, size: tile.picture.size) } ?? Theme.symbol("film", 32, Theme.text)
             d.setDraggingFrame(tile.convert(tile.picture, to: self), contents: image)
             return d
@@ -230,6 +242,10 @@ final class FootageGrid: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        revealDestination()
+    }
+
+    private func revealDestination() {
         // The destination lives in Edit. Keep the source alive in Footage
         // while AppKit carries its pasteboard into the timeline.
         if !compact { pool?.edit() }

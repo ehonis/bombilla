@@ -94,7 +94,9 @@ final class MediaPoolPanel: NSView {
         full?.grid.picked = Set(ids)
     }
 
-    var isListFocused: Bool { window != nil && window?.firstResponder === browser.grid }
+    var isListFocused: Bool {
+        window != nil && !isHiddenOrHasHiddenAncestor && (window?.firstResponder === browser.grid || browser.grid.hovered != nil)
+    }
 
     @objc func importFiles() { (NSApp.delegate as? AppDelegate)?.importMedia(nil) }
 
@@ -106,7 +108,9 @@ final class MediaPoolPanel: NSView {
     @objc func edit() { owner?.go(to: .edit, tab: "Media") }
 
     @objc func addAtPlayhead() {
-        guard !selected.isEmpty, let owner else { return }
+        guard let owner else { return }
+        if let hovered = browser.grid.hovered, !browser.grid.picked.contains(hovered.item.id) { select([hovered.item.id]) }
+        guard !selected.isEmpty else { return }
         let files = selected, session = owner.openSession
         let show = owner.here == .footage
         Task {
