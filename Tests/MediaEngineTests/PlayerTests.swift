@@ -224,7 +224,7 @@ struct PlayerTests {
     nonisolated static func fixture(edits: [(ms: Int, frame: Double?, speed: Double)], scale: Int = 1000) throws -> URL {
         var d = try Data(contentsOf: fixture)
         func at(_ box: String) throws -> Int { try #require(d.range(of: Data(box.utf8))).lowerBound }
-        func bytes(_ v: Int) -> Data { withUnsafeBytes(of: Int32(v).bigEndian) { Data($0) } }
+        func bytes(_ v: Int) -> Data { withUnsafeBytes(of: UInt32(truncatingIfNeeded: v).bigEndian) { Data($0) } }
         func put(_ v: Int, _ i: Int) { d.replaceSubrange(i..<i + 4, with: bytes(v)) }
         for box in ["moov", "trak", "edts", "elst"] {
             let i = try at(box) - 4
