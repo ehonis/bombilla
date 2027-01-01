@@ -56,13 +56,14 @@ enum Hands {
     }
 
     /// A popover can have a field editor while its parent is still the key window.
-    /// Send the press to the window that owns the button, with the release waiting
-    /// for the button's tracking loop, as in the inspector's mouse checks.
-    static func clickInPopover(_ button: NSButton) -> Bool {
-        guard let window = button.window else { return false }
+    /// Send the press to the window that owns the control, with the release
+    /// waiting for its tracking loop, as in the inspector's mouse checks.
+    static func clickInPopover(_ control: NSControl) -> Bool {
+        guard let window = control.window else { return false }
         window.layoutIfNeeded()
-        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        guard window.contentView?.superview?.hitTest(point) === button else { return false }
+        let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: nil)
+        guard let hit = window.contentView?.superview?.hitTest(point),
+              hit === control || hit === control.currentEditor() else { return false }
         func event(_ type: NSEvent.EventType) -> NSEvent? {
             NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
