@@ -95,6 +95,8 @@ final class AgentPresence: NSObject {
         if spoken.insert(run.id).inserted { announce(run, words.full) }
         owner.agentPill.live(words)
         let now = CACurrentMediaTime()
+        // The incoming edit can itself end a drag by removing the held clip.
+        landHeld(now)
         for edit in edits where edit.before.version == edit.after.version {
             guard let spot = ChangeSpot(from: edit.before, to: edit.after) else { continue }
             if dragging {
@@ -110,6 +112,12 @@ final class AgentPresence: NSObject {
             }
         }
         start()
+    }
+
+    private func landHeld(_ now: CFTimeInterval) {
+        guard !dragging, let spot = live.held else { return }
+        live.held = nil
+        land(spot, now)
     }
 
     private func land(_ spot: ChangeSpot, _ now: CFTimeInterval) {
@@ -221,10 +229,7 @@ final class AgentPresence: NSObject {
 
     @objc private func tick(_ l: CADisplayLink?) {
         let now = CACurrentMediaTime()
-        if !dragging, let spot = live.held {
-            live.held = nil
-            land(spot, now)
-        }
+        landHeld(now)
         live.rings = rings.filter { now - $0.value < Self.ringLife }
         if run != nil, Date().timeIntervalSince(live.landed) >= quiet {
             live.group = nil

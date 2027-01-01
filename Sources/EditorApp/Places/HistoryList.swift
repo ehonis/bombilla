@@ -106,18 +106,40 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     /// Keep the command's own description for History and the spoken label.
     /// The pill has room for a verb or a short name.
     private static let actions = [
-        "clip.trim": "Trim", "clip.move": "Move", "clip.reorder": "Reorder", "clip.setAudio": "Audio",
-        "layer.setParams": "Title", "layer.put": "Layer", "look.assign": "Grade", "look.update": "Grade",
-        "marker.add": "Marker", "version.add": "Version", "track.add": "Track",
+        "clip.add": "Place", "clip.move": "Move", "clip.trim": "Trim", "clip.slip": "Slip", "clip.remove": "Remove",
+        "clip.replaceMedia": "Replace", "clip.duplicate": "Duplicate", "clip.copyTo": "Copy", "clip.nudge": "Nudge",
+        "clip.reorder": "Reorder", "clip.detachAudio": "Detach audio", "clip.freezeFrame": "Freeze",
+        "clip.setSpeed": "Speed", "clip.setAudio": "Audio", "clip.setTransform": "Transform", "clip.setMask": "Mask",
+        "clip.setAnchor": "Anchor", "clip.setKeyframes": "Keyframes", "clip.removeKeyframes": "Keyframes",
+        "timeline.split": "Split", "timeline.deleteToEdge": "Delete", "timeline.deleteRange": "Delete",
+        "timeline.closeGaps": "Close gaps", "timeline.setJoinFades": "Fades",
+        "project.setAccent": "Accent", "project.setSettings": "Settings",
+        "media.add": "Media", "media.setPath": "Relink", "media.setMatte": "Matte", "media.remove": "Media",
+        "media.setCredit": "Credit", "media.putInput": "Color",
+        "track.add": "Track", "track.remove": "Track", "track.reorder": "Track", "track.set": "Track",
+        "marker.add": "Marker", "marker.remove": "Marker", "marker.set": "Marker",
+        "layer.put": "Layer", "layer.setParams": "Layer", "layer.linkParam": "Layer",
+        "cover.put": "Cover", "cover.add": "Cover", "cover.pin": "Cover", "cover.unpin": "Cover",
+        "cover.update": "Cover", "cover.remove": "Cover", "cover.show": "Cover",
+        "plan.add": "Plan", "plan.update": "Plan", "plan.move": "Plan", "plan.remove": "Plan",
+        "plan.attach": "Plan", "plan.detach": "Plan", "plan.accept": "Plan",
+        "comment.add": "Comment", "comment.reply": "Reply", "comment.update": "Comment", "comment.remove": "Comment",
+        "version.add": "Version", "version.switch": "Version", "version.rename": "Version", "version.remove": "Version",
+        "transcript.add": "Transcript", "transcript.remove": "Transcript",
+        "look.create": "Grade", "look.update": "Grade", "look.put": "Grade", "look.putLUT": "Grade",
+        "look.assign": "Grade", "look.remove": "Grade", "look.addPickedColor": "Grade",
+        "look.updatePickedColor": "Grade", "look.removePickedColor": "Grade",
+        "effect.put": "Effect", "effect.remove": "Effect", "effect.reorder": "Effect",
     ]
     static func words(_ commands: [String], _ summary: (String) -> String?) -> Words {
         var said: [(text: String, count: Int)] = []
         for c in commands {
-            let text = (summary(c) ?? c).prefix { !".:;,(".contains($0) }.trimmingCharacters(in: .whitespaces)
+            let description = summary(c) ?? CommandRegistry.type(named: c)?.spec.summary ?? "Edit"
+            let text = description.prefix { !".:;,(".contains($0) }.trimmingCharacters(in: .whitespaces)
             if let i = said.firstIndex(where: { $0.text == text }) { said[i].count += 1 } else { said.append((text, 1)) }
         }
         let full = said.map { $0.count > 1 ? "\($0.text) (\($0.count))" : $0.text }.joined(separator: ", ")
-        let verb = commands.first.flatMap { actions[$0] } ?? full.split(separator: " ").first.map(String.init) ?? "Edit"
+        let verb = commands.first.flatMap { actions[$0] } ?? "Edit"
         return Words(short: said.count > 1 ? "Batch" : verb, full: full)
     }
 

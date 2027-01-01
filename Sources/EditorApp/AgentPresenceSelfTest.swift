@@ -31,6 +31,12 @@ extension MainWindowController {
         _ = await until { self.timeline.playhead == Time(seconds: 1) && self.timeline.pendingSeek == nil }
         timeline.select([])
         timeline.zoomToFit()
+        let unnamed = CommandRegistry.all.filter { command in
+            let words = HistoryList.words([command.name]) { _ in nil }
+            return words.short == "Edit" || words.short.isEmpty || words.full.isEmpty || !command.spec.summary.hasPrefix(words.full)
+        }.map { $0.name }
+        check("every command has a short name and a description without a tool", unnamed.isEmpty, unnamed.joined(separator: ", "))
+
         let person = (timeline.playhead, timeline.selection, timeline.scrollView?.contentView.bounds.origin)
         let told = p.announced, moves = timeline.playheadChanges
 
@@ -177,6 +183,24 @@ extension MainWindowController {
 
         _ = try await call("history.revertTo", ["revision": .number(Double(r0))])
         _ = await until { self.timeline.project?.tracks == start.tracks }
+        timeline.zoomToFit()
+        timeline.select([])
+        if let hold = HandDrag(self, clip: b.id) {
+            let before = revision
+            hold.move(to: b.start + Time(seconds: 0.4), .track(main.id))
+            try await asAgent("edit.begin", ["title": .string("Shorten the cut")])
+            try await asAgent("clip.setAudio", ["ids": .array([.string(c.id.raw)]), "gainDB": .number(-6)])
+            let waiting = await until { self.revision == before + 1 && p.dragging && p.run != nil && p.target == nil }
+            try await asAgent("clip.remove", ["ids": .array([.string(b.id.raw)]), "ripple": .bool(true)])
+            let dropped = await until { self.revision == before + 2 && !p.dragging }
+            check("removing the dragged clip lands at its cut after the held edit", waiting && dropped && near(p.target, b.start),
+                  "\(p.target ?? -1) for \(b.start.seconds)")
+            hold.letGo()
+            _ = try await call("history.undo", ["whole": .bool(true)])
+            _ = await until { self.timeline.project?.tracks == start.tracks && p.run == nil }
+            timeline.select([])
+        } else { check("a clip to remove during a drag", false, "") }
+
         try await asAgent("edit.begin", ["title": .string("Before reopening")])
         try await asAgent("clip.setAudio", ["ids": .array([.string(c.id.raw)]), "gainDB": .number(-11)])
         ok = await until { p.isLive }

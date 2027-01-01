@@ -137,14 +137,21 @@ final class AgentPresenceView: NSView {
         let a = p.alpha, top = p.top
         NSColor.black.withAlphaComponent(0.35 * a).setFill()
         NSRect(x: x - 2, y: top + p.ruler, width: 4, height: max(0, bounds.height - top - p.ruler)).fill()
-        Theme.agent.withAlphaComponent(a).setFill()
-        NSRect(x: x - 1, y: top + 19, width: 2, height: max(0, bounds.height - top - 19)).fill()
         // At the same frame, put the hollow head beside the solid one.
         var center = min(x, bounds.maxX - 7)
         if let person = p.person, abs(person - center) < 14 {
             center = person + 14 <= bounds.maxX - 7 && x >= person ? person + 14 : person - 14
         }
         let l = center - 5.5, r = center + 5.5, t = top + 3.75, side = top + 11, tip = top + 18.5, round: CGFloat = 3
+        Theme.agent.withAlphaComponent(a).setStroke()
+        if x != p.person {
+            let shaft = NSBezierPath()
+            shaft.move(to: NSPoint(x: center, y: tip))
+            shaft.line(to: NSPoint(x: x, y: top + 26))
+            shaft.line(to: NSPoint(x: x, y: bounds.maxY))
+            shaft.lineWidth = 2
+            shaft.stroke()
+        }
         let head = NSBezierPath()
         head.move(to: NSPoint(x: l, y: side))
         head.line(to: NSPoint(x: l, y: t + round))
@@ -156,7 +163,8 @@ final class AgentPresenceView: NSView {
         head.close()
         head.lineWidth = 1.5
         head.lineJoinStyle = .round
-        Theme.agent.withAlphaComponent(a).setStroke()
+        Theme.pane.withAlphaComponent(a).setFill()
+        head.fill()
         head.stroke()
     }
 
