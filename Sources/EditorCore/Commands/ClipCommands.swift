@@ -102,7 +102,7 @@ public struct MoveClip: EditorCommand {
         Parameter("start", .seconds, "New timeline start", required: true),
         Parameter("track", .id, "Target track; default the clip's own track"),
         Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),
-        Parameter("along", .array(.id), "More clips that keep their distance to it. Those on its track go to the target track with it, the others stay on theirs"),
+        Parameter("along", .array(.id), "More clips that keep their distance to it. In push mode the group takes the nearest common gap. Those on its track go to the target track with it, the others stay on theirs"),
         Parameter("starts", .array(.seconds), "Starts of their own for the clips in along, in the same order, instead of keeping the distance"),
         Parameter("ripple", .boolean, "Close the gap the clip leaves behind; default true when it leaves the main track for another, else false. With along, only the main track closes. To change the order of clips use clip.reorder"),
     ])
@@ -132,6 +132,7 @@ public struct MoveClip: EditorCommand {
         idSeed = idSeed ?? IDGenerator.newSeed()
         // Decided once and stored, so an older journal keeps its meaning.
         if ripple == nil, let (ti, _) = try? p.locate(clip: id), p.tracks[ti].kind == .main, let track, track != p.tracks[ti].id { ripple = true }
+        try prepareGroup(in: p)
     }
 
     public func apply(to p: inout Project) throws {

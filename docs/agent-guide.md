@@ -452,7 +452,9 @@ in one batch take about a quarter of a second.
   One thing does move: a clip that `clip_move` takes off the main track leaves
   no gap there, whatever the mode; pass `ripple` false to keep the rest in place.
 - `clip_move` with `along` moves more clips by the same distance in one step, or
-  to `starts` of their own.
+  to `starts` of their own. With `push` and no explicit `starts`, the nearest
+  shift that fits the whole selection wins (earlier on a tie). Read the
+  prepared starts from the result. Give explicit starts for exact placement.
 - `clip_paste` puts whole clips on the timeline, `[{"track", "clip"}]` as `ui_copy`
   returns them: with every property, a new id where one is taken, and `mode` as above. Use it to bring
   clips to another version (pass their `looks` as well), or back after they were

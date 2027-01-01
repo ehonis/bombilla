@@ -994,8 +994,11 @@ window, or when the person allowed it.
   marker follow it as always. Only the main track closes behind a clip that
   leaves, and only when making room.
 - **Selected clips move together**, on whatever track they are, and keep their
-  distance to the one that is held. Each takes the nearer side of what it lands
-  on; when one would start before 0 s the drop is refused and the label says so.
+  distance to the one that is held. If another track blocks the landing, search
+  both ways from the lead's landing for the nearest shift that works for all
+  tracks, earlier on a tie. No clip starts before zero. A group copy uses the
+  same search. For `clip.move` with `push` and `along`, `prepare` records the
+  starts unless supplied. Replay uses the saved times without searching.
   Several clips of the main track go side by side when making room, since a hole
   there is black film; the label says that too.
 - While something is held only that is lit, at the place where it lands. At the

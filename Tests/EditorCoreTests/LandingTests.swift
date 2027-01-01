@@ -76,8 +76,8 @@ import Testing
     @Test func severalClipsKeepTheirDistances() throws {
         var p = try project()
         try run(&p, MoveClip(id: "x", start: s(9), mode: .push, along: ["y", "m"]))
-        #expect(map(p, "over") == ["x 9.0-11.0", "y 11.0-13.0", "z 13.0-15.0"])
-        #expect(map(p, "music") == ["m 7.0-17.0"])
+        #expect(map(p, "over") == ["x 6.0-8.0", "y 8.0-10.0", "z 10.0-12.0"])
+        #expect(map(p, "music") == ["m 4.0-14.0"])
         #expect(throws: EditorError.self) { try run(&p, MoveClip(id: "x", start: s(1), along: ["m"])) }
         #expect(throws: EditorError.self) { try run(&p, MoveClip(id: "x", start: s(1), track: "main")) }
     }
@@ -175,12 +175,12 @@ import Testing
         #expect(map(try moved(q, "b", ["b"], to: 3, "main").project, "main") == ["a 0.0-3.0", "b 3.0-6.0", "c 9.0-12.0"])
     }
 
-    @Test func whatComesAlongGoesToTheNearerSide() throws {
+    @Test func whatComesAlongKeepsItsLead() throws {
         let p = try gapped()
-        // The tap lands on the end of the bed: it goes after it, and the bed stays.
+        // The tap needs room after the bed, so both tracks move together.
         let q = try moved(p, "u", ["u", "tap"], to: 12.5, mouse: 12.6, "over").project
-        #expect(map(q, "over") == ["u 11.0-12.0", "t 12.0-15.0"])
-        #expect(map(q, "music") == ["bed 0.0-10.0", "tap 10.0-10.5"])
+        #expect(map(q, "over") == ["t 12.0-15.0", "u 15.0-16.0"])
+        #expect(map(q, "music") == ["bed 0.0-10.0", "tap 11.0-11.5"])
         // Before 0 s there is no place: the whole group stops there.
         #expect(map(try moved(p, "tap", ["u", "tap"], to: 0, mouse: 0.1, "music").project, "music") == ["tap 0.0-0.5", "bed 0.5-10.5"])
     }

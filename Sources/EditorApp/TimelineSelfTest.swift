@@ -250,7 +250,7 @@ extension MainWindowController {
         timeline.select([o, tap])
         if let d = HandDrag(self, clip: o) {
             d.move(to: s(1.4), .track(over), .control)
-            check("a sound that comes along does not push the bed away", told(timeline.shown) == "a 0.0, c 8.0, e 16.0 | o 1.4 | bed 0.0, tap 10.0", told(timeline.shown))
+            check("the selection keeps its eight-second lead without pushing the bed away", told(timeline.shown) == "a 0.0, c 8.0, e 16.0 | o 2.0 | bed 0.0, tap 10.0", told(timeline.shown))
             d.cancel()
         }
         _ = handleKey("cmd+z")
