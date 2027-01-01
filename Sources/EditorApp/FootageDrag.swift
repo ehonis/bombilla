@@ -13,6 +13,18 @@ extension MediaPoolPanel {
         return item
     }
 
+    enum Drop {
+        case library([MediaAsset])
+        case files([URL], [EntityID])
+    }
+
+    static func drop(_ board: NSPasteboard, in p: Project) -> Drop? {
+        if let assets = libraryFiles(board, in: p) { return .library(assets) }
+        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let layers = (board.pasteboardItems ?? []).compactMap { $0.string(forType: layerType) }.map { EntityID($0) }
+        return urls.isEmpty && layers.isEmpty ? nil : .files(urls, layers)
+    }
+
     static func libraryFiles(_ board: NSPasteboard, in p: Project) -> [MediaAsset]? {
         guard let items = board.pasteboardItems, !items.isEmpty else { return nil }
         let assets = items.compactMap { item -> MediaAsset? in
@@ -20,5 +32,11 @@ extension MediaPoolPanel {
             return try? p.asset(EntityID(raw))
         }
         return assets.count == items.count ? assets : nil
+    }
+}
+
+extension MediaAsset {
+    func attach(to card: EntityID) -> AttachToCard {
+        AttachToCard(card: card, media: id, from: marks?.start, to: marks?.end)
     }
 }

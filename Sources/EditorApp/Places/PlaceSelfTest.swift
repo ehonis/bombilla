@@ -145,7 +145,7 @@ extension MainWindowController {
             window?.makeFirstResponder(list)
             press(36, "\r", [])
             let came = await until { await self.runtime.editor.session?.revision != r }
-            check("Return in the list puts a file on the timeline", came && here == .edit, "\(mediaPanel.isListFocused)")
+            check("Return in the list puts a file on the timeline", came && here == .edit, "\(window?.firstResponder === list)")
             _ = handleKey("cmd+z")
             _ = await until { self.project == before }
             timeline.select([first.id])

@@ -36,6 +36,7 @@ final class CardView: NSView {
     let importButton = SoftButton(title: "Import", target: nil, action: nil)
     let withPreviews = Toggle(checkboxWithTitle: "Keep previews to edit offline", target: nil, action: nil)
     private let note = NSTextField(labelWithString: "")
+    private let outcome = NSTextField(wrappingLabelWithString: "")
     private let select = SoftButton(title: "Select new", target: nil, action: nil)
     private let none = SoftButton(title: "Deselect", target: nil, action: nil)
     private let add = SoftButton(title: "Import files…", target: nil, action: nil)
@@ -60,7 +61,8 @@ final class CardView: NSView {
         owner.mediaPanel.full = browser
         browser.grid.pool = owner.mediaPanel
         browser.grid.toggle = { [weak self] item, on in self?.tick(item, on) }
-        for v in [side, browser, state, note, importButton, withPreviews, select, none, add] as [NSView] { addSubview(v) }
+        browser.onFilter = { [weak self] in self?.refresh() }
+        for v in [side, browser, state, note, outcome, importButton, withPreviews, select, none, add] as [NSView] { addSubview(v) }
         side.drawsBackground = false
         side.hasVerticalScroller = true
         sources.orientation = .vertical
@@ -76,6 +78,9 @@ final class CardView: NSView {
         (none.target, none.action) = (self, #selector(tickNone))
         (add.target, add.action) = (owner.mediaPanel, #selector(MediaPoolPanel.importFiles))
         withPreviews.state = .on
+        outcome.font = Theme.body
+        outcome.textColor = Theme.text
+        outcome.isSelectable = true
         note.font = Theme.body
         note.textColor = Theme.quiet
         note.lineBreakMode = .byTruncatingTail
@@ -90,7 +95,10 @@ final class CardView: NSView {
         let w: CGFloat = bounds.width < 1000 ? 168 : 200
         side.frame = NSRect(x: 20, y: 5, width: w, height: max(0, bounds.height - 20))
         let x = side.frame.maxX + 14, end = bounds.width - 20, y = bounds.height - 44
-        browser.frame = NSRect(x: x, y: 2, width: max(0, end - x), height: max(0, y - (projectShown ? 12 : 38)))
+        let width = max(0, end - x)
+        let h = outcome.isHidden ? 0 : ceil(outcome.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 150)).height ?? 0) + 8
+        outcome.frame = NSRect(x: x, y: y - 29 - h, width: width, height: h)
+        browser.frame = NSRect(x: x, y: 2, width: width, height: max(0, y - (projectShown ? 12 : 38 + h)))
         state.frame = NSRect(x: x, y: 0, width: max(0, end - x), height: bounds.height)
         func button(_ b: NSButton, _ x: CGFloat) {
             b.frame = NSRect(origin: NSPoint(x: x, y: y), size: b.intrinsicContentSize)
@@ -107,6 +115,7 @@ final class CardView: NSView {
         guard let owner = mainWindow else { return }
         let changed = projectID != owner.project?.id
         projectID = owner.project?.id
+        if changed { outcome.stringValue = "" }
         if projectShown {
             heading?.numbers = projectSummary
             if owner.mediaPanel.rows.isEmpty {
@@ -137,6 +146,7 @@ final class CardView: NSView {
 
     func showProject() {
         guard !busy else { return }
+        outcome.stringValue = ""
         listing?.cancel()
         projectShown = true
         offlineMac = nil
@@ -151,6 +161,7 @@ final class CardView: NSView {
 
     func showOffline(_ name: String) {
         guard !busy else { return }
+        outcome.stringValue = ""
         listing?.cancel()
         (projectShown, waitingForCard, place, rows, ticked) = (false, false, nil, [], [])
         offlineMac = name
@@ -163,6 +174,7 @@ final class CardView: NSView {
         guard !busy else { return }
         offlineMac = nil
         if let card = found.first(where: \.volume) { open(card); return }
+        outcome.stringValue = ""
         listing?.cancel()
         (projectShown, waitingForCard, place, rows, ticked) = (false, true, nil, [], [])
         heading?.numbers = "Camera cards"
@@ -180,6 +192,7 @@ final class CardView: NSView {
 
     func open(_ p: Source) {
         guard !busy else { return }
+        outcome.stringValue = ""
         listing?.cancel()
         offlineMac = nil
         if let volume = found.first(where: { $0.volume && $0.path == p.path && p.mac == nil }), p != volume {
@@ -201,8 +214,9 @@ final class CardView: NSView {
             } catch {
                 guard !Task.isCancelled else { return }
                 let remote = p.mac != nil && asleep.contains(p.mac ?? "")
+                let reason = ((error as? EditorError)?.message ?? error.localizedDescription).replacingOccurrences(of: p.path, with: p.title)
                 message(p.symbol, remote ? "Mac asleep or offline" : "Can’t read this source",
-                        remote ? "Wake the Mac and check its connection." : "Check the connection and access to this folder.", "Look again") { [weak self] in self?.open(p) }
+                        remote ? "Wake the Mac and check its connection." : "\(reason.capitalizedFirst)\nCheck the connection and permission to read this folder.", "Look again") { [weak self] in self?.open(p) }
             }
         }
     }
@@ -211,12 +225,14 @@ final class CardView: NSView {
         let iso = ISO8601DateFormatter()
         rows = (r["files"]?.arrayValue ?? []).map { f in
             let sound = f["kind"]?.stringValue == "sound", still = f["kind"]?.stringValue == "picture"
-            let date = f["recorded"]?.stringValue.flatMap { iso.date(from: $0) } ?? .distantPast
+            let date = f["recorded"]?.stringValue.flatMap { iso.date(from: $0) }
             let video = sound ? nil : VideoInfo(width: Int(f["width"]?.doubleValue ?? 0), height: Int(f["height"]?.doubleValue ?? 0),
-                                               frameRate: f["frameRate"]?.doubleValue ?? 0, codec: f["codec"]?.stringValue ?? "")
+                                               frameRate: f["frameRate"]?.doubleValue ?? 0, codec: f["codec"]?.stringValue ?? "",
+                                               bitDepth: f["bitDepth"]?.doubleValue.map { Int($0) },
+                                               transfer: f["transfer"]?.stringValue ?? (f["hdr"]?.boolValue == true ? "HDR" : nil))
             var info = MediaInfo(duration: Time(seconds: f["seconds"]?.doubleValue ?? 0), video: video,
                                  audio: sound || f["hasAudio"]?.boolValue == true ? AudioInfo(sampleRate: 48000, channels: 1, codec: "") : nil)
-            info.recorded = date.timeIntervalSince1970
+            info.recorded = date?.timeIntervalSince1970
             return Row(path: f["path"]?.stringValue ?? "", name: f["name"]?.stringValue ?? "",
                        megabytes: (f["bytes"]?.doubleValue ?? 0) / 1e6, info: info, picture: still, fingerprint: f["fingerprint"]?.stringValue ?? "",
                        problem: f["problem"]?.stringValue, inProject: f["media"]?.stringValue != nil)
@@ -225,6 +241,7 @@ final class CardView: NSView {
             message(p.symbol, "No footage here", "No video, sound or pictures in this folder.", "Choose folder…") { [weak self] in self?.chooseFolder() }
             return
         }
+        browser.grid.lookAgain()
         showRows(p, reset: true)
         tickAll()
     }
@@ -238,14 +255,18 @@ final class CardView: NSView {
         refresh()
     }
 
-    @objc func tickAll() { ticked = Set(rows.filter { !$0.inProject && $0.problem == nil }.map(\.path)); refresh() }
-    @objc func tickNone() { ticked = []; refresh() }
+    private var shown: [Row] {
+        browser.grid.items.compactMap(\.source).filter { !$0.inProject && $0.problem == nil }
+    }
+
+    @objc func tickAll() { ticked.formUnion(shown.map(\.path)); refresh() }
+    @objc func tickNone() { ticked.subtract(shown.map(\.path)); refresh() }
 
     private func tick(_ entry: FootageItem, _ on: Bool) {
         guard !busy else { refresh(); return }
         let picked = browser.grid.picked
         let which = picked.contains(entry.id) ? picked : [entry.id]
-        for row in rows where which.contains(EntityID(row.path)) && !row.inProject && row.problem == nil {
+        for row in shown where which.contains(EntityID(row.path)) {
             if on { ticked.insert(row.path) } else { ticked.remove(row.path) }
         }
         refresh()
@@ -260,18 +281,23 @@ final class CardView: NSView {
         for v in [select, none, withPreviews, importButton] as [NSView] { v.isHidden = !from }
         add.isHidden = !projectShown || !state.isHidden
         note.isHidden = !state.isHidden
+        outcome.isHidden = !from || outcome.stringValue.isEmpty
         select.isEnabled = !busy
         none.isEnabled = !busy
         withPreviews.isEnabled = !busy && place?.mac == nil
         if place?.mac != nil { withPreviews.state = .on }
-        browser.grid.ticked = ticked
-        let mb = rows.filter { ticked.contains($0.path) }.map(\.megabytes).reduce(0, +)
+        if browser.grid.ticked != ticked { browser.grid.ticked = ticked }
+        let available = shown, chosen = available.filter { ticked.contains($0.path) }
+        let hidden = ticked.count - chosen.count
+        let mb = chosen.map(\.megabytes).reduce(0, +)
         let noProject = mainWindow?.project == nil
-        importButton.title = busy ? "Stop" : noProject ? "New project…" : ticked.isEmpty ? "Import" : "Import \(ticked.count) · \(Self.size(mb))"
-        importButton.isEnabled = busy ? job != nil : noProject || !ticked.isEmpty
+        importButton.title = busy ? "Stop" : noProject ? "New project…" : chosen.isEmpty ? "Import" : "Import \(chosen.count) · \(Self.size(mb))"
+        importButton.isEnabled = busy ? job != nil : noProject || !chosen.isEmpty
         if from, !busy {
-            let bad = rows.filter { $0.problem != nil }.count
-            note.stringValue = "\(ticked.count) of \(rows.count) selected" + (bad > 0 ? " · \(bad) unreadable. Check the files and select the source again." : "")
+            let bad = browser.grid.items.filter { $0.source?.problem != nil }.count
+            let count = available.isEmpty ? "No new files shown" : "\(chosen.count) of \(available.count) selected"
+            note.stringValue = count + (hidden > 0 ? " · \(hidden) selected but hidden, excluded from import" : "")
+                + (bad > 0 ? " · \(bad) unreadable" : "")
         }
         needsLayout = true
     }
@@ -280,10 +306,14 @@ final class CardView: NSView {
         if busy { if let job { Task { try? await mainWindow?.runtime.jobs.cancel(job) } }; return }
         guard let place, let mainWindow else { return }
         guard let session = mainWindow.openSession else { (NSApp.delegate as? AppDelegate)?.newProject(nil); return }
-        let paths = rows.filter { ticked.contains($0.path) && !$0.inProject && $0.problem == nil }.map { JSONValue.string($0.path) }
+        let requested = shown.filter { ticked.contains($0.path) }.map(\.path)
+        let paths = requested.map(JSONValue.string)
         guard !paths.isEmpty else { return }
         var args: [String: JSONValue] = ["paths": .array(paths), "previews": .bool(withPreviews.state == .on)]
         if let m = place.mac { args["on"] = .string(m) }
+        let previews = withPreviews.state == .on
+        let previous = Set(mainWindow.mediaPanel.rows.map(\.id))
+        outcome.stringValue = ""
         busy = true
         refresh()
         sidebar()
@@ -297,17 +327,42 @@ final class CardView: NSView {
                 self?.note.stringValue = message.capitalizedFirst
             }
             guard mainWindow.openSession === session else { ticked = []; return }
+            let media = await session.project.media
+            let added: [MediaAsset]
             switch result {
             case .success(let r):
-                let ids = (r["added"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }.map { EntityID($0) }
-                _ = await mainWindow.until(2) { ids.allSatisfy { id in mainWindow.mediaPanel.rows.contains { $0.id == id } } }
-                ticked = []
-                mainWindow.mediaPanel.select(ids)
-                let bad = r["failed"]?.objectValue?.count ?? 0, bare = r["withoutPreview"]?.objectValue?.count ?? 0
-                mainWindow.show("\(ids.count) added to the project" + (bad > 0 ? " · \(bad) couldn’t be read" : "") + (bare > 0 ? " · \(bare) without previews. Keep the card connected." : ""))
+                let ids = Set((r["added"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue })
+                added = media.filter { ids.contains($0.id.raw) }
             case .failure:
-                mainWindow.show("Import stopped. Check the connection and try again.")
+                // A cancelled job has no result. The command may already
+                // have added the files before it started making previews.
+                let paths = Set(requested.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+                added = media.filter { !previous.contains($0.id) && paths.contains(URL(fileURLWithPath: $0.path).standardizedFileURL.path) }
             }
+            let ids = added.map(\.id)
+            _ = await mainWindow.until(2) { ids.allSatisfy { id in mainWindow.mediaPanel.rows.contains { $0.id == id } } }
+            guard mainWindow.openSession === session else { return }
+            ticked.subtract(added.map(\.path))
+            if !ids.isEmpty { mainWindow.mediaPanel.select(ids) }
+            let package = session.url
+            let bare = previews ? (try? await MediaReads.files.run {
+                added.filter { Previews.made($0, package: package) == nil }.count
+            }) ?? 0 : 0
+            guard mainWindow.openSession === session else { return }
+            var report = "\(ids.count) of \(requested.count) added."
+            switch result {
+            case .success(let r):
+                for key in ["failed", "withoutPreview"] {
+                    if let reason = r[key]?.objectValue?.values.compactMap(\.stringValue).sorted().first { report += " " + reason.capitalizedFirst }
+                }
+            case .failure(let error):
+                report = (error.message == "stopped" ? "Import stopped." : error.message.capitalizedFirst) + " " + report
+            }
+            if bare > 0 { report += " \(bare) without previews. Connect the originals and choose Manage › Make previews." }
+            if ids.count < requested.count { report += " Check the source and retry the remaining files." }
+            outcome.stringValue = report
+            outcome.toolTip = report
+            mainWindow.mediaPanel.lookAgain()
         }
     }
 }
@@ -338,7 +393,7 @@ extension MainWindowController {
                 }
                 try await Task.sleep(for: .milliseconds(200))
             }
-        } catch { return .failure(ToolFailure(message: (error as? EditorError)?.message ?? "\(error)")) }
+        } catch { return .failure(ToolFailure(message: (error as? EditorError)?.message ?? error.localizedDescription)) }
     }
 
     /// The same with the status bar for its messages; true when it worked.

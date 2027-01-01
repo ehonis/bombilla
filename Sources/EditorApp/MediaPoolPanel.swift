@@ -47,7 +47,7 @@ final class MediaPoolPanel: NSView {
         let changed = p?.id != old?.id
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
         if changed { places = [:]; files = [:] }
-        select(changed ? [] : selected.map(\.id))
+        select(changed ? [] : rows.map(\.id).filter(browser.grid.picked.contains))
         browser.show(items, reset: changed)
         if p?.media != old?.media || changed { lookAgain() }
     }
@@ -80,6 +80,10 @@ final class MediaPoolPanel: NSView {
                 }
                 return (now, paths)
             }), let self, !Task.isCancelled else { return }
+            if now != places || paths != files {
+                browser.grid.lookAgain()
+                if owner?.footagePlace.card.projectShown == true { full?.grid.lookAgain() }
+            }
             places = now
             files = paths
             browser.show(items)
@@ -87,16 +91,19 @@ final class MediaPoolPanel: NSView {
         }
     }
 
-    var selected: [MediaAsset] { rows.filter { browser.grid.picked.contains($0.id) } }
+    private var activeGrid: FootageGrid {
+        if owner?.here == .footage, owner?.footagePlace.card.projectShown == true, let full { return full.grid }
+        return browser.grid
+    }
+
+    var selected: [MediaAsset] { activeGrid.selection }
 
     func select(_ ids: [EntityID]) {
         browser.grid.picked = Set(ids)
         full?.grid.picked = Set(ids)
     }
 
-    var isListFocused: Bool {
-        window != nil && !isHiddenOrHasHiddenAncestor && (window?.firstResponder === browser.grid || browser.grid.hovered != nil)
-    }
+    func takeFootageKey(_ key: String) -> Bool { activeGrid.take(key) }
 
     @objc func importFiles() { (NSApp.delegate as? AppDelegate)?.importMedia(nil) }
 
@@ -109,7 +116,6 @@ final class MediaPoolPanel: NSView {
 
     @objc func addAtPlayhead() {
         guard let owner else { return }
-        if let hovered = browser.grid.hovered, !browser.grid.picked.contains(hovered.item.id) { select([hovered.item.id]) }
         guard !selected.isEmpty else { return }
         let files = selected, session = owner.openSession
         let show = owner.here == .footage
@@ -172,7 +178,7 @@ final class MediaPoolPanel: NSView {
 
     @objc private func attach(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String else { return }
-        let commands = selected.map { AttachToCard(card: EntityID(raw), media: $0.id, from: $0.marks?.start, to: $0.marks?.end) }
+        let commands = selected.map { $0.attach(to: EntityID(raw)) }
         let session = owner?.openSession
         Task { _ = await owner?.perform(commands, in: session) }
     }

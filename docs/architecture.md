@@ -1139,12 +1139,21 @@ window, or when the person allowed it.
   current frame with that look on it. Pointing at one tries it on the picture
   without an edit; a click applies it.
 - Footage and the Media pane in Edit use the same searchable browser. Only
-  visible rows request pictures and waveforms. A separate film strip follows
-  the pointer and stops when it leaves. A file’s optional source marks live
-  on its media asset. A library drag carries the asset id alongside the file
-  URL. Landing uses the marked duration for snapping, room and placement,
-  and copies the range into the clip or plan take. A Finder drop onto the
-  timeline still places the whole file.
+  visible rows request pictures and waveforms. One image generator follows
+  the pointer until it leaves the file. Each finished frame shows while the
+  next one is read. Moving allows a nearby key frame. At rest the exact
+  frame replaces it.
+- I and O mark the file under the pointer when moving over its picture
+  was the last action, even while holding Option to listen. Another key
+  or a click elsewhere returns those keys to the keyboard focus. Moving
+  alone leaves the field editor in place. Return and Down in the search
+  field focus the grid and pick its first result. Return adds the selection
+  only when the grid has focus.
+- A file’s optional marks live on its media asset. A library drag carries
+  the asset id alongside the URL. The timeline, picture and plan use the
+  marked range. Finder drops use whole files. Selection, drag and import
+  follow the filtered order. Hidden ticks remain checked for later.
+  Moving four points starts a drag. Cancelling brings Footage back.
 - Panels: Clip holds speed, sound (gain, mute, fades),
   fit and crop, slip, replace, the footage's person matte, a HyperFrames
   layer's render, status and lint, and the track-wide sound tools (pauses,

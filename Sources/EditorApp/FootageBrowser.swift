@@ -8,13 +8,14 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
     let grid: FootageGrid
     let search = NSSearchField()
     let filters = SoftTabs(labels: FootageItem.Filter.allCases.map(\.rawValue), trackingMode: .selectOne, target: nil, action: nil)
-    private let sort = SoftPopUp(frame: .zero, pullsDown: false)
+    let sort = SoftPopUp(frame: .zero, pullsDown: false)
     private let size = NSSlider(value: 180, minValue: 96, maxValue: 240, target: nil, action: nil)
     private let sizeIcon = NSImageView()
     let scroll = NSScrollView()
     private let state = FootageState()
     private let warning = NSTextField(labelWithString: "")
     private let find = SoftButton(title: "Find files…", target: nil, action: nil)
+    var onFilter: (() -> Void)?
     private var files: [FootageItem] = []
     private var isSource = false
     var filter: FootageItem.Filter { FootageItem.Filter.allCases[max(0, filters.selectedSegment)] }
@@ -97,7 +98,13 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
         let n = files.filter(\.missing).count
         warning.isHidden = n == 0
         find.isHidden = n == 0
-        warning.stringValue = "\(n) original\(n == 1 ? "" : "s") missing" + (grid.compact ? "" : " · Connect the drive or locate the files.")
+        let lost = files.filter { $0.place == .missing }.count
+        warning.textColor = lost == 0 ? Theme.quiet : Theme.wrong
+        if lost > 0 {
+            warning.stringValue = "\(lost) missing" + (grid.compact ? "" : " · Connect the drive or locate the files.")
+        } else {
+            warning.stringValue = grid.compact ? "\(n) offline" : "Using previews for \(n) offline file\(n == 1 ? "" : "s")"
+        }
         if reset { showAll() } else { apply(reset: false) }
         needsLayout = true
     }
@@ -112,6 +119,14 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
     @objc func changed() { apply(reset: true) }
     func controlTextDidChange(_ obj: Notification) { changed() }
 
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.insertNewline(_:)) || selector == #selector(NSResponder.moveDown(_:)),
+              let first = grid.items.first else { return false }
+        grid.pick(first, flags: [])
+        grid.scroll(.zero)
+        return true
+    }
+
     private func apply(reset: Bool) {
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let order = FootageItem.Order.allCases[max(0, sort.indexOfSelectedItem)]
@@ -122,6 +137,7 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
         state.isHidden = !empty
         scroll.isHidden = empty
         grid.display(list, reset: reset)
+        if isSource { onFilter?() }
         if empty {
             if files.isEmpty {
                 state.show("film", "No footage yet", "Import files or choose a camera card.", "Import files…") { [weak self] in self?.grid.pool?.importFiles() }

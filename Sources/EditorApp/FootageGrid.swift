@@ -17,11 +17,14 @@ final class FootageGrid: NSView, NSDraggingSource {
     private(set) var items: [FootageItem] = []
     private(set) var tiles: [Int: FootageTile] = [:]
     private var columns = 1, cell = NSSize.zero
-    private let films = Filmstrips(), scrub = Filmstrips()
+    private let films = Filmstrips()
+    let scrub = FootageSkim()
     private var sounds: [Int: Task<Void, Never>] = [:]
     private(set) weak var hovered: FootageTile?
     private var player: AVPlayer?
-    private var monitor: Any?
+    private var marking = false
+    private var returnPoint: NSPoint?
+    var listening: Bool { player != nil }
     private var anchor: Int?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -31,7 +34,6 @@ final class FootageGrid: NSView, NSDraggingSource {
         self.compact = compact
         super.init(frame: .zero)
         films.onNew = { [weak self] in self?.pictures() }
-        scrub.onNew = { [weak self] in self?.skimPicture() }
         setAccessibilityRole(.group)
         setAccessibilityLabel("Footage")
     }
@@ -43,19 +45,7 @@ final class FootageGrid: NSView, NSDraggingSource {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         if window == nil { clear(); return }
-        // Under the mouse even before a click. A field editor always keeps
-        // its letters, and a hidden library never gets a key.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            let key = MainWindowController.keyString(e), number = e.windowNumber
-            let handled = MainActor.assumeIsolated {
-                guard let self, self.window?.windowNumber == number, !(self.window?.firstResponder is NSText),
-                      !self.isHiddenOrHasHiddenAncestor, self.hovered != nil else { return false }
-                return self.take(key)
-            }
-            return handled ? nil : e
-        }
         showVisible()
     }
 
@@ -77,11 +67,13 @@ final class FootageGrid: NSView, NSDraggingSource {
         fit()
     }
 
+    var showDetails: Bool { !compact && size >= 180 && items.first?.source != nil }
+
     func fit() {
         guard let clip = enclosingScrollView?.contentView else { return }
         let width = max(1, clip.bounds.width)
         columns = compact ? 1 : max(1, Int(width / (size + 12)))
-        cell = NSSize(width: floor(width / CGFloat(columns)), height: compact ? 72 : ceil(size * 0.82) + 66)
+        cell = NSSize(width: floor(width / CGFloat(columns)), height: compact ? 72 : ceil(size * 0.82) + 88 + (showDetails ? 34 : 0))
         let lines = (items.count + columns - 1) / columns
         let next = NSSize(width: width, height: max(clip.bounds.height, CGFloat(lines) * cell.height))
         if frame.size != next { setFrameSize(next) }
@@ -120,9 +112,7 @@ final class FootageGrid: NSView, NSDraggingSource {
             addSubview(tile)
             guard item.sound, let path = item.local else { continue }
             sounds[i] = Task { [weak tile] in
-                var asset = item.asset
-                asset.path = path
-                let levels = try? await AnalysisTools.levels.envelope(for: asset)
+                let levels = try? await AnalysisTools.levels.envelope(for: item.asset, reading: path)
                 guard !Task.isCancelled else { return }
                 tile?.samples = levels?.peakDB
                 tile?.needsDisplay = true
@@ -149,7 +139,8 @@ final class FootageGrid: NSView, NSDraggingSource {
             hovered = tile
         }
         tile.fraction = min(1, max(0, fraction))
-        skimPicture()
+        marking = true
+        if !tile.item.sound { scrub.show(tile, at: fraction * tile.item.length, path: path) }
         guard listen, tile.item.asset.info.audio != nil else { player?.pause(); return }
         if player == nil { player = AVPlayer(url: URL(fileURLWithPath: path)) }
         let t = CMTime(seconds: fraction * tile.item.length, preferredTimescale: 600)
@@ -158,14 +149,12 @@ final class FootageGrid: NSView, NSDraggingSource {
         player?.play()
     }
 
-    private func skimPicture() {
-        guard let tile = hovered, !tile.item.sound, let path = tile.item.local, let f = tile.fraction else { return }
-        scrub.begin()
-        if let image = scrub.picture(URL(fileURLWithPath: path), at: f * tile.item.length, level: -5) {
-            tile.image = image
-            tile.needsDisplay = true
+    func lookAgain() {
+        films.lookAgain()
+        if let tile = hovered, let f = tile.fraction, let path = tile.item.local, !tile.item.sound {
+            scrub.stop()
+            scrub.show(tile, at: f * tile.item.length, path: path)
         }
-        scrub.end()
     }
 
     func leave(_ tile: FootageTile) {
@@ -173,6 +162,7 @@ final class FootageGrid: NSView, NSDraggingSource {
         player?.pause()
         player = nil
         hovered = nil
+        marking = false
         tile.fraction = nil
         scrub.stop()
         pictures()
@@ -191,26 +181,29 @@ final class FootageGrid: NSView, NSDraggingSource {
         if item.source == nil { pool?.select(Array(picked)) }
     }
 
+    var selection: [MediaAsset] { items.filter { picked.contains($0.id) && $0.source == nil }.map(\.asset) }
+
     func add() {
-        if let tile = hovered, !picked.contains(tile.item.id) { pick(tile.item, flags: []) }
         guard items.first?.source == nil else { return }
         pool?.addAtPlayhead()
     }
 
-    @discardableResult func take(_ key: String) -> Bool {
-        guard let pool, items.first?.source == nil else { return false }
-        switch key {
-        case "i", "o":
-            guard let tile = hovered, tile.item.canMark, let f = tile.fraction else { return false }
-            pool.mark(tile.item.asset, fraction: f, start: key == "i")
-        case "return": add()
-        default: return false
+    /// Called before the window keymap and the field editor. Only marking
+    /// follows the pointer, until another key or a click takes over.
+    func take(_ key: String) -> Bool {
+        guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+        if marking, ["i", "o", "alt+i", "alt+o"].contains(key),
+           let tile = hovered, tile.item.canMark, let f = tile.fraction, let pool {
+            pool.mark(tile.item.asset, fraction: f, start: key.hasSuffix("i"))
+            return true
         }
+        marking = false
+        guard key == "return", window?.firstResponder === self, items.first?.source == nil else { return false }
+        add()
         return true
     }
 
     override func keyDown(with event: NSEvent) {
-        if take(MainWindowController.keyString(event)) { return }
         let offsets: [UInt16: Int] = [123: -1, 124: 1, 125: columns, 126: -columns]
         guard let delta = offsets[event.keyCode], !items.isEmpty else { super.keyDown(with: event); return }
         let i = min(items.count - 1, max(0, (items.firstIndex { picked.contains($0.id) } ?? -delta) + delta))
@@ -222,8 +215,8 @@ final class FootageGrid: NSView, NSDraggingSource {
     var testBoard: NSPasteboard?
 
     func drag(_ event: NSEvent, tile: FootageTile) {
-        guard tile.item.source == nil, let pool, !pool.selected.isEmpty else { return }
-        let writers = pool.selected.map(MediaPoolPanel.writer)
+        guard tile.item.source == nil, !selection.isEmpty else { return }
+        let writers = selection.map(MediaPoolPanel.writer)
         if let testBoard {
             testBoard.writeObjects(writers)
             revealDestination()
@@ -248,6 +241,24 @@ final class FootageGrid: NSView, NSDraggingSource {
     private func revealDestination() {
         // The destination lives in Edit. Keep the source alive in Footage
         // while AppKit carries its pasteboard into the timeline.
-        if !compact { pool?.edit() }
+        if !compact {
+            returnPoint = visibleRect.origin
+            pool?.edit()
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        // A different application can accept the file URL. Nothing was
+        // placed in this window in that case either.
+        let inside = pool?.owner?.window?.frame.contains(screenPoint) == true
+        finishDrag(inside ? operation : [])
+    }
+
+    func finishDrag(_ operation: NSDragOperation) {
+        defer { returnPoint = nil }
+        guard operation.isEmpty, let returnPoint, let owner = pool?.owner, owner.here == .edit else { return }
+        owner.go(to: .footage)
+        scroll(returnPoint)
+        window?.makeFirstResponder(self)
     }
 }

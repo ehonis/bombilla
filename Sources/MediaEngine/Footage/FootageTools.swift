@@ -22,7 +22,8 @@ public enum FootageTools {
             if let v = i.video {
                 (o["width"], o["height"]) = (.number(Double(v.width)), .number(Double(v.height)))
                 if f.kind == .video { (o["frameRate"], o["codec"]) = (.number(v.frameRate), .string(v.codec)) }
-                if let b = v.bitDepth, b > 8 { o["bitDepth"] = .number(Double(b)) }
+                if let b = v.bitDepth { o["bitDepth"] = .number(Double(b)) }
+                if let t = v.transfer { o["transfer"] = .string(t) }
                 if let t = v.transfer, t.contains("HLG") || t.contains("2084") { o["hdr"] = .bool(true) }
             }
         }
@@ -93,6 +94,7 @@ public enum FootageTools {
                         }
                     } else {
                         (assets, failed) = await Footage.assets(try Footage.expand(paths))
+                        try ctx.checkCancelled()
                     }
                     let pool = await session.project.media
                     let known = assets.compactMap { a in pool.first { $0.path == a.path } }

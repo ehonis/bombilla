@@ -12,6 +12,7 @@ extension CardView {
     /// An unreachable Mac still has a row and a way to try again.
     func reload() {
         discovery?.cancel()
+        browser.grid.lookAgain()
         guard let mainWindow else { return }
         let macs = mainWindow.runtime.editor.settings.current.macs
         sidebar()
@@ -55,13 +56,15 @@ extension CardView {
             sources.addArrangedSubview(label)
         }
         func row(_ title: String, _ icon: String, _ on: Bool = false, eject: Source? = nil, action: @escaping () -> Void) {
-            let button = SourceButton(title: title, image: Theme.symbol(icon, 14) ?? NSImage(), target: nil, action: nil)
+            let button = SourceButton(title: title, target: nil, action: nil)
+            let symbol = NSImageView(image: Theme.symbol(icon, 14) ?? NSImage())
+            symbol.contentTintColor = on ? Theme.you : Theme.text
+            symbol.widthAnchor.constraint(equalToConstant: 20).isActive = true
             button.run = action
             button.target = button
             button.action = #selector(SourceButton.pressed)
             button.isBordered = false
             button.bezelStyle = .regularSquare
-            button.imagePosition = .imageLeading
             button.alignment = .left
             button.font = Theme.font(13, on ? .semibold : .regular)
             button.lineBreakMode = .byTruncatingMiddle
@@ -69,7 +72,7 @@ extension CardView {
             button.isEnabled = !busy
             button.toolTip = title
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let bar = NSStackView(views: [button])
+            let bar = NSStackView(views: [symbol, button])
             bar.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 4)
             bar.wantsLayer = true
             bar.layer?.cornerRadius = 6
@@ -93,6 +96,7 @@ extension CardView {
             row(p.title, p.symbol, place == p, eject: p.volume ? p : nil) { [weak self] in self?.open(p) }
         }
         row("This project", "film.stack", projectShown) { [weak self] in self?.showProject() }
+        row("Look again", "arrow.clockwise") { [weak self] in self?.reload(); self?.mainWindow?.mediaPanel.lookAgain() }
         group("Cards and drives")
         for p in found where p.volume { source(p) }
         if !found.contains(where: \.volume) {
@@ -106,8 +110,7 @@ extension CardView {
             row(name + (asleep.contains(name) ? " · asleep" : ""), "desktopcomputer", offlineMac == name) { [weak self] in self?.chooseMac(name) }
             for p in found where p.mac == name { source(p) }
         }
-        row("Add a Mac…", "plus") { [weak self] in (NSApp.delegate as? AppDelegate)?.otherMacs(nil); self?.reload() }
-        row("Look again", "arrow.clockwise") { [weak self] in self?.reload(); self?.mainWindow?.mediaPanel.lookAgain() }
+        row("Add a Mac…", "plus") { (NSApp.delegate as? AppDelegate)?.otherMacs(nil) }
     }
 
     func chooseFolder() {

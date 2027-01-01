@@ -478,7 +478,7 @@ public enum ExportEngine {
         writer.startSession(atSourceTime: .zero)
         let box = Unchecked((reader, out, input))
         let state = Unchecked(SegmentState())
-        try await Self.pumpAudio(box, state: state)
+        try await MediaReads.sound.run { try await Self.pumpAudio(box, state: state) }
         await writer.finishWriting()
         guard writer.status == .completed else { throw EditorError(.io, "sound not written: \(writer.error?.localizedDescription ?? "")") }
         return url

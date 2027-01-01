@@ -101,7 +101,7 @@ public struct SetMediaPath: EditorCommand {
             }
         }
         if let marks = relinked.marks, marks.end > info.duration {
-            throw EditorError(.conflict, "the replacement ends before the out point. Clear the marks with media.mark first")
+            throw EditorError(.conflict, "the replacement ends before the out point. In Footage, right-click the file and choose Clear marks first.")
         }
         p.media[i].path = path
         p.media[i].name = name

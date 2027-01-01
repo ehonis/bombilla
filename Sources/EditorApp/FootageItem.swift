@@ -21,9 +21,26 @@ struct FootageItem: Equatable {
     var sound: Bool { asset.info.video == nil }
     var canMark: Bool { source == nil && asset.kind == .file && length > 0 }
     var missing: Bool { place != .here }
+    var recordedTime: String {
+        guard recorded > 0 else { return "Recording time unknown" }
+        return Date(timeIntervalSince1970: recorded).formatted(date: .abbreviated, time: .shortened)
+    }
+
+    var format: String {
+        guard let v = asset.info.video, v.width > 0 else { return sound ? "Sound" : "" }
+        var facts = ["\(v.width) × \(v.height)"]
+        if v.frameRate > 0 { facts.append("\(v.frameRate.formatted()) fps") }
+        if !v.codec.isEmpty { facts.append(v.codec.uppercased()) }
+        if let depth = v.bitDepth { facts.append("\(depth)-bit") }
+        if let t = v.transfer {
+            facts.append(t.contains("HLG") ? "HDR (HLG)" : t.contains("2084") ? "HDR (PQ)" : t == "HDR" ? t : "SDR")
+        }
+        return facts.joined(separator: " · ")
+    }
+
     var about: String {
         if let source {
-            if source.problem != nil { return "Can’t read file" }
+            if let reason = source.problem { return reason.capitalizedFirst }
             return (source.inProject ? "Imported" : "New") + " · " + CardView.size(source.megabytes)
         }
         if place == .missing { return "Missing file" }
@@ -49,9 +66,10 @@ struct FootageItem: Equatable {
     }
 
     enum Order: String, CaseIterable {
-        case recorded = "Recorded", name = "Name", length = "Length"
+        case recorded = "Recorded", name = "Name", reverseName = "Name Z–A", length = "Length"
 
         func before(_ a: FootageItem, _ b: FootageItem) -> Bool {
+            if self == .reverseName { return a.name.localizedStandardCompare(b.name) == .orderedDescending }
             if self == .recorded, a.recorded != b.recorded { return a.recorded < b.recorded }
             if self == .length, a.length != b.length { return a.length > b.length }
             return a.name.localizedStandardCompare(b.name) == .orderedAscending

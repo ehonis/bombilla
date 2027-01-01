@@ -10,8 +10,9 @@ final class FootageTile: NSView {
     var image: CGImage?
     var samples: [Float]?
     var fraction: Double? { didSet { needsDisplay = true } }
-    private let tick = Toggle(checkboxWithTitle: "", target: nil, action: nil)
+    private let tick = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let locate = SoftButton(title: "Locate…", target: nil, action: nil)
+    private var press: NSPoint?
     private var selectOnRelease = false
     private var compact: Bool { grid?.compact == true }
     override var isFlipped: Bool { true }
@@ -28,8 +29,6 @@ final class FootageTile: NSView {
         addSubview(locate)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(item.name + ", " + item.about)
-        toolTip = item.source?.problem == nil ? item.asset.path + (item.asset.credit?.license.map { "\nLicense: \($0)" } ?? "") : "Check the file and read this source again."
         refresh()
     }
 
@@ -39,13 +38,24 @@ final class FootageTile: NSView {
         tick.isHidden = item.source == nil || item.source?.inProject == true || item.source?.problem != nil
         tick.state = grid?.ticked.contains(item.asset.path) == true ? .on : .off
         tick.setAccessibilityLabel("Import " + item.name)
-        locate.isHidden = !item.missing
+        locate.isHidden = item.place != .missing
+        setAccessibilityLabel(item.name + ", " + item.about)
+        var lines = [item.asset.path, item.about]
+        if item.length > 0 { lines.append("Full length " + MainWindowController.format(item.asset.info.duration)) }
+        if item.source?.problem == nil {
+            if item.recorded > 0 { lines.append(item.recordedTime) }
+            lines.append(item.format)
+        }
+        if let license = item.asset.credit?.license { lines.append("License: " + license) }
+        toolTip = lines.filter { !$0.isEmpty }.joined(separator: "\n")
         needsDisplay = true
     }
 
     override func layout() {
         super.layout()
-        tick.frame = NSRect(origin: NSPoint(x: 5, y: bounds.height - 26), size: tick.intrinsicContentSize)
+        let label = NSAttributedString(string: item.about, attributes: [.font: Theme.small])
+        let x = max(4, (bounds.width - label.size().width - tick.intrinsicContentSize.width - 5) / 2)
+        tick.frame = NSRect(origin: NSPoint(x: x.rounded(), y: bounds.height - 23), size: tick.intrinsicContentSize)
         let size = locate.intrinsicContentSize
         locate.frame = NSRect(origin: NSPoint(x: compact ? bounds.width - size.width - 5 : (bounds.width - size.width) / 2,
                                               y: compact ? (bounds.height - size.height) / 2 : picture.midY - size.height / 2), size: size)
@@ -54,9 +64,12 @@ final class FootageTile: NSView {
     @objc private func find() { grid?.pool?.locate(item.asset) }
     @objc private func toggle() { grid?.toggle?(item, tick.state == .on) }
 
+    private var details: Bool { grid?.showDetails == true }
+    private var caption: CGFloat { bounds.height - (details ? 94 : 60) }
+
     var picture: NSRect {
         let box = compact ? NSRect(x: 5, y: 5, width: 84, height: bounds.height - 14)
-                          : NSRect(x: 4, y: 4, width: bounds.width - 8, height: bounds.height - 51)
+                          : NSRect(x: 4, y: 4, width: bounds.width - 8, height: caption - 14)
         guard let video = item.asset.info.video, video.width > 0, video.height > 0 else { return box }
         let aspect = CGFloat(video.width) / CGFloat(video.height)
         let w = min(box.width, box.height * aspect), h = w / aspect
@@ -85,7 +98,7 @@ final class FootageTile: NSView {
                 let h = max(1, CGFloat(pow(10, samples[i] / 40)) * box.height * 0.9)
                 NSRect(x: box.minX + CGFloat(x), y: box.midY - h / 2, width: 1, height: h).fill()
             }
-        } else if !item.missing, let symbol = Theme.symbol(item.asset.layer != nil ? "curlybraces" : item.sound ? "waveform" : item.asset.isImage ? "photo" : "film", 18, Theme.faint) {
+        } else if item.place != .missing, let symbol = Theme.symbol(item.asset.layer != nil ? "curlybraces" : item.sound ? "waveform" : item.asset.isImage ? "photo" : "film", 18, Theme.faint) {
             symbol.draw(in: NSRect(x: box.midX - symbol.size.width / 2, y: box.midY - symbol.size.height / 2, width: symbol.size.width, height: symbol.size.height))
         }
         if picked {
@@ -95,36 +108,42 @@ final class FootageTile: NSView {
         }
         if let range = item.asset.marks, item.length > 0 {
             Theme.controlHover.setFill()
-            NSRect(x: box.minX, y: box.maxY + 2, width: box.width, height: 3).fill()
+            NSRect(x: box.minX, y: box.maxY + 3, width: box.width, height: 5).fill()
             Theme.you.setFill()
-            NSRect(x: box.minX + box.width * range.start.seconds / item.length, y: box.maxY + 2,
-                   width: max(1, box.width * range.duration.seconds / item.length), height: 3).fill()
+            NSRect(x: box.minX + box.width * range.start.seconds / item.length, y: box.maxY + 3,
+                   width: max(2, box.width * range.duration.seconds / item.length), height: 5).fill()
         }
         if item.length > 0, item.asset.layer == nil, !item.missing || item.place == .preview {
             if let fraction {
                 Theme.you.setFill()
                 NSRect(x: (box.minX + box.width * fraction).rounded(), y: box.minY, width: 1, height: box.height).fill()
             }
-            let stamp = MainWindowController.format(Time(seconds: (fraction ?? 1) * item.length))
-            let label = NSAttributedString(string: stamp, attributes: [.font: Theme.digits(10.5), .foregroundColor: fraction == nil ? Theme.text : Theme.you])
+            let duration = item.asset.marks?.duration ?? item.asset.info.duration
+            let stamp = MainWindowController.format(fraction.map { Time(seconds: $0 * item.length) } ?? duration)
+            let ink = fraction != nil || item.asset.marks != nil ? Theme.you : Theme.quiet
+            let label = NSAttributedString(string: stamp, attributes: [.font: Theme.digits(11), .foregroundColor: ink])
             let w = label.size().width
-            let right = max(box.maxX - 3, box.midX + w / 2 + 4)
-            let r = NSRect(x: right - w - 8, y: box.maxY - 20, width: w + 8, height: 17)
-            Theme.stage.withAlphaComponent(0.85).setFill()
-            NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
-            label.draw(at: NSPoint(x: r.minX + 4, y: r.minY + 2))
+            let x = compact ? 98 : (bounds.width - w) / 2
+            label.draw(at: NSPoint(x: x.rounded(), y: compact ? 44 : caption + 2))
         }
-        let left: CGFloat = compact ? 98 : 5, top = compact ? bounds.midY - 17 : bounds.height - 38
-        func text(_ s: String, _ y: CGFloat, _ x: CGFloat, _ font: NSFont, _ color: NSColor) {
-            let room = bounds.width - x - (compact && item.missing ? locate.frame.width + 10 : 5)
+        let left: CGFloat = compact ? 98 : 4
+        func text(_ s: String, _ y: CGFloat, _ font: NSFont, _ color: NSColor, ticked: Bool = false) {
+            let x = ticked ? tick.frame.maxX + 5 : left
+            let room = bounds.width - x - (compact && !locate.isHidden ? locate.frame.width + 10 : 4)
             let style = NSMutableParagraphStyle()
+            style.alignment = compact || ticked ? .left : .center
             style.lineBreakMode = .byTruncatingMiddle
             NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
                 .draw(in: NSRect(x: x, y: y, width: max(0, room), height: 17))
         }
-        text(item.name, top, left, Theme.font(12.5, .medium), Theme.text)
-        let about = item.source != nil && item.local == nil && item.source?.problem == nil ? "Preview after import" : item.about
-        text(about, top + 17, tick.isHidden ? left : tick.frame.maxX + 6, Theme.small, item.place == .missing || item.source?.problem != nil ? Theme.wrong : Theme.quiet)
+        let top = compact ? (item.length > 0 ? 8 : 16) : caption + 19
+        text(item.name, top, Theme.font(12.5, .medium), Theme.text)
+        if details, item.source?.problem == nil {
+            text(item.recordedTime, top + 17, Theme.small, Theme.quiet)
+            text(item.format.components(separatedBy: " · ").prefix(2).joined(separator: " · "), top + 34, Theme.small, Theme.quiet)
+        }
+        text(item.about, compact ? top + 18 : bounds.height - 22, Theme.small,
+             item.place == .missing || item.source?.problem != nil ? Theme.wrong : Theme.quiet, ticked: !tick.isHidden)
     }
 
     override func updateTrackingAreas() {
@@ -142,6 +161,7 @@ final class FootageTile: NSView {
     override func mouseExited(with event: NSEvent) { grid?.leave(self) }
     override func mouseDown(with event: NSEvent) {
         guard let grid else { return }
+        press = event.locationInWindow
         // A press on the group can still turn into a drag of every selected file.
         selectOnRelease = event.clickCount == 1 && event.modifierFlags.isDisjoint(with: [.command, .shift])
             && grid.picked.count > 1 && grid.picked.contains(item.id)
@@ -150,11 +170,15 @@ final class FootageTile: NSView {
         if event.clickCount == 2 { grid.add() }
     }
     override func mouseUp(with event: NSEvent) {
+        press = nil
         guard selectOnRelease else { return }
         selectOnRelease = false
         grid?.pick(item, flags: [])
     }
     override func mouseDragged(with event: NSEvent) {
+        let point = event.locationInWindow
+        guard let press, hypot(point.x - press.x, point.y - press.y) >= 4 else { return }
+        self.press = nil
         selectOnRelease = false
         grid?.drag(event, tile: self)
     }

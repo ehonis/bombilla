@@ -85,7 +85,8 @@ public enum Footage {
     }
 
     private static func walk(_ root: URL) throws -> ([(URL, File.Kind)], [String: Int]) {
-        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
+        guard FileManager.default.isReadableFile(atPath: root.path),
+              let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
             throw EditorError(.io, "cannot read \(root.path)")
         }
         var found: [(URL, File.Kind)] = [], others: [String: Int] = [:]

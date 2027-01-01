@@ -9,6 +9,7 @@ struct FootageMarkTests {
         #expect(try JSONDecoder().decode(Project.self, from: old).media[0].marks == nil)
         let mark = MarkMedia(id: "cam", from: s(2), to: s(5))
         try run(&p, CommandRegistry.decode(name: MarkMedia.name, arguments: CommandRegistry.encode(mark)))
+        #expect(try p.differsOnlyLive(from: JSONDecoder().decode(Project.self, from: old)))
         let saved = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
         let a = try saved.asset("cam")
         #expect(a.marks == TimeRange(start: s(2), duration: s(3)))

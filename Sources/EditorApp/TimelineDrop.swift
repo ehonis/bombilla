@@ -23,6 +23,13 @@ final class Incoming {
 
     static let guess = Time(seconds: 3)
 
+    convenience init(_ drop: MediaPoolPanel.Drop, in p: Project, prober: any MediaProber, changed: @escaping @MainActor () -> Void) {
+        switch drop {
+        case .library(let assets): self.init(library: assets)
+        case .files(let urls, let layers): self.init(urls: urls, layers: layers, in: p, prober: prober, changed: changed)
+        }
+    }
+
     init(library: [MediaAsset]) {
         items = library.map { .init($0, range: $0.marks) }
     }
@@ -124,17 +131,10 @@ extension TimelineView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard let project, let owner, drag == nil else { return [] }
-        let board = sender.draggingPasteboard
-        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        let layers = (board.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }.map { EntityID($0) }
-        guard !urls.isEmpty || !layers.isEmpty else { return [] }
+        guard let files = MediaPoolPanel.drop(sender.draggingPasteboard, in: project) else { return [] }
         endDrag()
         beginDrag()
-        if let assets = MediaPoolPanel.libraryFiles(board, in: project) {
-            drop = Incoming(library: assets)
-        } else {
-            drop = Incoming(urls: urls, layers: layers, in: project, prober: owner.runtime.editor.prober) { [weak self] in self?.dropLearned() }
-        }
+        drop = Incoming(files, in: project, prober: owner.runtime.editor.prober) { [weak self] in self?.dropLearned() }
         findFilms()
         loadWaveforms()
         // The clip itself is drawn in the timeline; the picture under the mouse would hide it.

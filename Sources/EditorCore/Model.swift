@@ -624,7 +624,7 @@ public struct Project: Codable, Equatable, Sendable {
 
     /// Whether all that differs is what a frame reads as it is drawn: looks,
     /// covers, how files' colors are read, and what is only written down (the
-    /// plan and comments).
+    /// plan, comments and source marks).
     public func differsOnlyLive(from p: Project) -> Bool {
         guard media.count == p.media.count else { return false }
         var same = self
@@ -636,6 +636,7 @@ public struct Project: Codable, Equatable, Sendable {
             }
         }
         for i in same.media.indices where same.media[i].input != p.media[i].input { same.media[i].input = p.media[i].input }
+        for i in same.media.indices where same.media[i].marks != p.media[i].marks { same.media[i].marks = p.media[i].marks }
         return same == p
     }
 

@@ -104,6 +104,22 @@ import VideoToolbox
         return root
     }
 
+    @Test func anUnreadableFolderIsNotAnEmptyCard() async throws {
+        let folder = try Self.card(), fm = FileManager.default
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? fm.removeItem(at: folder)
+        }
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+        do {
+            _ = try await Footage.list(folder.path)
+            Issue.record("Expected a read error")
+        } catch let error as EditorError {
+            #expect(error.code == .io)
+            #expect(error.message.contains(folder.lastPathComponent))
+        }
+    }
+
     static func stamps(_ url: URL) async throws -> [Double] {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]), track = try await asset.loadTracks(withMediaType: .video)[0]
         let reader = try AVAssetReader(asset: asset), out = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])

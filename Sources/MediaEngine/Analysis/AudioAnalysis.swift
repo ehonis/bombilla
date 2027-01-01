@@ -159,9 +159,16 @@ public actor LevelCache {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    public func envelope(for a: MediaAsset) async throws -> LevelEnvelope {
+    public func envelope(for a: MediaAsset, reading path: String? = nil) async throws -> LevelEnvelope {
+        // Reuse the original waveform on a card's preview, but never
+        // cache a compressed preview as the original for sound analysis.
         let key = Self.key(a)
         if let e = memory[key] { return e }
+        if let path, path != a.path {
+            var preview = a
+            preview.path = path
+            return try await envelope(for: preview)
+        }
         let file = folder.appendingPathComponent(key + ".levels")
         let e = try await MediaReads.sound.run { try await Self.read(a, file) }
         memory[key] = e
