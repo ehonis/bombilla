@@ -375,7 +375,8 @@ final class TimelineView: NSView {
         for a in p.media where a.layer == nil && used.contains(a.id) && a.info.audio != nil && waveforms[a.id] == nil && !loading.contains(a.id) {
             loading.insert(a.id)
             Task { [weak self] in
-                let e = try? await AnalysisTools.levels.envelope(for: a.here(package: package))
+                let file = try? await MediaReads.files.run { a.here(package: package) }
+                let e = try? await AnalysisTools.levels.envelope(for: file ?? a)
                 await MainActor.run {
                     self?.loading.remove(a.id)
                     if let e { self?.waveforms[a.id] = e.rmsDB; self?.needsDisplay = true }

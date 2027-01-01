@@ -108,6 +108,8 @@ public struct MediaInfo: Codable, Equatable, Sendable {
     public var duration: Time
     public var video: VideoInfo?
     public var audio: AudioInfo?
+    /// Recording time when supplied by the camera, in seconds since 1970.
+    public var recorded: Double?
 
     public init(duration: Time, video: VideoInfo?, audio: AudioInfo?) {
         self.duration = duration
@@ -168,6 +170,7 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
     public var credit: Credit?
     /// How its colors are read, when they were recorded flat (log).
     public var input: InputColor?
+    public var marks: TimeRange?
 
     public init(id: EntityID, path: String, name: String, fingerprint: String, info: MediaInfo, kind: MediaKind = .file,
                 matte: MatteSource? = nil, layer: CodeLayer? = nil, credit: Credit? = nil) {
@@ -194,6 +197,7 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
         layer = try c.decodeIfPresent(CodeLayer.self, forKey: .layer)
         credit = try c.decodeIfPresent(Credit.self, forKey: .credit)
         input = try c.decodeIfPresent(InputColor.self, forKey: .input)
+        marks = try c.decodeIfPresent(TimeRange.self, forKey: .marks)
     }
 
     public var isHyperFrames: Bool { kind == .hyperframes }
@@ -620,7 +624,7 @@ public struct Project: Codable, Equatable, Sendable {
 
     /// Whether all that differs is what a frame reads as it is drawn: looks,
     /// covers, how files' colors are read, and what is only written down (the
-    /// plan and comments).
+    /// plan, comments and source marks).
     public func differsOnlyLive(from p: Project) -> Bool {
         guard media.count == p.media.count else { return false }
         var same = self
@@ -632,6 +636,7 @@ public struct Project: Codable, Equatable, Sendable {
             }
         }
         for i in same.media.indices where same.media[i].input != p.media[i].input { same.media[i].input = p.media[i].input }
+        for i in same.media.indices where same.media[i].marks != p.media[i].marks { same.media[i].marks = p.media[i].marks }
         return same == p
     }
 

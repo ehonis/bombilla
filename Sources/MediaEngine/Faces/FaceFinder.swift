@@ -61,7 +61,9 @@ public actor FaceFinder {
         let file = Self.folder(a).appendingPathComponent("\(k).json")
         if let d = try? Data(contentsOf: file), let f = try? JSONDecoder().decode(Frames.self, from: d) { return f }
         if let running = busy[file.path] { return try await running.value }
-        let task = Task.detached(priority: .userInitiated) { try await Self.look(a, from: Double(k) * Self.chunk, to: Double(k + 1) * Self.chunk) }
+        let task = Task.detached(priority: .userInitiated) {
+            try await MediaReads.pictures.run { try await Self.look(a, from: Double(k) * Self.chunk, to: Double(k + 1) * Self.chunk) }
+        }
         busy[file.path] = task
         defer { busy[file.path] = nil }
         let f = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }

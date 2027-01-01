@@ -15,13 +15,15 @@ public enum FootageTools {
     /// A file as the lists show it.
     static func row(_ f: Footage.File, in p: Project?) -> JSONValue {
         var o: [String: JSONValue] = ["path": .string(f.path), "name": .string(f.name), "kind": .string(f.kind.rawValue), "megabytes": megabytes(f.bytes),
+                                      "bytes": .number(Double(f.bytes)), "fingerprint": .string(f.fingerprint), "hasAudio": .bool(f.info?.audio != nil),
                                       "recorded": .string(ISO8601DateFormatter().string(from: f.recorded))]
         if let i = f.info {
             if f.kind != .picture { o["seconds"] = .number((i.duration.seconds * 100).rounded() / 100) }
             if let v = i.video {
                 (o["width"], o["height"]) = (.number(Double(v.width)), .number(Double(v.height)))
                 if f.kind == .video { (o["frameRate"], o["codec"]) = (.number(v.frameRate), .string(v.codec)) }
-                if let b = v.bitDepth, b > 8 { o["bitDepth"] = .number(Double(b)) }
+                if let b = v.bitDepth { o["bitDepth"] = .number(Double(b)) }
+                if let t = v.transfer { o["transfer"] = .string(t) }
                 if let t = v.transfer, t.contains("HLG") || t.contains("2084") { o["hdr"] = .bool(true) }
             }
         }
@@ -92,6 +94,7 @@ public enum FootageTools {
                         }
                     } else {
                         (assets, failed) = await Footage.assets(try Footage.expand(paths))
+                        try ctx.checkCancelled()
                     }
                     let pool = await session.project.media
                     let known = assets.compactMap { a in pool.first { $0.path == a.path } }

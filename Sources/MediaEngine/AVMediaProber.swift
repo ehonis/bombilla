@@ -11,6 +11,10 @@ public struct AVMediaProber: MediaProber {
     public init() {}
 
     public func probe(_ url: URL) async throws -> MediaInfo {
+        try await MediaReads.files.run { try await Self.read(url) }
+    }
+
+    private static func read(_ url: URL) async throws -> MediaInfo {
         if let still = Self.stillInfo(url) { return still }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let duration: CMTime
@@ -51,7 +55,11 @@ public struct AVMediaProber: MediaProber {
             }
         }
         let seconds = duration.isNumeric ? duration.seconds : 0
-        return MediaInfo(duration: Time(seconds: seconds), video: video, audio: audio)
+        var info = MediaInfo(duration: Time(seconds: seconds), video: video, audio: audio)
+        if let item = try? await asset.load(.creationDate), let date = try? await item.load(.dateValue) {
+            info.recorded = date.timeIntervalSince1970
+        }
+        return info
     }
 }
 

@@ -112,7 +112,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         Task { await pulse() }
         playerView.player = runtime.player.player
         playerView.overlay.owner = self
-        playerView.onDrop = { [weak self] urls in Task { await self?.importAndAppend(urls) } }
+        playerView.onDrop = { [weak self] board in
+            guard let self, let project, let files = MediaPoolPanel.drop(board, in: project) else { return false }
+            let session = openSession
+            Task {
+                guard openSession === session else { return }
+                await importAndAppend(files)
+            }
+            return true
+        }
         timeline.owner = self
         runtime.player.onRebuild = { [weak self] in
             // A new picture (or new look values): an exact still is made again.
@@ -540,18 +548,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func installKeys() {
         keyUpMonitor = watchHeldKeys()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            // Local monitors run on the main thread; only plain values cross into the actor.
-            let key = Keymap.normalize(MainWindowController.keyString(event))
-            let windowNumber = event.windowNumber, escape = event.keyCode == 53, held = event.isARepeat
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            // Local monitors run on the main thread. Only plain values cross into the actor.
+            let down = event.type == .keyDown
+            let key = down ? Keymap.normalize(MainWindowController.keyString(event)) : ""
+            let windowNumber = event.windowNumber, escape = down && event.keyCode == 53
+            let held = down && event.isARepeat
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, windowNumber == self.window?.windowNumber,
-                      !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
+                guard let self, windowNumber == self.window?.windowNumber else { return false }
+                if self.mediaPanel.takeFootageKey(key, held: held) { return true }
+                guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
                 if held, self.takesOnce(key) { return true }
                 // Also with ⌘, ⌥ or ⌃ down, which change what a drag does.
                 if escape, self.timeline.cancelDrag() { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
-                if key == "return", self.mediaPanel.isListFocused { self.mediaPanel.addAtPlayhead(); return true }
                 if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
                 return self.handleKey(key)
             }
@@ -944,7 +954,7 @@ final class PlayerView: NSView {
         shade.lineWidth = 1
         shade.isHidden = true
         layer?.addSublayer(shade)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes([.fileURL, MediaPoolPanel.layerType])
         overlay.frame = bounds
         overlay.autoresizingMask = [.width, .height]
         addSubview(overlay)
@@ -953,19 +963,13 @@ final class PlayerView: NSView {
         addSubview(pair)
     }
 
-    /// Files dropped on the picture: imported and placed like File › Import.
-    var onDrop: (([URL]) -> Void)?
+    var onDrop: ((NSPasteboard) -> Bool)?
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ? .copy : []
+        sender.draggingPasteboard.availableType(from: [.fileURL, MediaPoolPanel.layerType]) == nil ? [] : .copy
     }
 
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty, let onDrop else { return false }
-        onDrop(urls)
-        return true
-    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { onDrop?(sender.draggingPasteboard) ?? false }
 
     /// What covers the player's own picture, if anything does.
     private(set) var stillImage: CGImage?

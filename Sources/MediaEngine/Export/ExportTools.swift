@@ -230,6 +230,10 @@ public enum ExportTools {
 /// Facts about a media file, read without decoding the picture.
 public enum ExportVerify {
     public static func inspect(_ url: URL) async throws -> [String: JSONValue] {
+        try await MediaReads.pictures.run { try await read(url) }
+    }
+
+    private static func read(_ url: URL) async throws -> [String: JSONValue] {
         guard FileManager.default.fileExists(atPath: url.path) else { throw EditorError(.notFound, "no file at \(url.path)") }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         var o: [String: JSONValue] = [

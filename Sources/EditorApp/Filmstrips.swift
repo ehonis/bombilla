@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import EditorCore
 import ImageIO
+import EditorKit
 
 /// The little pictures on the timeline's clips. They are read in the
 /// background, a few at a time and only the ones on screen; until one is
@@ -25,7 +26,7 @@ final class Filmstrips {
 
     /// Where pictures of a file lie apart when one covers `seconds` of it.
     static func level(_ seconds: Double) -> Int { max(-3, min(12, Int(log2(max(0.001, seconds)).rounded(.down)))) }
-    private static func seconds(_ level: Int) -> Double { pow(2, Double(level)) }
+    nonisolated private static func seconds(_ level: Int) -> Double { pow(2, Double(level)) }
 
     /// The part of a file's pictures that has something on it, from 0 to 1: a
     /// title on an empty picture is shown close up.
@@ -51,51 +52,57 @@ final class Filmstrips {
         return nil
     }
 
+    func stop() {
+        wanted.removeAll()
+        work?.cancel()
+    }
+
     /// Reads what the pass asked for.
     func end() {
         guard work == nil, !wanted.isEmpty else { return }
         work = Task { [weak self] in
-            var readers: [URL: AVAssetImageGenerator] = [:]
-            while let self, let first = wanted.first {
+            while let self, !Task.isCancelled, let first = wanted.first {
                 if playing { try? await Task.sleep(nanoseconds: 250_000_000) }
                 let some = Array(wanted.filter { $0.url == first.url && $0.level == first.level }.prefix(playing ? 1 : 6))
                 wanted.removeAll { some.contains($0) }
-                await read(some, &readers)
-                onNew?()
+                await read(some)
+                if !Task.isCancelled { onNew?() }
             }
             self?.work = nil
+            self?.end()
         }
     }
 
-    private func read(_ keys: [Key], _ readers: inout [URL: AVAssetImageGenerator]) async {
+    private func read(_ keys: [Key]) async {
         guard let url = keys.first?.url else { return }
+        guard let frames = try? await MediaReads.pictures.run({ await Self.frames(keys, url) }) else { return }
+        guard !Task.isCancelled else { return }
+        if frames.isEmpty { blank.insert(url) }
+        for (key, image) in frames { keep(image, key) }
+    }
+
+    nonisolated private static func frames(_ keys: [Key], _ url: URL) async -> [Key: CGImage] {
         if ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "webp", "gif"].contains(url.pathExtension.lowercased()) {
-            let i = await Task.detached(priority: .utility) { Self.still(url) }.value
-            if let i { keep(i, keys[0]) } else { blank.insert(url) }
-            return
+            return still(url).map { [keys[0]: $0] } ?? [:]
         }
-        // Only this one reading at a time ever uses it.
-        nonisolated(unsafe) let reader = readers[url] ?? {
-            let g = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-            g.appliesPreferredTrackTransform = true
-            g.maximumSize = CGSize(width: 256, height: 256)
-            readers[url] = g
-            return g
-        }()
+        let reader = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        reader.appliesPreferredTrackTransform = true
+        reader.maximumSize = CGSize(width: 256, height: 256)
+        var frames: [Key: CGImage] = [:]
         let step = Self.seconds(keys[0].level)
         // Anywhere near is good enough, and a key frame is many times faster to read.
-        let slack = CMTime(seconds: max(0.25, step / 2), preferredTimescale: 600)
+        let slack = CMTime(seconds: keys[0].level < -3 ? 0 : max(0.25, step / 2), preferredTimescale: 600)
         reader.requestedTimeToleranceBefore = slack
         reader.requestedTimeToleranceAfter = slack
-        var failed = 0
         for k in keys {
+            if Task.isCancelled { break }
             let t = CMTime(seconds: (Double(k.index) + 0.5) * step, preferredTimescale: 600)
-            if let r = try? await reader.image(at: t) { keep(r.image, k); continue }
+            if let r = try? await reader.image(at: t) { frames[k] = r.image; continue }
             // Past the last frame: the last one there is.
             reader.requestedTimeToleranceBefore = .positiveInfinity
-            if let r = try? await reader.image(at: t) { keep(r.image, k) } else { failed += 1 }
+            if let r = try? await reader.image(at: t) { frames[k] = r.image }
         }
-        if failed == keys.count { blank.insert(url) }
+        return frames
     }
 
     private func keep(_ i: CGImage, _ k: Key) {

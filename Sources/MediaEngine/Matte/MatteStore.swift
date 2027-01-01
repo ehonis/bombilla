@@ -155,7 +155,7 @@ public actor MatteStore {
                 next += 1
                 group.addTask {
                     try Task.checkCancellation()
-                    try await Self.make(a, c, settings: m, imported: imported, cache: cache)
+                    try await MediaReads.pictures.run { try await Self.make(a, c, settings: m, imported: imported, cache: cache) }
                     let n = await counter.add()
                     try await progress(n, todo.count, "matte chunk \(c.index + 1) (\(String(format: "%.1f", c.start))-\(String(format: "%.1f", c.end)) s) made")
                 }
@@ -487,6 +487,10 @@ public actor MatteStore {
     /// The matte frame of a chunk file nearest to `t` (seconds into the
     /// chunk), as distance codes: tight and wide, each `width` x `height`.
     public static func readFrame(_ url: URL, at t: Double) async throws -> (width: Int, height: Int, tight: [UInt8], wide: [UInt8]) {
+        try await MediaReads.pictures.run { try await frame(url, at: t) }
+    }
+
+    private static func frame(_ url: URL, at t: Double) async throws -> (width: Int, height: Int, tight: [UInt8], wide: [UInt8]) {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw EditorError(.io, "matte file has no picture") }
         let reader = try AVAssetReader(asset: asset)

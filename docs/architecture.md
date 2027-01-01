@@ -305,7 +305,11 @@ and the design that follows from it:
 - Textures come from a fixed-size pool. Decoded frames are not retained past
   presentation.
 - Timeline thumbnails and waveforms are generated lazily and stored in a
-  bounded cache with least-recently-used eviction.
+  bounded cache with least-recently-used eviction. Blocking media reads run
+  on dedicated dispatch queues via Swift task executors. Two sound reads
+  (waveforms or loudness), three picture reads (including skimming, face
+  detection and mattes) and three file probes can run concurrently. Waiting
+  for a slot suspends the caller so tool calls can still make progress.
 - The only rendered media the editor writes are HyperFrames slices and export
   segments, both in the bounded cache.
 
@@ -1134,8 +1138,23 @@ window, or when the person allowed it.
 - Looks are chosen by eye (`LookGallery.swift`): each is a small picture of the
   current frame with that look on it. Pointing at one tries it on the picture
   without an edit; a click applies it.
-- Panels: Media lists the pool with pictures (drag a row onto the timeline,
-  relink, remove unused); Clip holds speed, sound (gain, mute, fades),
+- Footage and the Media pane in Edit use the same searchable browser. Only
+  visible rows request pictures and waveforms. One image generator follows
+  the pointer until it leaves the file. Each finished frame shows while the
+  next one is read. Moving allows a nearby key frame. At rest the exact
+  frame replaces it.
+- I and O mark the file under the pointer when moving over its picture
+  was the last action, even while holding Option to listen. Another key
+  or a click elsewhere returns those keys to the keyboard focus. Moving
+  alone leaves the field editor in place. Return and Down in the search
+  field focus the grid and pick its first result. Return adds the selection
+  only when the grid has focus.
+- A file’s optional marks live on its media asset. A library drag carries
+  the asset id alongside the URL. The timeline, picture and plan use the
+  marked range. Finder drops use whole files. Selection, drag and import
+  follow the filtered order. Hidden ticks remain checked for later.
+  Moving four points starts a drag. Cancelling brings Footage back.
+- Panels: Clip holds speed, sound (gain, mute, fades),
   fit and crop, slip, replace, the footage's person matte, a HyperFrames
   layer's render, status and lint, and the track-wide sound tools (pauses,
   loudness, gaps, join fades); Words shows a transcript at its timeline
@@ -1304,8 +1323,8 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
 
 ## Footage
 
-`footage.list` reads every clip, sound and picture under a card or folder, six
-files at a time, and orders them by when they were recorded. `footage.import`
+`footage.list` lists clips, sounds and pictures under a card or folder in
+recording order. Six tasks share the three file readers. `footage.import`
 adds the chosen ones where they are and makes a preview of each.
 
 - **A preview is the same clip, smaller.** It has the frame times, sound,

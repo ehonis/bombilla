@@ -267,6 +267,10 @@ public actor HyperFramesHost {
     /// same length are stacked top to bottom in one picture. Returns the
     /// frame count.
     static func encodeAlpha(_ sources: [URL], to dst: URL, quality: Double, fps: Int) async throws -> Int {
+        try await MediaReads.pictures.run { try await combine(sources, to: dst, quality: quality, fps: fps) }
+    }
+
+    private static func combine(_ sources: [URL], to dst: URL, quality: Double, fps: Int) async throws -> Int {
         var readers: [(AVAssetReader, AVAssetReaderTrackOutput)] = []
         var size = CGSize.zero
         for src in sources {

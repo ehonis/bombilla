@@ -159,22 +159,33 @@ public actor LevelCache {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    public func envelope(for a: MediaAsset) async throws -> LevelEnvelope {
+    public func envelope(for a: MediaAsset, reading path: String? = nil) async throws -> LevelEnvelope {
+        // Reuse the original waveform on a card's preview, but never
+        // cache a compressed preview as the original for sound analysis.
         let key = Self.key(a)
         if let e = memory[key] { return e }
+        if let path, path != a.path {
+            var preview = a
+            preview.path = path
+            return try await envelope(for: preview)
+        }
         let file = folder.appendingPathComponent(key + ".levels")
+        let e = try await MediaReads.sound.run { try await Self.read(a, file) }
+        memory[key] = e
+        return e
+    }
+
+    private static func read(_ a: MediaAsset, _ file: URL) async throws -> LevelEnvelope {
         if let d = try? Data(contentsOf: file), d.count % 8 == 0, !d.isEmpty {
             let floats = d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
             let n = floats.count / 2
             let e = LevelEnvelope(rmsDB: Array(floats[0..<n]), peakDB: Array(floats[n...]))
-            memory[key] = e
             return e
         }
         guard a.info.audio != nil else { throw EditorError.invalid("media \(a.id) has no sound") }
         let e = try await LevelEnvelope.compute(AVURLAsset(url: URL(fileURLWithPath: a.path)))
         var raw = e.rmsDB + e.peakDB
         try? Data(bytes: &raw, count: raw.count * 4).write(to: file, options: .atomic)
-        memory[key] = e
         return e
     }
 

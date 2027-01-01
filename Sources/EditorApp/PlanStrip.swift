@@ -219,10 +219,8 @@ final class PlanStrip: NSView {
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
         defer { target = nil; needsDisplay = true }
         guard let card = target, let owner else { return false }
-        let urls = s.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        let layers = (s.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }
-        guard !urls.isEmpty || !layers.isEmpty else { return false }
-        Task { await owner.attach(files: urls, media: layers, to: card) }
+        guard let p = owner.project, let files = MediaPoolPanel.drop(s.draggingPasteboard, in: p) else { return false }
+        owner.attach(files, to: card)
         return true
     }
 }
@@ -239,16 +237,23 @@ extension MainWindowController {
         showTab("Comments")
     }
 
-    /// Attaches whole files to a card, adding them to the project first when they are new.
-    func attach(files: [URL], media: [String] = [], to card: EntityID) async {
-        var ids = media
-        if !files.isEmpty, let r = await callTool("media.import", .object(["paths": .array(files.map { .string($0.path) })])) {
-            ids += ((r["added"]?.arrayValue ?? []) + (r["alreadyInPool"]?.arrayValue ?? [])).compactMap { $0["id"]?.stringValue }
+    /// The board and strip share the same source marks. New files come in whole.
+    func attach(_ files: MediaPoolPanel.Drop, to card: EntityID) {
+        let session = openSession
+        Task {
+            guard openSession === session else { return }
+            switch files {
+            case .library(let assets):
+                _ = await perform(assets.map { $0.attach(to: card) }, in: session)
+            case .files(let urls, let layers):
+                var ids = layers
+                if !urls.isEmpty, let r = await callTool("media.import", .object(["paths": .array(urls.map { .string($0.path) })])) {
+                    let files = (r["added"]?.arrayValue ?? []) + (r["alreadyInPool"]?.arrayValue ?? [])
+                    ids += files.compactMap { $0["id"]?.stringValue }.map { EntityID($0) }
+                }
+                if !ids.isEmpty { _ = await perform(ids.map { AttachToCard(card: card, media: $0) }, in: session) }
+            }
         }
-        guard !ids.isEmpty else { return }
-        await runTool("batch.apply", .object(["commands": .array(ids.map {
-            .object(["name": .string("plan.attach"), "args": .object(["card": .string(card.raw), "media": .string($0)])])
-        })]))
     }
 
     /// Asks for a comment on the playhead, the marked range it is in or the clip under it.

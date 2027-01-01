@@ -2,378 +2,367 @@ import AppKit
 import EditorCore
 import EditorKit
 import MediaEngine
-import QuickLookThumbnailing
 
-/// Everything a camera recorded, oldest first, on a card, in a folder or on
-/// another Mac. What is chosen goes to the media pool, with a small preview so
-/// the card can be taken out.
+/// One viewport for the project and any card or folder. A listing belongs
+/// to its source; changing sources cancels it without touching the files.
 @MainActor
-final class CardView: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    /// A card or folder to look in.
+final class CardView: NSView {
     struct Source: Equatable {
         var title: String
         var path: String
         var mac: String?
         var symbol = "sdcard"
+        var volume: Bool { mac == nil && (symbol == "sdcard" || symbol == "externaldrive") }
     }
 
-    struct Row {
-        var path: String, name: String, picture: Bool, recorded: Date, seconds: Double?, megabytes: Double
-        var width: Int?, height: Int?, format: String
+    struct Row: Equatable {
+        var path: String, name: String, megabytes: Double
+        var info: MediaInfo, picture: Bool, fingerprint: String
         var problem: String?
         var inProject: Bool
+
+        func entry(remote: Bool) -> FootageItem {
+            let a = MediaAsset(id: EntityID(path), path: path, name: name, fingerprint: fingerprint, info: info, kind: picture ? .image : .file)
+            return FootageItem(asset: a, local: remote || problem != nil ? nil : path, source: self)
+        }
     }
 
-    private weak var mainWindow: MainWindowController?
-    let places = SoftPopUp(frame: .zero, pullsDown: false)
-    let table = NSTableView()
+    weak var mainWindow: MainWindowController?
+    weak var heading: PageHeading?
+    var projectSummary = ""
+    let browser = FootageBrowser()
+    let side = NSScrollView(), sources = FootageSourceStack()
+    private let state = FootageState()
     let importButton = SoftButton(title: "Import", target: nil, action: nil)
-    let withPreviews = Toggle(checkboxWithTitle: "Make small previews, so the card can be taken out", target: nil, action: nil)
-    private let ejectButton = SoftButton(title: "Eject", target: nil, action: nil)
-    private let progress = NSProgressIndicator()
-    private let note = NSTextField(wrappingLabelWithString: "")
-    private(set) var found: [Source] = []
+    let withPreviews = Toggle(checkboxWithTitle: "Keep previews to edit offline", target: nil, action: nil)
+    private let note = NSTextField(labelWithString: "")
+    private let outcome = NSTextField(wrappingLabelWithString: "")
+    private let select = SoftButton(title: "Select new", target: nil, action: nil)
+    private let none = SoftButton(title: "Deselect", target: nil, action: nil)
+    private let add = SoftButton(title: "Import files…", target: nil, action: nil)
+    var found: [Source] = []
     private(set) var place: Source?
     private(set) var rows: [Row] = []
     private(set) var ticked: Set<String> = []
-    private var pictures: [String: NSImage] = [:]
-    private var asked: Set<String> = []
     private var listing: Task<Void, Never>?
+    var discovery: Task<Void, Never>?
+    var asleep = Set<String>()
+    private var projectID: EntityID?
+    private(set) var busy = false
     private var job: String?
+    private(set) var projectShown = true
+    private(set) var offlineMac: String?
+    var waitingForCard = false
+    override var isFlipped: Bool { true }
 
     init(_ owner: MainWindowController) {
         mainWindow = owner
         super.init(frame: .zero)
-        for (id, title, width) in [("on", "", 24.0), ("picture", "", 72.0), ("name", "Name", 180.0), ("recorded", "Recorded", 130.0), ("length", "Length", 70.0),
-                                   ("size", "Size", 70.0), ("format", "Format", 190.0)] {
-            let c = NSTableColumn(identifier: .init(id))
-            c.title = title
-            c.width = width
-            if id == "on" || id == "picture" { (c.minWidth, c.maxWidth) = (width, width) }
-            table.addTableColumn(c)
-        }
-        table.rowHeight = 44
-        table.dataSource = self
-        table.delegate = self
-        table.allowsMultipleSelection = true
-        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        Theme.dress(table)
-        scroll.hasVerticalScroller = true
-        scroll.setContentHuggingPriority(.init(1), for: .vertical)
-
-        places.target = self
-        places.action = #selector(choosePlace)
-        places.setAccessibilityLabel("Where the footage is")
-        ejectButton.target = self
-        ejectButton.action = #selector(eject)
-        ejectButton.toolTip = "Take the card out; the film goes on with the previews"
+        owner.mediaPanel.full = browser
+        browser.grid.pool = owner.mediaPanel
+        browser.grid.toggle = { [weak self] item, on in self?.tick(item, on) }
+        browser.onFilter = { [weak self] in self?.refresh() }
+        for v in [side, browser, state, note, outcome, importButton, withPreviews, select, none, add] as [NSView] { addSubview(v) }
+        side.drawsBackground = false
+        side.hasVerticalScroller = true
+        sources.orientation = .vertical
+        sources.alignment = .leading
+        sources.spacing = 5
+        side.documentView = sources
+        sources.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([sources.topAnchor.constraint(equalTo: side.contentView.topAnchor), sources.leadingAnchor.constraint(equalTo: side.contentView.leadingAnchor),
+                                     sources.widthAnchor.constraint(equalTo: side.contentView.widthAnchor, constant: -8)])
         importButton.look = .main
-        importButton.target = self
-        importButton.action = #selector(importTicked)
+        (importButton.target, importButton.action) = (self, #selector(importTicked))
+        (select.target, select.action) = (self, #selector(tickAll))
+        (none.target, none.action) = (self, #selector(tickNone))
+        (add.target, add.action) = (owner.mediaPanel, #selector(MediaPoolPanel.importFiles))
         withPreviews.state = .on
-        let all = SoftButton(title: "All", target: self, action: #selector(tickAll)), none = SoftButton(title: "None", target: self, action: #selector(tickNone))
-        all.toolTip = "Choose every file that is not in the project"
-        progress.isIndeterminate = false
-        progress.maxValue = 1
-        progress.isHidden = true
+        outcome.font = Theme.body
+        outcome.textColor = Theme.text
+        outcome.isSelectable = true
+        note.font = Theme.body
         note.textColor = Theme.quiet
-        note.font = Theme.small
-        note.maximumNumberOfLines = 2
-        note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let from = NSTextField(labelWithString: "From")
-        (from.font, from.textColor) = (Theme.body, Theme.quiet)
-        func space() -> NSView { let v = NSView(); v.setContentHuggingPriority(.init(1), for: .horizontal); return v }
-        let top = NSStackView(views: [from, places, ejectButton, space(), all, none])
-        let bottom = NSStackView(views: [withPreviews, space(), importButton])
-        let stack = NSStackView(views: [top, scroll, note, progress, bottom])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 24, bottom: 16, right: 20)
-        cover(stack)
-        for v in [top, scroll, note, progress, bottom] { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -44).isActive = true }
+        note.lineBreakMode = .byTruncatingTail
+        state.isHidden = true
+        refresh()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func say(_ s: String) { note.stringValue = s }
-
-    // MARK: where
-
-    /// Looks for cards here and on the other Macs, and shows the first one.
-    func reload() {
-        let here = Footage.cards().map { Source(title: $0.name, path: $0.path, symbol: $0.camera ? "sdcard" : "externaldrive") }
-        show(places: here + found.filter { p in p.mac != nil || p.symbol == "folder" && !here.contains { $0.path == p.path } })
-        for (name, mac) in mainWindow?.runtime.editor.settings.current.macs ?? [:] {
-            for f in mac.footage { add(Source(title: "\((f as NSString).lastPathComponent) on \(name)", path: f, mac: name, symbol: "desktopcomputer")) }
-            Task { [weak self] in
-                // A Mac that is asleep is no reason for a message here.
-                guard let tool = self?.mainWindow?.runtime.tool("footage.cards"), let editor = self?.mainWindow?.runtime.editor,
-                      let r = try? await tool.call(editor, arguments: .object(["on": .string(name)])) else { return }
-                for c in r["cards"]?.arrayValue ?? [] {
-                    if let t = c["name"]?.stringValue, let p = c["path"]?.stringValue { self?.add(Source(title: "\(t) on \(name)", path: p, mac: name, symbol: "desktopcomputer")) }
-                }
-            }
+    override func layout() {
+        super.layout()
+        let w: CGFloat = bounds.width < 1000 ? 168 : 200
+        side.frame = NSRect(x: 20, y: 5, width: w, height: max(0, bounds.height - 20))
+        let x = side.frame.maxX + 14, end = bounds.width - 20, y = bounds.height - 44
+        let width = max(0, end - x)
+        let h = outcome.isHidden ? 0 : ceil(outcome.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 150)).height ?? 0) + 8
+        outcome.frame = NSRect(x: x, y: y - 29 - h, width: width, height: h)
+        browser.frame = NSRect(x: x, y: 2, width: width, height: max(0, y - (projectShown ? 12 : 38 + h)))
+        state.frame = NSRect(x: x, y: 0, width: max(0, end - x), height: bounds.height)
+        func button(_ b: NSButton, _ x: CGFloat) {
+            b.frame = NSRect(origin: NSPoint(x: x, y: y), size: b.intrinsicContentSize)
         }
-        if place == nil || !found.contains(place!) {
-            if let first = found.first { open(first) } else {
-                (place, rows, ticked) = (nil, [], [])
-                table.reloadData()
-                say("No card is connected. Put one in, or choose a folder.")
+        button(add, end - add.intrinsicContentSize.width)
+        button(select, x)
+        button(none, select.frame.maxX + 6)
+        button(importButton, end - importButton.intrinsicContentSize.width)
+        button(withPreviews, none.frame.maxX + 16)
+        note.frame = NSRect(x: x, y: projectShown ? y + 5 : y - 25, width: max(0, (projectShown ? add.frame.minX - 10 : end) - x), height: 20)
+    }
+
+    func projectChanged() {
+        guard let owner = mainWindow else { return }
+        let changed = projectID != owner.project?.id
+        projectID = owner.project?.id
+        if changed { outcome.stringValue = "" }
+        if projectShown {
+            heading?.numbers = projectSummary
+            if owner.mediaPanel.rows.isEmpty {
+                if owner.project == nil {
+                    message("film", "Start a project", "Create a project to bring in footage, or browse a card first.", "New project…") { (NSApp.delegate as? AppDelegate)?.newProject(nil) }
+                } else {
+                    message("photo.on.rectangle", "Bring in footage", "Choose files here, or browse a card or folder on the left.", "Import files…") { [weak owner] in owner?.mediaPanel.importFiles() }
+                }
+            } else {
+                state.isHidden = true
+                browser.isHidden = false
+                browser.show(owner.mediaPanel.items, reset: changed)
+                browser.grid.picked = owner.mediaPanel.browser.grid.picked
+                note.stringValue = "Skim to preview · I and O mark a range · Return adds it at the playhead"
                 refresh()
             }
+        } else if !busy, let place, !rows.isEmpty {
+            let paths = Set(owner.mediaPanel.rows.map(\.path))
+            let names = Set(owner.mediaPanel.rows.map { $0.fingerprint + "/" + ($0.path as NSString).lastPathComponent })
+            for i in rows.indices {
+                rows[i].inProject = paths.contains(rows[i].path) || names.contains(rows[i].fingerprint + "/" + rows[i].name)
+            }
+            ticked.subtract(rows.filter(\.inProject).map(\.path))
+            if changed { ticked.removeAll() }
+            showRows(place, reset: false)
         }
     }
 
-    private func add(_ p: Source) {
-        guard !found.contains(where: { $0.path == p.path && $0.mac == p.mac }) else { return }
-        show(places: found + [p])
-        if place == nil { open(p) }
+    func showProject() {
+        guard !busy else { return }
+        outcome.stringValue = ""
+        listing?.cancel()
+        projectShown = true
+        offlineMac = nil
+        waitingForCard = false
+        place = nil
+        rows = []
+        ticked = []
+        browser.showAll()
+        projectChanged()
+        sidebar()
     }
 
-    private func show(places list: [Source]) {
-        found = list
-        places.removeAllItems()
-        for p in found {
-            let i = NSMenuItem(title: p.title, action: nil, keyEquivalent: "")
-            i.image = NSImage(systemSymbolName: p.symbol, accessibilityDescription: nil)
-            places.menu?.addItem(i)
-        }
-        if found.isEmpty { places.menu?.addItem(NSMenuItem(title: "No card", action: nil, keyEquivalent: "")) }
-        places.menu?.addItem(.separator())
-        places.menu?.addItem(NSMenuItem(title: "Folder…", action: nil, keyEquivalent: ""))
-        for name in (mainWindow?.runtime.editor.settings.current.macs.keys.sorted() ?? []) {
-            let i = NSMenuItem(title: "Folder on \(name)…", action: nil, keyEquivalent: "")
-            i.representedObject = name
-            places.menu?.addItem(i)
-        }
-        selectPlace()
+    func showOffline(_ name: String) {
+        guard !busy else { return }
+        outcome.stringValue = ""
+        listing?.cancel()
+        (projectShown, waitingForCard, place, rows, ticked) = (false, false, nil, [], [])
+        offlineMac = name
+        heading?.numbers = name
+        message("desktopcomputer", "Mac asleep or offline", "Wake \(name) and check its connection.", "Look again") { [weak self] in self?.reload() }
+        sidebar()
     }
 
-    private func selectPlace() { places.selectItem(at: place.flatMap { p in found.firstIndex { $0.path == p.path && $0.mac == p.mac } } ?? 0) }
+    func firstCard() {
+        guard !busy else { return }
+        offlineMac = nil
+        if let card = found.first(where: \.volume) { open(card); return }
+        outcome.stringValue = ""
+        listing?.cancel()
+        (projectShown, waitingForCard, place, rows, ticked) = (false, true, nil, [], [])
+        heading?.numbers = "Camera cards"
+        message("sdcard", "No card connected", "Insert a camera card or choose a folder of footage.", "Choose folder…") { [weak self] in self?.chooseFolder() }
+        sidebar()
+    }
 
-    @objc private func choosePlace() {
-        let i = places.indexOfSelectedItem
-        if found.indices.contains(i) { return open(found[i]) }
-        guard let item = places.selectedItem, item.title.hasPrefix("Folder") else { return }
-        defer { selectPlace() }
-        if let mac = item.representedObject as? String {
-            let a = NSAlert(), field = NSTextField(string: "")
-            a.messageText = "Folder on \(mac)"
-            a.informativeText = "The path of the folder there, for example /Volumes/Footage/Lisbon."
-            field.frame = NSRect(x: 0, y: 0, width: 360, height: 24)
-            a.accessoryView = field
-            a.window.initialFirstResponder = field
-            a.addButton(withTitle: "Look")
-            a.addButton(withTitle: "Cancel")
-            let path = a.runModal() == .alertFirstButtonReturn ? field.stringValue.trimmingCharacters(in: .whitespaces) : ""
-            if !path.isEmpty { open(Source(title: "\((path as NSString).lastPathComponent) on \(mac)", path: path, mac: mac, symbol: "desktopcomputer")) }
+    func message(_ icon: String, _ title: String, _ detail: String, _ action: String = "", _ block: (() -> Void)? = nil) {
+        browser.isHidden = true
+        browser.grid.showVisible()
+        state.isHidden = false
+        state.show(icon, title, detail, action, block)
+        refresh()
+    }
+
+    func open(_ p: Source) {
+        guard !busy else { return }
+        outcome.stringValue = ""
+        listing?.cancel()
+        offlineMac = nil
+        if let volume = found.first(where: { $0.volume && $0.path == p.path && p.mac == nil }), p != volume {
+            open(volume)
             return
         }
-        let panel = NSOpenPanel()
-        (panel.canChooseDirectories, panel.canChooseFiles) = (true, false)
-        panel.message = "Choose a folder of footage"
-        if panel.runModal() == .OK, let u = panel.url { open(Source(title: u.lastPathComponent, path: u.path, symbol: "folder")) }
-    }
-
-    /// Lists what is there.
-    func open(_ p: Source) {
-        if !found.contains(where: { $0.path == p.path && $0.mac == p.mac }) { found.append(p) }
-        place = p
-        show(places: found)
-        (rows, ticked, pictures, asked) = ([], [], [:], [])
-        table.reloadData()
-        say("Reading \(p.title)…")
-        refresh()
-        listing?.cancel()
+        if !found.contains(p) { found.append(p) }
+        (projectShown, waitingForCard, place, rows, ticked) = (false, false, p, [], [])
+        browser.grid.picked = []
+        sidebar()
+        heading?.numbers = p.title
+        message("", "Reading \(p.title)…", "Looking for video, sound and pictures.")
         listing = Task { [weak self] in
             guard let self, let mainWindow, let tool = mainWindow.runtime.tool("footage.list") else { return }
             do {
                 let r = try await tool.call(mainWindow.runtime.editor, arguments: .object(p.mac.map { ["path": .string(p.path), "on": .string($0)] } ?? ["path": .string(p.path)]))
                 guard !Task.isCancelled else { return }
-                fill(r)
-            } catch { if !Task.isCancelled { say("\((error as? EditorError)?.message ?? "\(error)")".capitalizedFirst + ".") } }
+                fill(r, p)
+            } catch {
+                guard !Task.isCancelled else { return }
+                let remote = p.mac != nil && asleep.contains(p.mac ?? "")
+                let reason = ((error as? EditorError)?.message ?? error.localizedDescription).replacingOccurrences(of: p.path, with: p.title)
+                message(p.symbol, remote ? "Mac asleep or offline" : "Can’t read this source",
+                        remote ? "Wake the Mac and check its connection." : "\(reason.capitalizedFirst)\nCheck the connection and permission to read this folder.", "Look again") { [weak self] in self?.open(p) }
+            }
         }
     }
 
-    private func fill(_ r: JSONValue) {
+    private func fill(_ r: JSONValue, _ p: Source) {
         let iso = ISO8601DateFormatter()
         rows = (r["files"]?.arrayValue ?? []).map { f in
-            var format: [String] = []
-            let w = f["width"]?.doubleValue.map { Int($0) }, h = f["height"]?.doubleValue.map { Int($0) }
-            if let w, let h { format.append("\(w)×\(h)") }
-            if let r = f["frameRate"]?.doubleValue { format.append("\((r * 100).rounded() / 100 == r.rounded() ? String(Int(r.rounded())) : String(format: "%.2f", r)) fps") }
-            if let b = f["bitDepth"]?.doubleValue { format.append("\(Int(b)) bit") }
-            if f["hdr"]?.boolValue == true { format.append("HDR") }
-            if f["kind"]?.stringValue == "sound" { format.append("sound") }
-            return Row(path: f["path"]?.stringValue ?? "", name: f["name"]?.stringValue ?? "", picture: f["kind"]?.stringValue != "sound",
-                       recorded: f["recorded"]?.stringValue.flatMap { iso.date(from: $0) } ?? .distantPast, seconds: f["seconds"]?.doubleValue,
-                       megabytes: f["megabytes"]?.doubleValue ?? 0, width: w, height: h, format: format.joined(separator: " · "),
+            let sound = f["kind"]?.stringValue == "sound", still = f["kind"]?.stringValue == "picture"
+            let date = f["recorded"]?.stringValue.flatMap { iso.date(from: $0) }
+            let video = sound ? nil : VideoInfo(width: Int(f["width"]?.doubleValue ?? 0), height: Int(f["height"]?.doubleValue ?? 0),
+                                               frameRate: f["frameRate"]?.doubleValue ?? 0, codec: f["codec"]?.stringValue ?? "",
+                                               bitDepth: f["bitDepth"]?.doubleValue.map { Int($0) },
+                                               transfer: f["transfer"]?.stringValue ?? (f["hdr"]?.boolValue == true ? "HDR" : nil))
+            var info = MediaInfo(duration: Time(seconds: f["seconds"]?.doubleValue ?? 0), video: video,
+                                 audio: sound || f["hasAudio"]?.boolValue == true ? AudioInfo(sampleRate: 48000, channels: 1, codec: "") : nil)
+            info.recorded = date?.timeIntervalSince1970
+            return Row(path: f["path"]?.stringValue ?? "", name: f["name"]?.stringValue ?? "",
+                       megabytes: (f["bytes"]?.doubleValue ?? 0) / 1e6, info: info, picture: still, fingerprint: f["fingerprint"]?.stringValue ?? "",
                        problem: f["problem"]?.stringValue, inProject: f["media"]?.stringValue != nil)
         }
+        guard !rows.isEmpty else {
+            message(p.symbol, "No footage here", "No video, sound or pictures in this folder.", "Choose folder…") { [weak self] in self?.chooseFolder() }
+            return
+        }
+        browser.grid.lookAgain()
+        showRows(p, reset: true)
         tickAll()
-        table.reloadData()
     }
 
-    // MARK: what
-
-    @objc func tickAll() { ticked = Set(rows.filter { !$0.inProject && $0.problem == nil }.map(\.path)); ticksChanged() }
-    @objc func tickNone() { ticked = []; ticksChanged() }
-
-    private func ticksChanged() {
-        table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: [0])
-        say(summary)
+    private func showRows(_ p: Source, reset: Bool) {
+        state.isHidden = true
+        browser.isHidden = false
+        browser.show(rows.map { $0.entry(remote: p.mac != nil) }, source: true, reset: reset)
+        if reset { browser.grid.picked = [] }
+        heading?.numbers = "\(p.title) · \(rows.count) file\(rows.count == 1 ? "" : "s") · \(rows.filter { !$0.inProject && $0.problem == nil }.count) new"
         refresh()
     }
 
-    private var summary: String {
-        guard !rows.isEmpty else { return "No clips, sounds or pictures here." }
-        func total(_ r: [Row]) -> String {
-            let s = r.compactMap(\.seconds).reduce(0, +), mb = r.map(\.megabytes).reduce(0, +)
-            return "\(r.count) file\(r.count == 1 ? "" : "s")" + (s > 0 ? ", \(MainWindowController.format(Time(seconds: s)))" : "") + ", " + Self.size(mb)
-        }
-        let in_ = rows.filter(\.inProject).count
-        return total(rows) + (in_ > 0 ? " · \(in_) in the project" : "") + (ticked.isEmpty ? "" : " · taking " + total(rows.filter { ticked.contains($0.path) }))
+    private var shown: [Row] {
+        browser.grid.items.compactMap(\.source).filter { !$0.inProject && $0.problem == nil }
     }
 
-    static func size(_ mb: Double) -> String { mb >= 1000 ? String(format: "%.1f GB", mb / 1000) : mb >= 10 ? "\(Int(mb.rounded())) MB" : String(format: "%.1f MB", mb) }
+    @objc func tickAll() { ticked.formUnion(shown.map(\.path)); refresh() }
+    @objc func tickNone() { ticked.subtract(shown.map(\.path)); refresh() }
 
-    /// Another project can have other files of this card.
-    func projectChanged() { refresh() }
+    private func tick(_ entry: FootageItem, _ on: Bool) {
+        guard !busy else { refresh(); return }
+        let picked = browser.grid.picked
+        let which = picked.contains(entry.id) ? picked : [entry.id]
+        for row in shown where which.contains(EntityID(row.path)) {
+            if on { ticked.insert(row.path) } else { ticked.remove(row.path) }
+        }
+        refresh()
+    }
+
+    nonisolated static func size(_ mb: Double) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(mb * 1e6), countStyle: .file)
+    }
 
     private func refresh() {
-        let busy = job != nil
-        importButton.title = busy ? "Stop" : ticked.isEmpty ? "Import" : "Import \(ticked.count)"
-        importButton.isEnabled = busy || !ticked.isEmpty && mainWindow?.project != nil
-        importButton.toolTip = mainWindow?.project == nil ? "Open or create a project first" : nil
-        places.isEnabled = !busy
-        progress.isHidden = !busy
-        ejectButton.isHidden = place == nil || place?.mac != nil || !(place?.path.hasPrefix("/Volumes/") ?? false)
-        ejectButton.isEnabled = !busy
-        // Another Mac's files are only ever seen as previews.
+        let from = !projectShown && state.isHidden
+        for v in [select, none, withPreviews, importButton] as [NSView] { v.isHidden = !from }
+        add.isHidden = !projectShown || !state.isHidden
+        note.isHidden = !state.isHidden
+        outcome.isHidden = !from || outcome.stringValue.isEmpty
+        select.isEnabled = !busy
+        none.isEnabled = !busy
         withPreviews.isEnabled = !busy && place?.mac == nil
         if place?.mac != nil { withPreviews.state = .on }
+        if browser.grid.ticked != ticked { browser.grid.ticked = ticked }
+        let available = shown, chosen = available.filter { ticked.contains($0.path) }
+        let hidden = ticked.count - chosen.count
+        let mb = chosen.map(\.megabytes).reduce(0, +)
+        let noProject = mainWindow?.project == nil
+        importButton.title = busy ? "Stop" : noProject ? "New project…" : chosen.isEmpty ? "Import" : "Import \(chosen.count) · \(Self.size(mb))"
+        importButton.isEnabled = busy ? job != nil : noProject || !chosen.isEmpty
+        if from, !busy {
+            let bad = browser.grid.items.filter { $0.source?.problem != nil }.count
+            let count = available.isEmpty ? "No new files shown" : "\(chosen.count) of \(available.count) selected"
+            note.stringValue = count + (hidden > 0 ? " · \(hidden) selected but hidden, excluded from import" : "")
+                + (bad > 0 ? " · \(bad) unreadable" : "")
+        }
+        needsLayout = true
     }
 
     @objc func importTicked() {
-        if let job { Task { try? await mainWindow?.runtime.jobs.cancel(job) }; return }
-        guard let place, let mainWindow, !ticked.isEmpty else { return }
-        var args: [String: JSONValue] = ["paths": .array(rows.filter { ticked.contains($0.path) }.map { .string($0.path) }), "previews": .bool(withPreviews.state == .on)]
+        if busy { if let job { Task { try? await mainWindow?.runtime.jobs.cancel(job) } }; return }
+        guard let place, let mainWindow else { return }
+        guard let session = mainWindow.openSession else { (NSApp.delegate as? AppDelegate)?.newProject(nil); return }
+        let requested = shown.filter { ticked.contains($0.path) }.map(\.path)
+        let paths = requested.map(JSONValue.string)
+        guard !paths.isEmpty else { return }
+        var args: [String: JSONValue] = ["paths": .array(paths), "previews": .bool(withPreviews.state == .on)]
         if let m = place.mac { args["on"] = .string(m) }
+        let previews = withPreviews.state == .on
+        let previous = Set(mainWindow.mediaPanel.rows.map(\.id))
+        outcome.stringValue = ""
+        busy = true
+        refresh()
+        sidebar()
         Task {
-            job = "starting"
-            refresh()
-            let r = await mainWindow.follow("footage.import", args) { [weak self] id, part, message in
+            defer { job = nil; busy = false; importButton.progress = nil; refresh(); sidebar(); projectChanged() }
+            guard await mainWindow.runtime.editor.session === session else { return }
+            let result = await mainWindow.follow("footage.import", args) { [weak self] id, part, message in
                 self?.job = id
-                self?.progress.doubleValue = part
-                self?.say(message.capitalizedFirst)
+                self?.importButton.isEnabled = true
+                self?.importButton.progress = part
+                self?.note.stringValue = message.capitalizedFirst
             }
-            job = nil
-            progress.doubleValue = 0
-            switch r {
+            guard mainWindow.openSession === session else { ticked = []; return }
+            let media = await session.project.media
+            let added: [MediaAsset]
+            switch result {
             case .success(let r):
-                let ids = (r["added"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }.map { EntityID($0) }
-                let failed = r["failed"]?.objectValue ?? [:], bare = r["withoutPreview"]?.objectValue ?? [:]
-                for i in rows.indices where ticked.contains(rows[i].path) {
-                    if let why = failed[rows[i].path]?.stringValue { rows[i].problem = why } else { rows[i].inProject = true }
-                }
-                ticked = []
-                table.reloadData()
-                refresh()
-                _ = await mainWindow.until(2) { ids.allSatisfy { id in mainWindow.mediaPanel.rows.contains { $0.id == id } } }
-                mainWindow.mediaPanel.select(ids)
-                say("\(ids.count) file\(ids.count == 1 ? "" : "s") added to the Media list." + (failed.isEmpty ? "" : " \(failed.count) could not be read.")
-                    + (bare.isEmpty ? place.path.hasPrefix("/Volumes/") && withPreviews.state == .on ? " The card can be taken out." : "" : " No preview: " + bare.values.compactMap(\.stringValue).joined(separator: "; ")))
-            case .failure(let e):
-                refresh()
-                say(e.message.capitalizedFirst + ".")
+                let ids = Set((r["added"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue })
+                added = media.filter { ids.contains($0.id.raw) }
+            case .failure:
+                // A cancelled job has no result. The command may already
+                // have added the files before it started making previews.
+                let paths = Set(requested.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+                added = media.filter { !previous.contains($0.id) && paths.contains(URL(fileURLWithPath: $0.path).standardizedFileURL.path) }
             }
-        }
-    }
-
-    @objc private func eject() {
-        guard let place else { return }
-        let url = URL(fileURLWithPath: place.path)
-        say("Ejecting \(place.title)…")
-        Task {
-            do {
-                try await NSWorkspace.shared.unmountAndEjectDeviceOffMain(url)
-                self.place = nil
-                reload()
-                say("\(place.title) can be taken out.")
-            } catch { say("\(place.title) was not ejected: \(error.localizedDescription)") }
-        }
-    }
-
-    // MARK: table
-
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-
-    func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
-        let r = rows[row]
-        switch col?.identifier.rawValue {
-        case "on":
-            let b = Toggle(checkboxWithTitle: "", target: self, action: #selector(tick(_:)))
-            b.tag = row
-            b.state = ticked.contains(r.path) ? .on : .off
-            b.isEnabled = !r.inProject && r.problem == nil
-            b.setAccessibilityLabel(r.name)
-            return b
-        case "picture":
-            let v = NSImageView()
-            v.imageScaling = .scaleProportionallyDown
-            v.image = pictures[r.path] ?? NSImage(systemSymbolName: r.picture ? "film" : "waveform", accessibilityDescription: nil)
-            v.contentTintColor = Theme.faint
-            if pictures[r.path] == nil, r.picture, r.problem == nil, place?.mac == nil { thumbnail(r.path) }
-            return v
-        default: break
-        }
-        let text: String = switch col?.identifier.rawValue {
-        case "name": r.name
-        case "recorded": r.recorded == .distantPast ? "" : Self.date.string(from: r.recorded)
-        case "length": r.seconds.map { MainWindowController.format(Time(seconds: $0)) } ?? ""
-        case "size": Self.size(r.megabytes)
-        default: r.problem ?? (r.inProject ? "in the project" : r.format)
-        }
-        let f = NSTextField(labelWithString: text)
-        f.lineBreakMode = .byTruncatingMiddle
-        f.textColor = r.problem != nil && col?.identifier.rawValue == "format" ? Theme.you : r.inProject ? Theme.quiet : Theme.text
-        f.toolTip = col?.identifier.rawValue == "name" ? r.path : text
-        // Labels sit in the middle of the tall rows.
-        let box = NSView()
-        f.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(f)
-        NSLayoutConstraint.activate([f.centerYAnchor.constraint(equalTo: box.centerYAnchor), f.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 2),
-                                     f.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor)])
-        return box
-    }
-
-    private static let date: DateFormatter = {
-        let d = DateFormatter()
-        d.setLocalizedDateFormatFromTemplate("dMMMjmm")
-        return d
-    }()
-
-    /// Ticking one of several selected rows ticks them all.
-    @objc private func tick(_ b: NSButton) {
-        guard rows.indices.contains(b.tag) else { return }
-        let which = table.selectedRowIndexes.contains(b.tag) ? Array(table.selectedRowIndexes) : [b.tag]
-        for i in which where !rows[i].inProject && rows[i].problem == nil {
-            if b.state == .on { ticked.insert(rows[i].path) } else { ticked.remove(rows[i].path) }
-        }
-        ticksChanged()
-    }
-
-    private func thumbnail(_ path: String) {
-        guard asked.insert(path).inserted else { return }
-        let q = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: 68, height: 40), scale: 2, representationTypes: .thumbnail)
-        Task { [weak self] in
-            guard let t = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: q), let self, let i = rows.firstIndex(where: { $0.path == path }) else { return }
-            pictures[path] = t.nsImage
-            table.reloadData(forRowIndexes: [i], columnIndexes: [1])
+            let ids = added.map(\.id)
+            _ = await mainWindow.until(2) { ids.allSatisfy { id in mainWindow.mediaPanel.rows.contains { $0.id == id } } }
+            guard mainWindow.openSession === session else { return }
+            ticked.subtract(added.map(\.path))
+            if !ids.isEmpty { mainWindow.mediaPanel.select(ids) }
+            let package = session.url
+            let bare = previews ? (try? await MediaReads.files.run {
+                added.filter { Previews.made($0, package: package) == nil }.count
+            }) ?? 0 : 0
+            guard mainWindow.openSession === session else { return }
+            var report = "\(ids.count) of \(requested.count) added."
+            switch result {
+            case .success(let r):
+                for key in ["failed", "withoutPreview"] {
+                    if let reason = r[key]?.objectValue?.values.compactMap(\.stringValue).sorted().first { report += " " + reason.capitalizedFirst }
+                }
+            case .failure(let error):
+                report = (error.message == "stopped" ? "Import stopped." : error.message.capitalizedFirst) + " " + report
+            }
+            if bare > 0 { report += " \(bare) without previews. Connect the originals and choose Manage › Make previews." }
+            if ids.count < requested.count { report += " Check the source and retry the remaining files." }
+            outcome.stringValue = report
+            outcome.toolTip = report
+            mainWindow.mediaPanel.lookAgain()
         }
     }
 }
@@ -404,7 +393,7 @@ extension MainWindowController {
                 }
                 try await Task.sleep(for: .milliseconds(200))
             }
-        } catch { return .failure(ToolFailure(message: (error as? EditorError)?.message ?? "\(error)")) }
+        } catch { return .failure(ToolFailure(message: (error as? EditorError)?.message ?? error.localizedDescription)) }
     }
 
     /// The same with the status bar for its messages; true when it worked.

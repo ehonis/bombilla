@@ -11,7 +11,7 @@ import Posting
 extension MainWindowController {
     func appTools() -> [Tool] {
         let w = AppBox(value: self)
-        return [
+        return footageTestTools() + [
             Tool("ui.state", .read, "What the person is looking at: the open project, the playhead, the clips they selected, the clip under the playhead, the part of the timeline in view, a range they marked and the place of the window they are in. Start here when they say \"this\" or \"here\".") { _, _ in
                 await MainActor.run { w.value.uiState() }
             },
@@ -129,6 +129,7 @@ extension MainWindowController {
                     let me = w.value
                     try me.goAsked(.footage, nil)
                     if let path { me.footagePlace.card.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
+                    else { me.footagePlace.card.firstCard() }
                     return .object(["place": .string(me.here.rawValue), "path": me.footagePlace.card.place.map { .string($0.path) } ?? .null])
                 }
             },

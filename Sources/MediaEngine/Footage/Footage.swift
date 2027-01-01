@@ -66,16 +66,17 @@ public enum Footage {
         guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isFolder), isFolder.boolValue else {
             throw EditorError(.notFound, "no folder at \(root.path)")
         }
-        let (found, others) = try walk(root)
+        let (found, others) = try await MediaReads.files.run { try walk(root) }
         var files = [File?](repeating: nil, count: found.count)
         try await withThrowingTaskGroup(of: (Int, File).self) { group in
             var next = 0, done = 0
-            func launch() { let i = next, (url, kind) = found[i]; next += 1; group.addTask { (i, await read(url, kind)) } }
+            func launch() { let i = next, (url, kind) = found[i]; next += 1; group.addTask { (i, try await read(url, kind)) } }
             for _ in 0..<min(6, found.count) { launch() }
             while let (i, f) = try await group.next() {
                 files[i] = f
                 done += 1
                 try await progress(done, found.count)
+                try Task.checkCancellation()
                 if next < found.count { launch() }
             }
         }
@@ -84,7 +85,8 @@ public enum Footage {
     }
 
     private static func walk(_ root: URL) throws -> ([(URL, File.Kind)], [String: Int]) {
-        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
+        guard FileManager.default.isReadableFile(atPath: root.path),
+              let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
             throw EditorError(.io, "cannot read \(root.path)")
         }
         var found: [(URL, File.Kind)] = [], others: [String: Int] = [:]
@@ -95,16 +97,17 @@ public enum Footage {
         return (found, others)
     }
 
-    /// One file's facts. A file that cannot be read says why.
-    static func read(_ url: URL, _ kind: File.Kind) async -> File {
+    private static func details(_ url: URL, _ kind: File.Kind) -> File {
         let a = try? FileManager.default.attributesOfItem(atPath: url.path)
-        var f = File(path: url.path, name: url.lastPathComponent, kind: kind, bytes: (a?[.size] as? NSNumber)?.intValue ?? 0,
-                     recorded: a?[.modificationDate] as? Date ?? .distantPast, fingerprint: (try? Editor.fingerprint(url)) ?? "")
+        return File(path: url.path, name: url.lastPathComponent, kind: kind, bytes: (a?[.size] as? NSNumber)?.intValue ?? 0,
+                    recorded: a?[.modificationDate] as? Date ?? .distantPast, fingerprint: (try? Editor.fingerprint(url)) ?? "")
+    }
+
+    /// One file's facts. A file that cannot be read says why.
+    static func read(_ url: URL, _ kind: File.Kind) async throws -> File {
+        var f = try await MediaReads.files.run { details(url, kind) }
         do { f.info = try await AVMediaProber().probe(url) } catch { f.problem = (error as? EditorError)?.message ?? error.localizedDescription }
-        if kind != .picture, f.problem == nil {
-            let item = try? await AVURLAsset(url: url).load(.creationDate)
-            if let d = try? await item?.load(.dateValue) { f.recorded = d }
-        }
+        if let recorded = f.info?.recorded { f.recorded = Date(timeIntervalSince1970: recorded) }
         return f
     }
 
@@ -140,7 +143,7 @@ public enum Footage {
             do {
                 guard FileManager.default.isReadableFile(atPath: url.path) else { throw EditorError(.notFound, "cannot read \(url.path)") }
                 let info = try await AVMediaProber().probe(url)
-                out.append(MediaAsset(id: .random("media"), path: url.path, name: url.lastPathComponent, fingerprint: try Editor.fingerprint(url), info: info,
+                out.append(MediaAsset(id: .random("media"), path: url.path, name: url.lastPathComponent, fingerprint: try await MediaReads.files.run { try Editor.fingerprint(url) }, info: info,
                                       kind: info.video?.codec.hasPrefix("image/") == true ? .image : .file))
             } catch { failed[url.path] = (error as? EditorError)?.message ?? error.localizedDescription }
         }

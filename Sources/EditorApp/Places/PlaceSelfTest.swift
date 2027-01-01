@@ -139,12 +139,13 @@ extension MainWindowController {
 
         // Return in the list of files, as a real key.
         go(to: .edit, tab: "Media")
-        if let film, let list = mediaPanel.allSubviews.compactMap({ $0 as? NSTableView }).first {
+        if let film {
+            let list = mediaPanel.browser.grid
             mediaPanel.select([film.id])
             window?.makeFirstResponder(list)
             press(36, "\r", [])
             let came = await until { await self.runtime.editor.session?.revision != r }
-            check("Return in the list puts a file on the timeline", came && here == .edit, "\(mediaPanel.isListFocused)")
+            check("Return in the list puts a file on the timeline", came && here == .edit, "\(window?.firstResponder === list)")
             _ = handleKey("cmd+z")
             _ = await until { self.project == before }
             timeline.select([first.id])

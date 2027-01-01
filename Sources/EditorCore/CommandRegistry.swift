@@ -5,7 +5,7 @@ import Foundation
 public enum CommandRegistry {
     public static let all: [any EditorCommand.Type] = [
         SetProjectSettings.self, SetAccent.self,
-        AddMedia.self, SetMediaPath.self, SetMediaMatte.self, RemoveMedia.self,
+        AddMedia.self, SetMediaPath.self, MarkMedia.self, SetMediaMatte.self, RemoveMedia.self,
         AddTrack.self, RemoveTrack.self, ReorderTrack.self, SetTrack.self,
         AddClip.self, MoveClip.self, TrimClip.self, SlipClip.self, RemoveClips.self,
         ReplaceClipMedia.self, DuplicateClips.self, CopyClipsTo.self, PasteClips.self, SlideClips.self, NudgeClips.self, ReorderClips.self, DetachAudio.self, FreezeFrame.self,

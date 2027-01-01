@@ -115,7 +115,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         "timeline.closeGaps": "Close gaps", "timeline.setJoinFades": "Fades",
         "project.setAccent": "Accent", "project.setSettings": "Settings",
         "media.add": "Media", "media.setPath": "Relink", "media.setMatte": "Matte", "media.remove": "Media",
-        "media.setCredit": "Credit", "media.putInput": "Color",
+        "media.setCredit": "Credit", "media.putInput": "Color", "media.mark": "Mark",
         "track.add": "Track", "track.remove": "Track", "track.reorder": "Track", "track.set": "Track",
         "marker.add": "Marker", "marker.remove": "Marker", "marker.set": "Marker",
         "layer.put": "Layer", "layer.setParams": "Layer", "layer.linkParam": "Layer",

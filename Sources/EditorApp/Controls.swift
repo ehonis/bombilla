@@ -81,11 +81,11 @@ final class SoftButton: NSButton, Hovering {
         let room = max(0, bounds.width - iw - space - 8), tw = min(ceil(size.width), room)
         var x = ((bounds.width - iw - space - tw) / 2).rounded()
         if let icon {
-            let r = NSRect(x: x, y: ((bounds.height - icon.size.height) / 2).rounded(), width: iw, height: icon.size.height)
+            let r = NSRect(x: imagePosition == .imageTrailing ? x + tw + space : x, y: ((bounds.height - icon.size.height) / 2).rounded(), width: iw, height: icon.size.height)
             let c = color
             NSImage(size: icon.size, flipped: false) { b in icon.draw(in: b); c.set(); b.fill(using: .sourceAtop); return true }
                 .draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            x += iw + space
+            if imagePosition != .imageTrailing { x += iw + space }
         }
         s.draw(with: NSRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: tw, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }

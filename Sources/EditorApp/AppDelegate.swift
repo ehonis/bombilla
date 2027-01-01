@@ -165,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await window.importAndAppend(urls) }
     }
 
-    @objc func importFromCard(_ sender: Any?) { window.go(to: .footage) }
+    @objc func importFromCard(_ sender: Any?) { window.mediaPanel.fromCard() }
 
     /// File › Footage › Other Macs: where originals can stay and exports run.
     @objc func otherMacs(_ sender: Any?) {
@@ -193,7 +193,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !names.isEmpty { a.addButton(withTitle: "Forget") }
         let answer = withExtendedLifetime(fill) { a.runModal() }
         let old = which.indexOfSelectedItem > 0 ? which.titleOfSelectedItem : nil
-        if answer == .alertThirdButtonReturn, let old { return run("mac.remove", ["name": .string(old)]) }
+        if answer == .alertThirdButtonReturn, let old {
+            Task {
+                await window.runTool("mac.remove", .object(["name": .string(old)]))
+                window.footagePlace.card.reload()
+            }
+            return
+        }
         guard answer == .alertFirstButtonReturn else { return }
         let new = name.stringValue.trimmingCharacters(in: .whitespaces)
         let list = folders.stringValue.split(separator: ",").map { JSONValue.string($0.trimmingCharacters(in: .whitespaces)) }
@@ -202,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let old, let tool = macs[old]?.tool { args["tool"] = .string(tool) }
             guard await window.callTool("mac.set", .object(args)) != nil else { return }
             if let old, old != new { await window.runTool("mac.remove", .object(["name": .string(old)])) }
+            window.footagePlace.card.reload()
             window.show("asking \(new)…")
             if let r = await window.callTool("mac.check", .object(["name": .string(new)])) { window.show("\(new) answers: Bombilla \(r["version"]?.stringValue ?? ""), \(Int(r["freeGB"]?.doubleValue ?? 0)) GB free") }
         }
