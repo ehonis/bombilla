@@ -233,9 +233,11 @@ extension MainWindowController {
     func handChecks(_ asset: EntityID, _ part: String?) async throws -> JSONValue {
         var out: [JSONValue] = []
         func check(_ name: String, _ ok: Bool, _ note: String) { out.append(.string((ok ? "ok    " : "FAIL  ") + name + (ok || note.isEmpty ? "" : ": " + note))) }
-        if part != "blade", part != "pastes" { try await testHands(asset: asset, check) }
-        if part != "hands", part != "pastes" { try await testBlade(asset: asset, check) }
-        if part != "hands", part != "blade" { try await testPastes(asset: asset, check) }
+        func wants(_ p: String) -> Bool { part == nil || part == p }
+        if wants("hands") { try await testHands(asset: asset, check) }
+        if wants("blade") { try await testBlade(asset: asset, check) }
+        if wants("pastes") { try await testPastes(asset: asset, check) }
+        if wants("leaving") { try await testLeaving(asset: asset, check) }
         return .object(["checks": .array(out)])
     }
 
@@ -247,7 +249,7 @@ extension MainWindowController {
             Parameter("asset", .string, "A video with sound of 20 s or more, for check"), 
             Parameter("time", .number, "Seconds"), Parameter("track", .string, "A track"),
             Parameter("height", .number, "0 the top of the track, 1 its bottom, beyond that outside it; default 0.5"),
-            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "hands", "blade", "pastes"]), "Its handle; for check, which checks"),
+            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "hands", "blade", "pastes", "leaving"]), "Its handle; for check, which checks"),
             Parameter("dx", .number, "Points from there"), Parameter("dy", .number, "Points from there"),
             Parameter("keys", .array(.string), "Held keys: cmd, alt, ctrl, shift"),
         ]) { _, args in

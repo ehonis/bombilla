@@ -665,9 +665,14 @@ final class TimelineView: NSView {
 
     /// The timeline goes out of sight: whatever is held goes back, also what was only just taken
     /// hold of, so that letting go changes nothing nobody sees.
+    /// The blade shows nothing in the picture any more; one that was chosen is still there later.
     func putBack() {
-        if !cancelDrag(), drag != nil { dropDrag() }
+        if drag != nil {
+            if dragStarted { _ = cancelDrag() } else { dropDrag() }
+        }
         cancelDrop()
+        lookedAway()
+        NSCursor.arrow.set()
     }
 
     private func dropDrag() {
@@ -809,7 +814,8 @@ final class TimelineView: NSView {
         scrubTask?.cancel()
         scrubTask = Task { [weak self] in
             await self?.owner?.runTool("player.seek", .object(["time": .number(t.seconds)]))
-            if self?.pendingSeek == t { self?.pendingSeek = nil }
+            // An older one may have gone to the same time, and ends while the newer one is on its way.
+            if !Task.isCancelled { self?.pendingSeek = nil }
         }
     }
 

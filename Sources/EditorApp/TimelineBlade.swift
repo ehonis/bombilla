@@ -152,8 +152,8 @@ extension TimelineView {
         return true
     }
 
-    /// The window or the app lost the keys and the mouse: the key that holds
-    /// the blade comes up somewhere else.
+    /// The window or the app lost the keys and the mouse, or the timeline is out
+    /// of sight: the key that holds the blade comes up somewhere else.
     func lookedAway() {
         hovering = nil
         if let k = heldKey {

@@ -183,6 +183,8 @@ extension MainWindowController {
         guard let start = await currentProject() else { return }
         _ = await until { self.timeline.project?.tracks == start.tracks }
         func seek(_ t: Double) async throws {
+            // An undo before it takes the playhead along, and that must be over: the last seek wins.
+            _ = await until(1) { self.timeline.pendingSeek == nil && self.pastes.allSatisfy { !$0.there } }
             _ = try await call("player.seek", ["time": .number(t)])
             _ = await until { self.runtime.player.currentTime == s(t) && self.timeline.playhead == s(t) }
         }

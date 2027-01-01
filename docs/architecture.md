@@ -991,7 +991,10 @@ window, or when the person allowed it.
   the project as it is when the cut is made. Cutting is all it does to a clip: it
   trims, moves and shapes nothing, and empty space is as with the pointer. B held
   for longer than 0.3 s, or while something was cut, is only for as long as it is
-  held, or until the window loses the keyboard.
+  held, or until the window loses the keyboard or another place is shown.
+- Going to another place puts back whatever is held over the timeline, and the
+  picture there is the playhead's. The blade stays chosen, as the selection does.
+  The keys of the blade, of ⌘B and of cut, paste and duplicate count only in Edit.
 - **Under the blade the picture is the film at that frame** (`FilmStill`), titles,
   pictures and grade included, read from the composition the player already has.
   Trimming shows the clip alone, because there the frame sought is the clip's
