@@ -23,8 +23,9 @@ extension MainWindowController {
                        AttachToCard(card: first, media: asset.id, from: Time(seconds: 2), to: Time(seconds: 5))], in: openSession)
         button("card.find")
         mediaPanel.select([asset.id])
-        let grid = footagePlace.card.browser.grid
-        grid.revealPicked()
+        go(to: .edit)
+        go(to: .footage)
+        check("the selected take regains the keyboard after Edit", window?.firstResponder === footagePlace.card.browser.grid, "")
         check("Attach and Return name the same shot", link.add.isEnabled && footagePlace.actions.last?.isHidden == true && footagePlace.card.note.stringValue.contains("Return attaches to shot 2"), footagePlace.card.note.stringValue)
         let start = revision
         comeForward()
@@ -56,5 +57,6 @@ extension MainWindowController {
         _ = await until { self.project == original }
         go(to: .plan, tab: "Board")
         try await testShotSearch(last, asset.id, check)
+        await testFootageFocus(asset.id, check)
     }
 }

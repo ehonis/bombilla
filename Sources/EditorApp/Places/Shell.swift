@@ -116,6 +116,10 @@ extension MainWindowController {
         if !isThere {
             window?.contentView?.layoutSubtreeIfNeeded()
             next.resized()
+            // Only now is the grid in the window and able to take Return.
+            if name == .footage, window?.firstResponder !== rail, takesCommands() {
+                footagePlace.card.browser.grid.revealPicked()
+            }
         }
         pictureChanged()
         return true

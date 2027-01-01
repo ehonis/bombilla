@@ -1276,7 +1276,9 @@ window, or when the person allowed it.
   in Footage selects the file unless already selected and focuses the grid.
   Return and double-click attach to the shot being sought, or add to the
   cut otherwise. The search survives a visit to Edit, whose library always
-  adds to the cut. On a card, Space toggles the highlighted
+  adds to the cut. On return to Footage a selected file gets the keyboard
+  once the grid is in the window, unless the rail still has it or another
+  control is in use. On a card, Space toggles the highlighted
   files that can be imported.
 - A file’s optional marks live on its media asset. A library drag carries
   the asset id alongside the URL. The timeline, picture and plan use the

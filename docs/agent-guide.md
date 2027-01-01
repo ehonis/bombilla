@@ -44,7 +44,8 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
   is on screen afterwards, so read it: a place can refuse to be left while a post there cannot be saved, and the window gets
   no larger than its screen. Before a project is open, Footage can browse
   sources and Share offers Post, Queue, Sent and Accounts. Open or
-  create a project before asking for Color. Export needs
+  create a project before asking for Color. To switch to Footage, wait
+  until the person finishes typing or closes the command palette. Export needs
   an open project with a clip. The playhead and the selection stay. The person is
   working in that window, so go somewhere when they asked to see it or when what you made is
   there; tools work the same whatever is in front. `ui_window` opens the history, the project's

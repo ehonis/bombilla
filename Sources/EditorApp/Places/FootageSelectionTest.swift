@@ -62,6 +62,10 @@ extension MainWindowController {
         press(31, "o", [])
         let named = await until { card.note.stringValue.contains("Return adds \(next.item.name) · 3 s") }
         check("Footage names the marked file and range", named, card.note.stringValue)
+        go(to: .edit)
+        go(to: .footage)
+        comeForward()
+        check("the selected file regains the keyboard after Edit", window?.firstResponder === grid, "")
         press(36, "\r", [])
         let added = await until { self.here == .edit }
         let result = timeline.selection.first.flatMap { clip(project, $0) }
