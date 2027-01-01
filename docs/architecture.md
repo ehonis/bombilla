@@ -915,7 +915,10 @@ window, or when the person allowed it.
 - In debug builds `ui.perfTest` measures display intervals over two passes
   from the same cut, with and without live marks. Each pass makes 50 edits
   with a 60 ms sleep after each, then allows 1.3 s for rings to clear.
-  The `over16ms` count uses intervals strictly over 16.7 ms.
+  In one 500-cut run, `over16ms` (strictly over 16.7 ms) counted 58 of
+  145 intervals with marks and 57 of 146 without. Both had 47 over 25 ms.
+  Drawing the overlay took 0.05 ms at the median and 0.20 ms at worst.
+  Neither pass sustained 60 fps.
 
 ## UI
 
