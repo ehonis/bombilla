@@ -106,7 +106,7 @@ extension MainWindowController {
                         guard let n = PlaceName(rawValue: a) else { throw EditorError.invalid("place is one of \(PlaceName.allCases.map(\.rawValue).joined(separator: ", "))", parameter: "place") }
                         return n
                     } ?? me.here
-                    if name == .color, me.project == nil { throw EditorError(.conflict, "Open or create a project before going to Color.") }
+                    if asked == PlaceName.color.rawValue, me.project == nil { throw EditorError(.conflict, "Open or create a project before going to Color.") }
                     let names = me.places.first { $0.name == name }!.tabs
                     if let tab, !names.contains(tab) { throw EditorError.invalid(names.isEmpty ? "\(name.rawValue) has no tabs" : "tab is one of \(names.joined(separator: ", "))", parameter: "tab") }
                     try me.goAsked(name, tab)

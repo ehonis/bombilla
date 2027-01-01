@@ -163,7 +163,10 @@ final class SharePlace: Place {
             restoreAfterWelcome = false
             let saved = Self.savedTab(owner)
             if view.window == nil { current = saved }
-            else if current != "Post" || app.posting.draft?.isQueued != true { tab = saved }
+            else {
+                let writing = app.posting.draft != nil && (owner.window as? EditorWindow)?.typing == true
+                if current != "Post" || (!writing && app.posting.draft?.isQueued != true) { tab = saved }
+            }
         }
         if view.window != nil { showTabs() }
         count()

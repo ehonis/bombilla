@@ -42,8 +42,11 @@ extension MainWindowController {
 
     func testShareTab(_ url: URL, _ check: (String, Bool, String) -> Void) async throws {
         go(to: .share, tab: "Export")
+        go(to: .color)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil && !self.welcome.isHidden }
+        let sized = try? await call("ui.place", ["width": .number(Double(window?.frame.width ?? 1200))])
+        check("a size-only ui.place still works after closing in Color", sized != nil && !welcome.isHidden, here.rawValue)
         go(to: .share)
         if let tabs = sharePlace.heading?.tabs, let i = sharePlace.tabs.firstIndex(of: "Sent") {
             let r = tabs.places[i]
@@ -64,6 +67,19 @@ extension MainWindowController {
         #if DEBUG
         if ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"] == "connected",
            let model = (NSApp.delegate as? AppDelegate)?.posting {
+            try await runtime.editor.closeProject()
+            _ = await until { self.project == nil && !self.welcome.isHidden }
+            go(to: .share, tab: "Post")
+            model.new()
+            model.draft?.title = "Still writing"
+            let typed = await typeInPostTitle(model)
+            _ = try await runtime.editor.openProject(at: url.path)
+            _ = await until { self.project != nil }
+            check("opening a film leaves the keyboard in the draft being written",
+                  typed && sharePlace.tab == "Post" && (window as? EditorWindow)?.typing == true, sharePlace.tab)
+            window?.makeFirstResponder(nil)
+            model.discard()
+            go(to: .share, tab: "Export")
             try await runtime.editor.closeProject()
             _ = await until { self.project == nil && !self.welcome.isHidden }
             var queued = Post(title: "From the queue")
