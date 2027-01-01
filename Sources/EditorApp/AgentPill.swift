@@ -68,7 +68,8 @@ final class AgentPill: NSView {
             line.append(NSAttributedString(string: "  ·  " + doing, attributes: [.foregroundColor: Theme.agent, .font: Theme.font(12, .semibold)]))
         }
         let rest = Self.describe(run).dropFirst((run.agent ?? "Agent").count)
-        line.append(NSAttributedString(string: String(rest), attributes: [.foregroundColor: Theme.agent, .font: Theme.font(12, .medium)]))
+        let quieter = doing == nil ? Theme.agent : Theme.agent.withAlphaComponent(0.7)
+        line.append(NSAttributedString(string: String(rest), attributes: [.foregroundColor: quieter, .font: Theme.font(12, .medium)]))
         text.attributedTitle = line
         text.toolTip = doing == nil ? "Show the clips on the timeline" : "Show where it is working on the timeline"
     }

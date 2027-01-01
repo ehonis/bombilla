@@ -82,9 +82,18 @@ final class AgentPresenceView: NSView {
 
     var edge: Side? { side(picture) }
 
+    #if DEBUG
+    /// How long each drawing took, for `ui.agentPerfTest`.
+    var drawMs: [Double] = []
+    #endif
+
     override func draw(_ dirty: NSRect) {
         let p = picture
         NSGraphicsContext.saveGraphicsState()
+        #if DEBUG
+        let t0 = CACurrentMediaTime()
+        defer { drawMs.append((CACurrentMediaTime() - t0) * 1000) }
+        #endif
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSRect(x: header, y: 0, width: max(0, bounds.width - header), height: bounds.height).clip()
         for r in p.rings {

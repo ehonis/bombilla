@@ -32,6 +32,8 @@ final class AgentPresence: NSObject {
     #if DEBUG
     /// The self-test's Reduce Motion, so it does not touch the Mac's setting.
     var reduceMotionForTest: Bool?
+    /// Shows nothing, for a measure of the window without it.
+    var hiddenForTest = false
     #endif
     var reduceMotion: Bool {
         #if DEBUG
@@ -78,6 +80,9 @@ final class AgentPresence: NSObject {
     func saw(_ p: Project, revision: Int, last: HistoryRecord?, run: AgentRun?) {
         let before = seen
         seen = (p, revision)
+        #if DEBUG
+        if hiddenForTest { return }
+        #endif
         guard let run, let last, last.by == .agent, last.revision >= revision else { return finish() }
         // The first look at a project is not a change landing, nor is the same state again.
         guard let before, before.project.id == p.id, before.revision != revision, Date().timeIntervalSince(last.at) < quiet else { return }

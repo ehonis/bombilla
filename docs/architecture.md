@@ -891,8 +891,27 @@ window, or when the person allowed it.
 - An agent's steps in a row are a run: one undo for the person, however many
   steps it took. `edit.begin` starts a new run and names it; without it a run
   ends when someone else edits or after 2 minutes.
-- The clips a run changed (`ProjectDiff`) are marked in the timeline until the
-  person edits, undoes or closes the mark. Clips that only slid along are not.
+- The clips a run changed (`ProjectDiff`) keep a sky name strip until the
+  person edits, undoes or closes the mark. Clips that only slid along are not
+  marked.
+- **While a run is in flight the person sees where it works**
+  (`AgentPresence`): a second playhead in sky glides (150 ms) to where each
+  change lands, and each clip the change touched has a sky ring for about a
+  second. In flight means from a change by the agent until the person edits,
+  the pill is closed, or 10 s pass without a change: the app sees an agent's
+  changes, not its thinking between them, and that bridges the usual pause
+  between two tool calls. An agent that only reads shows nothing. Where a
+  change is comes from what it did, not from command names (`ChangeSpot`, pure
+  and tested): the earliest edge that moved, where a removed clip was, a marker
+  or a comment. None of it is in the project or the journal, and it never moves
+  the person's playhead, scroll or selection or seeks the picture; a click on
+  the pill, or on the mark at the timeline's edge when the playhead is out of
+  view, scrolls there. It is a view of its own over the visible part of the
+  timeline that redraws only where it changed, so the timeline is not drawn
+  again for it. During a person's drag the marks wait and show when it is let
+  go; with Reduce Motion the playhead jumps and a ring appears and goes. Two
+  agents at once get one playhead, which follows the last one that changed
+  something, as the pill does. VoiceOver is told once per run.
 
 ## UI
 

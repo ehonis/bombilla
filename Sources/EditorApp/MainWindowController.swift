@@ -328,6 +328,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         var all = appTools() + timelineTools() + [perfTool()]
         #if DEBUG
         all.append(dragTool())
+        all.append(agentPerfTool())
         #endif
         return all.map(Self.startsLooksOver)
     }()
