@@ -94,7 +94,7 @@ final class InspectorView: NSView, HoldsControls {
         looksSection = FoldingSection(key: "color.looks", title: "Looks", defaultOpen: true, showDivider: false, trailing: headerRight) { [weak self] in
             self?.resetLook()
         }
-        let save = button("Save…", #selector(saveProfile)), reset = button("Reset", #selector(resetLook))
+        let save = button("Save…", #selector(saveProfile)), reset = button("Reset grade", #selector(resetLook))
         let keep = NSStackView(views: [save, reset])
         keep.spacing = 6
         looksSection.add(gallery)
@@ -205,6 +205,7 @@ final class InspectorView: NSView, HoldsControls {
             guard let self, Self.tabLabels.indices.contains(idx) else { return }
             self.showTab(Self.tabLabels[idx])
         }
+        tabs.onResetSegment = { [weak self] i in self?.resetGrade(ResetLook.Tab.allCases[i]) }
         tabs.setAccessibilityLabel("Color category")
 
         // Collapsible Source section (Shared look + Camera input)
@@ -304,7 +305,7 @@ final class InspectorView: NSView, HoldsControls {
         curvePresetPopup.target = self
         curvePresetPopup.action = #selector(curvePresetChosen)
 
-        let topBar = NSStackView(views: [curveChannel, curvePresetPopup, button("Reset", #selector(resetCurve))])
+        let topBar = NSStackView(views: [curveChannel, curvePresetPopup, button("Reset channel", #selector(resetCurve))])
         topBar.spacing = 6
         topBar.alignment = .centerY
         stack.addArrangedSubview(topBar)
@@ -420,7 +421,7 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     var shownLook: Look? { look }
-    nonisolated static let tabLabels = ["Adjust", "White", "HSL", "Style", "Film", "Curves"]
+    nonisolated static let tabLabels = ResetLook.Tab.allCases.map(\.rawValue)
 
     func showTab(_ label: String) {
         guard let i = Self.tabLabels.firstIndex(of: label) else { return }
@@ -577,33 +578,10 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     private func updateTabDirtyDots() {
-        func tabDirty(_ tab: String) -> Bool {
-            guard let look else { return false }
-            switch tab {
-            case "Adjust":
-                return Look.sliders.filter { $0.tab == "Adjust" }.contains { abs(look[slider: $0.name] - Look.start($0.name)) > 0.001 }
-            case "White":
-                return abs(look.temperature) > 0.001 || abs(look.tint) > 0.001
-            case "HSL":
-                return HSLBand.allCases.contains { !look.band($0).isZero } || !look.picked.isEmpty
-            case "Style":
-                return Look.sliders.filter { $0.tab == "Style" }.contains { abs(look[slider: $0.name] - Look.start($0.name)) > 0.001 }
-            case "Film":
-                return Look.sliders.filter { $0.tab == "Film" }.contains { abs(look[slider: $0.name] - Look.start($0.name)) > 0.001 }
-                    || look.glowTint.uppercased() != Look.neutral.glowTint.uppercased()
-            case "Curves":
-                return !look.curves.isEmpty || look.lut != nil
-            default:
-                return false
-            }
+        for (i, tab) in ResetLook.Tab.allCases.enumerated() {
+            tabs.setIndicatorDot(look?.resetting(tab) != look, at: i)
         }
-        var anyDirty = false
-        for (i, label) in Self.tabLabels.enumerated() {
-            let dirty = tabDirty(label)
-            tabs.setIndicatorDot(dirty, at: i)
-            if dirty { anyDirty = true }
-        }
-        looksSection.isDirty = anyDirty || look != nil
+        looksSection.isDirty = look?.resetting(nil) != look
     }
 
     private func refreshHSL() {
@@ -871,19 +849,13 @@ final class InspectorView: NSView, HoldsControls {
         Task { await owner?.runTool("look.update", .object(["id": .string(look.id.raw), "enabled": .bool(on)])) }
     }
 
-    @objc private func resetLook() {
+    @objc private func resetLook() { resetGrade(nil) }
+
+    private func resetGrade(_ tab: ResetLook.Tab?) {
         guard let look else { return }
         var args: [String: JSONValue] = ["id": .string(look.id.raw)]
-        for s in Look.sliders { args[s.name] = .number(Look.start(s.name)) }
-        args["glowTint"] = .string(Look.neutral.glowTint)
-        args["curves"] = .object(Dictionary(uniqueKeysWithValues: ToneCurve.allCases.map { ($0.rawValue, JSONValue.array([])) }))
-        args["hsl"] = .object(Dictionary(uniqueKeysWithValues: HSLBand.allCases.map {
-            ($0.rawValue, JSONValue.object(["hue": .number(0), "saturation": .number(0), "luminance": .number(0)]))
-        }))
-        Task {
-            if look.lut != nil { await owner?.runTool("look.setLUT", .object(["look": .string(look.id.raw), "path": .null])) }
-            await owner?.runTool("look.update", .object(args))
-        }
+        if let tab { args["tab"] = .string(tab.rawValue) }
+        InspectorEdits.commit("look.reset", args, in: owner)
     }
 
     @objc private func pickColor() {

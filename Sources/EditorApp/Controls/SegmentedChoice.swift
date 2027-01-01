@@ -215,6 +215,20 @@ final class SegmentedChoice: NSControl, DragControl, TakesKeys {
         rects.firstIndex { $0.contains(p) }
     }
 
+    var onResetSegment: ((Int) -> Void)?
+
+    override func menu(for e: NSEvent) -> NSMenu? {
+        guard onResetSegment != nil, let i = index(at: convert(e.locationInWindow, from: nil)),
+              segments[i].hasIndicatorDot, let title = segments[i].title else { return super.menu(for: e) }
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Reset \(title)", action: #selector(resetSegment(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = i
+        return menu
+    }
+
+    @objc private func resetSegment(_ item: NSMenuItem) { onResetSegment?(item.tag) }
+
     override func mouseMoved(with e: NSEvent) {
         let i = index(at: convert(e.locationInWindow, from: nil))
         hoveredIndex = i
