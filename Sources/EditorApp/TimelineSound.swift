@@ -46,7 +46,8 @@ extension TimelineView {
     private func shapes(_ c: Clip, _ rect: NSRect) -> Bool { rect.width > 64 && !c.muted }
 
     func soundHandle(at p: CGPoint) -> SoundHandle? {
-        guard p.y >= rulerHeight, tool == .select, let (r, c) = hit(p), !r.track.locked, (try? project?.asset(c.asset))?.info.audio != nil else { return nil }
+        // ⌥ picks up a copy wherever the clip is taken.
+        guard p.y >= rulerHeight, tool == .select, !modifiers.contains(.option), let (r, c) = hit(p), !r.track.locked, (try? project?.asset(c.asset))?.info.audio != nil else { return nil }
         let rect = clipRect(c, in: r), area = soundArea(rect, sound: r.track.kind == .audio)
         guard shapes(c, rect) else { return nil }
         let near = [TrimClip.Edge.start, .end].map { e in (e, knob(c, e, rect, area)) }.min { abs($0.1.x - p.x) < abs($1.1.x - p.x) }!
@@ -78,7 +79,8 @@ extension TimelineView {
         if snaps, abs(gain) < 0.6 { gain = 0 }
         var out = Plan(project: p, clips: [id])
         let all = voices(id, p)
-        louder(&out, all, by: gain - c.gainDB, p)
+        // Back where it was, or not a tenth further: no step.
+        if abs(gain - c.gainDB) >= 0.05 { louder(&out, all, by: gain - c.gainDB, p) }
         if gain == 0, let before = plan?.project.tracks.lazy.flatMap(\.clips).first(where: { $0.id == id })?.gainDB, before != 0 { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted) }
         out.label = Self.decibels(gain)
         out.note = all.count > 1 ? "\(all.count) clips, each by \(Self.decibels(gain - c.gainDB))" : gain == 0 ? "As recorded" : ""
@@ -99,10 +101,14 @@ extension TimelineView {
 
     /// A double click on the line: as recorded again.
     func resetVolume(of id: EntityID) {
-        guard let p = project, let c = clip(id) else { return endDrag() }
-        let ids = voices(c.id, p).filter { $0.gainDB != 0 }.map(\.id), session = owner?.openSession
+        let session = owner?.openSession
         endDrag()
-        if !ids.isEmpty { Task { await owner?.perform([SetClipAudio(ids: ids, gainDB: 0)], in: session) } }
+        Task {
+            await owner?.perform(in: session) { p in
+                let ids = voices(id, p).filter { $0.gainDB != 0 }.map(\.id)
+                return ids.isEmpty ? [] : [SetClipAudio(ids: ids, gainDB: 0)]
+            }
+        }
     }
 
     func fadePlan(_ id: EntityID, _ edge: TrimClip.Edge, _ grab: CGFloat, _ p: Project) -> Plan? {
@@ -162,13 +168,20 @@ extension TimelineView {
         case .fade(let id, let e, _) where dragStarted: fading = id == c.id ? e : nil
         default: break
         }
-        let y = lineY(c.gainDB, area).rounded()
+        // Clear of the handles at the ends, where it is the edge that is taken.
+        let y = lineY(c.gainDB, area).rounded(), line = NSRect(x: rect.minX + 11, y: y - 0.5, width: rect.width - 22, height: 1.5)
         NSColor.black.withAlphaComponent(0.5).setFill()
-        NSRect(x: rect.minX + 2, y: y - 1.5, width: rect.width - 4, height: 3.5).fill()
+        line.insetBy(dx: 0, dy: -1).fill()
         (turning ? Theme.you : Theme.text).setFill()
-        NSRect(x: rect.minX + 2, y: y - 0.5, width: rect.width - 4, height: 1.5).fill()
+        line.fill()
         for e in [TrimClip.Edge.start, .end] {
             let k = knob(c, e, rect, area), circle = NSRect(x: k.x - Self.knob, y: k.y - Self.knob, width: Self.knob * 2, height: Self.knob * 2)
+            // The handle of a short fade stands further in than its slope: a line joins them.
+            let w = CGFloat(fade(c, e).seconds) * pps
+            if w >= 1, w < Self.rest * 2 {
+                (fading == e ? Theme.you : Theme.text).setFill()
+                NSRect(x: e == .start ? rect.minX + w : k.x, y: area.minY, width: Self.reach(w) - w, height: 1.5).fill()
+            }
             NSColor.black.withAlphaComponent(0.6).setFill()
             NSBezierPath(ovalIn: circle.insetBy(dx: -1.5, dy: -1.5)).fill()
             (fading == e ? Theme.you : Theme.text).setFill()

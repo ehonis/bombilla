@@ -278,6 +278,8 @@ final class TimelineView: NSView {
         loadWaveforms()
         findFilms()
         needsDisplay = true
+        // What lies under a mouse that stands still may be another clip now.
+        hoverAgain()
     }
 
     /// Finds the files the clips' pictures are read from, off the main
@@ -416,11 +418,11 @@ final class TimelineView: NSView {
         NSRect(x: x(c.start), y: r.y + 2, width: max(1, CGFloat(c.duration.seconds) * pps), height: r.height - 4)
     }
 
-    /// The clip edge the mouse can take hold of at `p`. The zone reaches a
+    /// The clip edge the pointer can take hold of at `p`; the blade takes none. The zone reaches a
     /// little outside the clip where there is nothing, and shrinks on short
     /// clips so their middle can still be grabbed.
     func edge(at p: CGPoint) -> (Row, Clip, TrimClip.Edge)? {
-        guard p.y >= rulerHeight, p.x >= visibleRect.minX + header, let r = row(atY: p.y), !r.track.locked else { return nil }
+        guard tool == .select, p.y >= rulerHeight, p.x >= visibleRect.minX + header, let r = row(atY: p.y), !r.track.locked else { return nil }
         if let (r, c) = hit(p) {
             let rect = clipRect(c, in: r), zone = min(8, rect.width / 4)
             if p.x - rect.minX < zone { return (r, c, .start) }
@@ -476,6 +478,20 @@ final class TimelineView: NSView {
         seen.size.width -= header
         guard let first = rects.min(by: { $0.minX < $1.minX }), !rects.contains(where: seen.intersects) else { return }
         sv.contentView.scroll(to: NSPoint(x: max(0, first.minX - header - 40), y: sv.contentView.bounds.origin.y))
+        sv.reflectScrolledClipView(sv.contentView)
+    }
+
+    /// The same after an edit that took the playhead along: it is in view
+    /// too, with as much of what lies before it as fits.
+    func reveal(_ ids: Set<EntityID>, upTo t: Time) {
+        reveal(ids)
+        guard let sv = scrollView else { return }
+        let seen = sv.contentView.bounds, end = x(t)
+        guard end > seen.maxX - 24 || end < seen.minX + header else { return }
+        // Forward no further than it takes: what was pasted before stays in sight.
+        let least = end - seen.width + 60
+        let first = rows.flatMap { r in r.track.clips.filter { ids.contains($0.id) }.map { clipRect($0, in: r).minX } }.min() ?? end
+        sv.contentView.scroll(to: NSPoint(x: max(0, end > seen.midX ? least : max(first - header - 40, least)), y: seen.origin.y))
         sv.reflectScrolledClipView(sv.contentView)
     }
 
@@ -784,8 +800,10 @@ final class TimelineView: NSView {
     }
 
     private var scrubTask: Task<Void, Never>?
-    func scrub(to px: CGFloat) {
-        let t = time(atX: px)
+    func scrub(to px: CGFloat) { go(to: time(atX: px)) }
+
+    /// The playhead goes to `t` at once, the player as soon as it can.
+    func go(to t: Time) {
         playhead = t
         pendingSeek = t
         scrubTask?.cancel()

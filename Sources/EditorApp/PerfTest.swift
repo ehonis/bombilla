@@ -11,7 +11,7 @@ import MediaEngine
 extension MainWindowController {
     func perfTool() -> Tool {
         let w = AppBox(value: self)
-        return Tool("ui.perfTest", .manage, "Measure how smooth the window is on a long timeline: builds a scratch project of many cuts from the given video, then times every redraw while the timeline scrolls, zooms, drags and trims a clip, holds a file over it and scrubs, and how closely the player follows a scrub at a person's speed, zoomed in and zoomed out (seeks landed, pictures the compositor made, draw time per event, how late the main thread came back). Reports milliseconds per frame (median, 95th percentile, worst) and frames over the 60 Hz budget. Debug builds also time 50 agent edits twice, with and without live marks. The open project is closed first and opened again at the end.", [
+        return Tool("ui.perfTest", .manage, "Measure how smooth the window is on a long timeline: builds a scratch project of many cuts from the given video, then times every redraw while the timeline scrolls, zooms, drags and trims a clip, holds a file over it, goes over the cuts with the blade and scrubs, and how closely the player follows a scrub at a person's speed, zoomed in and zoomed out (seeks landed, pictures the compositor made, draw time per event, how late the main thread came back). Reports milliseconds per frame (median, 95th percentile, worst) and frames over the 60 Hz budget. Debug builds also time 50 agent edits twice, with and without live marks. The open project is closed first and opened again at the end.", [
             Parameter("media", .string, "A video file to build the scratch project from", required: true),
             Parameter("cuts", .integer, "Clips on the main track; default 500"),
         ]) { _, args in
@@ -158,6 +158,38 @@ extension MainWindowController {
                     })
                     timeline.mouseUp(with: perfEvent(.leftMouseUp, grab))
                 }
+            }
+
+            // The blade going over the cuts at a person's speed, the picture
+            // following; then from cut to cut, and how long until the picture is there.
+            if clips.count > 40, let on = timeline.point(at: clips[10].start, track: main) {
+                sv.contentView.scroll(to: NSPoint(x: max(0, on.x - 300), y: 0))
+                sv.reflectScrolledClipView(sv.contentView)
+                timeline.tool = .blade
+                let made0 = PlayerController.picturesMade
+                var draw: [Double] = [], wake: [Double] = [], first: [Double] = []
+                for i in 0..<120 {
+                    let a = CACurrentMediaTime()
+                    timeline.mouseMoved(with: perfEvent(.mouseMoved, NSPoint(x: on.x + CGFloat(i) * 3, y: on.y)))
+                    timeline.displayIfNeeded()
+                    let b = CACurrentMediaTime()
+                    try? await Task.sleep(nanoseconds: 16_000_000)
+                    draw.append((b - a) * 1000)
+                    wake.append((CACurrentMediaTime() - b) * 1000 - 16)
+                }
+                let made = PlayerController.picturesMade - made0
+                for i in 0..<12 {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    let c = clips[10 + (i * 5) % 9], before = PlayerController.picturesMade, t0 = CACurrentMediaTime()
+                    timeline.mouseMoved(with: perfEvent(.mouseMoved, NSPoint(x: timeline.xPosition(c.start + Time(ticks: c.duration.ticks / 2)) + CGFloat(i), y: on.y)))
+                    while PlayerController.picturesMade == before, CACurrentMediaTime() - t0 < 2 { try? await Task.sleep(nanoseconds: 1_000_000) }
+                    first.append((CACurrentMediaTime() - t0) * 1000)
+                }
+                out["bladeHover"] = .object(["events": .number(120), "picturesMade": .number(Double(made)), "drawMs": Self.summary(draw),
+                                             "lateWakeMs": Self.summary(wake), "untilThePictureMs": Self.summary(first)])
+                timeline.mouseExited(with: perfEvent(.mouseMoved, .zero))
+                timeline.tool = .select
+                try? await Task.sleep(nanoseconds: 500_000_000)
             }
 
             // Scrubbing: the redraws, then at a person's speed (an event every

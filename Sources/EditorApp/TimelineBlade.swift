@@ -11,9 +11,9 @@ enum HandTool: String, CaseIterable { case select, blade }
 extension TimelineView {
     struct Aim: Equatable {
         var time: Time
+        /// The track under the mouse, and all that are cut.
+        var track: EntityID
         var tracks: [EntityID]
-        /// The clip under the mouse.
-        var clip: EntityID
         /// It caught on something.
         var caught: Bool
     }
@@ -45,7 +45,7 @@ extension TimelineView {
     }
 
     private func cursor(at p: CGPoint, _ over: (Row, Clip)?) -> NSCursor {
-        if tool == .blade, let over { return over.0.track.locked ? .operationNotAllowed : Self.scissors }
+        if tool == .blade { return aim != nil ? Self.scissors : over?.0.track.locked == true ? .operationNotAllowed : .arrow }
         if let h = soundHandle(at: p) { return h.fade == nil ? .resizeUpDown : .resizeLeftRight }
         if edge(at: p) != nil { return .resizeLeftRight }
         return modifiers.contains(.option) && over?.0.track.locked == false ? .dragCopy : .arrow
@@ -65,25 +65,30 @@ extension TimelineView {
 
     // MARK: aiming
 
-    /// Where a click at `p` would cut.
+    /// A piece of a clip narrower than this is not cut off: it could not be
+    /// seen, and a second click on a cut would make one.
+    private var hair: Time { Time(seconds: Double(3 / pps)) }
+
+    /// Where a click at `p` would cut; nil where it would not, as on a cut that is there.
     private func aim(at p: CGPoint) -> Aim? {
         guard p.y >= rulerHeight, let project, let (r, c) = hit(p), !r.track.locked else { return nil }
         // The ends of the clips beside it are no place to cut.
-        let near = snapped(time(atX: p.x), excluding: Set(r.track.clips.map(\.id)))
-        guard let t = Blade.inside(c, near.time, project.settings.frameRate) else { return nil }
-        return Aim(time: t, tracks: Blade.cuts(t, on: r.track.id, all: modifiers.contains(.shift), in: project), clip: c.id, caught: near.caught == t)
+        let mouse = time(atX: p.x), near = snapped(mouse, excluding: Set(r.track.clips.map(\.id)))
+        // What it caught on may lie beyond the clip that is under the mouse.
+        let t = near.time >= c.start && near.time <= c.end ? near.time : mouse
+        let tracks = Blade.cuts(t, on: r.track.id, all: modifiers.contains(.shift), hair: hair, in: project)
+        return tracks.isEmpty ? nil : Aim(time: t, track: r.track.id, tracks: tracks, caught: near.caught == t)
     }
 
-    /// Shows the line there, and the frame it is on in the picture.
+    /// Shows the line there, and the film at that frame in the picture. While
+    /// it runs the picture is the film's; after that the next move of the mouse brings the frame back.
     private func point(blade new: Aim?) {
-        guard new != aim else { return }
+        let paused = owner?.runtime.player.isPlaying != true
+        guard new != aim || new != nil && paused && owner?.filmStill.time != new?.time else { return }
         if new?.caught == true, new?.time != aim?.time { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted) }
-        let had = aim != nil
         aim = new
         needsDisplay = true
-        // A sound has no frame to show.
-        let on = new.flatMap { a in project?.tracks.first { $0.kind != .audio && $0.clips.contains { $0.id == a.clip } } }
-        if let new, on != nil, !playing, let c = clip(new.clip) { owner?.previewEdge(of: c, .start, by: new.time - c.start) } else if had { owner?.endPreview() }
+        if let new, paused { owner?.filmStill.show(new.time) } else if owner?.filmStill.time != nil { owner?.endPreview() }
     }
 
     /// Cuts where the line is. The playhead stays where it was.
@@ -94,8 +99,14 @@ extension TimelineView {
         }
         point(blade: nil)
         heldKey?.cut = true
-        let session = owner?.openSession
-        Task { await owner?.perform([SplitAt(time: a.time, tracks: a.tracks)], in: session) }
+        let session = owner?.openSession, all = modifiers.contains(.shift), hair = hair
+        Task {
+            // On the project as it is by then: the click before this one may have cut there.
+            await owner?.perform(in: session) { p in
+                let tracks = Blade.cuts(a.time, on: a.track, all: all, hair: hair, in: p)
+                return tracks.isEmpty ? [] : [SplitAt(time: a.time, tracks: tracks)]
+            }
+        }
     }
 
     func drawAim() {
@@ -139,6 +150,17 @@ extension TimelineView {
         guard tool == .blade else { return false }
         (tool, heldKey) = (.select, nil)
         return true
+    }
+
+    /// The window or the app lost the keys and the mouse: the key that holds
+    /// the blade comes up somewhere else.
+    func lookedAway() {
+        hovering = nil
+        if let k = heldKey {
+            heldKey = nil
+            if tool == .blade { tool = k.before }
+        }
+        hoverAgain([])
     }
 
     /// It came up: a blade that was only held is put away again. A tap keeps it.

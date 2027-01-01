@@ -55,9 +55,11 @@ extension TimelineView {
             guard let (t, k) = (try? q.locate(clip: new(id))) ?? (try? q.locate(clip: id)) else { return [] }
             let by = want - q.tracks[t].clips[k].start
             return p.tracks.flatMap { t in t.clips.filter { held.contains($0.id) }.map { h in
+                // A copy that lands nowhere is as far from the others as its original.
+                let there = (try? q.locate(clip: new(h.id))) ?? (try? q.locate(clip: h.id))
                 var h = h
                 h.id = new(h.id)
-                if let (a, b) = try? q.locate(clip: h.id) { h.start = q.tracks[a].clips[b].start + by }
+                if let (a, b) = there { h.start = q.tracks[a].clips[b].start + by }
                 return Held(clip: h, track: t.id == from.id ? track : t.id)
             } }
         }

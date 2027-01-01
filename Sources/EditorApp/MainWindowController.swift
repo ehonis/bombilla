@@ -117,6 +117,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         runtime.player.onRebuild = { [weak self] in
             // A new picture (or new look values): an exact still is made again.
             if let self, !self.previewShown { self.stillFor = nil }
+            self?.filmStill.again()
             self?.refreshStatus()
             self?.mediaPanel.lookAgain()
             self?.accentTab.skill.pictureChanged()
@@ -243,6 +244,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             presence.saw(state, since: prior, run: run)
             showAgentRun(run, history: history)
         }
+        await followPastes(in: session)
         selectionChanged()
         for p in places { p.update() }
         if historyPopup.isShown { await historyList.reload() }
@@ -291,26 +293,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// The same for commands made from the project as it is at that moment:
     /// when someone changes it in between, they are made again.
-    func perform(in session: EditorSession?, _ make: (Project) -> [any EditorCommand]) async -> Bool {
+    func perform(in session: EditorSession?, _ make: (Project) throws -> [any EditorCommand]) async -> Bool {
         guard let session else { return false }
+        do {
+            try await edit(in: session, make)
+            return true
+        } catch {
+            show("\(error)")
+            NSSound.beep()
+            return false
+        }
+    }
+
+    /// The same for a caller that says itself what went wrong.
+    func edit(in session: EditorSession, _ make: (Project) throws -> [any EditorCommand]) async throws {
         while await runtime.editor.session === session {
-            let (revision, p) = await (session.revision, session.project), commands = make(p)
-            guard !commands.isEmpty else { return true }
+            let (revision, p) = await (session.revision, session.project), commands = try make(p)
+            guard !commands.isEmpty else { return }
             do {
                 try await session.apply(commands, ifRevision: revision)
                 if await runtime.editor.session === session { await load(session) }
-                return true
+                return
             } catch let e as EditorError where e.code == .staleRevision {
                 continue
-            } catch {
-                show("\(error)")
-                NSSound.beep()
-                return false
             }
         }
-        show("Another project is open now, so nothing was placed")
-        NSSound.beep()
-        return false
+        throw EditorError.invalid("Another project is open now, so nothing was changed")
     }
 
     /// Called by the timeline when the selected clips change.
@@ -328,6 +336,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private(set) var lastPanelTarget: [EntityID] = []
     var clipboard: Clipboard?
+    /// Pastes that moved the playhead, and the edit by key that runs now: the next one waits for it.
+    var pastes: [Pasted] = [], turn: Task<Void, Never>?
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = {
         var all = appTools() + timelineTools() + editTools() + [perfTool()]
@@ -640,7 +650,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var previewTask: Task<Void, Never>?
     private var previewPending: (project: Project, fast: Bool)?
-    private(set) var previewShown = false
+    /// A preview lies over the player. A new one is not taken away by the end of the last.
+    var previewShown = false { didSet { if previewShown { previewEnds?.cancel() } } }
+    private var previewEnds: Task<Void, Never>?
+    /// The film under the blade.
+    private(set) lazy var filmStill = FilmStill(self)
 
     /// Shows the frame under the playhead as `p` would draw it, without
     /// changing the project: a slider being dragged. The newest change wins
@@ -675,12 +689,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 let built = next.fast ? self.runtime.player.built : try? await self.runtime.media.composition(for: next.project, preview: self.runtime.player.previewMode)
                 if let built,
                    let image = try? await FrameCapture.timelineFrame(built, at: t, maxWidth: max(320, width)),
-                   self.previewPending != nil || self.previewTask != nil {
+                   !Task.isCancelled {
                     self.playerView.showStill(image)
                     self.previewShown = true
                 }
             }
-            self?.previewTask = nil
+            if !Task.isCancelled { self?.previewTask = nil }
         }
     }
 
@@ -742,14 +756,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// it has the new picture.
     func endPreview() {
         previewPending = nil
-        edgeWanted = nil
-        edgeTask?.cancel()
-        edgeTask = nil
-        edgeClip = nil
+        stopEdge()
+        filmStill.stop()
         guard previewShown else { return }
-        Task { [weak self] in
+        previewEnds?.cancel()
+        previewEnds = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
-            guard let self, self.previewTask == nil, self.edgeTask == nil, self.edgeClip == nil else { return }
+            guard let self, !Task.isCancelled, self.previewShown, self.previewTask == nil, self.edgeTask == nil, self.filmStill.time == nil else { return }
             self.previewShown = false
             self.stillFor = nil
             // On a frame the player cannot show, the preview still stays
@@ -764,13 +777,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func stopEdge() {
+        edgeTask?.cancel()
+        (edgeWanted, edgeTask, edgeClip) = (nil, nil, nil)
+    }
+
+    /// The film runs: nothing lies over it, nor comes to later, whatever was
+    /// shown or on its way when it started.
+    private func clearStills() {
+        for t in [previewEnds, previewTask, stillTask] { t?.cancel() }
+        (previewPending, previewTask) = (nil, nil)
+        stopEdge()
+        filmStill.stop()
+        guard previewShown || stillFor != nil else { return }
+        (previewShown, stillFor, stillShownAt) = (false, nil, nil)
+        playerView.showStill(nil)
+    }
+
     /// While paused on a frame the player cannot show exactly, shows that
     /// frame decoded in order instead (FrameCapture), until play or a move.
     private func updateStill(_ t: Time, playing: Bool) {
-        if playing {
-            if stillFor != nil { stillFor = nil; stillShownAt = nil; stillTask?.cancel(); playerView.showStill(nil) }
-            return
-        }
+        if playing { return clearStills() }
         guard t != stillFor, !previewShown else { return }
         stillFor = t
         stillTask?.cancel()
@@ -882,9 +909,13 @@ final class PlayerView: NSView {
         return true
     }
 
+    /// What covers the player's own picture, if anything does.
+    private(set) var stillImage: CGImage?
+
     func showStill(_ image: CGImage?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        stillImage = image
         still.contents = image
         still.isHidden = image == nil
         CATransaction.commit()

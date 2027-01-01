@@ -29,7 +29,8 @@ extension TimelineView {
     func endBox(adding: Bool) {
         let picked = boxed
         endDrag()
-        if let picked { return select(picked.sorted()) }
+        // An agent may have taken one away in the meantime.
+        if let picked { return select(picked.filter { clip($0) != nil }.sorted()) }
         if !adding { select([]) }
         markedRange = nil
         scrub(to: downPoint.x)

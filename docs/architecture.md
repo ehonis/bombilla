@@ -986,10 +986,17 @@ window, or when the person allowed it.
   clip on the way. A click there clears the selection and moves the playhead.
 - The blade (B, the switch on the bar; A is the pointer) cuts at the frame its
   line shows and leaves the playhead alone. Ends of the clip's own track do not
-  pull it, since there is nothing to cut. While the film is paused the picture
-  shows that frame, from the same composition of one clip as when trimming. B
-  held for longer than 0.3 s, or while something was cut, is only for as long as
-  it is held.
+  pull it, and within 3 points of one it offers no cut: a second click on a cut
+  would leave a piece too thin to see. What a click cuts is worked out again on
+  the project as it is when the cut is made. Cutting is all it does to a clip: it
+  trims, moves and shapes nothing, and empty space is as with the pointer. B held
+  for longer than 0.3 s, or while something was cut, is only for as long as it is
+  held, or until the window loses the keyboard.
+- **Under the blade the picture is the film at that frame** (`FilmStill`), titles,
+  pictures and grade included, read from the composition the player already has.
+  Trimming shows the clip alone, because there the frame sought is the clip's
+  own. Nothing lies over the picture while the film runs: whatever was shown or
+  on its way when it started is dropped.
 - ⌘B cuts the selected clips under the playhead, else the clip under it on the
   main track, and says why when it cuts nothing (`Blade.atPlayhead`).
 - **⌥ when a clip is picked up drags a copy, ⌥ pressed later means exactly
@@ -1003,8 +1010,18 @@ window, or when the person allowed it.
   or card is. A layer is shared, not copied: its text changes in both places.
   Comments belong to a moment of the footage and are not copied. Each clip goes
   to the track it was on, or, when that is gone, to a free one of its kind or a
-  new one. Clips of the main track go between others, the rest keep their
-  distance to them.
+  new one. A look the version has with other values stays as it is there, and the
+  window names it. `clip.paste` holds what comes in to the limits of the single
+  commands, which both take from `ClipLimits`.
+- **A paste starts at the playhead and takes it to its end**, as in Final Cut, so
+  pastes follow one another. All clips keep their distances, also gaps between
+  clips of the main track. Off the main track what is in the way moves on whole.
+  Clips of the main track go between others; where that would start something
+  before 0 s, or move what lies before the playhead, the next place that works is
+  taken, at the latest after the end. Undoing a paste takes the playhead back to
+  where that paste was made and redoing it goes on again, unless it was moved in
+  between. While the film plays it is left alone. Duplicate leaves the playhead
+  and goes on from the copies, which are selected.
 - Volume and fades are shaped on the clip: a line over the sound, a handle at
   each end, both through `clip.setAudio`. They show on the clip under the mouse
   and on selected ones that are wide enough, never over the edge that trims. The

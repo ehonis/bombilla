@@ -402,10 +402,16 @@ in one batch take about a quarter of a second.
 - `clip_paste` puts whole clips on the timeline, `[{"track", "clip"}]` as `ui_copy`
   returns them: with every property, a new id where one is taken, and `mode` as above. Use it to bring
   clips to another version (pass their `looks` as well), or back after they were
-  deleted. `clip_copyTo` and `clip_duplicate` copy clips that are still there.
+  deleted. A version that has a look of that id keeps its own, also when its
+  values differ, so the clips may look different there. Values are held to the
+  same limits as `clip_setSpeed`, `clip_setAudio`, `clip_setTransform` and the
+  others, and the error names the clip and what to change. `clip_copyTo` and
+  `clip_duplicate` copy clips that are still there.
 - `ui_copy`, `ui_paste`, `ui_duplicate` and `ui_split` do what the person's ⌘C, ⌘V,
   ⌘D and ⌘B do, with their selection, playhead and switch. `ui_tool` gives the mouse
-  the pointer or the blade.
+  the pointer or the blade. Without a `time`, `ui_paste` takes the playhead to the
+  end of what it pasted, so calling it again puts the next one behind it; its
+  `looksDiffer` names the looks this version has with other values.
 - What happens when the person drops a clip is their setting: `ui_landing`
   (`makeRoom` or `overwrite`) and `ui_snap`, saved as `timeline.landing` and
   `timeline.snapping`. It changes nothing about your own edits.

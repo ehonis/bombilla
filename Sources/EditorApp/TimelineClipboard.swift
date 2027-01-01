@@ -10,16 +10,26 @@ struct Clipboard {
     var clips: [CopiedClip]
     /// What their tracks were, for one that is gone when they are pasted.
     var kinds: [EntityID: TrackKind]
-    /// The looks they wear.
+    /// The looks they wear, and the version they wore them in.
     var looks: [Look]
+    var version: EntityID?
 
     init(_ ids: Set<EntityID>, in p: Project) {
-        project = p.id
-        clips = p.tracks.flatMap { t in t.clips.filter { ids.contains($0.id) }.map { CopiedClip(track: t.id, clip: $0) } }
+        (project, version) = (p.id, p.version)
+        clips = p.copied(ids)
         kinds = Dictionary(uniqueKeysWithValues: p.tracks.map { ($0.id, $0.kind) })
         let worn = Set(clips.compactMap(\.clip.look))
         looks = p.looks.filter { worn.contains($0.id) }
     }
+}
+
+/// A paste that took the playhead along. Undoing it takes the playhead back,
+/// so the next one goes where that one was; redoing it goes on again.
+struct Pasted {
+    var clips: Set<EntityID>
+    var from: Time, to: Time
+    /// The clips are in the project.
+    var there = true
 }
 
 extension MainWindowController {
@@ -40,8 +50,8 @@ extension MainWindowController {
                     return try .object(["copied": .array(w.value.copiedClips.map { .string($0.raw) }), "clips": JSONValue(encoding: c?.clips ?? []), "looks": JSONValue(encoding: c?.looks ?? [])])
                 }
             },
-            Tool("ui.paste", .write, "Paste what was copied (⌘V), each clip on the track it came from, by what the switch on the timeline's bar says: others make room, or are covered. The new clips are selected. For your own edits clip.paste takes clips directly.", [
-                Parameter("time", .seconds, "Where the earliest of them starts; default the playhead"),
+            Tool("ui.paste", .write, "Paste what was copied (⌘V), each clip on the track it came from, by what the switch on the timeline's bar says: others make room, or are covered. The new clips are selected and the playhead goes to their end, so the next paste follows them. A look this version has with other values stays as it is here: looksDiffer names those. For your own edits clip.paste takes clips directly.", [
+                Parameter("time", .seconds, "Where the earliest of them starts, and the playhead stays; default the playhead"),
                 Parameter("mode", .oneOf(Landing.Mode.allCases.map(\.rawValue)), "Default what the switch says"),
             ]) { _, args in
                 let t = try args.time("time"), mode = try args.string("mode").flatMap(Landing.Mode.init)
@@ -120,44 +130,94 @@ extension MainWindowController {
     private func paste(at t: Time?, _ mode: Landing.Mode?) async throws -> JSONValue {
         guard let board = clipboard else { throw EditorError.invalid("Nothing was copied yet: select clips and press ⌘C") }
         guard board.project == project?.id else { throw EditorError.invalid("These clips are from another project, and its files are not in this one") }
-        let at = t ?? timeline.pendingSeek ?? runtime.player.currentTime, mode = mode ?? timelineSettings.landing, ids = Landing.IDs()
-        return try await land { Landing.paste(board.clips, kinds: board.kinds, at: at, mode, looks: board.looks, ids: ids, in: $0) }
+        return try await inTurn { [self] in
+            let from = playhead, mode = mode ?? timelineSettings.landing, ids = Landing.IDs()
+            let made = try await land { Landing.paste(board.clips, kinds: board.kinds, at: t ?? from, mode, looks: board.looks, ids: ids, in: $0) }
+            let ends = project?.tracks.flatMap { $0.clips.filter { made.contains($0.id) }.map(\.end) } ?? []
+            // While it plays the playhead is the film's.
+            if t == nil, !runtime.player.isPlaying, let to = ends.max() {
+                timeline.go(to: to)
+                timeline.reveal(made, upTo: to)
+                pastes = pastes.suffix(99) + [Pasted(clips: made, from: from, to: to)]
+            }
+            // In the version they were copied in, a look that was changed since is no surprise.
+            let differ = board.version == project?.version ? [] : project.map { Landing.changed(board.looks, in: $0) } ?? []
+            if !differ.isEmpty { show("\(differ.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) look\(differ.count == 1 ? "s" : "") different in this version") }
+            return .object(["clips": .array(made.sorted().map { .string($0.raw) }), "looksDiffer": .array(differ.map { .string($0) })])
+        }
     }
 
+    /// The copies are selected, so the next ones go behind them; the playhead stays.
     private func duplicate(_ given: Set<EntityID>?) async throws -> JSONValue {
-        let held = given ?? timeline.selection, mode = timelineSettings.landing, ids = Landing.IDs()
-        guard !held.isEmpty else { throw EditorError.invalid("Select clips first") }
-        return try await land { Landing.duplicate(held, mode, ids: ids, in: $0) }
+        try await inTurn { [self] in
+            let held = given ?? timeline.selection, mode = timelineSettings.landing, ids = Landing.IDs()
+            guard !held.isEmpty else { throw EditorError.invalid("Select clips first") }
+            let made = try await land { Landing.duplicate(held, mode, ids: ids, in: $0) }
+            return .object(["clips": .array(made.sorted().map { .string($0.raw) })])
+        }
     }
 
-    /// Does what `make` works out, as one step, and shows the clips it made.
-    private func land(_ make: (Project) -> Landing.Move) async throws -> JSONValue {
+    /// Where the person sees the playhead: a seek may still be on its way there.
+    private var playhead: Time { timeline.pendingSeek ?? runtime.player.currentTime }
+
+    /// Edits by key, one after another: the second of two quick ones starts
+    /// from the playhead and the selection the first one left.
+    private func inTurn<T: Sendable>(_ work: @escaping @MainActor () async throws -> T) async throws -> T {
+        let before = turn
+        let mine = Task { @MainActor in
+            await before?.value
+            return try await work()
+        }
+        turn = Task { _ = await mine.result }
+        return try await mine.value
+    }
+
+    /// Does what `make` works out, as one step, and selects and returns the clips it made.
+    private func land(_ make: (Project) -> Landing.Move) async throws -> Set<EntityID> {
         guard let session = openSession else { throw EditorError.invalid("Open or create a project first") }
-        let before = Set((await session.project).tracks.flatMap { $0.clips.map(\.id) })
-        var why: String?, made = Set<EntityID>()
-        let done = await perform(in: session) { p in
+        var made = Set<EntityID>()
+        try await edit(in: session) { p in
             let m = make(p)
-            why = m.why
+            if let why = m.why { throw EditorError.invalid(why) }
             made = Set(m.commands.flatMap { ($0 as? PasteClips)?.clips.map(\.clip.id) ?? [] })
             return m.commands
         }
-        if let why { throw EditorError.invalid(why) }
-        // `perform` has shown what went wrong.
-        guard done else { return .object(["clips": .array([])]) }
-        // Pieces of clips that were cut to let them in are not what was pasted.
-        let now = made.filter { id in !before.contains(id) && (try? project?.locate(clip: id)) != nil }
-        timeline.select(now.sorted())
-        timeline.reveal(now)
-        return .object(["clips": .array(now.sorted().map { .string($0.raw) })])
+        // An agent may have taken one away already.
+        made = made.filter { (try? project?.locate(clip: $0)) != nil }
+        timeline.select(made.sorted())
+        timeline.reveal(made)
+        return made
+    }
+
+    /// After an undo or a redo of a paste the playhead is where it was then,
+    /// unless it was moved in between.
+    func followPastes(in session: EditorSession) async {
+        guard !pastes.isEmpty else { return }
+        let op = await session.history(limit: 1).last?.op
+        guard let p = project else { return }
+        let clips = Set(p.tracks.flatMap { $0.clips.map(\.id) })
+        for i in pastes.indices.reversed() where pastes[i].there != pastes[i].clips.isSubset(of: clips) {
+            pastes[i].there.toggle()
+            let (was, to) = pastes[i].there ? (pastes[i].from, pastes[i].to) : (pastes[i].to, pastes[i].from)
+            // A film that got shorter has pulled it back to its end already.
+            guard op == .undo || op == .redo, !runtime.player.isPlaying, playhead == was || playhead == Time.min(was, p.duration) else { continue }
+            timeline.go(to: to)
+        }
     }
 
     private func split(at t: Time?) async throws -> JSONValue {
         guard let session = openSession else { throw EditorError.invalid("Open or create a project first") }
-        let p = await session.project, at = (t ?? timeline.pendingSeek ?? runtime.player.currentTime).snapped(to: p.settings.frameRate)
-        let cut = Blade.atPlayhead(at, selection: timeline.selection, in: p)
-        if let why = cut.why { throw EditorError.invalid(why) }
-        let done = await perform([SplitAt(time: at, tracks: cut.tracks)], in: session)
-        return .object(["time": .number(at.seconds), "tracks": .array(done ? cut.tracks.map { .string($0.raw) } : [])])
+        return try await inTurn { [self] in
+            var at = t ?? playhead, tracks: [EntityID] = []
+            try await edit(in: session) { p in
+                at = at.snapped(to: p.settings.frameRate)
+                let cut = Blade.atPlayhead(at, selection: timeline.selection, in: p)
+                if let why = cut.why { throw EditorError.invalid(why) }
+                tracks = cut.tracks
+                return [SplitAt(time: at, tracks: tracks)]
+            }
+            return .object(["time": .number(at.seconds), "tracks": .array(tracks.map { .string($0.raw) })])
+        }
     }
 
     /// A blade that was only held is put away when its key comes up.

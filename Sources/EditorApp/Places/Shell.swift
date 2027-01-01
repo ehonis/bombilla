@@ -260,7 +260,10 @@ extension MainWindowController {
     }
 
     /// Whoever lets go of the key now is not heard here.
-    func windowDidResignKey(_ n: Notification) { look(without: false) }
+    func windowDidResignKey(_ n: Notification) {
+        look(without: false)
+        timeline.lookedAway()
+    }
     func windowDidMove(_ n: Notification) { rememberFrame() }
     func windowDidResize(_ n: Notification) {
         place.resized()

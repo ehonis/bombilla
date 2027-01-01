@@ -230,18 +230,34 @@ extension MainWindowController {
     }
 
     #if DEBUG
+    func handChecks(_ asset: EntityID, _ part: String?) async throws -> JSONValue {
+        var out: [JSONValue] = []
+        func check(_ name: String, _ ok: Bool, _ note: String) { out.append(.string((ok ? "ok    " : "FAIL  ") + name + (ok || note.isEmpty ? "" : ": " + note))) }
+        if part != "blade", part != "pastes" { try await testHands(asset: asset, check) }
+        if part != "hands", part != "pastes" { try await testBlade(asset: asset, check) }
+        if part != "hands", part != "blade" { try await testPastes(asset: asset, check) }
+        return .object(["checks": .array(out)])
+    }
+
     /// `ui.handTest`: the mouse anywhere on the timeline, one event at a time, to look at a gesture half way.
     func handTool() -> Tool {
         let w = AppBox(value: self)
-        return Tool("ui.handTest", .manage, "Move and press the mouse on the timeline like a person, to look at a gesture half way with ui.screenshot. The place is a time on a track, or a part of a clip.", [
-            Parameter("do", .oneOf(["move", "down", "drag", "up", "cancel", "leave"]), "One event"),
+        return Tool("ui.handTest", .manage, "Move and press the mouse on the timeline like a person, to look at a gesture half way with ui.screenshot. The place is a time on a track, or a part of a clip. `check` runs this part of ui.selfTest alone, on the open project: it empties its timeline first.", [
+            Parameter("do", .oneOf(["move", "down", "drag", "up", "cancel", "leave", "check"]), "One event"),
+            Parameter("asset", .string, "A video with sound of 20 s or more, for check"), 
             Parameter("time", .number, "Seconds"), Parameter("track", .string, "A track"),
             Parameter("height", .number, "0 the top of the track, 1 its bottom, beyond that outside it; default 0.5"),
-            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut"]), "Its handle"),
+            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "hands", "blade", "pastes"]), "Its handle; for check, which checks"),
             Parameter("dx", .number, "Points from there"), Parameter("dy", .number, "Points from there"),
             Parameter("keys", .array(.string), "Held keys: cmd, alt, ctrl, shift"),
         ]) { _, args in
             let what = try args.string("do") ?? "move", time = try args.double("time") ?? 0, track = try args.string("track"), height = try args.double("height") ?? 0.5
+            if what == "check" {
+                let me = w.value, asset = EntityID(try args.requiredString("asset")), part = try args.string("part")
+                return try await EditContext.$current.withValue(EditContext(author: .person)) {
+                    try await me.handChecks(asset, part)
+                }
+            }
             let clip = try args.string("clip"), part = try args.string("part"), dx = try args.double("dx") ?? 0, dy = try args.double("dy") ?? 0, keys = try args.strings("keys") ?? []
             return await MainActor.run {
                 let me = w.value, t = me.timeline
