@@ -361,6 +361,8 @@ public struct Track: Codable, Equatable, Sendable, Identifiable {
     public var kind: TrackKind
     public var name: String
     public var muted: Bool
+    /// With any track soloed, only soloed ones are heard (`Project.hears`).
+    public var solo = false
     public var hidden: Bool
     public var locked: Bool
     /// Length of the short sound fade on each side of every cut between two
@@ -389,6 +391,7 @@ public struct Track: Codable, Equatable, Sendable, Identifiable {
         kind = try c.decode(TrackKind.self, forKey: .kind)
         name = try c.decode(String.self, forKey: .name)
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        solo = try c.decodeIfPresent(Bool.self, forKey: .solo) ?? false
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
         joinFade = try c.decodeIfPresent(Time.self, forKey: .joinFade) ?? .zero

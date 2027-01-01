@@ -206,7 +206,7 @@ public actor CompositionBuilder {
                 }
                 visual.append(v)
             }
-            if !track.muted, track.clips.contains(where: { sources[$0.asset]?.audio != nil }) {
+            if p.hears(track), track.clips.contains(where: { sources[$0.asset]?.audio != nil }) {
                 let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
                 try insert(track.clips, into: ct) { sources[$0]?.audio }
                 mixInputs.append(mixParameters(track, trackID: ct.trackID))

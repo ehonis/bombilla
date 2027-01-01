@@ -51,6 +51,7 @@ public enum AgentTools {
                                               "clips": .number(Double(t.clips.count)), "end": .number(t.end.seconds)]
                 if t.locked { o["locked"] = .bool(true) }
                 if t.muted { o["muted"] = .bool(true) }
+                if t.solo { o["solo"] = .bool(true) }
                 if t.hidden { o["hidden"] = .bool(true) }
                 if let l = t.look { o["look"] = .string(l.raw) }
                 return .object(o)

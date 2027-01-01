@@ -249,7 +249,7 @@ public enum ToolCatalog {
             "tracks": .array(p.tracks.map { t in
                 .object([
                     "id": .string(t.id.raw), "kind": .string(t.kind.rawValue), "name": .string(t.name),
-                    "muted": .bool(t.muted), "hidden": .bool(t.hidden), "locked": .bool(t.locked),
+                    "muted": .bool(t.muted), "solo": .bool(t.solo), "hidden": .bool(t.hidden), "locked": .bool(t.locked),
                     "clipCount": .number(Double(t.clips.count)), "end": .number(t.end.seconds),
                 ])
             }),
