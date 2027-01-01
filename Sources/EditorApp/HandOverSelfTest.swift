@@ -233,17 +233,40 @@ extension MainWindowController {
     /// Settings › Keys: a key that is refused leaves the one a command had.
     func testRefusedKey(_ check: (String, Bool, String) -> Void) async throws {
         guard let app = NSApp.delegate as? AppDelegate else { return }
-        app.showSettings(keys: true)
-        let w = app.settingsWindow?.window
-        func table() -> NSTableView? { w?.contentView?.allSubviews.compactMap { $0 as? NSTableView }.first { $0.tableColumns.contains { $0.title == "Arguments" } } }
-        func row(_ key: String) -> Int? {
-            guard let t = table() else { return nil }
-            return (0..<t.numberOfRows).first { (t.view(atColumn: 0, row: $0, makeIfNecessary: true) as? NSTextField)?.stringValue == key }
-        }
+        app.showShortcuts(nil)
+        guard let shortcuts = app.shortcutsWindow else { return check("Keyboard Shortcuts opens", false, "") }
+        let edges = shortcuts.shown.filter { $0.keys.contains("Page Up") }
+        check("Shortcuts puts alternate keys on one action", edges.count == 1 && edges.first?.keys.contains("Return") == true
+              && shortcuts.shown.contains { $0.keys.contains("Page Down") }, "")
+        shortcuts.filter.stringValue = "split at playhead"
+        shortcuts.applyFilter()
+        let off = !shortcuts.change.isEnabled
+        shortcuts.table.selectRowIndexes([0], byExtendingSelection: false)
+        shortcuts.change.performClick(nil)
+        guard let settings = app.settingsWindow else { return check("Change Keys opens Settings", false, "") }
+        let w = settings.window, table = settings.keysTable
         _ = await front(w)
-        guard await until(3, { row("cmd+b") != nil }), let i = row("cmd+b"),
-              let change = w?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Change key…" }) else { return check("⌘B in Settings › Keys", false, "") }
-        table()?.selectRowIndexes([i], byExtendingSelection: false)
+        check("Change Keys selects the chosen action", off && settings.pickedBinding?.key == "cmd+b", "")
+        shortcuts.filter.stringValue = ""
+        shortcuts.applyFilter()
+        shortcuts.close()
+        settings.keyFilter.stringValue = "no match here"
+        settings.filterKeys()
+        func button(_ title: String) -> NSButton? {
+            w?.contentView?.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == title }
+        }
+        check("No key selected leaves Change and Remove disabled", table.numberOfRows == 0 && button("Change key…")?.isEnabled == false
+              && button("Remove")?.isEnabled == false && settings.pickedBinding == nil, "")
+        settings.keyFilter.stringValue = "split at playhead"
+        settings.filterKeys()
+        w?.layoutIfNeeded()
+        guard table.numberOfRows == 1, let change = button("Change key…") else { return check("⌘B in Settings › Keys", false, "") }
+        let rect = table.frameOfCell(atColumn: 0, row: 0)
+        _ = await front(w)
+        await Hands.click(table, at: NSPoint(x: rect.midX, y: rect.midY))
+        let key = (table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTextField)?.stringValue
+        check("⌘B is visible and clickable in Settings › Keys", table.visibleRect.intersects(rect) && key == "⌘B"
+              && settings.pickedBinding?.key == "cmd+b" && change.isEnabled, "\(rect) in \(table.visibleRect)")
         change.performClick(nil)
         let asked = await until { w?.attachedSheet?.isKeyWindow == true && w?.attachedSheet?.firstResponder is NSTextView }
         (w?.attachedSheet?.firstResponder as? NSTextView)?.insertText("cmd+q", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -252,6 +275,8 @@ extension MainWindowController {
         try? await Task.sleep(for: .milliseconds(300))
         let keys = try await call("keymap.get", [:])["bindings"]?.arrayValue?.compactMap { $0["key"]?.stringValue } ?? []
         check("choosing ⌘Q for a command in Settings is refused and leaves its key", asked && closed && keys.contains("cmd+b") && !keys.contains("cmd+q"), "asked \(asked), answered \(closed), ⌘B kept \(keys.contains("cmd+b"))")
+        settings.keyFilter.stringValue = ""
+        settings.filterKeys()
         w?.close()
         _ = await front(window)
     }

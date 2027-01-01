@@ -10,11 +10,18 @@ import MediaEngine
 final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     weak var mainWindow: MainWindowController?
 
-    private let settingsTable = NSTableView()
-    private let keysTable = NSTableView()
-    private let filter = NSSearchField()
+    let settingsTable = NSTableView()
+    let keysTable = NSTableView()
+    let filter = NSSearchField()
     private(set) var leaves: [(key: String, value: JSONValue)] = []
-    private var shown: [(key: String, value: JSONValue)] = []
+    private var shown: [(key: String?, label: String, value: JSONValue, unit: String)] = []
+    let keyFilter = NSSearchField()
+    private let empty = NSTextField(labelWithString: "")
+    private lazy var change = SoftButton(title: "Change key…", target: self, action: #selector(changeKey))
+    private lazy var remove = SoftButton(title: "Remove", target: self, action: #selector(removeBinding))
+    private lazy var paths = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(applyFilter))
+    private lazy var details = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(filterKeys))
+    private var visible: [Keymap.Binding] = []
     private(set) var bindings: [Keymap.Binding] = []
 
     init(mainWindow: MainWindowController) {
@@ -22,6 +29,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520), styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Settings"
+        w.contentMinSize = NSSize(width: 600, height: 360)
         Theme.dress(w)
         super.init(window: w)
 
@@ -37,15 +45,19 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         settingsTable.delegate = self
         settingsTable.target = self
         settingsTable.doubleAction = #selector(editSetting)
-        filter.placeholderString = "Filter, for example cutRules or export"
+        filter.placeholderString = "Find a setting or path"
         filter.delegate = self
         let sScroll = NSScrollView()
         sScroll.documentView = settingsTable
         Theme.dress(settingsTable)
         sScroll.hasVerticalScroller = true
-        let sNote = NSTextField(labelWithString: "Double-click a value to change it. The MCP token is not shown.")
+        let sNote = NSTextField(labelWithString: "Double-click a value to change it.")
         sNote.textColor = Theme.quiet
-        let sStack = NSStackView(views: [filter, sScroll, sNote])
+        let footer = NSStackView(views: [sNote, NSView(), paths])
+        let sStack = NSStackView(views: [filter, sScroll, footer])
+        footer.widthAnchor.constraint(equalTo: sStack.widthAnchor, constant: -28).isActive = true
+        settingsTable.rowHeight = 26
+        settingsTable.tableColumns.last?.resizingMask = .autoresizingMask
         sStack.orientation = .vertical
         sStack.alignment = .leading
         sStack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 14, right: 14)
@@ -57,7 +69,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         tabs.addTabViewItem(sItem)
 
         // Keys
-        for (id, title, width) in [("key", "Key", 110.0), ("tool", "Tool", 180.0), ("args", "Arguments", 340.0)] {
+        for (id, title, width) in [("key", "Key", 142.0), ("action", "Action", 310.0), ("group", "Group", 125.0)] {
             let c = NSTableColumn(identifier: .init(id))
             c.title = title
             c.width = width
@@ -71,12 +83,27 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         kScroll.documentView = keysTable
         Theme.dress(keysTable)
         kScroll.hasVerticalScroller = true
-        func b(_ t: String, _ a: Selector) -> NSButton { SoftButton(title: t, target: self, action: a) }
-        let kBar = NSStackView(views: [b("Change key…", #selector(changeKey)), b("Add…", #selector(addBinding)),
-                                       b("Remove", #selector(removeBinding)), b("Back to CapCut's keys", #selector(resetKeys))])
-        let kStack = NSStackView(views: [kScroll, kBar])
+        keysTable.rowHeight = 26
+        keysTable.tableColumns[1].resizingMask = .autoresizingMask
+        keysTable.setAccessibilityLabel("Key bindings")
+        keyFilter.placeholderString = "Find a key or an action"
+        keyFilter.delegate = self
+        let add = SoftButton(title: "Add…", target: self, action: #selector(addBinding))
+        let reset = SoftButton(title: "Restore defaults", target: self, action: #selector(resetKeys))
+        let kBar = NSStackView(views: [change, add, remove, NSView(), details, reset])
+        let kStack = NSStackView(views: [keyFilter, kScroll, kBar])
         kStack.orientation = .vertical
+        kStack.alignment = .leading
         kStack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 14, right: 14)
+        for v in [keyFilter, kScroll, kBar] as [NSView] {
+            v.widthAnchor.constraint(equalTo: kStack.widthAnchor, constant: -28).isActive = true
+        }
+        empty.textColor = Theme.quiet
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        kScroll.addSubview(empty)
+        NSLayoutConstraint.activate([empty.centerXAnchor.constraint(equalTo: kScroll.centerXAnchor),
+                                     empty.centerYAnchor.constraint(equalTo: kScroll.centerYAnchor)])
+        updateActions()
         let kItem = NSTabViewItem(identifier: "keys")
         kItem.label = "Keys"
         kItem.view = kStack
@@ -88,12 +115,25 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     required init?(coder: NSCoder) { fatalError() }
 
     /// Brings the Keys tab to the front.
-    func showKeys() {
+    func showKeys(select key: String? = nil) {
         (window?.contentView as? NSTabView)?.selectTabViewItem(withIdentifier: "keys")
+        if let key {
+            keyFilter.stringValue = ""
+            filterKeys()
+            if let i = visible.firstIndex(where: { $0.key == key }) {
+                window?.layoutIfNeeded()
+                keysTable.selectRowIndexes([i], byExtendingSelection: false)
+                keysTable.scrollRowToVisible(i)
+                window?.makeFirstResponder(keysTable)
+            }
+        }
     }
 
     func reload() {
         guard let mainWindow else { return }
+        // The same in-memory map as keymap.get, ready when the tab opens.
+        bindings = mainWindow.runtime.keymap.current.bindings
+        filterKeys()
         Task {
             if let s = await mainWindow.callTool("settings.get", .object([:])) {
                 var out: [(String, JSONValue)] = []
@@ -108,22 +148,50 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
                 leaves = out.map { (key: $0.0, value: $0.1) }
                 applyFilter()
             }
-            if let k = await mainWindow.callTool("keymap.get", .object([:])), let list = k["bindings"]?.arrayValue {
-                bindings = list.compactMap { b in
-                    guard let key = b["key"]?.stringValue, let tool = b["tool"]?.stringValue else { return nil }
-                    return Keymap.Binding(key, tool, b["args"] == .null ? nil : b["args"])
-                }
-                keysTable.reloadData()
-            }
         }
     }
 
-    func controlTextDidChange(_ obj: Notification) { applyFilter() }
+    func controlTextDidChange(_ obj: Notification) {
+        if obj.object as? NSSearchField === keyFilter { filterKeys() } else { applyFilter() }
+    }
 
-    private func applyFilter() {
+    @objc func applyFilter() {
         let q = filter.stringValue.lowercased()
-        shown = q.isEmpty ? leaves : leaves.filter { $0.key.lowercased().contains(q) }
+        shown = []
+        var last = ""
+        for (path, value) in leaves {
+            let name = SettingName(path)
+            guard q.isEmpty || "\(path) \(name.group) \(name.label)".lowercased().contains(q) else { continue }
+            if name.group != last {
+                shown.append((nil, name.group, .null, ""))
+                last = name.group
+            }
+            shown.append((path, paths.state == .on ? path : name.label, value, name.unit))
+        }
         settingsTable.reloadData()
+    }
+
+    private func actionName(_ b: Keymap.Binding) -> String {
+        ShortcutsWindow.describe(b, entries: (NSApp.delegate as? AppDelegate)?.entries ?? [])
+    }
+
+    @objc func filterKeys() {
+        let q = keyFilter.stringValue.lowercased()
+        keysTable.deselectAll(nil)
+        visible = bindings.filter { b in
+            q.isEmpty || "\(b.key) \(ShortcutsWindow.keyName(b.key)) \(actionName(b)) \(b.tool) \(ShortcutsWindow.group(b.tool))".lowercased().contains(q)
+        }
+        empty.stringValue = bindings.isEmpty ? "No keys yet. Add one or restore defaults." : "No matching keys."
+        empty.isHidden = !visible.isEmpty
+        keysTable.reloadData()
+        updateActions()
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) { updateActions() }
+
+    private func updateActions() {
+        change.isEnabled = pickedBinding != nil
+        remove.isEnabled = pickedBinding != nil
     }
 
     static func text(_ v: JSONValue) -> String {
@@ -138,19 +206,45 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     // MARK: tables
 
-    func numberOfRows(in tableView: NSTableView) -> Int { tableView === settingsTable ? shown.count : bindings.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { tableView === settingsTable ? shown.count : visible.count }
+
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+        tableView === settingsTable && shown[row].key == nil
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        tableView !== settingsTable || shown[row].key != nil
+    }
 
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
-        let s: String
-        if tableView === settingsTable {
-            s = col?.identifier.rawValue == "key" ? shown[row].key : Self.text(shown[row].value)
-        } else {
-            let b = bindings[row]
-            s = switch col?.identifier.rawValue { case "key": b.key; case "tool": b.tool; default: b.args.map(Self.text) ?? "" }
-        }
-        let f = NSTextField(labelWithString: s)
+        let key = col?.identifier.rawValue
+        let f = NSTextField(labelWithString: "")
         f.lineBreakMode = .byTruncatingTail
-        f.toolTip = s
+        if tableView === settingsTable {
+            let item = shown[row]
+            if item.key == nil {
+                f.stringValue = item.label
+                f.font = Theme.font(15, .semibold)
+                f.textColor = Theme.text
+            } else if key == "key" {
+                f.stringValue = item.label
+                f.toolTip = item.key
+            } else {
+                switch item.value {
+                case .bool(let on): f.stringValue = on ? "On" : "Off"
+                case .number: f.stringValue = Self.text(item.value) + (item.unit.isEmpty ? "" : " " + item.unit)
+                default: f.stringValue = Self.text(item.value)
+                }
+            }
+        } else {
+            let b = visible[row]
+            switch key {
+            case "key": f.stringValue = ShortcutsWindow.keyName(b.key)
+            case "group": f.stringValue = ShortcutsWindow.group(b.tool)
+            default: f.stringValue = details.state == .on ? b.tool + (b.args.map { "  " + Self.text($0) } ?? "") : actionName(b)
+            }
+        }
+        if f.toolTip == nil { f.toolTip = f.stringValue }
         return f
     }
 
@@ -164,9 +258,10 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     @objc private func editSetting() {
         let i = settingsTable.clickedRow >= 0 ? settingsTable.clickedRow : settingsTable.selectedRow
         guard i >= 0, i < shown.count, let mainWindow else { return }
-        let (key, old) = shown[i]
+        guard let key = shown[i].key else { return }
+        let old = shown[i].value, label = shown[i].label, unit = shown[i].unit
         Task {
-            guard let input = await ask("Change \(key)", "Same type as now: number, true/false, text, or JSON for a list.", Self.text(old)) else { return }
+            guard let input = await ask("Change \(label)", unit.isEmpty ? "Use the same type of value as before." : "Enter a number in \(unit).", Self.text(old)) else { return }
             let value: JSONValue
             switch old {
             case .number:
@@ -185,9 +280,9 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     // MARK: keys
 
-    private var pickedBinding: Keymap.Binding? {
-        let i = keysTable.clickedRow >= 0 ? keysTable.clickedRow : keysTable.selectedRow
-        return i >= 0 && i < bindings.count ? bindings[i] : nil
+    var pickedBinding: Keymap.Binding? {
+        let i = keysTable.selectedRow
+        return visible.indices.contains(i) ? visible[i] : nil
     }
 
     /// False when the key was refused.
@@ -202,7 +297,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     @objc private func changeKey() {
         guard let b = pickedBinding else { return }
         Task {
-            guard let key = await ask("New key for \(b.tool)", "For example cmd+b, q, shift+left, cmd+shift+z.", b.key)?.trimmingCharacters(in: .whitespaces),
+            guard let key = await ask("New key for \(actionName(b))", "For example cmd+b, q, shift+left, cmd+shift+z.", b.key)?.trimmingCharacters(in: .whitespaces),
                   !key.isEmpty, Keymap.normalize(key) != Keymap.normalize(b.key) else { return }
             // A refused key leaves the one it had.
             if await setBinding(key, b.tool, b.args) { await setBinding(b.key, nil, nil) }
