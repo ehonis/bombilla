@@ -218,6 +218,75 @@ struct PlayerTests {
         try await r.editor.closeProject()
     }
 
+    /// The numbered fixture with its one edit at another speed, as QuickTime
+    /// writes it for a movie slowed down without encoding: same samples.
+    nonisolated static func fixture(playing rate: Double) throws -> URL {
+        var d = try Data(contentsOf: fixture)
+        func put(_ v: UInt32, _ box: String, _ offset: Int) throws {
+            let at = try #require(d.range(of: Data(box.utf8))).lowerBound + offset
+            withUnsafeBytes(of: v.bigEndian) { d.replaceSubrange(at..<at + 4, with: $0) }
+        }
+        let ms: UInt32 = rate < 1 ? 8000 : UInt32(8000 / rate)
+        try put(ms, "mvhd", 20)
+        try put(ms, "tkhd", 24)
+        try put(ms, "elst", 12)
+        try put(UInt32(rate * 65536), "elst", 20)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-rate-\(UUID().uuidString).mov")
+        try d.write(to: url)
+        return url
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [0.5, 2]) func aFileWithASpeedOfItsOwnHidesNoOldFrame(rate: Double) async throws {
+        let file = try Self.fixture(playing: rate)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let r = try await rig()
+        let info = try await AVMediaProber().probe(file)
+        let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
+        try await r.session.apply([RemoveClips(ids: Self.layout.map { EntityID($0.id) }),
+                                   AddMedia(assets: [MediaAsset(id: "own", path: file.path, name: "own", fingerprint: "own", info: info)]),
+                                   AddClip(track: main, asset: "own", start: f(0), sourceStart: f(0), sourceDuration: f(60), id: "m"),
+                                   AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "own", start: f(0), sourceStart: f(36), sourceDuration: f(60), id: "o")])
+        await r.player.rebuild()
+        var wrong: [String] = []
+        let jumps: [Int] = [21, 33, 40, 33, 21, 33, 3, 33]
+        for i in 0..<jumps.count * 3 {
+            let n = jumps[i % jumps.count]
+            await r.player.seek(f(n))
+            let got = try await shown(r, at: f(n))
+            let want = Int(Double(36 + n) * rate) % 100
+            if got != want { wrong.append("frame \(n): shows source \(got.map(String.init) ?? "nothing"), should be \(want)") }
+        }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        try await r.editor.closeProject()
+    }
+
+    /// A notice still on its way when its composition is replaced draws nothing.
+    @Test(.timeLimit(.minutes(1))) func aNoticeFromAReplacedCompositionIsIgnored() async throws {
+        let r = try await rig()
+        await r.player.seek(f(20))
+        let old = try #require(r.player.built)
+        try await r.session.apply([SlipClip(id: "b", by: f(1))])
+        await r.player.rebuild()
+        let now = try #require(r.player.built)
+        #expect(now.late !== old.late)
+        _ = try await shown(r, at: f(20))
+        func drawsAgain(after notice: LateFrames) async throws -> Bool {
+            let t = try #require(r.player.player.currentItem).currentTime()
+            _ = r.output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil)
+            notice.drew(f(20))
+            for _ in 0..<30 {
+                try await Task.sleep(for: .milliseconds(10))
+                if r.output.hasNewPixelBuffer(forItemTime: t) { return true }
+            }
+            return false
+        }
+        let fromOld = try await drawsAgain(after: old.late), fromNow = try await drawsAgain(after: now.late)
+        #expect(!fromOld)
+        #expect(fromNow, "the same notice from the composition on screen does")
+        try await r.editor.closeProject()
+    }
+
     /// Frame 35 is drawn until the player gives up on it, then a slip edit puts
     /// an ordinary frame there. Every later return to it starts afresh.
     @Test(.timeLimit(.minutes(1))) func aFrameGivenUpOnIsRepairedAfterAnEdit() async throws {

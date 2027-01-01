@@ -14,7 +14,7 @@ import Foundation
 /// there (`PlayerController.redrawLate`).
 ///
 /// A picture that stays the same through `limit` drawings is taken as it is.
-/// Two kinds do: a leading frame in the middle of a clip, which does not come
+/// Two kinds did on the files tried: a leading frame in the middle of a clip, which does not come
 /// out of a jump, and the keyframe after leading frames that were stepped
 /// through, which is the right picture with the date of the frame before it.
 final class LateFrames: @unchecked Sendable {

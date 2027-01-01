@@ -51,6 +51,13 @@ struct FrameTimesTests {
         #expect(got == want)
     }
 
+    /// The speed is in the file's own edit list, the clip plays at 1x.
+    @Test(arguments: [0.5, 2]) func aFileWithASpeedOfItsOwn(rate: Double) async throws {
+        let got = try await starts(try PlayerTests.fixture(playing: rate), [clip("a", at: 0, source: 36, frames: 60)], at: [0, 1, 2, 32, 33, 33.5])
+        let want: [Double?] = rate == 2 ? [0, 1, 2, 32, 33, 33.5] : [0, 0, 2, 32, 32, 32]
+        #expect(got == want)
+    }
+
     /// 29.97 in 30: every frame starts a little after the timeline's, from the
     /// first few millionths of a second on, so the one before it is right.
     @Test func aFileAHairSlowerThanTheTimeline() async throws {

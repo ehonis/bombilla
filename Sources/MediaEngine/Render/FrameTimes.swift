@@ -26,7 +26,12 @@ struct FrameTimes: @unchecked Sendable {
     private static func key(_ url: URL, _ track: CMPersistentTrackID) -> String { "\(track) \(url.path)" }
 
     /// The composition time at which the frame of `track` shown at `t`
-    /// starts; nil where that is not known.
+    /// starts. Nil lets an older frame pass, so it is only for what ordinary
+    /// files do not reach with a frame in hand (measured): the compositor is
+    /// given none in a gap or after the end of the video, and every kind of file
+    /// that can be imported has sample cursors. An edit that holds one frame has
+    /// no length in the file; that frame does not come out of a jump at all,
+    /// however often it is asked for.
     func start(_ track: CMPersistentTrackID, at t: CMTime) -> Double? {
         guard let all = segments[track] else { return nil }
         var (a, b) = (0, all.count)
@@ -36,12 +41,14 @@ struct FrameTimes: @unchecked Sendable {
         // A microsecond later, or a frame starting exactly at `t` is missed when the
         // times of a clip at another speed round down.
         let inFile = CMTimeMapTimeFromRangeToRange(t + CMTime(value: 1, timescale: 1_000_000), fromRange: map.target, toRange: map.source)
-        // Track time to media time, through the edit list.
+        // Track time to media time and back, through the edit list: an edit can
+        // also change the speed (a QuickTime file slowed down without encoding).
         guard let edit = file.segments.first(where: { !$0.isEmpty && $0.timeMapping.target.containsTime(inFile) })?.timeMapping,
-              edit.source.duration == edit.target.duration else { return nil }
-        let offset = edit.target.start - edit.source.start
-        guard let c = file.track.makeSampleCursor(presentationTimeStamp: inFile - offset) else { return nil }
-        let back = (c.presentationTimeStamp + offset - map.source.start).seconds
+              edit.source.duration.seconds > 0 else { return nil }
+        let media = CMTimeMapTimeFromRangeToRange(inFile, fromRange: edit.target, toRange: edit.source)
+        guard let c = file.track.makeSampleCursor(presentationTimeStamp: media) else { return nil }
+        let start = CMTimeMapTimeFromRangeToRange(c.presentationTimeStamp, fromRange: edit.source, toRange: edit.target)
+        let back = (start - map.source.start).seconds
         return map.target.start.seconds + back * map.target.duration.seconds / map.source.duration.seconds
     }
 }

@@ -306,15 +306,16 @@ and the design that follows from it:
   in a clip at double speed). With a single track, and on macOS 26, only on the
   jump after a leading frame: there 3 in 100 on a busy machine. Not seen with
   the closed-GOP HEVC, H.264 and ProRes files tried.
-  The frames we looked at all carried their own time, so the compositor compares
-  it with the start of the frame the file has for that moment (`FrameTimes`, a
-  sample cursor, about 20 µs). No frame rate can stand in for that: a file can
+  On the files tried every decoded frame carried its own time, so the compositor
+  compares it with the start of the frame the file has for that moment
+  (`FrameTimes`, a sample cursor through the clip's speed and the file's edit
+  list; 10 to 30 µs on the Mac used). No frame rate can stand in for that: a file can
   hold one frame for a second and the next for a thirtieth, and the picture left
   from before can be one frame old. When they differ it tells the player
   (`LateFrames`), and while paused the player draws again: 1 to 7 drawings until
   the right frame came, a few milliseconds. After 24 late drawings of one
-  landing the picture is taken as it is. That is a leading frame in the middle
-  of a clip (below), or the keyframe after leading frames that were stepped
+  landing the picture is taken as it is. On the files tried that was a leading frame
+  in the middle of a clip (below), or the keyframe after leading frames that were stepped
   through, which is right but dated one frame early. Waiting for the picture
   before a seek returns (`seekingWaitsForVideoCompositionRendering`) does not help.
 - Not solved: a jump to a leading frame in the middle of a clip, on either
