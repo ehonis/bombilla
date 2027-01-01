@@ -490,9 +490,9 @@ public final class PlayerController {
         return true
     }
 
-    public func step(frames: Int) async {
+    public func step(frames: Int, reveal: Bool = true) async {
         if isPlaying { pause() }
-        defer { onNavigate?(currentTime) }
+        defer { if reveal { onNavigate?(currentTime) } }
         await seek(currentTime + Time(ticks: frameRate.frameDuration.ticks * Int64(frames)))
     }
 
@@ -500,8 +500,8 @@ public final class PlayerController {
 
     /// Start or end of the timeline, or the nearest clip edge before or after
     /// the playhead.
-    public func jump(_ j: Jump, in project: Project, tracks: [EntityID]? = nil) async {
-        defer { if !isPlaying { onNavigate?(currentTime) } }
+    public func jump(_ j: Jump, in project: Project, tracks: [EntityID]? = nil, reveal: Bool = true) async {
+        defer { if reveal, !isPlaying { onNavigate?(currentTime) } }
         switch j {
         case .start: await seek(.zero)
         case .end: await seek(duration)
@@ -598,7 +598,7 @@ extension MediaTools {
                 Parameter("frames", .integer, "Frames to move, for example 1 or -10", required: true),
             ]) { _, args in
                 await player.follow()
-                await player.step(frames: try args.int("frames")!)
+                await player.step(frames: try args.int("frames")!, reveal: EditContext.current.author.kind == .person)
                 return await state()
             },
             Tool("player.seek", .read, "Move the playhead to a time (snapped to a frame).", [
@@ -618,7 +618,7 @@ extension MediaTools {
                 }
                 let p = await (try await editor.requireSession()).project
                 let tracks = try args.strings("tracks")?.map { EntityID($0) }
-                await player.jump(j, in: p, tracks: tracks)
+                await player.jump(j, in: p, tracks: tracks, reveal: EditContext.current.author.kind == .person)
                 return await state()
             },
         ]

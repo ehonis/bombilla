@@ -39,11 +39,22 @@ extension MainWindowController {
         let original = t.pps, time = t.playhead
         t.pixelsPerSecond = 400
         scroll.scroll(to: .zero)
-        await runtime.player.jump(.end, in: p)
+        await runtime.player.seek(.zero)
+        scroll.scroll(to: NSPoint(x: 1500, y: 0))
+        let view = scroll.bounds.minX
+        await EditContext.$current.withValue(EditContext(author: Author(kind: .agent, id: "navigation"))) {
+            _ = try? await self.call("player.step", ["frames": .number(1)])
+            check("an agent steps without scrolling", self.runtime.player.currentTime > .zero && scroll.bounds.minX == view, "\(scroll.bounds)")
+            scroll.scroll(to: NSPoint(x: view, y: 0))
+            _ = try? await self.call("player.jump", ["to": .string("start")])
+            check("an agent jumps without scrolling", self.runtime.player.currentTime == .zero && scroll.bounds.minX == view, "\(scroll.bounds)")
+        }
+        scroll.scroll(to: .zero)
+        press(119, "", [])
         _ = await until { t.playhead == p.duration }
         check("End reveals the paused head with space after it", abs(t.visibleRect.maxX - t.x(p.duration) - 40) <= 1, "\(t.visibleRect)")
         scroll.scroll(to: .zero)
-        await runtime.player.step(frames: -1)
+        press(123, "", [])
         _ = await until { t.playhead != p.duration }
         check("a step reveals the head again after a manual scroll", abs(t.visibleRect.maxX - t.x(t.playhead) - 40) <= 1, "\(t.visibleRect)")
         scroll.scroll(to: NSPoint(x: 100, y: 0))
