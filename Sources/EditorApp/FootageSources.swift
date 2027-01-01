@@ -3,6 +3,10 @@ import EditorCore
 import EditorKit
 import MediaEngine
 
+final class FootageSourceStack: NSStackView {
+    override var isFlipped: Bool { true }
+}
+
 extension CardView {
     /// Discover cards without opening the first drive on somebody's desk.
     /// An unreachable Mac still has a row and a way to try again.
@@ -14,7 +18,7 @@ extension CardView {
         discovery = Task { [weak self] in
             guard let cards = try? await MediaReads.files.run({ Footage.cards() }), !Task.isCancelled, let self else { return }
             let volumes = cards.map { Source(title: $0.name, path: $0.path, symbol: $0.camera ? "sdcard" : "externaldrive") }
-            found = volumes + found.filter { !$0.volume && $0.mac == nil }
+            found = volumes + found.filter { old in !old.volume && old.mac == nil && !volumes.contains { $0.path == old.path } }
             for name in macs.keys.sorted() {
                 for path in macs[name]?.footage ?? [] {
                     found.append(Source(title: (path as NSString).lastPathComponent, path: path, mac: name, symbol: "desktopcomputer"))
@@ -28,6 +32,7 @@ extension CardView {
                 guard !Task.isCancelled else { return }
                 if let result {
                     asleep.remove(name)
+                    if offlineMac == name { showProject() }
                     for c in result["cards"]?.arrayValue ?? [] {
                         guard let t = c["name"]?.stringValue, let path = c["path"]?.stringValue else { continue }
                         if !found.contains(where: { $0.mac == name && $0.path == path }) {
@@ -98,7 +103,7 @@ extension CardView {
         row("Choose folder…", "folder.badge.plus") { [weak self] in self?.chooseFolder() }
         group("Other Macs")
         for name in mainWindow?.runtime.editor.settings.current.macs.keys.sorted() ?? [] {
-            row(name + (asleep.contains(name) ? " · asleep" : ""), "desktopcomputer") { [weak self] in self?.chooseMac(name) }
+            row(name + (asleep.contains(name) ? " · asleep" : ""), "desktopcomputer", offlineMac == name) { [weak self] in self?.chooseMac(name) }
             for p in found where p.mac == name { source(p) }
         }
         row("Add a Mac…", "plus") { [weak self] in (NSApp.delegate as? AppDelegate)?.otherMacs(nil); self?.reload() }
@@ -113,12 +118,7 @@ extension CardView {
     }
 
     private func chooseMac(_ name: String) {
-        if asleep.contains(name) {
-            showProject()
-            heading?.numbers = name
-            message("desktopcomputer", "Mac asleep or offline", "Wake \(name) and check its connection.", "Look again") { [weak self] in self?.showProject(); self?.reload() }
-            return
-        }
+        if asleep.contains(name) { showOffline(name); return }
         let a = NSAlert(), field = NSTextField(string: "")
         a.messageText = "Folder on \(name)"
         a.informativeText = "Enter the folder path on the other Mac."

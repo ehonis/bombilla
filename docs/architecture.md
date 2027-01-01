@@ -1137,8 +1137,14 @@ window, or when the person allowed it.
 - Looks are chosen by eye (`LookGallery.swift`): each is a small picture of the
   current frame with that look on it. Pointing at one tries it on the picture
   without an edit; a click applies it.
-- Panels: Media lists the pool with pictures (drag a row onto the timeline,
-  relink, remove unused); Clip holds speed, sound (gain, mute, fades),
+- Footage and the Media pane in Edit use the same searchable browser. Only
+  visible rows request pictures and waveforms. A separate film strip follows
+  the pointer and stops when it leaves. A file’s optional source marks live
+  on its media asset. A library drag carries the asset id alongside the file
+  URL. Landing uses the marked duration for snapping, room and placement,
+  and copies the range into the clip or plan take. A Finder drop onto the
+  timeline still places the whole file.
+- Panels: Clip holds speed, sound (gain, mute, fades),
   fit and crop, slip, replace, the footage's person matte, a HyperFrames
   layer's render, status and lint, and the track-wide sound tools (pauses,
   loudness, gaps, join fades); Words shows a transcript at its timeline
@@ -1307,8 +1313,8 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
 
 ## Footage
 
-`footage.list` reads every clip, sound and picture under a card or folder, six
-files at a time, and orders them by when they were recorded. `footage.import`
+`footage.list` lists clips, sounds and pictures under a card or folder in
+recording order. Six tasks share the three file readers. `footage.import`
 adds the chosen ones where they are and makes a preview of each.
 
 - **A preview is the same clip, smaller.** It has the frame times, sound,

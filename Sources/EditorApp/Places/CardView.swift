@@ -16,7 +16,7 @@ final class CardView: NSView {
     }
 
     struct Row: Equatable {
-        var path: String, name: String, recorded: Date, megabytes: Double
+        var path: String, name: String, megabytes: Double
         var info: MediaInfo, picture: Bool, fingerprint: String
         var problem: String?
         var inProject: Bool
@@ -31,7 +31,7 @@ final class CardView: NSView {
     weak var heading: PageHeading?
     var projectSummary = ""
     let browser = FootageBrowser()
-    let side = NSScrollView(), sources = NSStackView()
+    let side = NSScrollView(), sources = FootageSourceStack()
     private let state = FootageState()
     let importButton = SoftButton(title: "Import", target: nil, action: nil)
     let withPreviews = Toggle(checkboxWithTitle: "Keep previews to edit offline", target: nil, action: nil)
@@ -50,6 +50,7 @@ final class CardView: NSView {
     private(set) var busy = false
     private var job: String?
     private(set) var projectShown = true
+    private(set) var offlineMac: String?
     var waitingForCard = false
     override var isFlipped: Bool { true }
 
@@ -138,6 +139,7 @@ final class CardView: NSView {
         guard !busy else { return }
         listing?.cancel()
         projectShown = true
+        offlineMac = nil
         waitingForCard = false
         place = nil
         rows = []
@@ -147,8 +149,19 @@ final class CardView: NSView {
         sidebar()
     }
 
+    func showOffline(_ name: String) {
+        guard !busy else { return }
+        listing?.cancel()
+        (projectShown, waitingForCard, place, rows, ticked) = (false, false, nil, [], [])
+        offlineMac = name
+        heading?.numbers = name
+        message("desktopcomputer", "Mac asleep or offline", "Wake \(name) and check its connection.", "Look again") { [weak self] in self?.reload() }
+        sidebar()
+    }
+
     func firstCard() {
         guard !busy else { return }
+        offlineMac = nil
         if let card = found.first(where: \.volume) { open(card); return }
         listing?.cancel()
         (projectShown, waitingForCard, place, rows, ticked) = (false, true, nil, [], [])
@@ -168,8 +181,14 @@ final class CardView: NSView {
     func open(_ p: Source) {
         guard !busy else { return }
         listing?.cancel()
+        offlineMac = nil
+        if let volume = found.first(where: { $0.volume && $0.path == p.path && p.mac == nil }), p != volume {
+            open(volume)
+            return
+        }
         if !found.contains(p) { found.append(p) }
         (projectShown, waitingForCard, place, rows, ticked) = (false, false, p, [], [])
+        browser.grid.picked = []
         sidebar()
         heading?.numbers = p.title
         message("", "Reading \(p.title)…", "Looking for video, sound and pictures.")
@@ -198,7 +217,7 @@ final class CardView: NSView {
             var info = MediaInfo(duration: Time(seconds: f["seconds"]?.doubleValue ?? 0), video: video,
                                  audio: sound || f["hasAudio"]?.boolValue == true ? AudioInfo(sampleRate: 48000, channels: 1, codec: "") : nil)
             info.recorded = date.timeIntervalSince1970
-            return Row(path: f["path"]?.stringValue ?? "", name: f["name"]?.stringValue ?? "", recorded: date,
+            return Row(path: f["path"]?.stringValue ?? "", name: f["name"]?.stringValue ?? "",
                        megabytes: (f["bytes"]?.doubleValue ?? 0) / 1e6, info: info, picture: still, fingerprint: f["fingerprint"]?.stringValue ?? "",
                        problem: f["problem"]?.stringValue, inProject: f["media"]?.stringValue != nil)
         }
@@ -215,7 +234,7 @@ final class CardView: NSView {
         browser.isHidden = false
         browser.show(rows.map { $0.entry(remote: p.mac != nil) }, source: true, reset: reset)
         if reset { browser.grid.picked = [] }
-        heading?.numbers = "\(p.title) · \(rows.count) files · \(rows.filter { !$0.inProject && $0.problem == nil }.count) new"
+        heading?.numbers = "\(p.title) · \(rows.count) file\(rows.count == 1 ? "" : "s") · \(rows.filter { !$0.inProject && $0.problem == nil }.count) new"
         refresh()
     }
 
@@ -248,7 +267,7 @@ final class CardView: NSView {
         browser.grid.ticked = ticked
         let mb = rows.filter { ticked.contains($0.path) }.map(\.megabytes).reduce(0, +)
         let noProject = mainWindow?.project == nil
-        importButton.title = busy ? "Stop" : noProject ? "New project…" : "Import \(ticked.count) · \(Self.size(mb))"
+        importButton.title = busy ? "Stop" : noProject ? "New project…" : ticked.isEmpty ? "Import" : "Import \(ticked.count) · \(Self.size(mb))"
         importButton.isEnabled = busy ? job != nil : noProject || !ticked.isEmpty
         if from, !busy {
             let bad = rows.filter { $0.problem != nil }.count

@@ -246,16 +246,20 @@ extension MainWindowController {
         showTab("Comments")
     }
 
-    /// Attaches whole files to a card, adding them to the project first when they are new.
+    /// The board and strip share the same source marks. New files come in whole.
     func attach(files: [URL], media: [String] = [], to card: EntityID) async {
+        let session = openSession
         var ids = media
         if !files.isEmpty, let r = await callTool("media.import", .object(["paths": .array(files.map { .string($0.path) })])) {
             ids += ((r["added"]?.arrayValue ?? []) + (r["alreadyInPool"]?.arrayValue ?? [])).compactMap { $0["id"]?.stringValue }
         }
         guard !ids.isEmpty else { return }
-        await runTool("batch.apply", .object(["commands": .array(ids.map {
-            .object(["name": .string("plan.attach"), "args": .object(["card": .string(card.raw), "media": .string($0)])])
-        })]))
+        _ = await perform(in: session) { p in
+            ids.compactMap { id -> AttachToCard? in
+                guard let a = try? p.asset(EntityID(id)) else { return nil }
+                return AttachToCard(card: card, media: a.id, from: a.marks?.start, to: a.marks?.end)
+            }
+        }
     }
 
     /// Asks for a comment on the playhead, the marked range it is in or the clip under it.
