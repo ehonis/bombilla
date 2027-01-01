@@ -22,6 +22,8 @@ final class PlayerMoves {
     private var pending: [Request] = []
     private var landing: [Request] = []
     var decoding = false
+    // The caller can return while a replacement item still owes it a frame.
+    var navigation: Request?
 
     /// Returns whether the request found an open project.
     func run(_ prepare: @escaping @MainActor (Request) async -> (() -> Void)?) async -> Bool {
@@ -59,6 +61,7 @@ final class PlayerMoves {
 
     // A cancelled scrub may still be waiting on a shared rebuild.
     private func cancel(_ request: Request) {
+        if navigation === request { navigation = nil }
         pending.removeAll { $0 === request }
         landing.removeAll { $0 === request }
         request.finish()
@@ -66,6 +69,7 @@ final class PlayerMoves {
     }
 
     func changedSession(to id: UUID?) {
+        if navigation?.session != id { navigation = nil }
         func obsolete(_ r: Request) -> Bool {
             guard id == nil || (r.session != nil && r.session != id) else { return false }
             r.finish()

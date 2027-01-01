@@ -1422,8 +1422,10 @@ picture uses another layer of the same player on the editor display. The
 timeline pages in either direction, leaving a manual scroll alone until
 the playhead catches up or playback starts over (`timeline.followPlayhead`).
 A person's paused step or jump reveals its own destination once when it
-lands, with 40 points to spare. A cancelled or replaced move and an
-agent's navigation leave the view where the person put it.
+lands, with 40 points to spare, even when a rebuild lands it or shortens
+the film. With no further cut, the jump reveals the current playhead.
+A cancelled or replaced move and an agent's navigation leave the view
+where the person put it.
 Zoom keeps the head still if visible, otherwise the middle of the visible time
 range. Pinch and vertical ⌘-scroll hold the time under the pointer.
 

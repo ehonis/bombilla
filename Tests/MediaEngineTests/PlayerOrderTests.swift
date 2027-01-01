@@ -8,7 +8,7 @@ import Testing
 extension PlayerTests {
     /// The first tool is still in follow(), but its revision is installed.
     /// The second tool can go straight to the player.
-    @MainActor private final class Gate {
+    @MainActor final class Gate {
         private var open = false
         private var waiting: CheckedContinuation<Void, Never>?
 
