@@ -45,6 +45,15 @@ extension MainWindowController {
         topRow.search.performClick(nil)
         check("Search opens the palette from the window", await until { self.palette?.ready == true }, "")
         palette?.dismiss()
+        let buttons = stage.allSubviews.compactMap { $0 as? SoftButton }.filter { $0 !== stage.loop }
+        for button in buttons {
+            let action = button.action
+            button.action = nil
+            button.performClick(nil)
+            button.action = action
+        }
+        check("Search and the transport release after a click", topRow.search.state == .off && buttons.count == 5
+              && buttons.allSatisfy { $0.state == .off }, "\(buttons.count) buttons")
         let all = await find("select all")
         press(36, "\r", [])
         let count = project?.tracks.flatMap(\.clips).count ?? 0

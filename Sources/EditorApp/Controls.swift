@@ -17,6 +17,13 @@ extension Hovering {
 /// place is for, `.plain` for the rest, `.bare` for icons in a bar, `.onLit`
 /// for one on a row that is lit.
 final class SoftButton: NSButton, Hovering {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setButtonType(.momentaryPushIn)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
     enum Look { case main, plain, bare, onLit }
     var allowsTab = false
     override var acceptsFirstResponder: Bool { allowsTab ? isEnabled : super.acceptsFirstResponder }
