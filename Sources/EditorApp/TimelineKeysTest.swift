@@ -245,5 +245,65 @@ extension MainWindowController {
             let same = await currentProject()?.tracks == start.tracks
             check("another version ends a \(w.name), and letting go changes nothing in it", shown && ended && n == 0 && same, "shown \(shown), ended \(ended), \(n) steps, same \(same)")
         }
+        try await testPlanKeys(asset: asset, check)
+    }
+
+    /// The plan has its own I, O and Delete: what has the keyboard there gets them, and not the timeline.
+    private func testPlanKeys(asset: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        func steps() async -> Int { await runtime.editor.session?.revision ?? 0 }
+        let cards: [EntityID] = ["keys_a", "keys_b", "keys_c"], session = await runtime.editor.session
+        await perform(cards.map { AddCard(what: $0.raw, id: $0) }, in: session)
+        await perform([AttachToCard(card: cards[0], media: asset, from: Time(seconds: 3), to: Time(seconds: 6))], in: session)
+        go(to: .plan, tab: "Board")
+        planPanel.show(card: cards[0])
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let marked = (start: Time(seconds: 1), end: Time(seconds: 2))
+        timeline.markedRange = marked
+        timeline.select(timeline.project?.tracks.first?.clips.prefix(1).map(\.id) ?? [])
+        let picked = timeline.selection, film = await currentProject()?.tracks
+        func untouched() async -> Bool {
+            let same = await currentProject()?.tracks.map(\.clips) == film?.map(\.clips)
+            return same && timeline.selection == picked && timeline.markedRange?.start == marked.start && timeline.markedRange?.end == marked.end
+        }
+
+        if let strip = planPanel.content.arrangedSubviews.compactMap({ $0 as? PlanTake }).first {
+            func mouse(_ type: NSEvent.EventType, _ seconds: Double) -> NSEvent {
+                let at = strip.convert(NSPoint(x: strip.bounds.width * seconds / strip.asset.info.duration.seconds, y: 20), to: nil)
+                return NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            func take() -> PlanCard.Take? { project?.plan.first { $0.id == cards[0] }?.takes.first }
+            strip.mouseDown(with: mouse(.leftMouseDown, 4))
+            strip.mouseUp(with: mouse(.leftMouseUp, 4))
+            press(34, "i", [])
+            let start = await until { abs((take()?.from.seconds ?? 0) - 4) < 0.1 }
+            strip.mouseMoved(with: mouse(.mouseMoved, 5))
+            press(31, "o", [])
+            let end = await until { abs((take()?.to.seconds ?? 0) - 5) < 0.1 }
+            let same = await untouched()
+            check("I and O mark the take that has the keyboard, and leave the timeline's marks", start && end && same, "in \(start), out \(end), the timeline the same \(same)")
+        } else { check("a take to mark with the keyboard", false, "") }
+
+        let board = planPlace.board
+        func left() -> [EntityID] { cards.filter { id in project?.plan.contains { $0.id == id } == true } }
+        planPanel.show(card: cards[1])
+        window?.makeFirstResponder(board)
+        let r = await steps()
+        press(51, "\u{7f}", [])
+        for _ in 0..<12 {
+            press(51, "\u{7f}", [], again: true)
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        let n = await steps() - r
+        var same = await untouched()
+        check("Delete held on the board removes one card, and no clip", n == 1 && left() == [cards[0], cards[2]] && same, "\(n) steps, \(left()) left, the timeline the same \(same)")
+        press(51, "\u{7f}", [])
+        let next = await until { left() == [cards[0]] }
+        same = await untouched()
+        check("  pressed again it removes the next", next && same, "\(left()) left, the timeline the same \(same)")
+        await perform([RemoveCards(ids: left())], in: session)
+        timeline.markedRange = nil
+        timeline.select([])
+        go(to: .edit)
     }
 }
