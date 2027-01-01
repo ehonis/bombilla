@@ -1,6 +1,6 @@
 public struct AddTrack: EditorCommand {
     public static let name = "track.add"
-    public static let spec = CommandSpec("Add a track. A project has at most one main track.", [
+    public static let spec = CommandSpec(short: "add track", badge: "Track", "Add a track. A project has at most one main track.", [
         Parameter("kind", .oneOf(TrackKind.allCases.map(\.rawValue)), "main, overlay or audio", required: true),
         Parameter("name", .string, "Track name"),
         Parameter("index", .integer, "Position from the bottom; default is the top"),
@@ -38,7 +38,7 @@ public struct AddTrack: EditorCommand {
 
 public struct RemoveTrack: EditorCommand {
     public static let name = "track.remove"
-    public static let spec = CommandSpec("Remove a track. A track with clips is removed only with force.", [
+    public static let spec = CommandSpec(short: "remove track", badge: "Track", "Remove a track. A track with clips is removed only with force.", [
         Parameter("id", .id, "Track id", required: true),
         Parameter("force", .boolean, "Also remove the track's clips"),
     ])
@@ -63,7 +63,7 @@ public struct RemoveTrack: EditorCommand {
 
 public struct ReorderTrack: EditorCommand {
     public static let name = "track.reorder"
-    public static let spec = CommandSpec("Move a track to another position, counted from the bottom.", [
+    public static let spec = CommandSpec(short: "reorder track", badge: "Track", "Move a track to another position, counted from the bottom.", [
         Parameter("id", .id, "Track id", required: true),
         Parameter("index", .integer, "New position from the bottom", required: true),
     ])
@@ -88,7 +88,7 @@ public struct ReorderTrack: EditorCommand {
 
 public struct SetTrack: EditorCommand {
     public static let name = "track.set"
-    public static let spec = CommandSpec("Rename, mute, solo, hide, lock or unlock a track.", [
+    public static let spec = CommandSpec(short: "update track", badge: "Track", "Rename, mute, solo, hide, lock or unlock a track.", [
         Parameter("id", .id, "Track id", required: true),
         Parameter("name", .string, "New name"),
         Parameter("muted", .boolean, "Silence the track"),

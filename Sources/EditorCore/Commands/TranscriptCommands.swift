@@ -1,7 +1,7 @@
 /// Stores a transcript in the project. Created by `transcript.import`.
 public struct AddTranscript: EditorCommand {
     public static let name = "transcript.add"
-    public static let spec = CommandSpec("Store a transcript in the project.", exposedAsTool: false)
+    public static let spec = CommandSpec(short: "import transcript", badge: "Transcript", "Store a transcript in the project.", exposedAsTool: false)
 
     public var transcript: Transcript
 
@@ -18,7 +18,7 @@ public struct AddTranscript: EditorCommand {
 
 public struct RemoveTranscripts: EditorCommand {
     public static let name = "transcript.remove"
-    public static let spec = CommandSpec("Remove stored transcripts.", [
+    public static let spec = CommandSpec(short: "remove transcript", badge: "Transcript", "Remove stored transcripts.", [
         Parameter("ids", .array(.id), "Transcript ids", required: true),
     ])
 

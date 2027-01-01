@@ -121,21 +121,18 @@ extension CardView {
         let panel = NSOpenPanel()
         (panel.canChooseDirectories, panel.canChooseFiles) = (true, false)
         panel.message = "Choose a folder of footage"
-        if panel.runModal() == .OK, let u = panel.url { open(Source(title: u.lastPathComponent, path: u.path, symbol: "folder")) }
+        Task {
+            guard await Sheets.run(panel, on: mainWindow?.window, about: mainWindow) == .OK, let u = panel.url else { return }
+            open(Source(title: u.lastPathComponent, path: u.path, symbol: "folder"))
+        }
     }
 
     private func chooseMac(_ name: String) {
         if asleep.contains(name) { showOffline(name); return }
-        let a = NSAlert(), field = NSTextField(string: "")
-        a.messageText = "Folder on \(name)"
-        a.informativeText = "Enter the folder path on the other Mac."
-        field.frame = NSRect(x: 0, y: 0, width: 360, height: 24)
-        a.accessoryView = field
-        a.window.initialFirstResponder = field
-        a.addButton(withTitle: "Look")
-        a.addButton(withTitle: "Cancel")
-        let path = a.runModal() == .alertFirstButtonReturn ? field.stringValue.trimmingCharacters(in: .whitespaces) : ""
-        if !path.isEmpty { open(Source(title: (path as NSString).lastPathComponent, path: path, mac: name, symbol: "desktopcomputer")) }
+        Task {
+            guard let path = await Sheets.askText("Folder on \(name)", info: "Enter the folder path on the other Mac.", okTitle: "Look", on: mainWindow?.window, about: mainWindow) else { return }
+            open(Source(title: (path as NSString).lastPathComponent, path: path, mac: name, symbol: "desktopcomputer"))
+        }
     }
 
     private func eject(_ source: Source) {

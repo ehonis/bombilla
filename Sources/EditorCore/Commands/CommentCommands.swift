@@ -13,7 +13,7 @@ let byParameter = Parameter("by", .string, "Filled in for you: the name of the a
 
 public struct AddComment: SignedCommand {
     public static let name = "comment.add"
-    public static let spec = CommandSpec("Comment on a plan card, or pin a comment to a moment or a stretch of the cut, such as a question for the person or something you want them to look at. It stays on what is shown there when the cut changes. comment_list shows all of them.", [
+    public static let spec = CommandSpec(short: "add comment", badge: "Comment", "Comment on a plan card, or pin a comment to a moment or a stretch of the cut, such as a question for the person or something you want them to look at. It stays on what is shown there when the cut changes. comment_list shows all of them.", [
         Parameter("text", .string, "What to say", required: true),
         Parameter("time", .seconds, "Timeline time, required unless card is given"),
         Parameter("card", .id, "A plan card instead of a moment of the cut"),
@@ -74,7 +74,7 @@ extension Project {
 
 public struct ReplyToComment: SignedCommand {
     public static let name = "comment.reply"
-    public static let spec = CommandSpec("Answer a comment.", [
+    public static let spec = CommandSpec(short: "reply to comment", badge: "Reply", "Answer a comment.", [
         Parameter("id", .id, "Comment id", required: true),
         Parameter("text", .string, "The answer", required: true),
         Parameter("resolve", .boolean, "Also mark it resolved; default no"),
@@ -100,7 +100,7 @@ public struct ReplyToComment: SignedCommand {
 
 public struct UpdateComment: EditorCommand {
     public static let name = "comment.update"
-    public static let spec = CommandSpec("Resolve or reopen a comment, change its text, or pin it to another moment.", [
+    public static let spec = CommandSpec(short: "update comment", badge: "Comment", "Resolve or reopen a comment, change its text, or pin it to another moment.", [
         Parameter("id", .id, "Comment id", required: true),
         Parameter("resolved", .boolean, "true when it is dealt with, false to open it again"),
         Parameter("text", .string, "New text"),
@@ -138,7 +138,7 @@ public struct UpdateComment: EditorCommand {
 
 public struct RemoveComments: EditorCommand {
     public static let name = "comment.remove"
-    public static let spec = CommandSpec("Delete comments with their answers. To close one and keep it, resolve it.", [
+    public static let spec = CommandSpec(short: "delete comment", badge: "Comment", "Delete comments with their answers. To close one and keep it, resolve it.", [
         Parameter("ids", .array(.id), "Comment ids", required: true),
     ])
 

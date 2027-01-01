@@ -16,6 +16,8 @@ final class PaletteRow: NSButton, Hovering {
         isBordered = false
         let words = [choice.title, choice.why ?? choice.group, choice.key].joined(separator: " ")
         setAccessibilityLabel(words)
+        setAccessibilitySelected(selected)
+        setAccessibilityEnabled(choice.why == nil)
         toolTip = words
         needsDisplay = true
     }
@@ -24,7 +26,9 @@ final class PaletteRow: NSButton, Hovering {
         guard let choice else { return }
         if selected || hovered {
             (selected ? Theme.control : Theme.raised).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill()
+            let path = NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius)
+            path.fill()
+            Accessibility.strokeControl(path)
         }
         let ink = choice.why != nil ? Theme.quiet : selected ? Theme.you : Theme.text
         func label(_ text: String, _ font: NSFont, _ color: NSColor, _ rect: CGRect) {

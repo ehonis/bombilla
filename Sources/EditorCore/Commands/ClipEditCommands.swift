@@ -5,7 +5,7 @@ import Foundation
 /// inserted and later clips move; elsewhere they need free space.
 public struct CopyClipsTo: EditorCommand {
     public static let name = "clip.copyTo"
-    public static let spec = CommandSpec("Copy clips to a time (paste): the copies keep their tracks and spacing, the earliest starts at start. On the main track later clips move to make room; on other tracks the space must be free.", [
+    public static let spec = CommandSpec(short: "paste clips", badge: "Copy", "Copy clips to a time (paste): the copies keep their tracks and spacing, the earliest starts at start. On the main track later clips move to make room; on other tracks the space must be free.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("start", .seconds, "Where the earliest copy starts", required: true),
     ])
@@ -51,7 +51,7 @@ public struct CopyClipsTo: EditorCommand {
 /// Moves clips by whole frames (the , and . keys).
 public struct NudgeClips: EditorCommand {
     public static let name = "clip.nudge"
-    public static let spec = CommandSpec("Move clips earlier (negative) or later by whole frames, keeping their tracks. Fails when a clip would overlap another or go before 0 s.", [
+    public static let spec = CommandSpec(short: "nudge clips", badge: "Nudge", "Move clips earlier (negative) or later by whole frames, keeping their tracks. Fails when a clip would overlap another or go before 0 s.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("frames", .integer, "Frames to move; negative is earlier", required: true),
     ])
@@ -107,7 +107,7 @@ public struct NudgeClips: EditorCommand {
 /// Puts clips somewhere else in the order of a track with no gap left behind.
 public struct ReorderClips: EditorCommand {
     public static let name = "clip.reorder"
-    public static let spec = CommandSpec("Move clips to another place in a track's order: before a clip, or to the end. The gap they leave closes and later clips make room, so nothing overlaps.", [
+    public static let spec = CommandSpec(short: "reorder clips", badge: "Reorder", "Move clips to another place in a track's order: before a clip, or to the end. The gap they leave closes and later clips make room, so nothing overlaps.", [
         Parameter("ids", .array(.id), "Clip ids; they keep their order among themselves", required: true),
         Parameter("before", .id, "The clip they go in front of; default the end of the track"),
         Parameter("track", .id, "Target track; default the track of before, else of the first clip"),
@@ -162,7 +162,7 @@ public struct ReorderClips: EditorCommand {
 /// sound can be trimmed apart from the picture (J and L cuts).
 public struct DetachAudio: EditorCommand {
     public static let name = "clip.detachAudio"
-    public static let spec = CommandSpec("Extract the sound of clips onto an audio track as their own clips (same timing, gain and fades) and mute the originals, so sound and picture can be cut apart. The track is created when the project has none free at those times.", [
+    public static let spec = CommandSpec(short: "extract audio", badge: "Detach audio", "Extract the sound of clips onto an audio track as their own clips (same timing, gain and fades) and mute the originals, so sound and picture can be cut apart. The track is created when the project has none free at those times.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("track", .id, "Audio track to use; default the first audio track with room, else a new one"),
     ])
@@ -225,7 +225,7 @@ public struct DetachAudio: EditorCommand {
 /// exact color; it is silent.
 public struct FreezeFrame: EditorCommand {
     public static let name = "clip.freezeFrame"
-    public static let spec = CommandSpec("Freeze frame: hold the clip's picture at a time for a while. The clip is split there and one source frame is inserted, stretched over duration (later clips move); it keeps the look, the transform as shown at that moment and the person matte, and is silent. One undo step.", [
+    public static let spec = CommandSpec(short: "freeze frame", badge: "Freeze", "Freeze frame: hold the clip's picture at a time for a while. The clip is split there and one source frame is inserted, stretched over duration (later clips move); it keeps the look, the transform as shown at that moment and the person matte, and is silent. One undo step.", [
         Parameter("time", .seconds, "Timeline time of the frame to hold", required: true),
         Parameter("duration", .seconds, "How long to hold it; default 2 s"),
         Parameter("track", .id, "Track; default the main track"),

@@ -28,6 +28,7 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
 
     /// The slider it follows, whose action sets the value for both.
     private weak var slider: TrackSlider?
+    var followsSlider: Bool { slider != nil }
     private var toSlider: (Double) -> Double = { $0 }
     /// What names it in its panel: its own identifier or its slider's.
     var key: String? { identifier?.rawValue ?? slider?.identifier.map { $0.rawValue + ".value" } }

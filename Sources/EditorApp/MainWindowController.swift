@@ -84,6 +84,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var codeWindows: [EntityID: CodeWindow] = [:]
     var compareWindow: PictureWindow?
     private var projectWatch: Task<Void, Never>?
+    private var focusObserver: NSKeyValueObservation?
+    private var displayObserver: NSObjectProtocol?
+    private(set) var canUndo = false, canRedo = false
+    private(set) var undoMenuTitle = "Undo", redoMenuTitle = "Redo"
+    var isExporting: Bool { exportJob != nil }
     private var keyMonitor: Any?, keyUpMonitor: Any?
     private(set) var message: (String, Date)?
     /// Something that stays wrong until it is put right, like an agent port that is taken.
@@ -95,7 +100,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     init(runtime: EditorRuntime) {
         self.runtime = runtime
         memory = WindowMemory.read(runtime.editor.settings)
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
+        let w = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "Bombilla"
         w.minSize = Self.least
@@ -110,7 +115,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             w.setFrame(Self.firstFrame(on: screen), display: false)
         }
         super.init(window: w)
+        if WindowState.isIsolated(directory: runtime.editor.settings.directory) { w.isRestorable = false }
         w.delegate = self
+        focusObserver = FocusRing.observe(w)
+        displayObserver = Accessibility.observeDisplayOptions {
+            for win in NSApp.windows { win.contentView?.needsDisplay = true; win.contentView?.allSubviews.forEach { $0.needsDisplay = true } }
+        }
         layout()
         followOtherExports()
         Task { await pulse() }
@@ -160,6 +170,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// With no project there is nothing to cut: a way in instead.
     func showWelcome() {
+        (NSApp.delegate as? AppDelegate)?.refreshPlanKeys()
         stage.hasFilm = project != nil
         host.subviews.first?.isHidden = project == nil && place.needsProject
         topRow.offers = project != nil || !place.needsProject
@@ -209,6 +220,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             await runtime.player.follow()
             guard let session = ref?.session else {
                 project = nil
+                window?.representedURL = nil
+                updateUndoState(undo: nil, redo: nil)
                 showPlan(nil)
                 timeline.setProject(nil)
                 checkCode(nil, nil)
@@ -239,6 +252,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func load(_ session: EditorSession) async {
+        while !Task.isCancelled, (window as? EditorWindow)?.holdsPanels == true { try? await Task.sleep(for: .milliseconds(10)) }
         let state = await session.windowState(since: revision)
         guard openSession === session, !Task.isCancelled, state.revision >= revision else { return }
         let p = state.project, prior = revision
@@ -265,11 +279,45 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             presence.saw(state, since: prior, run: run)
             showAgentRun(run, history: history)
         }
+        updateUndoState(undo: state.undo, redo: state.redo)
         followPastes(state.news, in: session)
         selectionChanged()
         for p in places { p.update() }
         if historyPopup.isShown { await historyList.reload() }
         refreshStatus()
+    }
+
+    private func updateUndoState(undo: EditorSession.StepSummary?, redo: EditorSession.StepSummary?) {
+        canUndo = undo != nil
+        canRedo = redo != nil
+        undoMenuTitle = HistoryWords.actionTitle(verb: "Undo", step: undo)
+        redoMenuTitle = HistoryWords.actionTitle(verb: "Redo", step: redo)
+        guard let app = NSApp.delegate as? AppDelegate else { return }
+        app.refreshUndoMenuItems()
+        refreshUndoTooltips(app)
+    }
+
+    private func refreshUndoTooltips(_ app: AppDelegate) {
+        timelineBar.refreshTooltips(resolve: { app.tooltip($0, tool: $1, args: $2) },
+                                    undo: (undoMenuTitle, project != nil && canUndo), redo: (redoMenuTitle, project != nil && canRedo))
+    }
+
+    func refreshTooltips() {
+        guard let app = NSApp.delegate as? AppDelegate else { return }
+        showKeys()
+        rail.foot.settings.toolTip = app.tooltip("Settings", menuAction: #selector(AppDelegate.showSettings(_:)))
+        rail.foot.history.toolTip = app.tooltip("History", menuAction: #selector(AppDelegate.showHistory(_:)))
+        stage.refreshTooltips(app)
+        mediaPanel.refreshTooltips(app)
+        editPlace.libraryButton.toolTip = app.tooltip("Media, words and comments", tool: "ui.place", args: .object(["place": .string("edit"), "library": .string("toggle")]))
+        editPlace.inspectorButton.toolTip = app.tooltip("The clip's controls", tool: "ui.place", args: .object(["place": .string("edit"), "inspector": .string("toggle")]))
+        planPlace.refreshTooltips(app)
+        if !isExporting { exportButton.toolTip = app.tooltip("Make the finished film", menuAction: #selector(AppDelegate.exportFile(_:))) }
+        welcome.new.toolTip = app.tooltip("New film", menuAction: #selector(AppDelegate.newProject(_:)))
+        welcome.open.toolTip = app.tooltip("Open project", menuAction: #selector(AppDelegate.openProject(_:)))
+        topRow.search.toolTip = app.tooltip("Command palette", menuAction: #selector(AppDelegate.showPalette(_:)))
+        agentPill.undo.toolTip = app.tooltip("Take back everything it did in one go", tool: "history.undo", args: .object(["whole": .bool(true)]))
+        refreshUndoTooltips(app)
     }
 
     private func showPlan(_ p: Project?) {
@@ -346,6 +394,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func selectionChanged() {
         let target = inspectorTarget()
         if target != lastPanelTarget, let p = project, lastPanelTarget.allSatisfy({ (try? p.locate(clip: $0)) != nil }) {
+            if let editor = window?.firstResponder as? NSTextView, (editor.delegate as AnyObject?) is ScrubNumberField {
+                (window as? EditorWindow)?.focusTimeline()
+            }
             for panel in [inspector, effectsPanel, clipPanel] as [NSView] { PanelFocus.settle(in: panel) }
         }
         lastPanelTarget = target
@@ -368,7 +419,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var uiTools: [Tool] = {
         var all = appTools() + timelineTools() + editTools() + fineTools() + [perfTool()]
         #if DEBUG
-        all += [dragTool(), handTool()]
+        all += [dragTool(), handTool()] + debugStageTools()
         #endif
         return all.map(Self.startsLooksOver)
     }()
@@ -490,7 +541,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         a.alertStyle = .warning
         a.messageText = "Look at \((path as NSString).lastPathComponent) before you share it"
         a.informativeText = list.map { $0.replacingOccurrences(of: "; face_check lists them", with: "") }.joined(separator: "\n").capitalizedFirst + "."
-        a.beginSheetModal(for: window)
+        Task { _ = await Sheets.run(a, on: window, about: self) }
     }
 
     func cancelExport() {
@@ -530,12 +581,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func runBinding(tool: String, args: JSONValue?) {
         showWhatIsCut(tool, args)
         if timelineBinding(tool, args) { return }
+        let filled = filled(tool, args)
+        // Delete with a marked range and no clips selected removes the range.
+        if tool == "clip.remove", filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
+        // Nothing to act on: a key that needs clips does nothing without them.
+        if ["clip.remove", "clip.duplicate", "clip.nudge", "clip.copyTo", "clip.detachAudio"].contains(tool), filled["ids"]?.arrayValue?.isEmpty ?? true {
+            show("select clips first")
+            return
+        }
+        if tool == "clip.remove" { return removeClips(filled, Set((filled["ids"]?.arrayValue ?? []).compactMap { $0.stringValue.map { EntityID($0) } })) }
+        Task { await runTool(tool, filled) }
+    }
+
+    func filled(_ tool: String, _ args: JSONValue?) -> JSONValue {
         let b = Keymap.Binding("", tool, args)
         // While a seek from scrubbing is on its way, the playhead as shown;
         // otherwise the player's own time (it can move without the timeline,
         // for example by an agent's player.seek).
         let playhead = timeline.pendingSeek ?? runtime.player.currentTime
-        var filled = runtime.keymap.current.arguments(for: b, playhead: playhead, selection: timeline.selection.sorted(),
+        let filled = runtime.keymap.current.arguments(for: b, playhead: playhead, selection: timeline.selection.sorted(),
                                                        selectedTracks: timeline.selectedTracks)
         // What only the window knows: the copied clips and every clip.
         func fill(_ v: JSONValue) -> JSONValue {
@@ -546,16 +610,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             default: v
             }
         }
-        filled = fill(filled)
-        // Delete with a marked range and no clips selected removes the range.
-        if tool == "clip.remove", filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
-        // Nothing to act on: a key that needs clips does nothing without them.
-        if ["clip.remove", "clip.duplicate", "clip.nudge", "clip.copyTo", "clip.detachAudio"].contains(tool), filled["ids"]?.arrayValue?.isEmpty ?? true {
-            show("select clips first")
-            return
-        }
-        if tool == "clip.remove" { return removeClips(filled, Set((filled["ids"]?.arrayValue ?? []).compactMap { $0.stringValue.map { EntityID($0) } })) }
-        Task { await runTool(tool, filled) }
+        return fill(filled)
     }
 
     // MARK: keys
@@ -568,37 +623,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             let down = event.type == .keyDown
             let key = down ? Keymap.normalize(MainWindowController.keyString(event)) : ""
-            let windowNumber = event.windowNumber, escape = down && event.keyCode == 53
-            let held = down && event.isARepeat, code = down ? event.keyCode : 0
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self else { return false }
-                if let picture = self.fullPicture, picture.isKeyWindow || windowNumber == picture.windowNumber {
-                    return down && picture.take(key, code: code, held: held)
-                }
-                guard windowNumber == self.window?.windowNumber else { return false }
-                if let palette = self.palette { return down && palette.take(key, event: event) }
-                if key == "cmd+k", self.binding(key) == nil {
-                    if !held { self.togglePalette() }
-                    return true
-                }
-                if self.welcome.take(key, held: held) { return true }
-                if self.mediaPanel.takeFootageKey(key, held: held) { return true }
-                if escape, self.cancelHeld() || self.timeline.dragStarted && self.timeline.drag != nil && self.timeline.cancelDrag() { return true }
-                guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
-                if held, self.takesOnce(key) { return true }
-                if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
-                if (self.window?.firstResponder as? TakesKeys)?.takes(key) == true { return false }
-                if self.place.showsPicture, self.project != nil, self.shuttle.take(self.binding(key), code: code, held: held) { return true }
-                if escape, self.here == .edit, self.timeline.cancelDrag() { return true }
-                if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
-                return self.handleKey(key)
+                return self.pressed(key, event)
             }
             return handled ? nil : event
         }
     }
 
     /// Escape: gives up the control the mouse holds. False when it holds none.
-    private func cancelHeld() -> Bool {
+    func cancelHeld() -> Bool {
         guard let held = window?.contentView.flatMap({ PanelFocus.held(in: $0) }) else { return false }
         held.cancelDrag()
         return true
@@ -615,12 +649,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func binding(_ key: String) -> Keymap.Binding? {
-        runtime.keymap.current.bindings.first { Keymap.normalize($0.key) == Keymap.normalize(key) }
+        runtime.keymap.current.binding(key: key)
     }
 
     /// Going to another place works while something is being typed, too.
-    private func isPlaceKey(_ key: String) -> Bool {
-        key.contains("cmd") && runtime.keymap.current.bindings.contains { $0.tool == "ui.place" && Keymap.normalize($0.key) == key }
+    func isPlaceKey(_ key: String) -> Bool {
+        key.contains("cmd") && binding(key)?.tool == "ui.place"
     }
 
     nonisolated static func keyString(_ e: NSEvent) -> String {
@@ -633,7 +667,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let special: [UInt16: String] = [49: "space", 123: "left", 124: "right", 125: "down", 126: "up",
                                          115: "home", 119: "end", 51: "delete", 117: "forwarddelete",
                                          36: "return", 76: "return", 53: "escape", 48: "tab", 116: "pageup", 121: "pagedown"]
-        parts.append(special[e.keyCode] ?? (e.charactersIgnoringModifiers ?? "").lowercased())
+        parts.append(special[e.keyCode] ?? (e.characters(byApplyingModifiers: []) ?? e.charactersIgnoringModifiers ?? "").lowercased())
         return parts.joined(separator: "+")
     }
 
@@ -645,11 +679,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Cutting takes the clips out, so it counts only where taking out does. Held down it cuts once.
     @objc func cut(_ sender: Any?) {
         if let e = NSApp.currentEvent, e.type == .keyDown, e.isARepeat { return }
-        if keyCounts("clip.remove") { cutClips() }
+        if takesCommands(), keyCounts("clip.remove") { cutClips() }
     }
     @objc func paste(_ sender: Any?) { edit("ui.paste", nil) }
     override func selectAll(_ sender: Any?) { edit("ui.select", .object(["ids": .string("$all")])) }
-    private func edit(_ tool: String, _ args: JSONValue?) { if keyCounts(tool) { runBinding(tool: tool, args: args) } }
+    private func edit(_ tool: String, _ args: JSONValue?) { if takesCommands(), keyCounts(tool) { runBinding(tool: tool, args: args) } }
 
     /// Says something for a few seconds, with a button when there is something to do about it.
     func show(_ text: String, button: (String, () -> Void)? = nil) {

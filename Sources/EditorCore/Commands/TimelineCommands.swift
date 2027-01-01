@@ -24,7 +24,7 @@ private let tracksParameters = [
 
 public struct SplitAt: EditorCommand {
     public static let name = "timeline.split"
-    public static let spec = CommandSpec("Split clips at a time (Cmd+B).", [
+    public static let spec = CommandSpec(short: "split clip", badge: "Split", "Split clips at a time (Cmd+B).", [
         Parameter("time", .seconds, "Timeline time", required: true),
     ] + tracksParameters)
 
@@ -58,7 +58,7 @@ public struct DeleteToClipEdge: EditorCommand {
     public enum Side: String, Codable, Sendable, CaseIterable { case left, right }
 
     public static let name = "timeline.deleteToEdge"
-    public static let spec = CommandSpec("Delete from a time to the start (left, key Q) or end (right, key W) of the clip under it, and close the gap.", [
+    public static let spec = CommandSpec(short: "trim to edge", badge: "Delete", "Delete from a time to the start (left, key Q) or end (right, key W) of the clip under it, and close the gap.", [
         Parameter("time", .seconds, "Timeline time, usually the playhead", required: true),
         Parameter("side", .oneOf(Side.allCases.map(\.rawValue)), "left or right", required: true),
         Parameter("track", .id, "Track id; default the main track"),
@@ -101,7 +101,7 @@ public struct DeleteToClipEdge: EditorCommand {
 
 public struct DeleteRange: EditorCommand {
     public static let name = "timeline.deleteRange"
-    public static let spec = CommandSpec("Delete everything in a time range, splitting clips at its edges. The gap closes by default.", [
+    public static let spec = CommandSpec(short: "delete range", badge: "Delete", "Delete everything in a time range, splitting clips at its edges. The gap closes by default.", [
         Parameter("start", .seconds, "Range start", required: true),
         Parameter("end", .seconds, "Range end", required: true),
         Parameter("ripple", .boolean, "Close the gap; default true"),
@@ -139,7 +139,7 @@ public struct DeleteRange: EditorCommand {
 
 public struct CloseGaps: EditorCommand {
     public static let name = "timeline.closeGaps"
-    public static let spec = CommandSpec("Move clips left so a track has no empty spaces, starting at zero.", [
+    public static let spec = CommandSpec(short: "close gaps", badge: "Close gaps", "Move clips left so a track has no empty spaces, starting at zero.", [
         Parameter("track", .id, "Track id; default the main track"),
     ])
 

@@ -19,7 +19,8 @@ final class TopRow: NSView {
         search.image = Theme.symbol("magnifyingglass", 15, .medium, "Command palette")
         search.side = 28
         search.look = .bare
-        search.toolTip = "Command palette (⌘K)"
+        search.allowsTab = true
+        search.setAccessibilityLabel("Command palette")
         search.target = NSApp.delegate
         search.action = #selector(AppDelegate.showPalette(_:))
         let row = NSStackView(views: [project, versions, space, agent, search, places])

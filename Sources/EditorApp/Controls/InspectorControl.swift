@@ -76,9 +76,9 @@ enum ControlDraw {
 
     /// Draws an amber focus outline when a custom control is first responder.
     static func focusRing(in rect: NSRect, radius: CGFloat) {
-        Theme.you.withAlphaComponent(0.9).setStroke()
-        let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: radius, yRadius: radius)
-        path.lineWidth = 1.5
+        FocusRing.color.setStroke()
+        let path = NSBezierPath(roundedRect: rect.insetBy(dx: FocusRing.width / 2, dy: FocusRing.width / 2), xRadius: radius, yRadius: radius)
+        path.lineWidth = FocusRing.width
         path.stroke()
     }
 
@@ -123,7 +123,6 @@ enum ControlDraw {
 
     /// True when the control currently owns keyboard focus in its window.
     static func isFocused(_ view: NSView) -> Bool {
-        guard let window = view.window, window.isKeyWindow else { return false }
-        return window.firstResponder === view
+        FocusRing.isFocused(view)
     }
 }

@@ -40,7 +40,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         scroll.scrollerStyle = .overlay
         let title = NSTextField(labelWithString: "History")
         (title.font, title.textColor) = (Theme.heading, Theme.text)
-        let note = NSTextField(labelWithString: "Redo (⇧⌘Z) brings back what was undone.")
+        refreshNote()
         for l in [note, empty] { (l.font, l.textColor) = (Theme.small, Theme.quiet) }
         for v in [title, scroll, note, empty] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -58,6 +58,12 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private let note = NSTextField(labelWithString: "")
+    func refreshNote() {
+        let redo = (NSApp.delegate as? AppDelegate)?.tooltip("Redo", tool: "history.redo", args: .object(["whole": .bool(true)])) ?? "Redo"
+        note.stringValue = redo + " brings back what was undone."
+    }
 
     private static let read = ISO8601DateFormatter()
     private static let clock: DateFormatter = { let d = DateFormatter(); d.timeStyle = .short; return d }()
@@ -88,8 +94,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         }
         let new = (r["changes"]?.arrayValue ?? []).reversed().map { c in
             let op = c["op"]?.stringValue ?? "", commands = (c["commands"]?.arrayValue ?? []).compactMap(\.stringValue)
-            let said = Self.words(commands, { owner.runtime.tool($0)?.summary }).full
-            let what = c["title"]?.stringValue.map { said.isEmpty ? $0 : "\($0): \(said)" } ?? said
+            let what = HistoryWords.rowText(commands: commands, title: c["title"]?.stringValue)
             return Row(revision: Int(c["revision"]?.doubleValue ?? 0), op: op,
                        at: c["at"]?.stringValue.flatMap { Self.read.date(from: $0) }.map { Self.clock.string(from: $0) } ?? "",
                        agent: c["by"]?.stringValue == "agent" ? c["agent"]?.stringValue ?? "Agent" : nil,
@@ -103,34 +108,6 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     struct Words: Equatable { let short: String, full: String }
 
-    /// Keep the command's own description for History and the spoken label.
-    /// The pill has room for a verb or a short name.
-    private static let actions = [
-        "clip.add": "Place", "clip.move": "Move", "clip.trim": "Trim", "clip.slip": "Slip", "clip.slide": "Slide", "clip.remove": "Remove",
-        "clip.replaceMedia": "Replace", "clip.duplicate": "Duplicate", "clip.copyTo": "Copy", "clip.paste": "Paste", "clip.nudge": "Nudge",
-        "clip.reorder": "Reorder", "clip.detachAudio": "Detach audio", "clip.freezeFrame": "Freeze",
-        "clip.setSpeed": "Speed", "clip.setAudio": "Audio", "clip.setTransform": "Transform", "clip.setMask": "Mask",
-        "clip.setAnchor": "Anchor", "clip.setKeyframes": "Keyframes", "clip.removeKeyframes": "Keyframes",
-        "timeline.split": "Split", "timeline.deleteToEdge": "Delete", "timeline.deleteRange": "Delete",
-        "timeline.closeGaps": "Close gaps", "timeline.setJoinFades": "Fades",
-        "project.setAccent": "Accent", "project.setSettings": "Settings",
-        "media.add": "Media", "media.setPath": "Relink", "media.setMatte": "Matte", "media.remove": "Media",
-        "media.setCredit": "Credit", "media.putInput": "Color", "media.mark": "Mark",
-        "track.add": "Track", "track.remove": "Track", "track.reorder": "Track", "track.set": "Track",
-        "marker.add": "Marker", "marker.remove": "Marker", "marker.set": "Marker",
-        "layer.put": "Layer", "layer.setParams": "Layer", "layer.linkParam": "Layer",
-        "cover.put": "Cover", "cover.add": "Cover", "cover.pin": "Cover", "cover.unpin": "Cover",
-        "cover.update": "Cover", "cover.remove": "Cover", "cover.show": "Cover",
-        "plan.add": "Plan", "plan.update": "Plan", "plan.move": "Plan", "plan.remove": "Plan",
-        "plan.attach": "Plan", "plan.detach": "Plan", "plan.accept": "Plan", "plan.target": "Plan",
-        "comment.add": "Comment", "comment.reply": "Reply", "comment.update": "Comment", "comment.remove": "Comment",
-        "version.add": "Version", "version.switch": "Version", "version.rename": "Version", "version.remove": "Version",
-        "transcript.add": "Transcript", "transcript.remove": "Transcript",
-        "look.create": "Grade", "look.update": "Grade", "look.put": "Grade", "look.putLUT": "Grade",
-        "look.assign": "Grade", "look.remove": "Grade", "look.addPickedColor": "Grade",
-        "look.updatePickedColor": "Grade", "look.removePickedColor": "Grade",
-        "effect.put": "Effect", "effect.remove": "Effect", "effect.reorder": "Effect",
-    ]
     static func words(_ commands: [String], _ summary: (String) -> String?) -> Words {
         var said: [(text: String, count: Int)] = []
         for c in commands {
@@ -139,7 +116,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
             if let i = said.firstIndex(where: { $0.text == text }) { said[i].count += 1 } else { said.append((text, 1)) }
         }
         let full = said.map { $0.count > 1 ? "\($0.text) (\($0.count))" : $0.text }.joined(separator: ", ")
-        let verb = commands.first.flatMap { actions[$0] } ?? "Edit"
+        let verb = commands.first.flatMap { CommandRegistry.type(named: $0)?.spec.badge } ?? "Edit"
         return Words(short: said.count > 1 ? "Batch" : verb, full: full)
     }
 
@@ -197,7 +174,7 @@ final class HistoryRow: NSView, Hovering {
         mark.contentTintColor = r.agent == nil ? Theme.you : Theme.agent
         arrow.image = Theme.symbol("arrow.uturn.backward", 11, .medium)
         arrow.contentTintColor = Theme.quiet
-        arrow.toolTip = "Go back to here"
+        if !isNow { arrow.toolTip = "Go back to here" }
         let who = NSTextField(labelWithString: (r.agent ?? "You") + " · " + r.at + (isNow ? " · now" : ""))
         (what.font, what.textColor, what.lineBreakMode, what.toolTip) = (Theme.body, Theme.text, .byTruncatingTail, r.what)
         (who.font, who.textColor, who.lineBreakMode) = (Theme.small, Theme.quiet, .byTruncatingTail)
@@ -206,8 +183,11 @@ final class HistoryRow: NSView, Hovering {
         back.look = .onLit
         back.setContentHuggingPriority(.required, for: .horizontal)
         back.setContentCompressionResistancePriority(.required, for: .horizontal)
-        back.target = self
-        back.action = #selector(pressed)
+        back.isEnabled = !isNow
+        if !isNow {
+            back.target = self
+            back.action = #selector(pressed)
+        }
         for v in [mark, what, who, arrow, back] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
@@ -222,9 +202,9 @@ final class HistoryRow: NSView, Hovering {
             back.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8), back.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(isNow ? .staticText : .button)
         setAccessibilityLabel("\(r.what), \(who.stringValue)")
-        setAccessibilityHelp("Go back to here")
+        if !isNow { setAccessibilityHelp("Go back to here") }
         restyle()
     }
 
@@ -239,7 +219,12 @@ final class HistoryRow: NSView, Hovering {
         needsDisplay = true
     }
 
-    @objc private func pressed() { go(revision) }
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if now, selector == #selector(accessibilityPerformPress) { return false }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+
+    @objc private func pressed() { if !now { go(revision) } }
     override func accessibilityPerformPress() -> Bool { if !now { go(revision) }; return !now }
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }

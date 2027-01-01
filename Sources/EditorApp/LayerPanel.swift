@@ -211,8 +211,8 @@ extension ClipInspectorView {
     private func chooseFile(for param: String, of asset: MediaAsset) {
         let panel = NSOpenPanel()
         panel.message = "The file is copied into the project."
-        guard panel.runModal() == .OK, let url = panel.url else { return rebuild() }
         Task {
+            guard await Sheets.run(panel, on: self.window, about: owner) == .OK, let url = panel.url else { return rebuild() }
             guard let editor = owner?.runtime.editor else { return }
             do {
                 var c = LayerEdit.Change()

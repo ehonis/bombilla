@@ -10,6 +10,16 @@ final class Popup: NSObject, NSPopoverDelegate {
     /// Closed by the click that also pressed its button: that click must not open it again.
     private var closed = Date.distantPast
     var isShown: Bool { popover.isShown }
+    var window: NSWindow? { popover.contentViewController?.view.window }
+
+    /// AppKit can leave the parent window key while the popover edits text.
+    func cancelField() -> Bool {
+        guard isShown, let editor = window?.firstResponder as? NSTextView, !editor.hasMarkedText(),
+              let field = editor.delegate as? SoftField else { return false }
+        field.abandon()
+        close()
+        return true
+    }
 
     private let make: () -> NSView
 
@@ -19,7 +29,7 @@ final class Popup: NSObject, NSPopoverDelegate {
         super.init()
         popover.appearance = NSAppearance(named: .darkAqua)
         popover.behavior = .transient
-        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        popover.animates = !Accessibility.reduceMotion
         popover.delegate = self
     }
 
@@ -133,7 +143,7 @@ final class MenuRow: NSButton, Hovering {
 
 /// The project: its name, the picture it makes, and its file.
 @MainActor
-final class ProjectPanel: NSView {
+final class ProjectPanel: NSView, NSTextFieldDelegate {
     private unowned let owner: MainWindowController
     private let done: () -> Void
     let name = SoftField(string: ""), across = SoftField(string: ""), down = SoftField(string: ""), rate = SoftPopUp(frame: .zero, pullsDown: false)
@@ -158,7 +168,7 @@ final class ProjectPanel: NSView {
             rate.isEnabled = empty
             rate.toolTip = empty ? "Frames a second" : "Settled by the first clip. It can change while the timeline is empty"
             hdr.toolTip = "Keep the brightness of HDR footage (HLG)"
-            for c in [name, across, down] as [NSTextField] { c.target = self; c.action = #selector(changed(_:)); c.cell?.sendsActionOnEndEditing = true }
+            for c in [name, across, down] as [NSTextField] { c.delegate = self; c.target = self; c.action = #selector(changed(_:)); c.cell?.sendsActionOnEndEditing = true }
             for c in [rate, hdr] as [NSControl] { c.target = self; c.action = #selector(changed(_:)) }
             fill(p)
             func row(_ s: String, _ v: [NSView]) -> NSView {
@@ -196,6 +206,13 @@ final class ProjectPanel: NSView {
 
     /// What each field said when it was last filled in: only one that says something else was changed here.
     private var said: [ObjectIdentifier: String] = [:]
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard command == #selector(NSResponder.cancelOperation(_:)), !textView.hasMarkedText() else { return false }
+        (control as? SoftField)?.abandon()
+        done()
+        return true
+    }
+
     private var fields: [(NSControl, key: String)] { [(name, "name"), (across, "width"), (down, "height"), (rate, "frameRate"), (hdr, "dynamicRange")] }
     private func says(_ c: NSControl) -> String { c === rate ? rate.titleOfSelectedItem ?? "" : c === hdr ? (hdr.state == .on ? "hlg" : "sdr") : c.stringValue.trimmingCharacters(in: .whitespaces) }
 

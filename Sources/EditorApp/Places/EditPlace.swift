@@ -57,8 +57,8 @@ final class EditPlace: Place {
             owner?.memory.timeline = Double(lower.frame.height)
         }
         owner.playerView.overlay.onMode = { [weak self] in self?.makeRoom() }
-        for (b, symbol, tip, action) in [(libraryButton, "sidebar.left", "Media, words and comments (⌥⌘[)", #selector(MainWindowController.toggleLibrary(_:))),
-                                         (inspectorButton, "sidebar.right", "The clip's controls (⌥⌘])", #selector(MainWindowController.toggleInspector(_:)))] {
+        for (b, symbol, tip, action) in [(libraryButton, "sidebar.left", "Media, words and comments", #selector(MainWindowController.toggleLibrary(_:))),
+                                         (inspectorButton, "sidebar.right", "The clip's controls", #selector(MainWindowController.toggleInspector(_:)))] {
             b.image = Theme.symbol(symbol, 15, .regular, tip)
             b.look = .bare
             b.side = 30

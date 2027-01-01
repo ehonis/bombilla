@@ -6,7 +6,39 @@ import MediaEngine
 /// look on it. Defaults to a compact horizontal scrollable strip so sliders and
 /// curves below are never clipped; can expand into a 4-column grid.
 @MainActor
-final class LookGallery: NSView {
+final class LookGallery: NSView, TakesKeys {
+    /// The one the keyboard is on, while the gallery has it.
+    private(set) var cursor = 0 { didSet { canvas.needsDisplay = true } }
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        cursor = chosen.flatMap { names.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        canvas.hovered = nil
+        return super.resignFirstResponder()
+    }
+
+    func takes(_ key: String) -> Bool { frame_ != nil && ["left", "right", "up", "down", "space", "return"].contains(key) }
+
+    override func keyDown(with e: NSEvent) {
+        let key = Self.normalizedKey(e)
+        guard takes(key) else { return super.keyDown(with: e) }
+        let columns = layoutMode == .strip ? 1 : 4
+        guard let step = ["left": -1, "right": 1, "up": -columns, "down": columns][key] else { return canvas.use(cursor) }
+        guard (0...names.count).contains(cursor + step) else { return }
+        cursor += step
+        canvas.hovered = cursor
+        canvas.scrollToVisible(canvas.tile(cursor))
+    }
+
+    func tile(_ i: Int) -> NSRect { convert(canvas.tile(i), from: canvas) }
+
+
     /// The clip the pictures are of.
     struct Frame {
         var project: Project, clip: Clip, track: Int, at: Time, media: MediaContext
@@ -204,7 +236,7 @@ private final class LookGalleryCanvas: NSView {
     static var tileHeight: CGFloat { pictureHeight + wordsHeight }
 
     weak var owner: LookGallery?
-    private var hovered: Int? {
+    var hovered: Int? {
         didSet {
             guard hovered != oldValue else { return }
             needsDisplay = true
@@ -223,7 +255,7 @@ private final class LookGalleryCanvas: NSView {
 
     override var isFlipped: Bool { true }
 
-    private func tile(_ i: Int) -> NSRect {
+    func tile(_ i: Int) -> NSRect {
         guard let owner else { return .zero }
         switch owner.layoutMode {
         case .strip:
@@ -263,6 +295,7 @@ private final class LookGalleryCanvas: NSView {
                 c.draw(image, in: CGRect(x: -fit.width / 2, y: -fit.height / 2, width: fit.width, height: fit.height))
                 c.restoreGState()
             }
+            if owner.cursor == i { FocusRing.draw(on: owner, in: box, radius: 7, onAccent: true) }
             if on || hovered == i {
                 let ring = NSBezierPath(roundedRect: box.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
                 (on ? Theme.you : Theme.quiet).setStroke()
@@ -287,7 +320,12 @@ private final class LookGalleryCanvas: NSView {
     override func mouseExited(with e: NSEvent) { hovered = nil }
 
     override func mouseDown(with e: NSEvent) {
-        guard let owner, let i = index(at: convert(e.locationInWindow, from: nil)) else { return }
+        guard let i = index(at: convert(e.locationInWindow, from: nil)) else { return }
+        use(i)
+    }
+
+    func use(_ i: Int) {
+        guard let owner, (0...owner.names.count).contains(i) else { return }
         resting?.cancel()
         tried = false
         owner.onPick?(i == 0 ? nil : owner.names[i - 1])

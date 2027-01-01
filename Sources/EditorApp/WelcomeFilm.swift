@@ -98,7 +98,8 @@ final class WelcomeFilm: NSButton, Hovering {
             icon.draw(in: NSRect(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height))
         }
         NSGraphicsContext.restoreGraphicsState()
-        if window?.firstResponder === self { ControlDraw.focusRing(in: rect.insetBy(dx: -2, dy: -2), radius: Theme.cardRadius) }
+        Accessibility.strokeControl(shape)
+        if FocusRing.isFocused(self) { FocusRing.draw(on: self, in: rect.insetBy(dx: -2, dy: -2), radius: Theme.cardRadius) }
         else if hovered || isHighlighted { Theme.you.setStroke(); shape.lineWidth = 2; shape.stroke() }
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail

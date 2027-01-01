@@ -4,6 +4,10 @@ import EditorCore
 extension PlanBoard {
     override func isAccessibilityElement() -> Bool { true }
 
+    override func accessibilitySelectedChildren() -> [Any]? {
+        (accessibilityChildren() as? [PlanElement])?.filter { $0.isAccessibilitySelected() }
+    }
+
     override func accessibilityChildren() -> [Any]? {
         var kept: [PlanElement.Key: PlanElement] = [:]
         var children: [PlanElement] = []
@@ -94,6 +98,58 @@ final class PlanElement: NSAccessibilityElement {
             view.window?.makeFirstResponder(view)
             owner.planPanel.show(card: card.id)
             if check { view.tick(card) }
+            return true
+        } ?? false
+    }
+}
+
+extension PlanStrip {
+    override func accessibilityChildren() -> [Any]? {
+        var kept: [EntityID: StripCard] = [:]
+        let cards = plan.rows.map { row in
+            let id = row.card.id
+            let item = spoken[id] ?? StripCard(id, in: self)
+            kept[id] = item
+            return item
+        }
+        spoken = kept
+        return cards
+    }
+}
+
+/// Like the board, the strip follows a shot by id across moves and removals.
+final class StripCard: NSAccessibilityElement {
+    private let id: EntityID
+    private weak var strip: PlanStrip?
+
+    @MainActor init(_ id: EntityID, in strip: PlanStrip) {
+        (self.id, self.strip) = (id, strip)
+        super.init()
+    }
+
+    private func ask<T: Sendable>(_ body: @MainActor (PlanStrip, PlanComparison.Row) -> T) -> T? {
+        let strip = strip, id = id
+        return MainActor.assumeIsolated {
+            guard let strip, let row = strip.plan.rows.first(where: { $0.card.id == id }) else { return nil }
+            return body(strip, row)
+        }
+    }
+
+    override func accessibilityParent() -> Any? { strip }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func isAccessibilitySelected() -> Bool { ask { $0.selected == $1.card.id } ?? false }
+    override func accessibilityLabel() -> String? {
+        ask { _, row in
+            [row.card.what.isEmpty ? "Untitled shot" : row.card.what, PlanBoard.state(row), PlanBoard.length(row)].joined(separator: ", ")
+        }
+    }
+    override func accessibilityFrame() -> NSRect {
+        ask { NSAccessibility.screenRect(fromView: $0, rect: $0.rect(of: $1)) } ?? .zero
+    }
+    override func accessibilityPerformPress() -> Bool {
+        ask { strip, row in
+            guard let owner = strip.owner, strip.window != nil else { return false }
+            owner.showPlan(card: row.card.id)
             return true
         } ?? false
     }

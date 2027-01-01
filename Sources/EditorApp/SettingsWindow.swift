@@ -82,6 +82,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         kItem.view = kStack
         tabs.addTabViewItem(kItem)
         w.contentView = tabs
+        WindowState.attach(w, name: "Settings", directory: mainWindow.runtime.editor.settings.directory)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -155,37 +156,28 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     // MARK: settings
 
-    /// Asks for a text and returns it, or nil when cancelled.
-    private func ask(_ title: String, _ info: String, _ value: String) -> String? {
-        let a = NSAlert()
-        a.messageText = title
-        a.informativeText = info
-        let field = NSTextField(string: value)
-        field.frame = NSRect(x: 0, y: 0, width: 360, height: 24)
-        a.accessoryView = field
-        a.addButton(withTitle: "OK")
-        a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = field
-        return a.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+    /// Asks for a text in a sheet on this window and returns it, or nil when cancelled.
+    private func ask(_ title: String, _ info: String, _ value: String) async -> String? {
+        await Sheets.askText(title, info: info, value: value, on: window)
     }
 
     @objc private func editSetting() {
         let i = settingsTable.clickedRow >= 0 ? settingsTable.clickedRow : settingsTable.selectedRow
         guard i >= 0, i < shown.count, let mainWindow else { return }
         let (key, old) = shown[i]
-        guard let input = ask("Change \(key)", "Same type as now: number, true/false, text, or JSON for a list.", Self.text(old)) else { return }
-        let value: JSONValue
-        switch old {
-        case .number:
-            guard let n = Double(input.trimmingCharacters(in: .whitespaces)) else { mainWindow.show("\(key) needs a number"); return }
-            value = .number(n)
-        case .bool: value = .bool(["true", "yes", "1", "on"].contains(input.lowercased().trimmingCharacters(in: .whitespaces)))
-        case .string: value = .string(input)
-        default:
-            guard let v = try? JSONValue.parse(Data(input.utf8)) else { mainWindow.show("\(key) needs JSON"); return }
-            value = v
-        }
         Task {
+            guard let input = await ask("Change \(key)", "Same type as now: number, true/false, text, or JSON for a list.", Self.text(old)) else { return }
+            let value: JSONValue
+            switch old {
+            case .number:
+                guard let n = Double(input.trimmingCharacters(in: .whitespaces)) else { mainWindow.show("\(key) needs a number"); return }
+                value = .number(n)
+            case .bool: value = .bool(["true", "yes", "1", "on"].contains(input.lowercased().trimmingCharacters(in: .whitespaces)))
+            case .string: value = .string(input)
+            default:
+                guard let v = try? JSONValue.parse(Data(input.utf8)) else { mainWindow.show("\(key) needs JSON"); return }
+                value = v
+            }
             await mainWindow.runTool("settings.set", .object(["key": .string(key), "value": value]))
             reload()
         }
@@ -198,36 +190,38 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         return i >= 0 && i < bindings.count ? bindings[i] : nil
     }
 
-    private func setBinding(_ key: String, _ tool: String?, _ args: JSONValue?) async {
+    /// False when the key was refused.
+    @discardableResult
+    private func setBinding(_ key: String, _ tool: String?, _ args: JSONValue?) async -> Bool {
         var a: [String: JSONValue] = ["key": .string(key)]
         if let tool { a["tool"] = .string(tool) }
         if let args { a["args"] = args }
-        await mainWindow?.runTool("keymap.set", .object(a))
+        return await mainWindow?.callTool("keymap.set", .object(a)) != nil
     }
 
     @objc private func changeKey() {
-        guard let b = pickedBinding,
-              let key = ask("New key for \(b.tool)", "For example cmd+b, q, shift+left, cmd+shift+z.", b.key)?.trimmingCharacters(in: .whitespaces),
-              !key.isEmpty, Keymap.normalize(key) != Keymap.normalize(b.key) else { return }
+        guard let b = pickedBinding else { return }
         Task {
-            await setBinding(key, b.tool, b.args)
-            await setBinding(b.key, nil, nil)
+            guard let key = await ask("New key for \(b.tool)", "For example cmd+b, q, shift+left, cmd+shift+z.", b.key)?.trimmingCharacters(in: .whitespaces),
+                  !key.isEmpty, Keymap.normalize(key) != Keymap.normalize(b.key) else { return }
+            // A refused key leaves the one it had.
+            if await setBinding(key, b.tool, b.args) { await setBinding(b.key, nil, nil) }
             reload()
             (NSApp.delegate as? AppDelegate)?.refreshMenuKeys()
         }
     }
 
     @objc private func addBinding() {
-        guard let key = ask("Key", "For example ctrl+m or shift+s.", "")?.trimmingCharacters(in: .whitespaces), !key.isEmpty,
-              let tool = ask("Tool for \(key)", "A tool name, for example timeline.split or clip.setSpeed.", "")?.trimmingCharacters(in: .whitespaces), !tool.isEmpty,
-              let argsText = ask("Arguments", "JSON object, may use $playhead, $selection, $selectedTracks, $copied, $all. Leave empty for none.", "")
-        else { return }
-        var args: JSONValue?
-        if !argsText.trimmingCharacters(in: .whitespaces).isEmpty {
-            guard let v = try? JSONValue.parse(Data(argsText.utf8)) else { mainWindow?.show("the arguments are not JSON"); return }
-            args = v
-        }
         Task {
+            guard let key = await ask("Key", "For example ctrl+m or shift+s.", "")?.trimmingCharacters(in: .whitespaces), !key.isEmpty,
+                  let tool = await ask("Tool for \(key)", "A tool name, for example timeline.split or clip.setSpeed.", "")?.trimmingCharacters(in: .whitespaces), !tool.isEmpty,
+                  let argsText = await ask("Arguments", "JSON object, may use $playhead, $selection, $selectedTracks, $copied, $all. Leave empty for none.", "")
+            else { return }
+            var args: JSONValue?
+            if !argsText.trimmingCharacters(in: .whitespaces).isEmpty {
+                guard let v = try? JSONValue.parse(Data(argsText.utf8)) else { mainWindow?.show("the arguments are not JSON"); return }
+                args = v
+            }
             await setBinding(key, tool, args)
             reload()
             (NSApp.delegate as? AppDelegate)?.refreshMenuKeys()

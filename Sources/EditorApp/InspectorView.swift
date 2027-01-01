@@ -659,9 +659,18 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     /// The clip's look, made first if it has none: for what is not one command (a LUT, a picked color).
-    private func ensureLook() async -> String? {
-        if let look { return look.id.raw }
-        return await makeLook()
+    private struct Target {
+        let look: String?
+        let clips: [EntityID]
+        let session: EditorSession?
+    }
+
+    private var targetLook: Target { Target(look: look?.id.raw, clips: selection, session: owner?.openSession) }
+
+    private func ensureLook(_ target: Target) async -> String? {
+        guard let owner, let session = target.session, session === owner.openSession else { return nil }
+        if let id = target.look { return id }
+        return await makeLook(target.clips)
     }
 
     /// Changes the look, as one undo step also when the clip has none yet.
@@ -693,7 +702,7 @@ final class InspectorView: NSView, HoldsControls {
         f?.value == s.doubleValue ? s.doubleValue : s.doubleValue.rounded()
     }
 
-    private func makeLook() async -> String? {
+    private func makeLook(_ selection: [EntityID]) async -> String? {
         guard let owner, !selection.isEmpty else { return nil }
         let id = "look_" + IDGenerator.newSeed()
         await owner.runTool("batch.apply", .object(["commands": .array([
@@ -740,30 +749,42 @@ final class InspectorView: NSView, HoldsControls {
         case 0: Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("normal")])) }
         case 1: Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("dlogm")])) }
         case 2:
-            guard let path = Self.chooseCube("Choose the LUT made for the camera") else { refresh(); return }
-            Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("lut"), "path": .string(path)])); refresh() }
+            Task {
+                defer { refresh() }
+                guard let path = await chooseCube("Choose the LUT made for the camera") else { return }
+                await owner?.runTool("media.setInput", .object(["media": media, "input": .string("lut"), "path": .string(path)]))
+            }
         default: break
         }
     }
 
-    private static func chooseCube(_ message: String) -> String? {
+    private func chooseCube(_ message: String) async -> String? {
         let panel = NSOpenPanel()
         panel.message = message
         panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
-        return panel.runModal() == .OK ? panel.url?.path : nil
+        return await Sheets.run(panel, on: window, about: owner) == .OK ? panel.url?.path : nil
     }
 
     @objc private func importLUT() {
-        guard !selection.isEmpty, let path = Self.chooseCube("Choose a .cube file for this look") else { return }
-        Task { await setLUT(path) }
+        let target = targetLook
+        guard !target.clips.isEmpty else { return }
+        Task {
+            guard let path = await chooseCube("Choose a .cube file for this look") else { return }
+            await setLUT(path, target)
+        }
     }
 
-    func setLUT(_ path: String?) async {
-        guard let id = await ensureLook() else { return }
+    func setLUT(_ path: String?) async { await setLUT(path, targetLook) }
+
+    private func setLUT(_ path: String?, _ target: Target) async {
+        guard let id = await ensureLook(target), owner?.openSession === target.session else { return }
         await owner?.runTool("look.setLUT", .object(["look": .string(id), "path": path.map { .string($0) } ?? .null]))
     }
 
-    @objc private func removeLUT() { Task { await setLUT(nil) } }
+    @objc private func removeLUT() {
+        let target = targetLook
+        Task { await setLUT(nil, target) }
+    }
 
     @objc private func curvePresetChosen() {
         let idx = curvePresetPopup.indexOfSelectedItem
@@ -837,7 +858,8 @@ final class InspectorView: NSView, HoldsControls {
             Task { await owner.runTool("look.assign", .object(["clips": ids])) }
         } else if lookPopup.titleOfSelectedItem == "New look" {
             look = nil
-            Task { _ = await ensureLook() }
+            let target = targetLook
+            Task { _ = await ensureLook(target) }
         } else if let id = lookPopup.selectedItem?.representedObject as? String {
             Task { await owner.runTool("look.assign", .object(["look": .string(id), "clips": ids])) }
         }
@@ -859,17 +881,18 @@ final class InspectorView: NSView, HoldsControls {
             ($0.rawValue, JSONValue.object(["hue": .number(0), "saturation": .number(0), "luminance": .number(0)]))
         }))
         Task {
-            if look.lut != nil { await setLUT(nil) }
+            if look.lut != nil { await owner?.runTool("look.setLUT", .object(["look": .string(look.id.raw), "path": .null])) }
             await owner?.runTool("look.update", .object(args))
         }
     }
 
     @objc private func pickColor() {
+        let target = targetLook
         NSColorSampler().show { [weak self] color in
             guard let self, let c = color?.usingColorSpace(.sRGB) else { return }
             let hex = String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
             Task { @MainActor in
-                guard let id = await self.ensureLook() else { return }
+                guard let id = await self.ensureLook(target) else { return }
                 await self.owner?.runTool("look.addPickedColor", .object(["look": .string(id), "color": .string(hex)]))
             }
         }
@@ -938,28 +961,16 @@ final class InspectorView: NSView, HoldsControls {
         UserDefaults.standard.set(name, forKey: Self.lastPresetKey)
     }
 
-    private func ask(_ title: String, _ value: String) -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let field = NSTextField(string: value)
-        field.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let v = field.stringValue.trimmingCharacters(in: .whitespaces)
-        return v.isEmpty ? nil : v
-    }
-
     @objc func saveProfile() {
         guard let look else { owner?.show("Change the clip's color first, then save it as a look"); return }
-        guard let name = ask("Name this look", look.name) else { return }
-        Task { await savePreset(name, replace: false) }
+        Task {
+            guard let name = await Sheets.askText("Name this look", value: look.name, on: window, about: owner) else { return }
+            await savePreset(name, replace: false, source: look)
+        }
     }
 
-    func savePreset(_ name: String, replace: Bool) async {
-        guard let look, let owner else { return }
+    func savePreset(_ name: String, replace: Bool, source: Look? = nil) async {
+        guard let look = source ?? look, let owner else { return }
         guard await owner.callTool("look.saveProfile", .object(["look": .string(look.id.raw), "name": .string(name), "replace": .bool(replace)])) != nil else { return }
         remember(name)
         refreshPresets(select: name)
@@ -967,18 +978,16 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     private func updateProfile(_ name: String) {
-        guard look != nil else { owner?.show("Select a clip whose color you changed first"); return }
-        let a = NSAlert()
-        a.messageText = "Replace \"\(name)\" with the color of this clip?"
-        a.addButton(withTitle: "Replace")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        Task { await savePreset(name, replace: true) }
+        guard let look else { owner?.show("Select a clip whose color you changed first"); return }
+        Task {
+            guard await Sheets.sure("Replace “\(name)” with the color of this clip?", "", "Replace", on: window, about: owner) else { return }
+            await savePreset(name, replace: true, source: look)
+        }
     }
 
     private func renameProfile(_ name: String) {
-        guard let owner, let new = ask("Rename the look", name), new != name else { return }
         Task {
+            guard let owner, let new = await Sheets.askText("Rename the look", value: name, on: window, about: owner), new != name else { return }
             guard await owner.callTool("look.renameProfile", .object(["name": .string(name), "newName": .string(new)])) != nil else { return }
             remember(new)
             refreshPresets(select: new)
@@ -986,13 +995,10 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     private func deleteProfile(_ name: String) {
-        let a = NSAlert()
-        a.messageText = "Move the look \"\(name)\" to the Trash?"
-        a.informativeText = "Clips that use it keep their color."
-        a.addButton(withTitle: "Move to Trash")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        Task { await deletePreset(name) }
+        Task {
+            guard await Sheets.sure("Move the look “\(name)” to the Trash?", "Clips that use it keep their color.", "Move to Trash", on: window, about: owner) else { return }
+            await deletePreset(name)
+        }
     }
 
     func deletePreset(_ name: String) async {

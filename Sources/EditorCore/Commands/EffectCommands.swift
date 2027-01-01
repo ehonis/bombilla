@@ -22,7 +22,7 @@ extension Project {
 /// against the plug-in first.
 public struct PutEffect: EditorCommand {
     public static let name = "effect.put"
-    public static let spec = CommandSpec("Add or replace an effect instance on a clip.", [
+    public static let spec = CommandSpec(short: "update effect", badge: "Effect", "Add or replace an effect instance on a clip.", [
         Parameter("clip", .id, "Clip id", required: true),
         Parameter("instance", .object, "The effect instance", required: true),
         Parameter("index", .integer, "Position in the clip's effect list for a new instance; default last"),
@@ -62,7 +62,7 @@ public struct PutEffect: EditorCommand {
 
 public struct RemoveEffect: EditorCommand {
     public static let name = "effect.remove"
-    public static let spec = CommandSpec("Remove an effect from a clip.", [
+    public static let spec = CommandSpec(short: "remove effect", badge: "Effect", "Remove an effect from a clip.", [
         Parameter("clip", .id, "Clip id", required: true),
         Parameter("effect", .id, "Effect instance id (from clip.get)", required: true),
     ])
@@ -83,7 +83,7 @@ public struct RemoveEffect: EditorCommand {
 
 public struct ReorderEffect: EditorCommand {
     public static let name = "effect.reorder"
-    public static let spec = CommandSpec("Move an effect to another place in its clip's list; effects run first to last.", [
+    public static let spec = CommandSpec(short: "reorder effect", badge: "Effect", "Move an effect to another place in its clip's list; effects run first to last.", [
         Parameter("clip", .id, "Clip id", required: true),
         Parameter("effect", .id, "Effect instance id", required: true),
         Parameter("index", .integer, "New position, 0 is first", required: true),
@@ -125,7 +125,7 @@ private func sourceTime(_ t: Time, clip c: Clip, project p: Project, parameter: 
 
 public struct SetKeyframes: EditorCommand {
     public static let name = "clip.setKeyframes"
-    public static let spec = CommandSpec("Replace the keyframes of one transform property of a clip, for zoom and moves. An empty list removes the animation and the clip's fixed transform applies again. With merge, only the given ones change.", [
+    public static let spec = CommandSpec(short: "set keyframes", badge: "Keyframes", "Replace the keyframes of one transform property of a clip, for zoom and moves. An empty list removes the animation and the clip's fixed transform applies again. With merge, only the given ones change.", [
         Parameter("clip", .id, "Clip id", required: true),
         Parameter("property", .oneOf(KeyframeProperty.allCases.map(\.rawValue)), "x and y: center as a fraction of the canvas; scale: 1 is the fitted size; rotation: degrees clockwise; opacity: 0 to 1", required: true),
         Parameter("keyframes", .array(.object), "[{\"time\", \"value\", \"easing\"}]: time in seconds (timeline time unless timeBase is source), easing linear, ease (default) or hold toward the next keyframe", required: true),
@@ -182,7 +182,7 @@ public struct SetKeyframes: EditorCommand {
 
 public struct RemoveKeyframes: EditorCommand {
     public static let name = "clip.removeKeyframes"
-    public static let spec = CommandSpec("Remove a clip's keyframes, for one property or all, optionally only between two times.", [
+    public static let spec = CommandSpec(short: "remove keyframes", badge: "Keyframes", "Remove a clip's keyframes, for one property or all, optionally only between two times.", [
         Parameter("clip", .id, "Clip id", required: true),
         Parameter("property", .oneOf(KeyframeProperty.allCases.map(\.rawValue)), "Only this property; default all"),
         Parameter("from", .seconds, "Only keyframes at or after this time"),

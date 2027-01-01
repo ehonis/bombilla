@@ -15,7 +15,7 @@ extension Project {
 
 public struct SetClipSpeed: EditorCommand {
     public static let name = "clip.setSpeed"
-    public static let spec = CommandSpec("Change clip speed; the voice keeps its pitch. The clip's length changes and, on the main track, later clips move with it.", [
+    public static let spec = CommandSpec(short: "change speed", badge: "Speed", "Change clip speed; the voice keeps its pitch. The clip's length changes and, on the main track, later clips move with it.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("speed", .number, "1 is normal, 1.22 is 22% faster", required: true),
         Parameter("ripple", .boolean, "Move later clips by the change in length; default true on the main track"),
@@ -64,7 +64,7 @@ public struct SetClipSpeed: EditorCommand {
 
 public struct SetClipAudio: EditorCommand {
     public static let name = "clip.setAudio"
-    public static let spec = CommandSpec("Set the sound of clips: gain, mute, fade in and fade out.", [
+    public static let spec = CommandSpec(short: "adjust sound", badge: "Audio", "Set the sound of clips: gain, mute, fade in and fade out.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("gainDB", .number, "Gain in dB, -60 to +24; 0 leaves the level as recorded"),
         Parameter("muted", .boolean, "Silence the clip"),
@@ -105,7 +105,7 @@ public struct SetClipAudio: EditorCommand {
 
 public struct SetClipTransform: EditorCommand {
     public static let name = "clip.setTransform"
-    public static let spec = CommandSpec("Place clips' pictures on the canvas: position, scale, rotation, fit, crop and opacity. Omitted values stay as they are.", [
+    public static let spec = CommandSpec(short: "adjust transform", badge: "Transform", "Place clips' pictures on the canvas: position, scale, rotation, fit, crop and opacity. Omitted values stay as they are.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("x", .number, "Center across the canvas, 0 left edge to 1 right edge; 0.5 is centered"),
         Parameter("y", .number, "Center down the canvas, 0 top to 1 bottom; 0.5 is centered"),
@@ -163,7 +163,7 @@ public struct SetClipTransform: EditorCommand {
 
 public struct SetJoinFades: EditorCommand {
     public static let name = "timeline.setJoinFades"
-    public static let spec = CommandSpec("Set the short sound fade on each side of every cut between touching clips on a track, so cuts do not click. Zero turns it off.", [
+    public static let spec = CommandSpec(short: "set join fades", badge: "Fades", "Set the short sound fade on each side of every cut between touching clips on a track, so cuts do not click. Zero turns it off.", [
         Parameter("duration", .seconds, "Fade length on each side, 0 to 1 s; the production flow uses 0.05", required: true),
         Parameter("track", .id, "Track id; default the main track"),
     ])

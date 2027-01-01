@@ -36,7 +36,7 @@ extension Project {
 
 public struct AddClip: EditorCommand {
     public static let name = "clip.add"
-    public static let spec = CommandSpec("Place part of a media file on a track.", [
+    public static let spec = CommandSpec(short: "add clip", badge: "Place", "Place part of a media file on a track.", [
         Parameter("track", .id, "Track id", required: true),
         Parameter("asset", .id, "Media asset id", required: true),
         Parameter("start", .seconds, "Timeline time; default is the end of the track"),
@@ -97,7 +97,7 @@ public struct AddClip: EditorCommand {
 
 public struct MoveClip: EditorCommand {
     public static let name = "clip.move"
-    public static let spec = CommandSpec("Move a clip, or several that keep their distances, to another time or track.", [
+    public static let spec = CommandSpec(short: "move clip", badge: "Move", "Move a clip, or several that keep their distances, to another time or track.", [
         Parameter("id", .id, "Clip id", required: true),
         Parameter("start", .seconds, "New timeline start", required: true),
         Parameter("track", .id, "Target track; default the clip's own track"),
@@ -178,7 +178,7 @@ public struct TrimClip: EditorCommand {
     public enum Edge: String, Codable, Sendable, CaseIterable { case start, end }
 
     public static let name = "clip.trim"
-    public static let spec = CommandSpec("Trim or extend a clip at its start or end, to a time or by an amount. Extending shows more of the file, when there is more. ripple pushes or pulls the later clips on the track, so use it to make a clip longer in a full track; roll moves the cut between two touching clips. Speed is kept.", [
+    public static let spec = CommandSpec(short: "trim clip", badge: "Trim", "Trim or extend a clip at its start or end, to a time or by an amount. Extending shows more of the file, when there is more. ripple pushes or pulls the later clips on the track, so use it to make a clip longer in a full track; roll moves the cut between two touching clips. Speed is kept.", [
         Parameter("id", .id, "Clip id", required: true),
         Parameter("edge", .oneOf(Edge.allCases.map(\.rawValue)), "start or end", required: true),
         Parameter("time", .seconds, "Timeline time for that edge (as the timeline is now). Give time or by"),
@@ -289,7 +289,7 @@ extension Project {
 
 public struct SlipClip: EditorCommand {
     public static let name = "clip.slip"
-    public static let spec = CommandSpec("Shift which part of the file a clip shows, keeping its place and length on the timeline.", [
+    public static let spec = CommandSpec(short: "slip clip", badge: "Slip", "Shift which part of the file a clip shows, keeping its place and length on the timeline.", [
         Parameter("id", .id, "Clip id", required: true),
         Parameter("by", .seconds, "Source seconds to shift; negative moves earlier in the file", required: true),
     ])
@@ -314,7 +314,7 @@ public struct SlipClip: EditorCommand {
 
 public struct RemoveClips: EditorCommand {
     public static let name = "clip.remove"
-    public static let spec = CommandSpec("Remove clips. On the main track the gap closes by default.", [
+    public static let spec = CommandSpec(short: "delete clips", badge: "Remove", "Remove clips. On the main track the gap closes by default.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("ripple", .boolean, "Close the gap; default true on the main track, false elsewhere"),
     ])
@@ -339,7 +339,7 @@ public struct RemoveClips: EditorCommand {
 
 public struct ReplaceClipMedia: EditorCommand {
     public static let name = "clip.replaceMedia"
-    public static let spec = CommandSpec("Show another media file in a clip, keeping its place, length and source range.", [
+    public static let spec = CommandSpec(short: "replace clip", badge: "Replace", "Show another media file in a clip, keeping its place, length and source range.", [
         Parameter("id", .id, "Clip id", required: true),
         Parameter("asset", .id, "New media asset id", required: true),
     ])
@@ -365,7 +365,7 @@ public struct ReplaceClipMedia: EditorCommand {
 
 public struct DuplicateClips: EditorCommand {
     public static let name = "clip.duplicate"
-    public static let spec = CommandSpec("Copy clips. Each copy goes right after its original and later clips move to make room.", [
+    public static let spec = CommandSpec(short: "duplicate clips", badge: "Duplicate", "Copy clips. Each copy goes right after its original and later clips move to make room.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
     ])
 

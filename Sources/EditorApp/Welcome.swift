@@ -57,8 +57,6 @@ final class Welcome: NSView {
             addSubview(b)
         }
         open.look = .bare
-        new.toolTip = "New film (⌘N)"
-        open.toolTip = "Open project (⌘O)"
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -87,22 +85,18 @@ final class Welcome: NSView {
         needsDisplay = true
     }
 
-    /// Keep the starts and covers reachable even when macOS skips
-    /// buttons in the key view loop.
-    func take(_ key: String, held: Bool) -> Bool {
-        guard !isHidden, let window, !(window.firstResponder is NSText) else { return false }
+    /// Walk the covers and starts in reading order. On a fresh window
+    /// AppKit's key loop can still lead back into the same group.
+    func take(_ key: String) -> Bool {
+        guard !isHidden, key == "tab" || key == "shift+tab", let window else { return false }
         let buttons: [NSButton] = covers + [new, plan, footage, open]
-        let index = buttons.firstIndex { $0 === window.firstResponder }
-        if key == "tab" || key == "shift+tab" {
-            let next = key == "tab" ? (index ?? -1) + 1 : (index ?? 0) - 1
-            window.makeFirstResponder(buttons[(next + buttons.count) % buttons.count])
-            return true
-        }
-        if let index, key == "space" || key == "return" {
-            if !held { buttons[index].performClick(nil) }
-            return true
-        }
-        return false
+        guard let index = buttons.firstIndex(where: { $0 === window.firstResponder }) else { return false }
+        let next = index + (key == "tab" ? 1 : -1)
+        if buttons.indices.contains(next) { return window.makeFirstResponder(buttons[next]) }
+        let neighbor = next < 0 ? buttons[index].previousValidKeyView : buttons[index].nextValidKeyView
+        if let neighbor, !neighbor.isDescendant(of: self) { return window.makeFirstResponder(neighbor) }
+        guard let owner else { return false }
+        return window.makeFirstResponder(next < 0 ? owner.topRow.search : owner.rail)
     }
 
     func findCard() {

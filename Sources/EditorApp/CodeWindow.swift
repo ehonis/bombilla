@@ -108,8 +108,7 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
             all.topAnchor.constraint(equalTo: w.contentView!.topAnchor), all.bottomAnchor.constraint(equalTo: w.contentView!.bottomAnchor),
             bar.widthAnchor.constraint(equalTo: all.widthAnchor), split.widthAnchor.constraint(equalTo: all.widthAnchor),
         ])
-        split.setPosition(210, ofDividerAt: 0)
-        w.center()
+        WindowState.attach(w, name: "Code", directory: main.runtime.editor.settings.directory, split: split, defaultSplitPosition: 210)
         update()
     }
 
@@ -261,10 +260,12 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.message = "Files are copied into the project: scripts, pictures, fonts, libraries."
-        guard panel.runModal() == .OK, let editor = main?.runtime.editor else { return }
-        var c = LayerEdit.Change()
-        do { for u in panel.urls { c.files[u.lastPathComponent] = .some(try Data(contentsOf: u)) } } catch { return complain(error) }
-        write(c, editor)
+        Task {
+            guard await Sheets.run(panel, on: self.window, about: main) == .OK, let editor = main?.runtime.editor else { return }
+            var c = LayerEdit.Change()
+            do { for u in panel.urls { c.files[u.lastPathComponent] = .some(try Data(contentsOf: u)) } } catch { return complain(error) }
+            write(c, editor)
+        }
     }
 
     @objc private func removeFile() {
@@ -294,7 +295,7 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         a.messageText = "Save the changes to this code?"
         a.informativeText = window?.title ?? ""
         for t in ["Save", "Cancel", "Don't Save"] { a.addButton(withTitle: t) }
-        switch a.runModal() {
+        switch await Sheets.run(a, on: window) {
         case .alertFirstButtonReturn: return await saveNow()
         case .alertSecondButtonReturn: return false
         default:

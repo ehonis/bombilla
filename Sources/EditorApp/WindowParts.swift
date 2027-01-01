@@ -12,8 +12,7 @@ final class PlayButton: NSButton, Hovering {
     override var isFlipped: Bool { true }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
     override var intrinsicContentSize: NSSize { NSSize(width: 42, height: 42) }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }
     override func mouseExited(with e: NSEvent) { hovered = false }
@@ -25,6 +24,7 @@ final class PlayButton: NSButton, Hovering {
         guard let i = Theme.symbol(playing ? "pause.fill" : "play.fill", 17, Theme.onYou, .bold) else { return }
         // A triangle looks centered a little to the right of its box.
         i.draw(in: NSRect(x: bounds.midX - i.size.width / 2 + (playing ? 0 : 1.5), y: bounds.midY - i.size.height / 2, width: i.size.width, height: i.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        FocusRing.draw(on: self, oval: true, onAccent: true)
     }
 }
 
@@ -75,8 +75,13 @@ final class Toast: NSView {
     var text = "" {
         didSet {
             guard text != oldValue else { return }
-            if !text.isEmpty { label.stringValue = text.capitalizedFirst }
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.18; animator().alphaValue = text.isEmpty ? 0 : 1 }
+            if !text.isEmpty {
+                label.stringValue = text.capitalizedFirst
+                Accessibility.announce(label.stringValue, in: window)
+            }
+            layer?.borderWidth = Accessibility.hairlineWidth
+            layer?.borderColor = Accessibility.hairline.cgColor
+            Accessibility.animate(0.18) { _ in self.animator().alphaValue = text.isEmpty ? 0 : 1 }
         }
     }
 }
@@ -91,15 +96,20 @@ final class TimelineBar: NSView, HoldsControls {
     let follow = SoftButton()
     /// Snapping as the button shows it.
     private var caught: Bool?
+    private var tipButtons: [(button: SoftButton, label: String, tool: String, args: JSONValue?)] = []
+    private(set) var undoButton: SoftButton!
+    private(set) var redoButton: SoftButton!
 
     init() {
         super.init(frame: .zero)
-        func b(_ symbol: String, _ tip: String, _ tool: String, _ args: [String: JSONValue]? = nil) -> SoftButton {
-            let b = SoftButton(image: Theme.symbol(symbol, 14, .medium, tip)!, target: self, action: #selector(pressed(_:)))
+        func b(_ symbol: String, _ label: String, _ tool: String, _ args: [String: JSONValue]? = nil) -> SoftButton {
+            let argValue = args.map { JSONValue.object($0) }
+            let b = SoftButton(image: Theme.symbol(symbol, 14, .medium, label)!, target: self, action: #selector(pressed(_:)))
             b.look = .bare
             b.side = 30
-            b.toolTip = tip
-            tools[ObjectIdentifier(b)] = (tool, args.map { .object($0) })
+            b.toolTip = label
+            tools[ObjectIdentifier(b)] = (tool, argValue)
+            tipButtons.append((b, label, tool, argValue))
             return b
         }
         func space(_ w: CGFloat) -> NSView {
@@ -132,19 +142,21 @@ final class TimelineBar: NSView, HoldsControls {
         follow.setButtonType(.pushOnPushOff)
         follow.target = self
         follow.action = #selector(followPressed)
-        follow.toolTip = "Follow the playhead during playback. Scroll away to pause following."
+        tipButtons.append((follow, "Follow the playhead during playback. Scroll away to pause following.", "ui.followPlayhead", nil))
+        undoButton = b("arrow.uturn.backward", "Undo", "history.undo", ["whole": .bool(true)])
+        redoButton = b("arrow.uturn.forward", "Redo", "history.redo", ["whole": .bool(true)])
         let row = NSStackView(views: [
-            b("arrow.uturn.backward", "Undo (⌘Z)", "history.undo", ["whole": .bool(true)]), b("arrow.uturn.forward", "Redo (⇧⌘Z)", "history.redo", ["whole": .bool(true)]), space(8),
+            undoButton, redoButton, space(8),
             hands, space(8),
-            b("square.and.line.vertical.and.square", "Split at the playhead (⌘B)", "ui.split"),
-            b("arrow.left.to.line", "Cut away what is before the playhead (Q)", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
-            b("arrow.right.to.line", "Cut away what is after the playhead (W)", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
-            b("trash", "Delete the selected clips, or the marked range (⌫)", "clip.remove", ["ids": picked]), space(10),
-            b("bookmark", "Marker at the playhead (M)", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead (⇧M)", "ui.comment"),
-            b("mic", "Record your voice at the playhead (R)", "audio.record", ["action": .string("toggle")]),
+            b("square.and.line.vertical.and.square", "Split at the playhead", "ui.split"),
+            b("arrow.left.to.line", "Cut away what is before the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
+            b("arrow.right.to.line", "Cut away what is after the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
+            b("trash", "Delete the selected clips, or the marked range", "clip.remove", ["ids": picked]), space(10),
+            b("bookmark", "Marker at the playhead", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead", "ui.comment"),
+            b("mic", "Record your voice at the playhead", "audio.record", ["action": .string("toggle")]),
             stretch, landing, space(4), magnet, space(4), follow, space(4),
-            b("minus.magnifyingglass", "Zoom out (⌘−)", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in (⌘=)", "ui.zoom", ["to": .string("in")]),
-            b("arrow.left.and.right", "Show the whole film (⇧Z)", "ui.zoom", ["to": .string("fit")])])
+            b("minus.magnifyingglass", "Zoom out", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in", "ui.zoom", ["to": .string("in")]),
+            b("arrow.left.and.right", "Show the whole film", "ui.zoom", ["to": .string("fit")])])
         row.spacing = 2
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -153,6 +165,26 @@ final class TimelineBar: NSView, HoldsControls {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func refreshTooltips(
+        resolve: (String, String, JSONValue?) -> String,
+        undo: (title: String, enabled: Bool),
+        redo: (title: String, enabled: Bool)
+    ) {
+        for item in tipButtons {
+            if item.button === undoButton {
+                item.button.toolTip = resolve(undo.title, item.tool, item.args)
+                item.button.isEnabled = undo.enabled
+                item.button.setAccessibilityLabel(undo.title)
+            } else if item.button === redoButton {
+                item.button.toolTip = resolve(redo.title, item.tool, item.args)
+                item.button.isEnabled = redo.enabled
+                item.button.setAccessibilityLabel(redo.title)
+            } else {
+                item.button.toolTip = resolve(item.label, item.tool, item.args)
+            }
+        }
+    }
 
     @objc private func pressed(_ b: NSButton) {
         guard let (tool, args) = tools[ObjectIdentifier(b)] else { return }

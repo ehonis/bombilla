@@ -12,7 +12,7 @@ public struct CopiedClip: Codable, Equatable, Sendable {
 /// marker, its card) or brought along (`looks`).
 public struct PasteClips: EditorCommand {
     public static let name = "clip.paste"
-    public static let spec = CommandSpec("Put copied clips on the timeline with everything set on them: part of the file, sound, place, look, effects, keyframes and mask. They need not be there anymore, so this works after a cut and in another version of the edit. To copy clips that are there, clip.duplicate and clip.copyTo take ids.", [
+    public static let spec = CommandSpec(short: "paste clips", badge: "Paste", "Put copied clips on the timeline with everything set on them: part of the file, sound, place, look, effects, keyframes and mask. They need not be there anymore, so this works after a cut and in another version of the edit. To copy clips that are there, clip.duplicate and clip.copyTo take ids.", [
         Parameter("clips", .array(.object), "[{\"track\", \"clip\"}] as ui.copy returns them: the track each goes on, and the whole clip. A clip whose id is taken gets a new one", required: true),
         Parameter("start", .seconds, "Where the earliest starts, the others keep their distance; default the starts the clips have"),
         Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),

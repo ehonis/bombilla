@@ -4,7 +4,7 @@ import EditorKit
 import UniformTypeIdentifiers
 
 /// A single scrolling canvas. Only cards in sight ask for pictures.
-final class PlanBoard: NSView {
+final class PlanBoard: NSView, TakesKeys {
     weak var owner: MainWindowController?
     private var package: URL?
     var rows: [PlanComparison.Row] = []
@@ -45,6 +45,7 @@ final class PlanBoard: NSView {
     private var link: CADisplayLink?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
     override func draw(_ dirty: NSRect) { paint(dirty) }
 
     override init(frame: NSRect) {
@@ -53,7 +54,6 @@ final class PlanBoard: NSView {
         images.changed = { [weak self] in self?.needsDisplay = true }
         setAccessibilityRole(.group)
         setAccessibilityLabel("Shot board")
-        toolTip = "Drag to move a shot, or use ⌥⌘← and ⌥⌘→. The photo symbol marks a reference picture."
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -88,7 +88,7 @@ final class PlanBoard: NSView {
         guard reordered else { return }
         revealSelection()
         guard !day, was.count == new.count, old.count == was.count, frames.count == new.count, window != nil,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+              !Accessibility.reduceMotion else { return }
         let now = CACurrentMediaTime()
         for i in rows.indices {
             let id = rows[i].card.id
@@ -238,7 +238,7 @@ final class PlanBoard: NSView {
     }
 
     private func glide(from old: Drag?) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard !Accessibility.reduceMotion else { return }
         let now = CACurrentMediaTime()
         for i in rows.indices where i != drag?.source {
             let a = frames[slot(i, old)], b = frames[slot(i, drag)], id = rows[i].card.id
@@ -299,6 +299,16 @@ final class PlanBoard: NSView {
         }
     }
 
+    func takes(_ key: String) -> Bool {
+        selected != nil && (["left", "right", "up", "down", "return", "delete", "forwarddelete"].contains(key) || day && key == "space")
+    }
+
+    func canMove(_ by: Int) -> Bool {
+        let ids = requested ?? rows.map(\.card.id)
+        guard drag == nil, !day, let id = selected, let i = ids.firstIndex(of: id) else { return false }
+        return ids.indices.contains(i + by)
+    }
+
     func move(_ by: Int) {
         guard drag == nil, !day, let id = selected else { return }
         var ids = requested ?? rows.map(\.card.id)
@@ -316,9 +326,9 @@ final class PlanBoard: NSView {
         guard drag == nil, let id = selected else { return }
         var ids = day ? order.map { rows[$0].card.id } : requested ?? rows.map(\.card.id)
         guard let at = ids.firstIndex(of: id) else { return }
-        switch MainWindowController.keyString(e) {
-        case "alt+cmd+left": move(-1)
-        case "alt+cmd+right": move(1)
+        let key = Self.normalizedKey(e)
+        if let b = owner?.binding(key), b.tool == "ui.moveCard" { return move(b.args?["by"] == .number(-1) ? -1 : 1) }
+        switch key {
         case "left", "right", "up", "down":
             let delta = e.keyCode < 125 || day ? 1 : columns
             let j = at + ([123, 126].contains(e.keyCode) ? -delta : delta)
@@ -344,8 +354,9 @@ final class PlanBoard: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for (label, delta) in [("Move left", -1), ("Move right", 1)] {
-            let item = menu.addItem(withTitle: label, action: #selector(shift(_:)), keyEquivalent: delta < 0 ? "\u{f702}" : "\u{f703}")
-            item.keyEquivalentModifierMask = [.command, .option]
+            let item = menu.addItem(withTitle: label, action: #selector(shift(_:)), keyEquivalent: "")
+            let key = owner?.runtime.keymap.current.key(for: "ui.moveCard", .object(["by": .number(Double(delta))]))
+            KeyChord.apply(key, baseTitle: label, to: item, tabStop: 120)
             item.target = self
             item.tag = delta
             item.isEnabled = rows.indices.contains(i + delta)

@@ -18,17 +18,21 @@ final class MediaPoolPanel: NSView {
     enum Place: String { case here = "", preview = "preview only", missing }
     private(set) var places: [EntityID: Place] = [:]
 
+    private lazy var add = SoftButton(title: "Import…", target: self, action: #selector(importFiles))
+    private lazy var camera = SoftButton(title: "Camera…", target: self, action: #selector(fromCard))
+
+    func refreshTooltips(_ app: AppDelegate) {
+        add.toolTip = app.tooltip("Add files to the project and timeline", menuAction: #selector(AppDelegate.importMedia(_:)))
+        camera.toolTip = app.tooltip("Import from camera", menuAction: #selector(AppDelegate.importFromCard(_:)))
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         browser.grid.pool = self
-        let add = SoftButton(title: "Import…", target: self, action: #selector(importFiles))
         add.image = Theme.symbol("plus", 11, .semibold)
         add.imagePosition = .imageLeading
-        add.toolTip = "Add files to the project and timeline (⌘I)"
-        let camera = SoftButton(title: "Camera…", target: self, action: #selector(fromCard))
         camera.image = Theme.symbol("sdcard", 13)
         camera.imagePosition = .imageLeading
-        camera.toolTip = "Import from camera (⇧⌘I)"
         let bar = NSStackView(views: [add, camera])
         let stack = NSStackView(views: [bar, browser])
         stack.orientation = .vertical
@@ -198,8 +202,8 @@ final class MediaPoolPanel: NSView {
         guard let owner else { return }
         let panel = NSOpenPanel(), session = owner.openSession
         panel.message = "Locate \(a.name)"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
+            guard await Sheets.run(panel, on: owner.window, about: owner) == .OK, let url = panel.url else { return }
             guard owner.openSession === session else { return }
             await owner.runTool("media.relink", .object(["id": .string(a.id.raw), "path": .string(url.path)]))
         }
@@ -225,8 +229,10 @@ final class MediaPoolPanel: NSView {
         alert.accessoryView = names
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Remove")
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        Task { _ = await owner?.perform([RemoveMedia(ids: list.map(\.id))], in: session) }
+        Task {
+            guard await Sheets.run(alert, on: owner?.window, about: owner) == .alertSecondButtonReturn else { return }
+            _ = await owner?.perform([RemoveMedia(ids: list.map(\.id))], in: session)
+        }
     }
 
     @objc private func reveal() {
