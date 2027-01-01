@@ -217,7 +217,7 @@ extension MainWindowController {
                 let visible = stage.allSubviews.compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor && !($0 is NSPopUpButton) }
                 let beside = [panes.left, panes.right].allSatisfy { $0.isHidden || !$0.frame.intersects(panes.middle.frame) }
                 let reachable = visible.allSatisfy { $0.canBecomeKeyView && $0.previousValidKeyView?.nextValidKeyView === $0 }
-                check("\(side) at \(width) leaves the transport visible and reachable by Tab", beside && stage.frame.width >= Stage.least
+                check("\(side) at \(width) leaves the transport visible and reachable by Tab", window?.contentView?.bounds.width == CGFloat(width) && beside && stage.frame.width >= Stage.least
                       && visible.count >= 5 && reachable && (side == "Clip" ? editPlace.showsInspector : editPlace.showsLibrary),
                       "\(panes.middle.frame), \(visible.count) buttons, reachable \(reachable)")
             }

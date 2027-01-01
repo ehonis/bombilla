@@ -95,6 +95,7 @@ final class TimelineBar: NSView, HoldsControls {
     let zoom = CommitSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
+    private let row = NSStackView()
     let insert = SoftButton()
     let follow = SoftButton()
     /// Snapping as the button shows it.
@@ -155,7 +156,7 @@ final class TimelineBar: NSView, HoldsControls {
         insert.action = #selector(insertPressed)
         undoButton = b("arrow.uturn.backward", "Undo", "history.undo", ["whole": .bool(true)])
         redoButton = b("arrow.uturn.forward", "Redo", "history.redo", ["whole": .bool(true)])
-        let row = NSStackView(views: [
+        row.setViews([
             undoButton, redoButton, space(8),
             hands, space(8),
             b("square.and.line.vertical.and.square", "Split at the playhead", "ui.split"),
@@ -166,7 +167,7 @@ final class TimelineBar: NSView, HoldsControls {
             b("mic", "Record your voice at the playhead", "audio.record", ["action": .string("toggle")]),
             stretch, landing, space(4), magnet, space(4), follow, space(4),
             b("minus.magnifyingglass", "Zoom out", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in", "ui.zoom", ["to": .string("in")]),
-            b("arrow.left.and.right", "Show the whole film", "ui.zoom", ["to": .string("fit")])])
+            b("arrow.left.and.right", "Show the whole film", "ui.zoom", ["to": .string("fit")])], in: .leading)
         row.spacing = 2
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -215,10 +216,17 @@ final class TimelineBar: NSView, HoldsControls {
 
     @objc private func followPressed() { owner?.runBinding(tool: "ui.followPlayhead", args: .object(["on": .bool(follow.state == .on)])) }
 
-    override func layout() {
-        let side: CGFloat? = bounds.width >= 1000 ? nil : 30
+    /// Measure the window itself. The bar's fitting width can hold the
+    /// content view wider than the frame until the gaps shrink.
+    func fit(windowWidth: CGFloat) {
+        let tight = windowWidth < 980
+        let spacing: CGFloat = tight ? 0 : 2
+        if row.spacing != spacing {
+            row.spacing = spacing
+            for item in tipButtons where item.button !== follow { item.button.side = tight ? 28 : 30 }
+        }
+        let side: CGFloat? = windowWidth >= 1080 ? nil : 30
         if follow.side != side { follow.side = side }
-        super.layout()
     }
 
     func showFollow(_ on: Bool) {

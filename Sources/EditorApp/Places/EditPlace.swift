@@ -122,7 +122,8 @@ final class EditPlace: Place {
     }
 
     private func measure() {
-        let w = owner.window?.contentView?.bounds.width ?? 0
+        let w = owner.window?.frame.width ?? 0
+        owner.timelineBar.fit(windowWidth: w)
         // Back in a large window, a small one starts from the beginning again.
         if w >= 1080 { smallLibrary = false }
         if w >= 1000 { drawerOpen = false }
