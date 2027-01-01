@@ -58,6 +58,47 @@ struct FrameTimesTests {
         #expect(got == want)
     }
 
+    /// The file's second edit begins in the middle of a frame, which starts with it.
+    @Test func anEditThatBeginsInTheMiddleOfAFrame() async throws {
+        let file = try PlayerTests.fixture(edits: [(1833, 0, 1), (5000, 58.75, 0.5)])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let got = try await starts(file, [clip("a", at: 0, source: 36, frames: 60)], at: [18, 19, 20])
+        let want: [Double?] = [18, 18.99, 19.49]
+        #expect(got == want)
+    }
+
+    /// Frame 70 is split between two edits with nothing left out. In its second
+    /// half it can still carry its start in the first edit, and is right.
+    @Test func aFrameSplitBetweenTwoEdits() async throws {
+        let file = try PlayerTests.fixture(edits: [(2350, 0, 1), (5000, 70.5, 1)])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let c = Clip(id: "a", asset: "src", start: .zero, duration: f(60), sourceStart: Time(ticks: 294_000), sourceDuration: f(60))
+        let got = try await starts(file, [c], at: [33, 34, 35])
+        let want: [Double?] = [32.25, 33.25, 34.25]
+        #expect(got == want)
+    }
+
+    /// Moment 33 is 0.4 µs before the end of the first edit: what follows has no
+    /// say in it, be it a gap, another edit or the file's next frame.
+    @Test(arguments: [nil, 80]) func aMomentJustBeforeTheEndOfAnEdit(next: Double?) async throws {
+        let file = try PlayerTests.fixture(edits: [(2300, 0, 1), (1000, next, 1), (2000, 60, 1)])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let c = Clip(id: "a", asset: "src", start: .zero, duration: f(60), sourceStart: Time(ticks: 288_001), sourceDuration: Time(ticks: 479_998))
+        let got = try await starts(file, [c], at: [30, 33, 34])
+        let want: [Double?] = [30, 32, next.map { (_: Double) -> Double in 34 }]
+        #expect(got == want)
+    }
+
+    /// At a third of the speed moment 30 is a third of a second into the file,
+    /// where an edit begins after a gap. Rounded down, it is still in the gap.
+    @Test func aMomentOnTheFirstFrameAfterAGap() async throws {
+        let file = try PlayerTests.fixture(edits: [(200, nil, 1), (2000, 80, 1)], scale: 600)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let got = try await starts(file, [clip("a", at: 0, source: 0, frames: 20, lasting: 60)], at: [29, 30, 32, 33])
+        let want: [Double?] = [nil, 30, 30, 33]
+        #expect(got == want)
+    }
+
     /// 29.97 in 30: every frame starts a little after the timeline's, from the
     /// first few millionths of a second on, so the one before it is right.
     @Test func aFileAHairSlowerThanTheTimeline() async throws {

@@ -315,8 +315,9 @@ and the design that follows from it:
   (`LateFrames`), and while paused the player draws again: 1 to 7 drawings until
   the right frame came, a few milliseconds. After 24 late drawings of one
   landing the picture is taken as it is. On the files tried that was a leading frame
-  in the middle of a clip (below), or the keyframe after leading frames that were stepped
-  through, which is right but dated one frame early. Waiting for the picture
+  in the middle of a clip (below), or a right picture with an odd date: the keyframe after
+  leading frames that were stepped through (one frame early), or a frame stepped to just after
+  the file's own edit list changes the speed. Waiting for the picture
   before a seek returns (`seekingWaitsForVideoCompositionRendering`) does not help.
 - Not solved: a jump to a leading frame in the middle of a clip, on either
   macOS, leaves the picture from before. Only those at a clip's start have a

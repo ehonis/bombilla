@@ -218,22 +218,35 @@ struct PlayerTests {
         try await r.editor.closeProject()
     }
 
-    /// The numbered fixture with its one edit at another speed, as QuickTime
-    /// writes it for a movie slowed down without encoding: same samples.
-    nonisolated static func fixture(playing rate: Double) throws -> URL {
+    /// The numbered fixture with another edit list, as QuickTime writes it for a
+    /// movie cut or slowed down without encoding: same samples. Each edit lasts
+    /// `ms` (in units of 1/`scale` s) and plays from `frame` on (nil: nothing) at `speed`.
+    nonisolated static func fixture(edits: [(ms: Int, frame: Double?, speed: Double)], scale: Int = 1000) throws -> URL {
         var d = try Data(contentsOf: fixture)
-        func put(_ v: UInt32, _ box: String, _ offset: Int) throws {
-            let at = try #require(d.range(of: Data(box.utf8))).lowerBound + offset
-            withUnsafeBytes(of: v.bigEndian) { d.replaceSubrange(at..<at + 4, with: $0) }
+        func at(_ box: String) throws -> Int { try #require(d.range(of: Data(box.utf8))).lowerBound }
+        func bytes(_ v: Int) -> Data { withUnsafeBytes(of: Int32(v).bigEndian) { Data($0) } }
+        func put(_ v: Int, _ i: Int) { d.replaceSubrange(i..<i + 4, with: bytes(v)) }
+        for box in ["moov", "trak", "edts", "elst"] {
+            let i = try at(box) - 4
+            put(d[i..<i + 4].reduce(0) { $0 << 8 | Int($1) } + 12 * (edits.count - 1), i)
         }
-        let ms: UInt32 = rate < 1 ? 8000 : UInt32(8000 / rate)
-        try put(ms, "mvhd", 20)
-        try put(ms, "tkhd", 24)
-        try put(ms, "elst", 12)
-        try put(UInt32(rate * 65536), "elst", 20)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-rate-\(UUID().uuidString).mov")
+        let ms: Int = edits.reduce(0) { $0 + $1.ms }
+        put(scale, try at("mvhd") + 16)
+        put(ms, try at("mvhd") + 20)
+        put(ms, try at("tkhd") + 24)
+        let list = try at("elst") + 8
+        // A frame is 512 long, and the first one is at 1024.
+        let entries: [Data] = edits.map { e in
+            bytes(e.ms) + bytes(e.frame.map { 1024 + Int($0 * 512) } ?? -1) + bytes(Int(e.speed * 65536))
+        }
+        d.replaceSubrange(list..<list + 16, with: bytes(edits.count) + entries.joined())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-edits-\(UUID().uuidString).mov")
         try d.write(to: url)
         return url
+    }
+
+    nonisolated static func fixture(playing rate: Double) throws -> URL {
+        try fixture(edits: [(ms: rate < 1 ? 8000 : Int(8000 / rate), frame: 0, speed: rate)])
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [0.5, 2]) func aFileWithASpeedOfItsOwnHidesNoOldFrame(rate: Double) async throws {
@@ -257,6 +270,25 @@ struct PlayerTests {
             let want = Int(Double(36 + n) * rate) % 100
             if got != want { wrong.append("frame \(n): shows source \(got.map(String.init) ?? "nothing"), should be \(want)") }
         }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        try await r.editor.closeProject()
+    }
+
+    /// Source 58.75 starts an edit of the file at half speed on frame 19. The
+    /// picture left from 18, the edit before, is one frame old there.
+    @Test(.timeLimit(.minutes(1))) func anEditOfTheFileThatBeginsInsideAFrameHidesNoOldFrame() async throws {
+        let file = try Self.fixture(edits: [(1833, 0, 1), (5000, 58.75, 0.5)])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let r = try await rig()
+        let info = try await AVMediaProber().probe(file)
+        let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
+        try await r.session.apply([RemoveClips(ids: Self.layout.map { EntityID($0.id) }),
+                                   AddMedia(assets: [MediaAsset(id: "own", path: file.path, name: "own", fingerprint: "own", info: info)]),
+                                   AddClip(track: main, asset: "own", start: f(0), sourceStart: f(0), sourceDuration: f(60), id: "m"),
+                                   AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "own", start: f(0), sourceStart: f(36), sourceDuration: f(60), id: "o")])
+        await r.player.rebuild()
+        let wrong = try await wrongAfterLeadingFrames(r, [(18, 25, 19)], resting: 150) { _ in 58 }
         #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
         try await r.editor.closeProject()
     }

@@ -14,9 +14,11 @@ import Foundation
 /// there (`PlayerController.redrawLate`).
 ///
 /// A picture that stays the same through `limit` drawings is taken as it is.
-/// Two kinds did on the files tried: a leading frame in the middle of a clip, which does not come
-/// out of a jump, and the keyframe after leading frames that were stepped
-/// through, which is the right picture with the date of the frame before it.
+/// Three kinds did on the files tried: a leading frame in the middle of a clip, which does not come
+/// out of a jump; the keyframe after leading frames that were stepped
+/// through, which is the right picture with the date of the frame before it;
+/// and a frame stepped to just after the file's own edit list changes the
+/// speed, also right, with a date counted at the speed before.
 final class LateFrames: @unchecked Sendable {
     /// How often a landing is drawn with a late frame before it is accepted.
     static let limit = 24
