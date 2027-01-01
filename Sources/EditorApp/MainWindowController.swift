@@ -244,7 +244,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             presence.saw(state, since: prior, run: run)
             showAgentRun(run, history: history)
         }
-        await followPastes(in: session)
+        followPastes(state.news, in: session)
         selectionChanged()
         for p in places { p.update() }
         if historyPopup.isShown { await historyList.reload() }

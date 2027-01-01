@@ -197,15 +197,12 @@ extension MainWindowController {
     /// After an undo or a redo of a paste the playhead is where it was then,
     /// unless it was moved in between. Of that very step: its clips also come and
     /// go with other ones, as when a deletion, a change of version or an agent's move is undone.
-    func followPastes(in session: EditorSession) async {
-        let id = session.instanceID
-        guard !pastes.isEmpty, let last = followed, last.session == id else { followed = (id, revision); return }
-        // All since the last look: two quick undos can arrive as one change.
-        let news = await session.history(since: last.revision, limit: .max)
-        // Another look may have come first, and what is newer than the project here waits for the next.
-        guard let p = project, let since = followed, since.session == id else { return }
-        for step in news where step.revision > since.revision && step.revision <= revision {
-            followed = (id, step.revision)
+    func followPastes(_ news: [HistoryRecord], in session: EditorSession) {
+        let same = followed?.session == session.instanceID
+        followed = (session.instanceID, revision)
+        guard same, !pastes.isEmpty, let p = project else { return }
+        // Two quick undos can arrive as one change.
+        for step in news {
             guard step.op != .apply, case let seeds = step.pasted, let paste = pastes.last(where: { seeds.contains($0.seed) }) else { continue }
             let (was, to) = step.op == .redo ? (paste.from, paste.to) : (paste.to, paste.from)
             // A film that got shorter has pulled it back to its end already.
