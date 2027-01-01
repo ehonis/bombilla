@@ -912,9 +912,9 @@ window, or when the person allowed it.
   with 50 changes 60 ms apart the marks take 0.06 ms to draw (worst 0.5 ms),
   and as many frames come late with them as without; those late frames, about
   one per change, are the window following the edit. During a person's drag
-  the marks wait and show when it is let go; with Reduce Motion the playhead jumps and a ring appears and goes. Two
-  agents at once get one playhead, which follows the last one that changed
-  something, as the pill does. VoiceOver is told once per run.
+  the marks wait and show when it is let go; with Reduce Motion the playhead
+  jumps and a ring appears and goes. Two agents at once get one playhead,
+  which follows the last one that changed something, as the pill does. VoiceOver is told once per run.
 
 ## UI
 
