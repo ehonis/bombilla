@@ -130,17 +130,20 @@ extension MainWindowController {
                 w.text.setSelectedRange(cursor)
                 let recent = NSMenuItem()
                 recent.representedObject = session.url.path
+                // Scratch films are deliberately absent from the saved recent list.
+                let choice = paletteChoices(recentProjects: [session.url.path]).first { $0.group == "Recent film" }
                 let routes: [(String, () -> Void)] = [
                     ("Finder", { app.application(NSApp, open: [session.url]) }),
+                    ("Open", { app.run("project.open", ["path": .string(session.url.path)]) }),
                     ("Open Recent", { app.openRecent(recent) }),
-                    ("the palette", { self.paletteChoices().first { $0.group == "Recent film" }?.run() }),
+                    ("the palette", { choice?.run() }),
                 ]
                 for (route, open) in routes {
                     open()
                     let asked = await until { w.window?.attachedSheet != nil }
                     if let sheet = w.window?.attachedSheet { w.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
                     _ = await until { w.window?.attachedSheet == nil }
-                    check("Cancel from \(route) keeps unsaved code and its caret", asked && openSession === session && w.text.selectedRange() == cursor, "")
+                    check("Cancel from \(route) keeps unsaved code and its caret", asked && openSession === session && w.text.selectedRange() == cursor, "asked \(asked), caret \(w.text.selectedRange())")
                 }
             }
             let before = await layer(wipe)?.layer?.files["index.html"]
