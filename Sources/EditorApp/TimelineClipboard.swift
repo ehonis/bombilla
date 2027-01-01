@@ -236,7 +236,7 @@ extension MainWindowController {
     func watchHeldKeys() -> Any? {
         NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] e in
             let code = e.keyCode
-            MainActor.assumeIsolated { self?.timeline.keyWentUp(code) }
+            MainActor.assumeIsolated { self?.shuttle.release(code); self?.timeline.keyWentUp(code) }
             return e
         }
     }

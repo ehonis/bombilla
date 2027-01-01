@@ -79,7 +79,7 @@ final class PlanPictures {
         return nil
     }
 
-    nonisolated private static func read(_ path: String, _ start: Time?) async -> CGImage? {
+    nonisolated static func read(_ path: String, _ start: Time?) async -> CGImage? {
         guard !Disks.isLeaving(path) else { return nil }
         let url = URL(fileURLWithPath: path)
         if let start {

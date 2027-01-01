@@ -55,9 +55,8 @@ extension MainWindowController {
         rail.foot.onJob = { [weak self] in _ = self?.go(to: $0.place, tab: $0.tab) }
 
         welcome.isHidden = true
-        welcome.onNew = { (NSApp.delegate as? AppDelegate)?.newProject(nil) }
-        welcome.onOpen = { (NSApp.delegate as? AppDelegate)?.openProject(nil) }
-        welcome.onPick = { [weak self] p in Task { await self?.runTool("project.open", .object(["path": .string(p)])) } }
+        welcome.owner = self
+        window?.registerForDraggedTypes([.fileURL])
 
         let all = NSStackView(views: [topRow, allowBar, host])
         all.orientation = .vertical
@@ -95,6 +94,7 @@ extension MainWindowController {
         if isThere, let tab, tab == next.tab { next.tab = tab }
         guard !isThere || (tab != nil && tab != next.tab) else { return true }
         guard window?.attachedSheet == nil, isThere || host.subviews.isEmpty || place.mayLeave() else { NSSound.beep(); return false }
+        palette?.dismiss()
         if !isThere {
             // What is being typed is done with. The rail keeps the arrow keys.
             if window?.firstResponder !== rail { window?.makeFirstResponder(nil) }
@@ -122,6 +122,7 @@ extension MainWindowController {
 
     /// The film came into sight or went out of it. It never plays unseen.
     func pictureChanged() {
+        if !place.showsPicture { shuttle.cancel(); fullPicture?.leave() }
         if !place.showsPicture, runtime.player.isPlaying { runtime.player.pause() }
         NSLayoutConstraint.deactivate(toastPlace)
         if !place.showsPicture, let h = place.heading, h.window != nil {
@@ -178,6 +179,7 @@ extension MainWindowController {
 
     /// The shortcuts as they are now, in the tooltips.
     func showKeys() {
+        stage.showKeys(runtime.keymap.current.bindings)
         rail.tips { p in
             let b = self.runtime.keymap.current.bindings.first { $0.tool == "ui.place" && $0.args == .object(["place": .string(p.rawValue)]) }
             return b.map { " (\(AppDelegate.glyphs($0.key)))" } ?? ""
@@ -270,6 +272,7 @@ extension MainWindowController {
 
     /// Whoever lets go of the key now is not heard here.
     func windowDidResignKey(_ n: Notification) {
+        shuttle.cancel()
         look(without: false)
         timeline.lookedAway()
     }

@@ -571,16 +571,6 @@ final class TimelineView: NSView {
         return (time(atX: v.minX + header), time(atX: v.maxX))
     }
 
-    func keepPlayheadVisible() {
-        guard let sv = scrollView else { return }
-        let visible = sv.contentView.bounds
-        let px = x(playhead)
-        if px > visible.maxX - 40 || px < visible.minX + header {
-            sv.contentView.scroll(to: NSPoint(x: max(0, px - header - 40), y: visible.origin.y))
-            sv.reflectScrolledClipView(sv.contentView)
-        }
-    }
-
     override func scrollWheel(with e: NSEvent) {
         if e.modifierFlags.contains(.command) {
             zoom(by: e.scrollingDeltaY > 0 ? 1.1 : 1 / 1.1, anchorX: convert(e.locationInWindow, from: nil).x)

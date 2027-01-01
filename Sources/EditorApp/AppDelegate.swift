@@ -54,7 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.mediaPanel.browser.grid.lookAgain()
             window.mediaPanel.lookAgain()
             if leaving { window.footagePlace.card.browser.grid.lookAgain() }
-            else { window.footagePlace.card.reload() }
+            else {
+                if !window.welcome.isHidden { window.welcome.findCard() }
+                window.footagePlace.card.reload()
+            }
         }
         Task { await window.followSessions() }
         Task { await window.followLayers() }
@@ -73,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if runtime == nil { openAtLaunch = url.path } else { run("project.open", ["path": .string(url.path)]) }
     }
 
-    func applicationDidResignActive(_ notification: Notification) { window?.look(without: false) }
+    func applicationDidResignActive(_ notification: Notification) { window?.fullPicture?.leave(); window?.look(without: false) }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         // An agent may have changed the keymap meanwhile.
@@ -137,9 +140,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: menu actions
 
     @objc func newProject(_ sender: Any?) {
+        startFilm(in: nil)
+    }
+
+    func startFilm(in place: PlaceName?, files: [URL] = [], card: Footage.Card? = nil) {
         let panel = NSSavePanel()
         panel.title = "New Project"
         panel.nameFieldStringValue = "Untitled.bombilla"
+        if let type = UTType(filenameExtension: "bombilla") { panel.allowedContentTypes = [type] }
         let presets = runtime.editor.settings.current.projectPresets.keys.sorted()
         let popup = SoftPopUp(frame: .zero, pullsDown: false)
         popup.addItems(withTitles: presets)
@@ -150,7 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         panel.accessoryView = stack
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        run("project.create", ["path": .string(url.path), "preset": .string(popup.titleOfSelectedItem ?? "reel")])
+        let preset = popup.titleOfSelectedItem ?? "reel"
+        Task { await window.startFilm(at: url, preset: preset, in: place, files: files, card: card) }
     }
 
     @objc func openProject(_ sender: Any?) {
@@ -397,6 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let title: String, tool: String, args: JSONValue?
         init(_ title: String, _ tool: String, _ args: JSONValue?) { self.title = title; self.tool = tool; self.args = args }
     }
+    /// AppKit adds its own rows to Edit and Window after installation.
+    private(set) var menuItems = Set<NSMenuItem>()
     private(set) var entries: [NSMenuItem] = []
 
     @objc func runEntry(_ sender: NSMenuItem) {
@@ -461,9 +472,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func buildMenu() -> NSMenu {
         let main = NSMenu()
         entries = []
+        menuItems.removeAll()
         @discardableResult
         func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
             let m = NSMenu(title: title)
+            menuItems.formUnion(items)
             items.forEach(m.addItem)
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.submenu = m
@@ -473,6 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         func sub(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             let m = NSMenu(title: title)
+            menuItems.formUnion(items)
             items.forEach(m.addItem)
             i.submenu = m
             return i
@@ -610,6 +624,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu("Playback", [
             tool("Play / Pause", "player.toggle"),
+            tool("Play backward", "player.shuttle", ["action": .string("reverse")]),
+            tool("Stop playback", "player.shuttle", ["action": .string("stop")]),
+            tool("Play forward", "player.shuttle", ["action": .string("forward")]),
+            tool("Follow playhead", "ui.followPlayhead"),
+            tool("Full-screen picture", "ui.fullPicture"),
             tool("Loop", "ui.loop"),
             .separator(),
             tool("Back One Frame", "player.step", ["frames": .number(-1)]),
@@ -621,9 +640,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("End of Clip (Next Edit)", "player.jump", ["to": .string("nextEdge")]),
             tool("Go to Start", "player.jump", ["to": .string("start")]),
             tool("Go to End", "player.jump", ["to": .string("end")]),
-        ])
+        ]).delegate = self
 
-        var view: [NSMenuItem] = PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
+        var view: [NSMenuItem] = [item("Command palette…", #selector(showPalette(_:)), "k"), .separator()] + PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
             .separator(),
             tool("Library", "ui.place", ["place": .string("edit"), "library": .string("toggle")]),
             tool("Inspector", "ui.place", ["place": .string("edit"), "inspector": .string("toggle")]),
@@ -670,6 +689,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     /// Open Recent lists the recent projects each time it opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in menu.items where (item.representedObject as? Entry)?.tool == "ui.followPlayhead" {
+            item.state = runtime.editor.settings.current.timeline.followPlayhead ? .on : .off
+        }
         guard menu === recentMenu else { return }
         menu.removeAllItems()
         for p in runtime.editor.settings.current.recentProjects where FileManager.default.fileExists(atPath: p) {

@@ -301,6 +301,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         public var landing = Landing.Mode.makeRoom
         /// Dragged clips and edges catch on edges, markers and the playhead.
         public var snapping = true
+        public var followPlayhead = true
         /// How tall a track is drawn, by its id, where the person changed it.
         public var heights: [String: Double] = [:]
 
@@ -309,6 +310,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self), d = TimelineSettings()
             landing = try c.decodeIfPresent(Landing.Mode.self, forKey: .landing) ?? d.landing
+            followPlayhead = try c.decodeIfPresent(Bool.self, forKey: .followPlayhead) ?? d.followPlayhead
             snapping = try c.decodeIfPresent(Bool.self, forKey: .snapping) ?? d.snapping
             heights = try c.decodeIfPresent([String: Double].self, forKey: .heights) ?? d.heights
         }

@@ -1250,6 +1250,35 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 - Leaving Edit in the middle of a drag puts back what is held (`TimelineView.putBack`, `cancelDrag` for the controls), so letting go never changes a film nobody sees.
 - `ui.selfTest` goes through every place and back and checks that playhead and selection stayed.
 
+### Starting and finding work
+
+With no project, every place shows Welcome. Recent covers read the last saved
+snapshot and the first available picture on a visible video track. This takes
+no project lock, runs no code from the project and skips footage with a cover
+on it. Check the journal before the snapshot, since compaction writes the
+snapshot before emptying the journal. A missing, unreadable or nonempty
+journal means a placeholder. A cover may have been added since the snapshot.
+Opening the film still uses normal journal recovery. Files dropped
+on the window go through project creation and the same import and placement
+as a drop on the picture, after the new project's id reaches the window.
+
+Only the save panel can replace a project. After confirmation, check for a
+real project directory and its snapshot before creating a missing lock file.
+Take the package's exclusive lock and prepare a new film on the same volume.
+Move the old package to the Trash only once the new one is complete. If
+putting the new film in place fails, move the original back. The
+`project.create` tool still refuses an existing path.
+
+The command palette (⌘K) walks the menus and their tool entries, adds the
+remaining bindings from the active keymap, then the places' tabs, clips,
+markers and recent projects. Picking a command uses its menu action or
+the same binding as a key. The palette has no remote dispatch tool. It
+omits test tools, post tools and keys that would dispatch other keys. The Post menu
+item still only opens the page. While the palette is up, it covers the
+window, so a post behind it cannot count as read. The palette and full-screen
+picture pass only Quit, Hide, Hide Others and Minimize to the app menus.
+The palette sends text editing shortcuts to its search field.
+
 ### Plan and comments
 
 - A card (`PlanCard`) says what happens, the shot, the camera, a target length,
@@ -1296,7 +1325,31 @@ refuse seeks early. A one-second black video made once into the cache
 compositor never draws it. A seek made while an edit's rebuild is pending
 is kept and clamped to the new length, not the old one.
 
+### Shuttling and pausing
+
+The composed item played natively backward at ½, 1, 2, 4 and 8× on macOS 27.
+Both directions use the player clock. Only 1× and 2× forward have sound.
+The two edges of a loop are watched, each in its own direction. The full-screen
+picture uses another layer of the same player on the editor display. The
+timeline pages in either direction, leaving a manual scroll alone until
+the playhead catches up or playback starts over (`timeline.followPlayhead`).
+
+Playback draws ahead. After a loop the notice for a late frame 21 arrived
+while the clock still read 20. Dropping that notice left 20 showing on 21
+at 27 of 32 pauses with the numbered overlay. The player keeps the last 32
+late times for the playing composition and checks the paused frame against
+them before using the usual bounded redraw. All 32 pauses showed 21.
+
+In reverse the displayed timestamp can instead be the upper boundary of
+the frame. On a loop from frame 10 to 22 at −2× the picture was one frame
+ahead in 23 of 32 pauses. Recomputing the picture at the paused clock
+showed the correct frame in all 32 pauses each at −1× and −2×.
+
 ### Scrubbing
+
+When the player reopens its files, the old item is gone before the new
+one exists. Keep the frame rate and the latest requested time through
+that gap. The replacement item lands the seek using its own duration.
 
 Seeks are exact (zero tolerance) and one runs at a time: a seek asked for
 while another decodes does not cancel it; the running one goes on to the

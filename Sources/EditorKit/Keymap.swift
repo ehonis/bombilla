@@ -24,6 +24,7 @@ public struct Keymap: Codable, Equatable, Sendable {
     var knowsPlaces: Bool?
     /// The same for the in and out marks.
     var knowsMarks: Bool?
+    var knowsPlayback: Bool?
 
     public init(name: String, bindings: [Binding]) {
         self.name = name
@@ -71,7 +72,14 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("shift+z", "ui.zoom", .object(["to": .string("fit")])),
         Binding(",", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(-1)])),
         Binding(".", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(1)])),
-    ] + marks + places)
+    ] + marks + places + playback)
+
+    static let playback = [
+        Binding("j", "player.shuttle", .object(["action": .string("reverse")])),
+        Binding("k", "player.shuttle", .object(["action": .string("stop")])),
+        Binding("l", "player.shuttle", .object(["action": .string("forward")])),
+        Binding("shift+cmd+f", "ui.fullPicture"),
+    ]
 
     static let marks = [
         Binding("i", "ui.mark", .object(["in": .string("$playhead")])),
@@ -88,7 +96,7 @@ public struct Keymap: Codable, Equatable, Sendable {
     /// Keys saved before there were places, or marks, get theirs too, once, where they are free.
     var broughtUpToDate: Keymap {
         var k = self
-        for (knows, tool, new) in [(knowsPlaces, "ui.place", Self.places), (knowsMarks, "ui.mark", Self.marks)] where knows != true && !bindings.contains(where: { $0.tool == tool }) {
+        for (knows, tool, new) in [(knowsPlaces, "ui.place", Self.places), (knowsMarks, "ui.mark", Self.marks), (knowsPlayback, "player.shuttle", Self.playback)] where knows != true && !bindings.contains(where: { $0.tool == tool }) {
             let taken = Set(k.bindings.map { Self.normalize($0.key) })
             k.bindings += new.filter { !taken.contains(Self.normalize($0.key)) }
         }
@@ -146,7 +154,7 @@ public final class KeymapStore: @unchecked Sendable {
     public func save(_ k: Keymap) throws {
         lock.lock(); defer { lock.unlock() }
         var k = k
-        (k.knowsPlaces, k.knowsMarks) = (true, true)
+        (k.knowsPlaces, k.knowsMarks, k.knowsPlayback) = (true, true, true)
         try JSON.prettyEncoder.encode(k).write(to: url, options: .atomic)
         cached = k
     }

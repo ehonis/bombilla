@@ -61,7 +61,7 @@ struct PlayerTests {
     }
 
     /// The source frame number in the picture the player has at its playhead.
-    func shown(_ r: Rig, at want: Time) async throws -> Int? {
+    func shown(_ r: Rig, at want: Time, duringFrame: Bool = false) async throws -> Int? {
         guard let item = r.player.player.currentItem else { return nil }
         if !item.outputs.contains(r.output) { item.add(r.output) }
         let t = item.currentTime()
@@ -71,7 +71,8 @@ struct PlayerTests {
             // One that is to be drawn again (`LateFrames`) is replaced within
             // milliseconds; the one the player settles on is never marked.
             if let pb = r.output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: &shownAt),
-               shownAt.isNumeric, abs(shownAt.seconds - want.seconds) < 0.5 / 30, !LateFrames.isMarked(pb) {
+               shownAt.isNumeric, !LateFrames.isMarked(pb),
+               duringFrame ? (want.seconds..<(want + f(1)).seconds).contains(shownAt.seconds) : abs(shownAt.seconds - want.seconds) < 0.5 / 30 {
                 CVPixelBufferLockBaseAddress(pb, .readOnly)
                 defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
                 let row = CVPixelBufferGetBytesPerRow(pb)
@@ -454,7 +455,7 @@ struct PlayerTests {
 
     /// Play without a jump must keep the seek, even when the item changes
     /// while the player is decoding the lead-in at the cut.
-    @Test func playingThroughASeekKeepsItsFrame() async throws {
+    @Test(arguments: [false, true]) func playingThroughASeekKeepsItsFrame(reopen: Bool) async throws {
         let r = try await rig(follow: false)
         try await r.session.apply([SlipClip(id: "d", by: f(3))])
         let revision = await r.session.revision
@@ -468,7 +469,8 @@ struct PlayerTests {
         try #require(r.player.currentTime == target)
         try #require(time(r.player.player.currentTime()) < target)
         r.player.play()
-        await r.player.install(next, from: revision)
+        if reopen { await r.player.reopen() }
+        else { await r.player.install(next, from: revision) }
         await seek.value
         #expect(r.player.currentTime >= target)
         for _ in 0..<100 {
@@ -477,6 +479,36 @@ struct PlayerTests {
         }
         r.player.pause()
         #expect(r.player.currentTime > target)
+        try await r.editor.closeProject()
+    }
+
+    @Test func seeksBeforeDuringAndAfterReopen() async throws {
+        let r = try await rig(follow: false)
+        await r.player.seek(f(20))
+        await r.player.reopen()
+        #expect(r.player.currentTime == f(20))
+        #expect(try await shown(r, at: f(20)) == Self.expected(20))
+        // Run up to the first suspension, when there is no item to seek yet.
+        let reopening = Task.immediate { @MainActor in await r.player.reopen() }
+        try #require(r.player.built == nil)
+        await r.player.seek(f(28))
+        await reopening.value
+        #expect(r.player.currentTime == f(28))
+        #expect(try await shown(r, at: f(28)) == Self.expected(28))
+        await r.player.seek(f(24))
+        #expect(r.player.currentTime == f(24))
+        #expect(try await shown(r, at: f(24)) == Self.expected(24))
+        try await r.editor.closeProject()
+    }
+
+    @Test func reopeningDuringALoopJumpKeepsTheJump() async throws {
+        let r = try await seekAfterFiveAppends()
+        r.player.setLoop(TimeRange(start: f(5), duration: f(15)))
+        r.player.play()
+        await r.player.reopen()
+        r.player.pause()
+        #expect(r.player.currentTime >= f(5))
+        #expect(r.player.currentTime < f(20))
         try await r.editor.closeProject()
     }
 

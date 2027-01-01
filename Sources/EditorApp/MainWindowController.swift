@@ -11,6 +11,8 @@ import MediaEngine
 final class MainWindowController: NSWindowController, NSWindowDelegate {
     let runtime: EditorRuntime
     let stage = Stage()
+    lazy var shuttle = ShuttleKeys(runtime.player)
+    var fullPicture: FullPicture?
     var playerView: PlayerView { stage.player }
     let timeline = TimelineView()
     let inspector = InspectorView()
@@ -40,6 +42,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let toast = Toast()
     var toastPlace: [NSLayoutConstraint] = []
     let welcome = Welcome()
+    var palette: Palette?
+    var paletteHistory: [String] = []
 
     private(set) lazy var planPlace = PlanPlace(self)
     private(set) lazy var footagePlace = FootagePlace(self)
@@ -157,6 +161,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// With no project there is nothing to cut: a way in instead.
     func showWelcome() {
         stage.hasFilm = project != nil
+        host.subviews.first?.isHidden = project == nil && place.needsProject
         topRow.offers = project != nil || !place.needsProject
         guard project == nil, place.needsProject else { welcome.isHidden = true; return }
         Task { [weak self] in
@@ -165,8 +170,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             settled = true
             guard project == nil, place.needsProject else { return }
-            welcome.show(runtime.editor.settings.current.recentProjects.filter { FileManager.default.fileExists(atPath: $0) })
             welcome.isHidden = false
+            welcome.show(runtime.editor.settings.current.recentProjects.filter { FileManager.default.fileExists(atPath: $0) })
         }
     }
 
@@ -191,6 +196,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// whoever made it (the owner here or an agent over MCP).
     func followSessions() async {
         for await ref in await runtime.editor.sessions() {
+            shuttle.cancel()
+            palette?.dismiss()
+            fullPicture?.leave()
             projectWatch?.cancel()
             presence.reset()
             showAgentRun(nil)
@@ -551,21 +559,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: keys
 
+    /// Only these app shortcuts may reach the menus behind a covered window.
+    static let appShortcuts: Set<String> = ["cmd+q", "cmd+h", "alt+cmd+h", "cmd+m"]
+
     private func installKeys() {
         keyUpMonitor = watchHeldKeys()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             let down = event.type == .keyDown
             let key = down ? Keymap.normalize(MainWindowController.keyString(event)) : ""
             let windowNumber = event.windowNumber, escape = down && event.keyCode == 53
-            let held = down && event.isARepeat
+            let held = down && event.isARepeat, code = down ? event.keyCode : 0
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, windowNumber == self.window?.windowNumber else { return false }
+                guard let self else { return false }
+                if let picture = self.fullPicture, picture.isKeyWindow || windowNumber == picture.windowNumber {
+                    return down && picture.take(key, code: code, held: held)
+                }
+                guard windowNumber == self.window?.windowNumber else { return false }
+                if let palette = self.palette { return down && palette.take(key, event: event) }
+                if key == "cmd+k", self.binding(key) == nil {
+                    if !held { self.togglePalette() }
+                    return true
+                }
+                if self.welcome.take(key, held: held) { return true }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
                 if escape, self.cancelHeld() || self.timeline.dragStarted && self.timeline.drag != nil && self.timeline.cancelDrag() { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
                 if held, self.takesOnce(key) { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
                 if (self.window?.firstResponder as? TakesKeys)?.takes(key) == true { return false }
+                if self.place.showsPicture, self.project != nil, self.shuttle.take(self.binding(key), code: code, held: held) { return true }
                 if escape, self.here == .edit, self.timeline.cancelDrag() { return true }
                 if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
                 return self.handleKey(key)
@@ -638,7 +660,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func refreshStatus() {
         var parts: [String] = []
         if let m = message, Date().timeIntervalSince(m.1) < 6 { parts.append(m.0) }
-        if let e = runtime.player.lastError { parts.append("Cannot play this: \(e)") }
+        if project != nil, let e = runtime.player.lastError { parts.append("Cannot play this: \(e)") }
         toast.text = parts.joined(separator: "\n")
     }
 
@@ -651,7 +673,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             loopButton.state = p.loop == nil ? .off : .on
         }
         timeline.loop = p.loop
-        stage.show(time: Self.format(t), of: "of " + Self.format(p.duration))
+        stage.show(time: Self.format(t), of: "of " + Self.format(p.duration), rate: p.player.rate)
+        fullPicture?.updatePicture()
         timeline.playing = p.isPlaying
         timelineBar.show(timeline.pixelsPerSecond)
         // An agent may have changed them through settings.set, also while something is held still.
@@ -671,7 +694,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             outlined = (timeline.playhead, p.isPlaying)
             playerView.overlay.update()
         }
-        if p.isPlaying { timeline.keepPlayheadVisible() }
+        timelineBar.showFollow(timelineSettings.followPlayhead)
+        (timeline.scrollView as? TimelineScroll)?.follow(timeline, enabled: timelineSettings.followPlayhead)
         if let m = message, Date().timeIntervalSince(m.1) >= 6 { message = nil; refreshStatus() }
     }
 
