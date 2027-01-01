@@ -327,7 +327,7 @@ final class PictureOverlay: NSView, TakesKeys {
                 return (.rotateHandle, nil)
             }
             for o in outlines.reversed() {
-                if let k = o.corners.firstIndex(where: { hypot($0.x - v.x, $0.y - v.y) <= 9 }) { return (o.part, k) }
+                if let k = o.corners.map(handleCenter).firstIndex(where: { hypot($0.x - v.x, $0.y - v.y) <= 9 }) { return (o.part, k) }
             }
             for o in outlines.reversed() {
                 let path = CGMutablePath()

@@ -278,7 +278,7 @@ final class InspectorView: NSView, HoldsControls {
         stack.spacing = 6
         let h = NSTextField(labelWithString: heading)
         h.font = Theme.font(11, .semibold)
-        h.textColor = Theme.faint
+        h.textColor = Theme.cardCaption
         stack.addArrangedSubview(h)
         for name in names {
             guard let spec = Look.sliders.first(where: { $0.name == name }) else { continue }
@@ -371,7 +371,9 @@ final class InspectorView: NSView, HoldsControls {
         field.follow(s, unit: unit, step: 1, limits: range)
         field.setAccessibilityLabel("\(Self.display(name)) value")
 
-        let row = ParameterRow(label: Self.display(name), labelWidth: 102, control: s, number: field) { [weak self] in
+        let symbols = ["exposure": "plusminus.circle", "contrast": "circle.lefthalf.filled",
+                       "highlights": "sun.max", "shadows": "moon.fill"]
+        let row = ParameterRow(label: Self.display(name), labelWidth: 102, symbol: symbols[name], control: s, number: field) { [weak self] in
             guard let self else { return }
             s.doubleValue = start
             field.value = start
@@ -421,7 +423,7 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     static func display(_ name: String) -> String {
-        ["noiseReduction": "Noise", "grainSize": "Grain size", "grainColor": "Grain color", "glowThreshold": "Glow from",
+        ["noiseReduction": "Denoise", "grainSize": "Grain size", "grainColor": "Grain color", "glowThreshold": "Glow from",
          "glowSize": "Glow size", "lutAmount": "LUT amount"][name] ?? name.prefix(1).uppercased() + name.dropFirst()
     }
 

@@ -19,6 +19,8 @@ enum Theme {
     /// A card, a list, something over a pane.
     static let raised = rgb(0x262626)
     static let control = rgb(0x313131)
+    static let sliderTrack = rgb(0x747474)
+    static let cardCaption = rgb(0x929292)
     static let controlHover = rgb(0x3D3D3D)
     /// A button on a row that is lit itself, which has `control` behind it.
     static let onLit = rgb(0x4C4C4C), onLitHover = rgb(0x5A5A5A)
@@ -41,7 +43,7 @@ enum Theme {
 
     /// What a clip is, on the timeline. Footage has no color of its own beside its pictures.
     static let footage = rgb(0x3A3A3C), layer = rgb(0x7A4257), sound = rgb(0x2C5C50)
-    static let footageLight = rgb(0xE6E6E6), layerLight = rgb(0xF2B3C6), soundLight = rgb(0x8AD9BF)
+    static let footageLight = rgb(0xE6E6E6), layerLight = rgb(0xF7BFD0), soundLight = rgb(0x8AD9BF)
     /// Under a layer's pictures.
     static let layerWell = rgb(0x221C21)
 

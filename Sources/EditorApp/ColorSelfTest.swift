@@ -7,6 +7,7 @@ import MediaEngine
 extension MainWindowController {
     func testColor(_ check: (String, Bool, String) -> Void) async throws {
         testAccentExamples(check)
+        testInspectorVisuals(check)
         guard let main = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first else { return check("a clip to color", false, "") }
         showTab("Color")
         timeline.select([main.id])

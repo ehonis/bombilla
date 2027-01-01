@@ -434,7 +434,7 @@ final class TrackSliderCell: NSSliderCell {
             barPath.stroke()
 
         case .taper(let fader):
-            Theme.controlHover.withAlphaComponent(alpha).setFill()
+            Theme.sliderTrack.withAlphaComponent(alpha).setFill()
             barPath.fill()
             let x0 = x(fader.position(of: 0)), x1 = knob.midX
             // Unity 0 dB tick + subtle scale ticks
@@ -462,7 +462,7 @@ final class TrackSliderCell: NSSliderCell {
             }
 
         case .unipolar:
-            Theme.controlHover.withAlphaComponent(alpha).setFill()
+            Theme.sliderTrack.withAlphaComponent(alpha).setFill()
             barPath.fill()
             let x0 = x(minValue), x1 = knob.midX
             if x1 - x0 > 0.5, !v.isMixed {
@@ -474,7 +474,7 @@ final class TrackSliderCell: NSSliderCell {
             }
 
         case .neutral, .log2:
-            Theme.controlHover.withAlphaComponent(alpha).setFill()
+            Theme.sliderTrack.withAlphaComponent(alpha).setFill()
             barPath.fill()
             let x0 = x(v.neutral), x1 = knob.midX
             // Subtle detent notches for log2 speed/scale stops

@@ -16,6 +16,16 @@ extension PictureOverlay {
         if let badge { drawBadge(badge.text, near: badge.at) }
     }
 
+    /// The outline stays on the true edge. Only move a handle that would
+    /// be clipped by the view, never bring a corner outside the view back in.
+    func handleCenter(_ p: CGPoint) -> CGPoint {
+        func inset(_ x: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            guard x >= low - 0.5, x <= high + 0.5 else { return x }
+            return max(low + 5, min(x, high - 5))
+        }
+        return CGPoint(x: inset(p.x, bounds.minX, bounds.maxX), y: inset(p.y, bounds.minY, bounds.maxY))
+    }
+
     private func drawTransformMode() {
         for o in outlines {
             let path = outline(o.corners)
@@ -26,7 +36,8 @@ extension PictureOverlay {
             (o.part == .clip || isPicked ? Theme.you : NSColor.white.withAlphaComponent(0.85)).setStroke()
             path.lineWidth = isPicked ? 1.5 : 1
             path.stroke()
-            for c in o.corners {
+            for corner in o.corners {
+                let c = handleCenter(corner)
                 let k = NSBezierPath(ovalIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8))
                 NSColor.white.setFill()
                 k.fill()
