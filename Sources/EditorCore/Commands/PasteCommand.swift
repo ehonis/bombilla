@@ -16,7 +16,7 @@ public struct PasteClips: EditorCommand {
         Parameter("clips", .array(.object), "[{\"track\", \"clip\"}] as ui.copy returns them: the track each goes on, and the whole clip. A clip whose id is taken gets a new one", required: true),
         Parameter("start", .seconds, "Where the earliest starts, the others keep their distance; default the starts the clips have"),
         Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),
-        Parameter("looks", .array(.object), "Whole color looks the clips use, for a version that does not have them. One that is there stays as it is"),
+        Parameter("looks", .array(.object), "Whole color looks the clips use, for a version that does not have them. One that is there stays as it is, also when its values differ"),
     ])
 
     public var clips: [CopiedClip]
@@ -38,6 +38,14 @@ public struct PasteClips: EditorCommand {
         for i in clips.indices {
             // Both ends on the frames of this version, so clips that touch still do.
             var c = clips[i].clip
+            // Before the ends go to whole frames, which would hide it.
+            guard c.duration > .zero else { throw EditorError.invalid("clip \(c.id): duration must be above 0", parameter: "clips") }
+            // Twice what clip.setSpeed takes: at speed 100 a clip of a frame or
+            // two reads up to that once its length is in whole frames. There is
+            // no slowest: a freeze frame is one frame of the file, stretched.
+            guard c.speed <= 200 else {
+                throw EditorError.invalid("clip \(c.id): \(c.sourceDuration.seconds) s of the file in \(c.duration.seconds) s is a speed of \(c.speed.rounded()), and 100 is the most; make duration longer or sourceDuration shorter", parameter: "clips")
+            }
             let from = try p.snap(c.start + by, "start"), to = try p.snap(c.end + by, "start")
             (c.start, c.duration) = (from, Time.max(to - from, p.settings.frameRate.frameDuration))
             if !taken.insert(c.id).inserted {
@@ -54,10 +62,12 @@ public struct PasteClips: EditorCommand {
         guard !clips.isEmpty else { throw EditorError.invalid("no clips to paste", parameter: "clips") }
         var q = p, ids = IDGenerator(seed: idSeed!), fx = IDGenerator(seed: idSeed! + "f")
         for l in looks ?? [] where !q.looks.contains(where: { $0.id == l.id }) && clips.contains(where: { $0.clip.look == l.id }) {
+            // Another version may well have it: that is where it comes from.
             let taken = q.allIDs
-            guard !taken.contains(l.id), !l.picked.contains(where: { taken.contains($0.id) }) else { throw EditorError(.conflict, "look \(l.id) uses an id that is already taken", parameter: "looks") }
-            try l.checkWhole()
-            q.looks.append(l)
+            do { try q.addLook(l, taken: taken.contains) } catch var e as EditorError {
+                (e.message, e.parameter) = ("look \(l.id): \(e.message)", "looks")
+                throw e
+            }
         }
         let markers = Set(q.markers.map(\.id)), cards = Set(q.plan.map(\.id)), known = Set(q.looks.map(\.id))
         var placed: [Int: [Clip]] = [:], new = Set<EntityID>()
@@ -73,42 +83,10 @@ public struct PasteClips: EditorCommand {
             if let l = c.look, !known.contains(l) { c.look = nil }
             c.renewEffectIDs(&fx)
             c.fitFades()
-            try q.checkWhole(c, on: q.tracks[t].kind)
+            try q.checkWhole(c, on: q.tracks[t])
             placed[t, default: []].append(c)
         }
         for (t, some) in placed.sorted(by: { $0.key < $1.key }) { try q.tracks[t].put(some, mode ?? .place, ids: &ids) }
         p = q
-    }
-}
-
-extension Project {
-    /// A clip that comes in whole follows the same rules as one made step by
-    /// step: whoever sends it may have written it by hand.
-    func checkWhole(_ c: Clip, on kind: TrackKind) throws {
-        func check(_ ok: Bool, _ what: String) throws { if !ok { throw EditorError.invalid("clip \(c.id): \(what)", parameter: "clips") } }
-        let a = try asset(c.asset), frame = settings.frameRate.frameDuration
-        try checkAsset(a, fits: kind)
-        try check(c.start >= .zero, "it would start before 0 s")
-        try check(c.duration >= frame, "it is shorter than one frame")
-        // A clip may show the last frame of a file a little longer than it is.
-        try check(c.sourceStart >= .zero && c.sourceDuration > .zero && c.sourceEnd <= a.info.duration + frame, "\(c.sourceStart.seconds)-\(c.sourceEnd.seconds) s is not inside \(a.name), which is \(a.info.duration.seconds) s long")
-        try check((-60...24).contains(c.gainDB), "gainDB must be between -60 and 24")
-        try check(c.fadeIn >= .zero && c.fadeOut >= .zero && c.fadeIn + c.fadeOut <= c.duration, "the fades are negative or longer than the clip")
-        try check((0...1).contains(c.opacity), "opacity must be between 0 and 1")
-        let t = c.transform
-        try check((0.01...100).contains(t.scale) && t.x.isFinite && t.y.isFinite && t.rotation.isFinite, "scale must be between 0.01 and 100, and x, y and rotation numbers")
-        try check([t.cropLeft, t.cropTop, t.cropRight, t.cropBottom].allSatisfy { (0..<1).contains($0) } && t.cropLeft + t.cropRight < 1 && t.cropTop + t.cropBottom < 1, "the crop leaves nothing of it")
-        if let m = c.mask {
-            try check((-4...5).contains(m.x) && (-4...5).contains(m.y) && (0.001...8).contains(m.width) && (0.001...8).contains(m.height) && (0...0.5).contains(m.radius) && (0...1).contains(m.feather), "the mask is outside what clip.setMask takes")
-        }
-        for e in c.effects {
-            try check(e.kind == .filter || (e.duration ?? .zero) > .zero, "\(e.kind.rawValue) effects need a duration")
-            try check(e.params.values.allSatisfy(\.isFinite), "effect values must be numbers")
-        }
-        for (name, ks) in c.keyframes {
-            guard let property = KeyframeProperty(rawValue: name) else { throw EditorError.invalid("clip \(c.id): no property \(name) to animate", parameter: "clips") }
-            try check(!ks.isEmpty && zip(ks, ks.dropFirst()).allSatisfy { $0.time < $1.time }, "keyframes of \(name) must be in order, each at its own time")
-            try check(ks.allSatisfy { $0.value.isFinite && (property != .scale || $0.value > 0) && (property != .opacity || (0...1).contains($0.value)) }, "a keyframe of \(name) has a value it cannot hold")
-        }
     }
 }

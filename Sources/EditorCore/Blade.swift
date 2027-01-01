@@ -20,14 +20,11 @@ public enum Blade {
         track.clipIndex(containing: t).map { track.clips[$0] }.flatMap { $0.start < t ? $0 : nil }
     }
 
-    /// The tracks a blade held over `track` cuts at `t`, all that are open or only that one.
-    public static func cuts(_ t: Time, on track: EntityID, all: Bool, in p: Project) -> [EntityID] {
-        p.tracks.filter { (all || $0.id == track) && !$0.locked && through($0, t) != nil }.map(\.id)
-    }
-
-    /// `t` moved off the ends of `c`, where there is nothing to cut; nil when it is one frame long.
-    public static func inside(_ c: Clip, _ t: Time, _ rate: FrameRate) -> Time? {
-        let f = rate.frameDuration, first = c.start + f, last = c.end - f
-        return first <= last ? Time.min(Time.max(t, first), last) : nil
+    /// The tracks a blade held over `track` cuts at `t`: that one, or all that
+    /// are open. None where the track is cut already, or within a `hair` of
+    /// it: a piece too thin to see is a second click on the same cut.
+    public static func cuts(_ t: Time, on track: EntityID, all: Bool, hair: Time = .zero, in p: Project) -> [EntityID] {
+        guard let own = p.tracks.first(where: { $0.id == track }), !own.locked, let c = through(own, t), t - c.start >= hair, c.end - t >= hair else { return [] }
+        return p.tracks.filter { $0.id == track || all && !$0.locked && through($0, t) != nil }.map(\.id)
     }
 }

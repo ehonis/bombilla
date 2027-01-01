@@ -45,9 +45,7 @@ public struct PutEffect: EditorCommand {
     }
 
     public func apply(to p: inout Project) throws {
-        if instance.kind != .filter, (instance.duration?.ticks ?? 0) <= 0 {
-            throw EditorError.invalid("\(instance.kind.rawValue) effects need a duration", parameter: "duration")
-        }
+        try ClipLimits.effect(instance)
         try p.editClip(clip) { c in
             if let i = c.effects.firstIndex(where: { $0.id == instance.id }) {
                 c.effects[i] = instance
@@ -162,17 +160,7 @@ public struct SetKeyframes: EditorCommand {
 
     public func apply(to p: inout Project) throws {
         guard timeBase == "source" else { throw EditorError.invalid("stored keyframes must be in source time", parameter: "timeBase") }
-        for k in keyframes {
-            guard k.value.isFinite else { throw EditorError.invalid("keyframe values must be numbers", parameter: "keyframes") }
-            switch property {
-            case .scale where k.value <= 0: throw EditorError.invalid("scale must be above 0", parameter: "keyframes")
-            case .opacity where k.value < 0 || k.value > 1: throw EditorError.invalid("opacity is 0 to 1", parameter: "keyframes")
-            default: break
-            }
-        }
-        for (a, b) in zip(keyframes, keyframes.dropFirst()) where a.time == b.time {
-            throw EditorError.invalid("two keyframes at \(a.time.seconds) s (source time)", parameter: "keyframes")
-        }
+        try ClipLimits.keyframes(keyframes, of: property)
         try p.editClip(clip) { c in
             c.keyframes[property.rawValue] = keyframes.isEmpty ? nil : keyframes
         }

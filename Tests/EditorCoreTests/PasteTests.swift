@@ -108,6 +108,114 @@ import Testing
         #expect(spans(try put(5, .track("main"), .init(.makeRoom, exact: true)), "main") == ["0.0-4.0", "4.0-5.0", "5.0-9.0", "9.0-12.0", "12.0-16.0"])
         #expect(try put(5, .new(.overlay)).tracks.last?.clips.map(\.id) == [id])
         #expect(base.map(try put(5, .track("over"), .init(.overwrite)), "over") == ["x 2.0-4.0", "y 4.0-5.0", "\(id) 5.0-9.0", "z 10.0-12.0"])
+        // On its own original it still is a copy: before it or behind it. A
+        // clip that is moved there stays as it was.
+        #expect(try put(1).tracks[0].clips.map(\.id) == [id, "a", "b", "c"])
+        #expect(try put(3).tracks[0].clips.map(\.id) == ["a", id, "b", "c"])
+        #expect(Landing.move("a", held: ["a"], to: s(1), mouse: s(1), lane: .track("main"), .init(), ids: new, in: p).commands.isEmpty)
+    }
+
+    // MARK: where paste puts them
+
+    /// A title at 8 s and the clip of the main track under it at 9 s.
+    func titled() throws -> Project {
+        var p = try base.project()
+        try run(&p, RemoveClips(ids: ["x", "y", "z", "c"]))
+        try run(&p, AddClip(track: "main", asset: "cam", start: s(9), sourceStart: s(40), sourceDuration: s(3), id: "c"))
+        try run(&p, AddClip(track: "over", asset: "cam", start: s(8), sourceStart: s(1), sourceDuration: s(2), id: "x"))
+        return p
+    }
+
+    /// Main and Over after pasting the title and its clip.
+    func titles(at t: Double, into q: Project) throws -> [[String]] {
+        let r = try pasted(try titled(), ["x", "c"], at: t, into: q)
+        return [spans(r, "main"), spans(r, "over")]
+    }
+
+    @Test func pasteNearTheStartTakesTheNextPlaceThatWorks() throws {
+        let p = try titled()
+        // Before a the title would start at -1 s: behind it, and still 1 s ahead of its clip.
+        for t in [0, 0.5] { #expect(try titles(at: t, into: p) == [["0.0-4.0", "4.0-7.0", "7.0-11.0", "11.0-14.0"], ["3.0-5.0", "8.0-10.0"]]) }
+        // Nothing on the main track says where they go: the title is at the playhead.
+        var q = p
+        try run(&q, RemoveClips(ids: ["a", "b", "c", "x"]))
+        #expect(try titles(at: 0, into: q) == [["1.0-4.0"], ["0.0-2.0"]])
+        #expect(try titles(at: 0.5, into: q) == [["1.5-4.5"], ["0.5-2.5"]])
+        #expect(try titles(at: 2, into: q) == [["3.0-6.0"], ["2.0-4.0"]])
+        // The main track is too short for them: after its end.
+        try run(&q, AddClip(track: "main", asset: "cam", start: s(0), sourceDuration: s(0.5), id: "short"))
+        #expect(try titles(at: 0, into: q) == [["0.0-0.5", "1.0-4.0"], ["0.0-2.0"]])
+    }
+
+    @Test func clipsApartStayApart() throws {
+        let p = try base.project(), q = try pasted(p, ["a", "c", "x", "z"], at: 12)
+        #expect(spans(q, "main").suffix(2) == ["12.0-16.0", "20.0-24.0"] && spans(q, "over").suffix(2) == ["14.0-16.0", "22.0-24.0"])
+    }
+
+    /// Pastes `ids` again and again, each time at the end of the last ones, as ⌘V does.
+    func row(_ ids: [Set<EntityID>], at t: Double, _ mode: Landing.Mode, in p: Project) throws -> (Project, [[EntityID]]) {
+        var q = p, at = s(t), made: [[EntityID]] = []
+        for i in ids {
+            let k = copied(p, i), m = Landing.paste(k.clips, kinds: k.kinds, at: at, mode, ids: .init(), in: q)
+            let new = (m.commands.last as! PasteClips).clips.map(\.clip.id)
+            q = try base.apply(m.commands, to: q)
+            made.append(new)
+            at = q.tracks.flatMap(\.clips).filter { new.contains($0.id) }.map(\.end).max()!
+        }
+        return (q, made)
+    }
+
+    @Test(arguments: Landing.Mode.allCases) func pastesComeOneAfterAnother(_ mode: Landing.Mode) throws {
+        let p = try base.project()
+        // On the main track, a picture track and a sound track, in the middle of a clip and after the last.
+        for (track, a, b) in [("main", "a", "b"), ("over", "x", "y"), ("music", "m", "m")] as [(EntityID, EntityID, EntityID)] {
+            for t in [3.0, 5, 11, 40] {
+                let (q, made) = try row([[a], [b], [a]], at: t, mode, in: p), on = q.tracks.first { $0.id == track }!.clips
+                let i = try #require(on.firstIndex { $0.id == made[0][0] })
+                #expect(on[i...].prefix(3).map(\.id) == made.flatMap { $0 }, "\(track) at \(t)")
+                #expect(on[i].end == on[i + 1].start && on[i + 1].end == on[i + 2].start, "\(track) at \(t)")
+                if track != "main" { #expect(on[i].start == s(t), "\(track) at \(t)") }
+            }
+        }
+    }
+
+    @Test func aTitleThatComesFirstLeavesTheLastPasteAlone() throws {
+        // The title reaches past its clip on both sides, so two in a row cannot touch on the main track.
+        var p = try titled()
+        try run(&p, TrimClip(id: "x", edge: .end, by: s(3)))
+        let (q, made) = try row([["x", "c"], ["x", "c"], ["x", "c"]], at: 13, .makeRoom, in: p)
+        for (i, ids) in made.enumerated() {
+            let title = q.tracks[1].clips.first { ids.contains($0.id) }!, under = q.tracks[0].clips.first { ids.contains($0.id) }!
+            #expect(under.start - title.start == s(1), "paste \(i)")
+        }
+        #expect(q.tracks[1].clips[0].start == s(8))
+        // Duplicate neither moves its originals.
+        let d = try base.apply(Landing.duplicate(["x", "c"], .makeRoom, ids: .init(), in: p).commands, to: p)
+        #expect(d.tracks[1].clips[0].start == s(8) && d.tracks[1].clips.count == 2)
+    }
+
+    @Test func aMainTrackThatWasMadeAgainIsTheOne() throws {
+        let p = try base.project()
+        var q = p
+        try run(&q, RemoveTrack(id: "main", force: true))
+        try run(&q, AddTrack(kind: .main, name: "Main 2", id: "main2"))
+        try run(&q, AddClip(track: "main2", asset: "cam", start: s(0), sourceDuration: s(4), id: "n"))
+        #expect(spans(try pasted(p, ["b"], at: 4, into: q), "main2") == ["0.0-4.0", "4.0-8.0"])
+    }
+
+    @Test func aLookWithOtherValuesIsNamed() throws {
+        var p = try dressed()
+        let was = p.looks
+        #expect(Landing.changed(was, in: p).isEmpty)
+        p.looks[0].exposure = -2
+        #expect(Landing.changed(was, in: p) == ["Warm"])
+        // Its own stays, and another name alone changes no picture.
+        #expect(try pasted(p, ["x"], at: 7).looks == p.looks)
+        p.looks = was
+        p.looks[0].name = "Warmer"
+        #expect(Landing.changed(was, in: p).isEmpty)
+        p.looks = []
+        #expect(Landing.changed(was, in: p).isEmpty)
     }
 
     @Test func aClipWrittenByHandIsChecked() throws {
@@ -123,9 +231,53 @@ import Testing
         #expect(throws: EditorError.self) { try paste { $0.asset = "song" } }
         #expect(throws: EditorError.self) { try paste { $0.transform.scale = 0 } }
         #expect(throws: EditorError.self) { try paste { $0.keyframes = ["scale": []] } }
+        #expect(throws: EditorError.self) { try paste { $0.duration = .zero } }
+        #expect(throws: EditorError.self) { try paste { $0.duration = s(-5) } }
+        #expect(throws: EditorError.self) { try paste { ($0.sourceStart, $0.sourceDuration, $0.duration) = (.zero, s(18), s(0.01)) } }
+        #expect(throws: EditorError.self) { try paste { $0.mask = Mask(); $0.mask!.width = 20 } }
         var q = p
         #expect(throws: EditorError.self) { try run(&q, PasteClips(clips: [])) }
+        // A look nothing may be called, and a picked color like it.
+        for l in [Look(id: "../evil", name: "E"), { var l = Look(id: "fine", name: "F"); l.picked = [PickedColor(id: "../evil", color: "#ff0000", range: 25, adjust: HSLAdjust())]; return l }()] {
+            var c = p.tracks[1].clips[0]
+            c.look = l.id
+            #expect(throws: EditorError.self) { try run(&q, PasteClips(clips: [CopiedClip(track: "over", clip: c)], start: s(20), looks: [l])) }
+        }
         #expect(q == p)
+    }
+
+    @Test func aSoundTrackTakesNoPictureSettings() throws {
+        var p = try dressed()
+        var c = p.tracks[1].clips[0]
+        #expect(throws: EditorError.self) { try run(&p, PasteClips(clips: [CopiedClip(track: "music", clip: c)], start: s(30))) }
+        // A clip that was moved there has them, and its copy pastes all the same.
+        try run(&p, MoveClip(id: "x", start: s(30), track: "music"))
+        #expect(p.tracks.last!.clips.last!.mask != nil)
+        let k = p.copied(["x"])
+        try run(&p, PasteClips(clips: k, start: s(40)))
+        c = p.tracks.last!.clips.last!
+        #expect(c.start == s(40) && c.gainDB == -6 && c.fadeIn == s(0.5) && c.mask == nil && c.look == nil)
+    }
+
+    @Test func whatTheAppMakesPastes() throws {
+        var p = try base.project()
+        try run(&p, FreezeFrame(time: s(6), duration: s(3)))
+        // The fastest there is, and lengths that whole frames cut short.
+        for (i, length) in [1.0, 2.4, 2.49, 4.1].enumerated() {
+            let id = EntityID("fast\(i)")
+            try run(&p, AddClip(track: "over", asset: "cam", start: s(30 + Double(i)), sourceStart: s(1), sourceDuration: s(length), id: id))
+            try run(&p, SetClipSpeed(ids: [id], speed: 100))
+            try run(&p, TrimClip(id: id, edge: .end, by: s(0.1)))
+        }
+        for c in p.tracks.flatMap(\.clips) {
+            for fps in [24, 30, 60] {
+                var q = p
+                for i in q.tracks.indices { q.tracks[i].clips = [] }
+                q.settings.frameRate = FrameRate(fps: fps)!
+                try run(&q, PasteClips(clips: p.copied([c.id]), start: s(1)))
+                #expect(q.tracks.flatMap(\.clips).count == 1, "\(c.id) at \(fps)")
+            }
+        }
     }
 
     // MARK: the blade
@@ -148,7 +300,9 @@ import Testing
         #expect(Blade.cuts(s(3), on: "main", all: true, in: p) == ["main", "over", "music"])
         p.tracks[1].locked = true
         #expect(Blade.cuts(s(3), on: "main", all: true, in: p) == ["main", "music"])
-        let c = p.tracks[0].clips[0], f = FrameRate.fps60.frameDuration
-        #expect(Blade.inside(c, s(0), .fps60) == f && Blade.inside(c, s(9), .fps60) == s(4) - f)
+        // A cut that is there already is none, nor is a piece too thin to see.
+        for t in [0.0, 4, 12, 20] { #expect(Blade.cuts(s(t), on: "main", all: true, in: p).isEmpty) }
+        #expect(Blade.cuts(s(4.05), on: "main", all: false, in: p) == ["main"])
+        for t in [3.95, 4.05] { #expect(Blade.cuts(s(t), on: "main", all: false, hair: s(0.1), in: p).isEmpty) }
     }
 }
