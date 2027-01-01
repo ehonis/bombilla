@@ -421,6 +421,8 @@ public final class PlayerController {
     private var frameRate: FrameRate = .fps60
 
     private let moves = PlayerMoves()
+    // Only the request that supplied the decoder's current goal can reveal it.
+    private weak var navigation: PlayerMoves.Request?
 
     fileprivate enum Move {
         case seek(Time)
@@ -432,8 +434,7 @@ public final class PlayerController {
     /// Resolve relative moves only when all earlier targets are known.
     @discardableResult
     fileprivate func move(_ move: Move, following: Bool = false, reveal: Bool = false) async -> Bool {
-        defer { if reveal, !isPlaying { onNavigate?(currentTime) } }
-        return await moves.run { [self] request in
+        await moves.run { [self] request in
             if case .step = move {
                 request.pause = { [self] in if isPlaying { pause() } }
             }
@@ -470,7 +471,9 @@ public final class PlayerController {
             #endif
             return {
                 // A newer build may already have landed while this move waited.
-                if let t = target() { self.aim(t, behind: from > self.revision || self.built == nil) }
+                guard let t = target() else { return }
+                self.navigation = reveal && !self.isPlaying ? request : nil
+                self.aim(t, behind: from > self.revision || self.built == nil)
             }
         }
     }
@@ -496,7 +499,10 @@ public final class PlayerController {
                 let landed = await self.exactSeek(goal)
                 if landed { self.seeksLanded += 1 }
                 guard ask != self.asks else {
-                    if landed, self.wanted == goal { self.wanted = nil }
+                    if landed, self.wanted == goal {
+                        self.wanted = nil
+                        if self.navigation?.done != nil, !self.isPlaying { self.onNavigate?(goal) }
+                    }
                     break
                 }
             }

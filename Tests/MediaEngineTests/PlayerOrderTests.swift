@@ -110,6 +110,64 @@ extension PlayerTests {
         try await r.editor.closeProject()
     }
 
+    @Test func onlyThePersonsNavigationRevealsItsTarget() async throws {
+        let r = try await rig()
+        var shown: [Time] = []
+        r.player.onNavigate = { shown.append($0) }
+        _ = try await Move.step.run(r)
+        #expect(shown == [f(1)])
+        _ = try await Move.next.run(r)
+        #expect(shown == [f(1), f(15)])
+        let agent = EditContext(author: Author(kind: .agent, id: "navigation"))
+        try await EditContext.$current.withValue(agent) {
+            _ = try await Move.step.run(r)
+            _ = try await Move.next.run(r)
+        }
+        #expect(r.player.currentTime == f(30))
+        #expect(shown == [f(1), f(15)])
+        await r.player.step(frames: -1)
+        #expect(shown == [f(1), f(15), f(29)])
+        let project = await r.session.project
+        r.player.play()
+        await r.player.jump(.start, in: project)
+        r.player.pause()
+        #expect(shown == [f(1), f(15), f(29)])
+        try await r.editor.closeProject()
+    }
+
+    @Test(arguments: [Move.step, .next]) func replacedNavigationDoesNotRevealAnAgentsSeek(_ move: Move) async throws {
+        let r = try await rig(follow: false)
+        var shown: [Time] = []
+        r.player.onNavigate = { shown.append($0) }
+        let release = Gate()
+        let first = try await holdRebuild(r, move, until: release)
+        let agent = EditContext(author: Author(kind: .agent, id: "navigation"))
+        let time = try await EditContext.$current.withValue(agent) { try await Move.seek(10).run(r) }
+        release.signal()
+        _ = try await first.value
+        #expect(time == f(10))
+        #expect(shown.isEmpty)
+        try await r.editor.closeProject()
+    }
+
+    @Test(arguments: [false, true]) func discardedNavigationDoesNotReveal(close: Bool) async throws {
+        let r = try await rig(follow: false)
+        var shown: [Time] = []
+        r.player.onNavigate = { shown.append($0) }
+        let release = Gate()
+        let first = try await holdRebuild(r, .step, until: release)
+        if close {
+            try await r.editor.closeProject()
+            await r.player.follow()
+        } else {
+            first.cancel()
+        }
+        _ = try await first.value
+        release.signal()
+        #expect(shown.isEmpty)
+        if !close { try await r.editor.closeProject() }
+    }
+
     @Test func stepsCountOnlyFromTheSeekTheyFollow() async throws {
         let r = try await rig(follow: false)
         let release = Gate(), ready = Gate(), next = Gate()

@@ -1421,8 +1421,9 @@ The two edges of a loop are watched, each in its own direction. The full-screen
 picture uses another layer of the same player on the editor display. The
 timeline pages in either direction, leaving a manual scroll alone until
 the playhead catches up or playback starts over (`timeline.followPlayhead`).
-A person's paused step or jump reveals the destination once, with 40 points
-to spare. An agent's navigation leaves the view where the person put it.
+A person's paused step or jump reveals its own destination once when it
+lands, with 40 points to spare. A cancelled or replaced move and an
+agent's navigation leave the view where the person put it.
 Zoom keeps the head still if visible, otherwise the middle of the visible time
 range. Pinch and vertical ⌘-scroll hold the time under the pointer.
 
