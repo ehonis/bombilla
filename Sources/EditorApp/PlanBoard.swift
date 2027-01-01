@@ -1,0 +1,286 @@
+import AppKit
+import EditorCore
+import EditorKit
+import UniformTypeIdentifiers
+
+/// A single scrolling canvas. Only cards in sight ask for pictures.
+final class PlanBoard: NSView {
+    weak var owner: MainWindowController?
+    var rows: [PlanComparison.Row] = []
+    var shape: CGFloat = 1
+    var day = false { didSet { if day != oldValue { cancel(); fit() } } }
+    var columns = 1
+    var tile = NSSize.zero
+    var frames: [NSRect] = []
+    var groups: [(title: String, y: CGFloat)] = []
+    var order: [Int] = []
+    let images = PlanPictures()
+    var selected: EntityID? { owner?.planPanel.open }
+    var picked: Int? { rows.firstIndex { $0.card.id == selected } }
+    var drop: Int? { didSet { needsDisplay = true } }
+
+    struct Drag {
+        let source: Int, down: NSPoint
+        var mouse: NSPoint, gap: Int?
+    }
+    var drag: Drag?
+    private var horizontal = Glide(), vertical = Glide()
+    private var link: CADisplayLink?
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func draw(_ dirty: NSRect) { paint(dirty) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL, MediaPoolPanel.layerType])
+        images.changed = { [weak self] in self?.needsDisplay = true }
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Shot board")
+        toolTip = "Drag to move a shot, or use ⌥⌘← and ⌥⌘→. Drop a picture for reference or a film to attach a take."
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ new: [PlanComparison.Row], _ ratio: CGFloat) {
+        if rows.map(\.card.id) != new.map(\.card.id) || ratio != shape {
+            cancel()
+            horizontal = Glide()
+            vertical = Glide()
+        }
+        rows = new
+        shape = ratio
+        fit()
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let old = frame.width
+        super.setFrameSize(size)
+        if old != size.width { fit() }
+    }
+
+    func fit() {
+        guard let clip = enclosingScrollView?.contentView, clip.bounds.width > 1 else { return }
+        let w = clip.bounds.width, gap: CGFloat = 14
+        columns = max(1, Int((w - 32 + gap) / ((shape < 0.9 ? 160 : 211) + gap)))
+        let width = floor((w - 32 + gap) / CGFloat(columns) - gap)
+        tile = NSSize(width: width, height: min(390, round(width / max(shape, 0.01))) + 100)
+        frames = Array(repeating: .zero, count: rows.count)
+        order = []
+        groups = []
+        var end: CGFloat = 16
+        if day {
+            var cameras: [String] = [], shots: [String: [Int]] = [:]
+            for i in rows.indices where rows[i].state != .suggested {
+                let camera = rows[i].card.camera.trimmingCharacters(in: .whitespacesAndNewlines)
+                if shots[camera] == nil { cameras.append(camera) }
+                shots[camera, default: []].append(i)
+            }
+            for camera in cameras {
+                groups.append((camera.isEmpty ? "No camera specified" : camera, end))
+                end += 32
+                for i in (shots[camera] ?? []).sorted(by: { rows[$0].card.mustHave && !rows[$1].card.mustHave }) {
+                    frames[i] = NSRect(x: 16, y: end, width: w - 32, height: 76)
+                    order.append(i)
+                    end += 76
+                }
+                end += 20
+            }
+        } else {
+            order = Array(rows.indices)
+            for i in rows.indices {
+                frames[i] = NSRect(x: 16 + CGFloat(i % columns) * (width + gap), y: 12 + CGFloat(i / columns) * (tile.height + gap), width: width, height: tile.height)
+                end = frames[i].maxY + 16
+            }
+        }
+        let size = NSSize(width: w, height: max(end, clip.bounds.height))
+        if frame.size != size { super.setFrameSize(size) }
+        needsDisplay = true
+    }
+
+    func revealSelection() {
+        guard let i = picked, frames.indices.contains(i), !frames[i].isEmpty else { return }
+        scrollToVisible(frames[i].insetBy(dx: 0, dy: -8))
+    }
+
+    func index(at p: NSPoint) -> Int? { order.first { frames[$0].contains(p) } }
+
+    override func mouseDown(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        window?.makeFirstResponder(self)
+        guard let i = index(at: p) else { return }
+        let c = rows[i].card
+        owner?.planPanel.show(card: c.id, reveal: false)
+        if day {
+            if p.x < frames[i].minX + 60 { tick(c) }
+        } else {
+            drag = Drag(source: i, down: p, mouse: e.locationInWindow)
+        }
+    }
+
+    private func tick(_ c: PlanCard) {
+        owner?.planPanel.run("plan.update", ["id": .string(c.id.raw), "shotOnDay": .bool(!c.shotOnDay)])
+    }
+
+    override func mouseDragged(with e: NSEvent) {
+        guard let d = drag else { return }
+        drag?.mouse = e.locationInWindow
+        let p = convert(e.locationInWindow, from: nil)
+        guard d.gap != nil || hypot(p.x - d.down.x, p.y - d.down.y) > 4 else { return }
+        follow()
+        animate()
+    }
+
+    private func follow() {
+        guard let d = drag else { return }
+        let p = convert(d.mouse, from: nil)
+        let column = min(columns - 1, max(0, Int((p.x - 9) / (tile.width + 14))))
+        let row = max(0, Int((p.y - 5) / (tile.height + 14)))
+        let gap = min(rows.count - 1, row * columns + column)
+        let old = drag
+        drag?.gap = gap
+        if d.gap != gap { glide(from: old) }
+        needsDisplay = true
+    }
+
+    override func mouseUp(with e: NSEvent) {
+        guard let d = drag, d.gap != nil else { drag = nil; return }
+        let p = convert(e.locationInWindow, from: nil)
+        guard visibleRect.contains(p), p.y <= (frames.last?.maxY ?? 0) + 12 else {
+            cancel()
+            owner?.show("Card put back. Drop it on the board to move it.")
+            return
+        }
+        drag?.mouse = e.locationInWindow
+        follow()
+        guard let to = drag?.gap, to != d.source else { cancel(); return }
+        let id = rows[d.source].card.id
+        drag = nil
+        move(id, to)
+    }
+
+    func cancel() {
+        let old = drag
+        drag = nil
+        if old?.gap != nil { glide(from: old); needsDisplay = true }
+    }
+
+    private func slot(_ i: Int, _ d: Drag?) -> Int {
+        guard let d, let gap = d.gap else { return i }
+        if i == d.source { return gap }
+        if i > d.source && i <= gap { return i - 1 }
+        if i < d.source && i >= gap { return i + 1 }
+        return i
+    }
+
+    func position(_ i: Int, _ now: CFTimeInterval) -> NSRect {
+        let id = rows[i].card.id
+        return frames[slot(i, drag)].offsetBy(dx: horizontal.offset(id, now), dy: vertical.offset(id, now))
+    }
+
+    private func glide(from old: Drag?) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let now = CACurrentMediaTime()
+        for i in rows.indices where i != drag?.source {
+            let a = frames[slot(i, old)], b = frames[slot(i, drag)], id = rows[i].card.id
+            if a.minX != b.minX { horizontal.start(id, away: a.minX - b.minX + horizontal.offset(id, now), now) }
+            if a.minY != b.minY { vertical.start(id, away: a.minY - b.minY + vertical.offset(id, now), now) }
+        }
+        animate()
+    }
+
+    private func animate() {
+        guard link == nil, window != nil else { return }
+        let l = displayLink(target: self, selector: #selector(step(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { link?.invalidate(); link = nil; drag = nil }
+        else { fit() }
+    }
+
+    @objc private func step(_ l: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        horizontal.settle(now)
+        vertical.settle(now)
+        needsDisplay = true
+        if let d = drag, d.gap != nil {
+            let y = convert(d.mouse, from: nil).y, v = visibleRect
+            let speed = max(0, y - v.maxY + 28) - max(0, v.minY + 28 - y)
+            if speed != 0 {
+                scroll(NSPoint(x: 0, y: v.minY + min(80, max(-80, speed)) * 16 * (l.targetTimestamp - l.timestamp)))
+                follow()
+            }
+        } else if !horizontal.isMoving && !vertical.isMoving {
+            l.invalidate()
+            link = nil
+        }
+    }
+
+    func move(_ by: Int) {
+        guard let i = picked, !day, rows.indices.contains(i + by) else { return }
+        move(rows[i].card.id, i + by)
+    }
+
+    private func move(_ id: EntityID, _ index: Int) {
+        owner?.planPanel.run("plan.move", ["id": .string(id.raw), "index": .number(Double(index))])
+    }
+
+    override func keyDown(with e: NSEvent) {
+        if e.keyCode == 53 { cancel(); return }
+        guard drag == nil, let i = picked, let at = order.firstIndex(of: i) else { return }
+        let c = rows[i].card
+        switch MainWindowController.keyString(e) {
+        case "alt+cmd+left": move(-1)
+        case "alt+cmd+right": move(1)
+        case "left", "right", "up", "down":
+            let delta = e.keyCode < 125 ? 1 : day ? 1 : columns
+            let j = at + ([123, 126].contains(e.keyCode) ? -delta : delta)
+            if order.indices.contains(j) { owner?.planPanel.show(card: rows[order[j]].card.id) }
+        case "return": window?.makeFirstResponder(owner?.planPanel.controls["card.what"])
+        case "space" where day: tick(c)
+        case "delete", "forwarddelete": owner?.planPanel.run("plan.remove", ["ids": .array([.string(c.id.raw)])])
+        default: super.keyDown(with: e)
+        }
+    }
+
+    override func menu(for e: NSEvent) -> NSMenu? {
+        guard !day, let i = index(at: convert(e.locationInWindow, from: nil)) else { return nil }
+        owner?.planPanel.show(card: rows[i].card.id, reveal: false)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (label, delta) in [("Move left", -1), ("Move right", 1)] {
+            let item = menu.addItem(withTitle: label, action: #selector(shift(_:)), keyEquivalent: delta < 0 ? "\u{f702}" : "\u{f703}")
+            item.keyEquivalentModifierMask = [.command, .option]
+            item.target = self
+            item.tag = delta
+            item.isEnabled = rows.indices.contains(i + delta)
+        }
+        return menu
+    }
+
+    @objc private func shift(_ item: NSMenuItem) { move(item.tag) }
+
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
+        drop = index(at: convert(s.draggingLocation, from: nil))
+        return drop == nil ? [] : .copy
+    }
+    override func draggingExited(_ s: NSDraggingInfo?) { drop = nil }
+
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        defer { drop = nil }
+        guard let i = index(at: convert(s.draggingLocation, from: nil)), let owner else { return false }
+        let urls = s.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let media = (s.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }
+        let id = rows[i].card.id
+        guard !urls.isEmpty || !media.isEmpty else { return false }
+        owner.planPanel.show(card: id)
+        if urls.count == 1, let url = urls.first, UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true {
+            owner.planPanel.run("plan.update", ["id": .string(id.raw), "reference": .string(url.path)])
+        } else { Task { await owner.attach(files: urls, media: media, to: id) } }
+        return true
+    }
+}

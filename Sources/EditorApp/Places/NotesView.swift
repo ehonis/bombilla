@@ -63,8 +63,6 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
         goButton.action = #selector(goToTime)
         clipsButton.target = self
         clipsButton.action = #selector(selectClips)
-        let title = NSTextField(labelWithString: "Agent notes")
-        (title.font, title.textColor) = (Theme.heading, Theme.text)
         (empty.font, empty.textColor) = (Theme.body, Theme.quiet)
         let line = NSBox()
         line.boxType = .custom
@@ -79,15 +77,15 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
         for v in [search, list, line, info, page] as [NSView] { v.widthAnchor.constraint(equalTo: filled.widthAnchor).isActive = true }
         tableHeight = list.heightAnchor.constraint(equalToConstant: 42)
         tableHeight.isActive = true
-        for v in [title, empty, filled] as [NSView] {
+        for v in [empty, filled] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
             v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16).isActive = true
             v.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16).isActive = true
         }
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 16), empty.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
-            filled.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10), filled.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            empty.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            filled.topAnchor.constraint(equalTo: topAnchor, constant: 16), filled.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
         show(nil)
     }

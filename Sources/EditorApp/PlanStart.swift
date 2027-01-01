@@ -1,0 +1,74 @@
+import AppKit
+import EditorCore
+import EditorKit
+
+final class PlanStart: NSView {
+    weak var owner: MainWindowController?
+    var shape: CGFloat = 1 { didSet { needsDisplay = true } }
+    private let choices = NSStackView()
+    private let templates: [(String, [String])] = [
+        ("Three beats", ["Opening", "Turn", "Ending"]),
+        ("A sequence", ["Establish", "Detail", "Action", "Reaction", "Reveal"]),
+        ("An interview", ["Introduction", "Question", "Answer", "Cutaway", "Follow-up", "Closing"]),
+    ]
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let title = NSTextField(labelWithString: "Start with one shot")
+        title.font = Theme.heading
+        title.textColor = Theme.text
+        let new = SoftButton(title: "New card", target: self, action: #selector(add))
+        new.look = .main
+        new.toolTip = "New card (⌘N)"
+        let prompt = SoftButton(title: "Copy prompt for an agent", target: self, action: #selector(copyPrompt))
+        let menu = SoftPopUp(frame: .zero, pullsDown: true)
+        menu.addItem(withTitle: "Start from a template")
+        for (name, shots) in templates {
+            menu.addItem(withTitle: "\(name) · \(shots.count) shots")
+            menu.lastItem?.toolTip = shots.joined(separator: " · ")
+        }
+        menu.target = self
+        menu.action = #selector(make(_:))
+        choices.orientation = .vertical
+        choices.alignment = .leading
+        choices.spacing = 12
+        choices.setViews([title, new, menu, prompt], in: .top)
+        choices.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(choices)
+        NSLayoutConstraint.activate([
+            choices.leadingAnchor.constraint(equalTo: centerXAnchor, constant: 8),
+            choices.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -24),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirty: NSRect) {
+        let h = min(bounds.height * 0.72, 292, (bounds.width / 2 - 48) / max(shape, 0.01))
+        let r = NSRect(x: bounds.midX - 20 - h * shape, y: bounds.midY + 24 - h / 2, width: h * shape, height: h)
+        let path = NSBezierPath(roundedRect: r, xRadius: Theme.cardRadius, yRadius: Theme.cardRadius)
+        path.setLineDash([5, 4], count: 2, phase: 0)
+        Theme.faint.setStroke()
+        path.stroke()
+        if let icon = Theme.symbol("plus", 24, Theme.quiet) { icon.draw(at: NSPoint(x: r.midX - icon.size.width / 2, y: r.midY - icon.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1) }
+    }
+
+    override func mouseDown(with e: NSEvent) { if convert(e.locationInWindow, from: nil).x < bounds.midX { add() } }
+    @objc private func add() { owner?.planPlace.addCard() }
+
+    @objc private func copyPrompt() {
+        guard let owner, let p = owner.project else { return }
+        let target = p.planTarget.map { " Aim for \($0.seconds) seconds." } ?? ""
+        let text = "Help me plan “\(p.name)” in Bombilla.\(target) Ask what happens and which shots matter. Use plan_get, then propose a storyboard with plan_add in one batch_apply. Include framing, camera, length and must-haves. Leave the cut unchanged."
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        owner.show("Prompt copied. Paste it into your agent chat.")
+    }
+
+    @objc private func make(_ sender: NSPopUpButton) {
+        let i = sender.indexOfSelectedItem - 1
+        guard templates.indices.contains(i) else { return }
+        let commands: [JSONValue] = templates[i].1.map { .object(["name": .string("plan.add"), "args": .object(["what": .string($0)])]) }
+        owner?.planPanel.run("batch.apply", ["commands": .array(commands)])
+    }
+}

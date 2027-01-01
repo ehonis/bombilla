@@ -33,6 +33,7 @@ final class PlanStrip: NSView {
 
     func update(_ p: Project?, _ c: PlanComparison) {
         plan = c
+        toolTip = c.summary
         spans = [:]
         if let p, !c.rows.isEmpty {
             let clips = Dictionary(p.tracks.flatMap(\.clips).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -83,10 +84,21 @@ final class PlanStrip: NSView {
             NSBezierPath(roundedRect: NSRect(x: at.line - 1.5, y: 1, width: 3, height: cardHeight + 8), xRadius: 1.5, yRadius: 1.5).fill()
         }
         NSGraphicsContext.restoreGraphicsState()
-        let missing = plan.missing.count
+        let missing = plan.missing.filter { !$0.card.shotOnDay }.count
         NSAttributedString(string: "Plan", attributes: [.foregroundColor: Theme.text, .font: Theme.font(12, .medium)]).draw(at: NSPoint(x: 14, y: 8))
-        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "All shot", attributes: [
+        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "Everything shot", attributes: [
             .foregroundColor: missing > 0 ? Theme.you : Theme.faint, .font: Theme.font(11, .medium)]).draw(at: NSPoint(x: 14, y: 25))
+        if let target = plan.target {
+            let s = "\(Int(plan.estimatedLength.seconds.rounded())) / \(Int(target.seconds.rounded())) s"
+            let over = plan.estimatedLength > target || plan.cutLength > target
+            NSAttributedString(string: s, attributes: [.foregroundColor: over ? Theme.wrong : Theme.quiet, .font: Theme.digits(11)])
+                .draw(with: NSRect(x: 14, y: 42, width: header - 16, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            let at = x(target)
+            if at > header && at <= bounds.width {
+                Theme.you.setFill()
+                NSRect(x: at - 1, y: 0, width: 2, height: bounds.height).fill()
+            }
+        }
     }
 
     private func drawCard(_ i: Int, _ r: PlanComparison.Row) {
@@ -96,6 +108,9 @@ final class PlanStrip: NSView {
         let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
         (r.state == .suggested ? Theme.pane : empty ? Theme.you.withAlphaComponent(0.05) : Theme.control).setFill()
         shape.fill()
+        if r.card.length == nil, r.state != .suggested {
+            PlanBar.hatch(NSRect(x: rect.minX + 5, y: rect.minY + 1, width: max(0, rect.width - 10), height: 4))
+        }
         if picked || empty {
             shape.lineWidth = picked ? 2 : 1.25
             if empty { shape.setLineDash([4, 3], count: 2, phase: 0) }
@@ -115,8 +130,8 @@ final class PlanStrip: NSView {
         title.draw(with: NSRect(x: left, y: rect.minY + 6, width: room, height: 15), options: options)
         guard room > 40 else { return }
         let below: String = switch r.state {
-        case .missing: "To shoot" + (r.card.takes.isEmpty ? (r.card.shot.isEmpty ? "" : " · " + r.card.shot) : " · ✦ suggestion")
-        case .footage: "Shot, not in the cut"
+        case .missing: (r.card.shotOnDay ? "Shot" : "To shoot") + (r.card.takes.isEmpty ? (r.card.shot.isEmpty ? "" : " · " + r.card.shot) : " · ✦ suggestion")
+        case .footage: "Shot · not used yet"
         default: r.difference.map { Self.difference($0) } ?? r.card.shot
         }
         NSAttributedString(string: below, attributes: [.foregroundColor: r.state == .missing ? Theme.you : Theme.quiet, .font: Theme.font(10.5)])

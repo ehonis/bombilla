@@ -3,8 +3,7 @@ import EditorCore
 import EditorKit
 import UniformTypeIdentifiers
 
-/// The cards of the plan, one open at a time to fill in, or the comments
-/// pinned to the cut: the first in Plan, the second in Edit's library.
+/// The selected shot in Plan, or comments on the cut in Edit.
 @MainActor
 final class PlanPanel: ControlPanel {
     enum Side: Int { case cards, comments }
@@ -32,15 +31,23 @@ final class PlanPanel: ControlPanel {
         guard p?.plan != project?.plan || p?.comments != project?.comments || p?.tracks != project?.tracks || p?.id != project?.id || p?.media != project?.media || c != plan else { project = p; return }
         project = p
         plan = c
-        if let open, p?.plan.contains(where: { $0.id == open }) != true { self.open = nil }
+        if side == .cards {
+            if let fresh, c.rows.contains(where: { $0.card.id == fresh }) { open = fresh }
+            if !c.rows.contains(where: { $0.card.id == open }) { open = c.rows.first?.card.id }
+            owner?.planStrip.selected = open
+        }
         refresh()
     }
 
-    func show(card: EntityID?) {
-        if let card { open = card }
-        owner?.planStrip.selected = open
-        refresh()
-        if let open, let row = controls["card.\(open)"] { DispatchQueue.main.async { row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -60)) } }
+    func show(card: EntityID?, reveal: Bool = true) {
+        if let card, plan.rows.contains(where: { $0.card.id == card }), open != card {
+            window?.makeFirstResponder(nil)
+            open = card
+            owner?.planStrip.selected = open
+            refresh()
+            content.scrollToVisible(NSRect(x: 0, y: content.isFlipped ? 0 : content.bounds.height - 1, width: 1, height: 1))
+        }
+        owner?.planPlace.picked(open, reveal: reveal)
     }
 
     func show(comment id: EntityID?) {
@@ -51,19 +58,46 @@ final class PlanPanel: ControlPanel {
 
     // MARK: building
 
-    /// Marks rows that take the width of their card.
-    private static let stretched = NSUserInterfaceItemIdentifier("stretched")
-
     override func build() {
         guard let p = project else { return content.addArrangedSubview(note("Open or create a project.")) }
         if side == .cards { buildCards(p) } else { buildComments(p) }
     }
 
     private func buildCards(_ p: Project) {
-        guard !plan.rows.isEmpty else {
-            return full(wide("A plan is a row of cards, one for each shot the film needs. Start it before there is any footage, by hand or by asking your agent. Cards without footage stay marked until they have some."))
+        guard let i = plan.rows.firstIndex(where: { $0.card.id == open }) else {
+            full(wide("Choose a card to set its framing, camera and length. Drop a picture on it for reference."))
+            return
         }
-        for (i, r) in plan.rows.enumerated() { full(cardView(i, r, p)) }
+        let r = plan.rows[i], c = r.card, id = JSONValue.string(c.id.raw)
+        let status = r.state == .missing && c.shotOnDay ? "Shot · waiting for footage" : PlanBoard.state(r)
+        full(NSStackView(views: [title("Shot \(i + 1)"), NSView(), label(status)]))
+        if let why = c.suggested {
+            let l = wide("\(c.by ?? "An agent") suggests this shot. \(why)")
+            l.textColor = Theme.agent
+            full(l)
+            content.addArrangedSubview(NSStackView(views: [
+                action("card.take.\(c.id)", "Add to plan") { [weak self] _ in self?.run("plan.accept", ["id": id]) },
+                action("card.drop.\(c.id)", "Dismiss") { [weak self] _ in self?.run("plan.remove", ["ids": .array([id])]) }]))
+        }
+        for field in fields(c) { full(field) }
+        if let ref = c.reference {
+            let l = label((ref as NSString).lastPathComponent)
+            l.lineBreakMode = .byTruncatingMiddle
+            l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            full(NSStackView(views: [l, NSView(), action("card.clear", "Clear reference") { [weak self] _ in
+                self?.run("plan.update", ["id": id, "reference": .string("")])
+            }]))
+        }
+        section("Takes")
+        for t in c.takes { take(t, card: id, in: p) }
+        if c.takes.isEmpty { full(wide("Drop footage on this card, or attach a take below.")) }
+        attach(to: r, in: p)
+        section("Comments")
+        buildComments(p, card: c)
+        if c.suggested == nil {
+            let remove = action("card.remove", "Remove card") { [weak self] _ in self?.run("plan.remove", ["ids": .array([id])]) }
+            content.addArrangedSubview(remove)
+        }
     }
 
     /// As wide as the panel, whatever width that is.
@@ -81,81 +115,6 @@ final class PlanPanel: ControlPanel {
         return l
     }
 
-    private func cardView(_ i: Int, _ r: PlanComparison.Row, _ p: Project) -> NSView {
-        let c = r.card, isOpen = c.id == open
-        let color = r.state == .suggested ? Theme.agent : Theme.you
-        let head = NSButton(title: "", target: nil, action: nil)
-        head.isBordered = false
-        head.alignment = .left
-        head.lineBreakMode = .byTruncatingTail
-        head.attributedTitle = NSAttributedString(string: (r.state == .suggested ? "✦  " : "\(i + 1)  ") + (c.what.isEmpty ? "Untitled" : c.what), attributes: [
-            .foregroundColor: Theme.text, .font: Theme.heading])
-        register(head, "card.\(c.id)") { [weak self] _ in
-            guard let self else { return }
-            open = open == c.id ? nil : c.id
-            owner?.planStrip.selected = open
-            refresh()
-        }
-        let state = label(Self.state(r))
-        state.font = Theme.font(11, .medium)
-        state.textColor = r.state == .missing || r.state == .suggested ? color : Theme.quiet
-        state.setContentCompressionResistancePriority(.required, for: .horizontal)
-        head.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let top = NSStackView(views: [head, NSView(), state])
-        var rows: [NSView] = [top]
-        if !isOpen {
-            let how = [c.mustHave ? "★ must have" : "", c.shot, c.camera, r.state == .inCut ? "" : c.length.map { Self.number(($0.seconds * 10).rounded() / 10) + " s" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !how.isEmpty {
-                let l = label(how)
-                l.font = Theme.small
-                l.lineBreakMode = .byTruncatingTail
-                l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-                rows.append(l)
-            }
-        } else { rows += fields(c) }
-        if let why = c.suggested {
-            rows.append(note("\(c.by ?? "Someone") suggests this shot: \(why)"))
-            rows.append(NSStackView(views: [
-                action("card.take.\(c.id)", "Put in the plan") { [weak self] _ in self?.run("plan.accept", ["id": .string(c.id.raw)]) },
-                action("card.drop.\(c.id)", "No") { [weak self] _ in self?.run("plan.remove", ["ids": .array([.string(c.id.raw)])]) }]))
-        }
-        for t in c.takes where t.suggested != nil && c.suggested == nil {
-            rows.append(note("✦ \(t.by ?? "Someone") suggests \(name(t, p)): \(t.suggested!)"))
-            rows.append(NSStackView(views: [
-                action("take.take.\(t.id)", "Attach") { [weak self] _ in self?.run("plan.accept", ["id": .string(t.id.raw)]) },
-                action("take.drop.\(t.id)", "No") { [weak self] _ in self?.run("plan.detach", ["card": .string(c.id.raw), "takes": .array([.string(t.id.raw)])]) }]))
-        }
-        if isOpen { rows += footage(r, i, p) }
-
-        let stack = NSStackView(views: rows)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
-        for v in rows where v is NSTextField || v.identifier == Self.stretched {
-            (v as? NSTextField)?.preferredMaxLayoutWidth = 0
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26).isActive = true
-        }
-        let box = CardBox(color: color, dashed: r.state == .missing || r.state == .suggested, open: isOpen)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor), stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: box.topAnchor), stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            top.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26),
-        ])
-        return box
-    }
-
-    static func state(_ r: PlanComparison.Row) -> String {
-        switch r.state {
-        case .missing: "To shoot"
-        case .footage: "Not in the cut"
-        case .suggested: "Suggested"
-        case .inCut: Self.number((r.length.seconds * 10).rounded() / 10) + (r.card.length.map { " of \(Self.number(($0.seconds * 10).rounded() / 10)) s" } ?? " s") + (r.moved ? ", moved" : "")
-        }
-    }
-
     private func fields(_ c: PlanCard) -> [NSView] {
         let id: JSONValue = .string(c.id.raw)
         func text(_ key: String, _ name: String, _ value: String, lines: Int = 1) -> NSView {
@@ -170,55 +129,82 @@ final class PlanPanel: ControlPanel {
             }
             f.setContentHuggingPriority(.init(1), for: .horizontal)
             f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let row = NSStackView(views: [fixed(label(name), 76), f])
+            let row = NSStackView(views: [fixed(label(name), 54), f])
             row.alignment = .firstBaseline
-            row.identifier = Self.stretched
             return row
         }
         let shot = NSComboBox()
-        shot.addItems(withObjectValues: ["Wide", "Medium", "Close-up", "Detail", "Over the shoulder", "Overhead", "Point of view", "Talking to camera", "B-roll"])
+        shot.addItems(withObjectValues: PlanBoard.shots)
+        shot.setContentHuggingPriority(.init(1), for: .horizontal)
+        shot.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         shot.stringValue = c.shot
         shot.completes = true
         shot.cell?.sendsActionOnEndEditing = true
-        register(shot, "card.shot", width: 200) { [weak self] s in if s.stringValue != c.shot { self?.run("plan.update", ["id": id, "shot": .string(s.stringValue)]) } }
+        register(shot, "card.shot") { [weak self] s in if s.stringValue != c.shot { self?.run("plan.update", ["id": id, "shot": .string(s.stringValue)]) } }
         let length = c.length.map { Self.number($0.seconds) } ?? ""
         let seconds = field("card.length", length, width: 60) { [weak self] s in
             guard s != length else { return }
             guard let n = s.isEmpty ? 0 : Self.number(s), n >= 0 else { self?.refresh(); return }
             self?.run("plan.update", ["id": id, "length": .number(n)])
         }
-        seconds.placeholderString = "open"
+        seconds.placeholderString = "Any"
         let must = Toggle(checkboxWithTitle: "Must have", target: nil, action: nil)
         must.state = c.mustHave ? .on : .off
         register(must, "card.mustHave") { [weak self] b in self?.run("plan.update", ["id": id, "mustHave": .bool((b as? NSButton)?.state == .on)]) }
         defer {
             if fresh == c.id {
                 fresh = nil
-                DispatchQueue.main.async { [weak self] in if let f = self?.controls["card.what"] as? NSTextField { self?.window?.makeFirstResponder(f) } }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, open == c.id, let f = controls["card.what"] as? NSTextField else { return }
+                    owner?.planPlace.board.revealSelection()
+                    f.scrollToVisible(f.bounds)
+                    window?.makeFirstResponder(f)
+                    f.selectText(nil)
+                }
             }
         }
-        return [text("what", "What", c.what, lines: 6), NSStackView(views: [fixed(label("Shot"), 76), shot]), text("camera", "Camera", c.camera),
-                NSStackView(views: [fixed(label("Length"), 76), seconds, label("s"), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 12)]
+        return [text("what", "What", c.what, lines: 6), NSStackView(views: [fixed(label("Shot"), 54), shot]), text("camera", "Camera", c.camera),
+                NSStackView(views: [fixed(label("Length"), 54), seconds, label("s"), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 12)]
     }
 
-    private func name(_ t: PlanCard.Take, _ p: Project) -> String {
-        guard let a = try? p.asset(t.asset) else { return "a missing file" }
-        return a.name + (a.isImage ? "" : " \(MainWindowController.format(t.from))–\(MainWindowController.format(t.to))")
-    }
-
-    private func footage(_ r: PlanComparison.Row, _ i: Int, _ p: Project) -> [NSView] {
-        let c = r.card, card: JSONValue = .string(c.id.raw)
-        var out: [NSView] = []
-        for t in c.takes where t.suggested == nil {
-            let l = label(name(t, p))
-            l.lineBreakMode = .byTruncatingMiddle
-            l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            out.append(NSStackView(views: [l, action("take.off.\(t.id)", "Take off") { [weak self] _ in
-                self?.run("plan.detach", ["card": card, "takes": .array([.string(t.id.raw)])])
-            }]))
+    private func take(_ t: PlanCard.Take, card: JSONValue, in p: Project) {
+        let a = try? p.asset(t.asset)
+        let l = label(a?.name ?? "File missing")
+        l.lineBreakMode = .byTruncatingMiddle
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let suggested = t.suggested != nil
+        let line = NSStackView(views: [l, NSView()])
+        if let why = t.suggested {
+            let reason = wide("\(t.by ?? "An agent") suggests this take. \(why)")
+            reason.textColor = Theme.agent
+            full(reason)
+            line.addArrangedSubview(action("take.take.\(t.id)", "Attach") { [weak self] _ in self?.run("plan.accept", ["id": .string(t.id.raw)]) })
         }
+        line.addArrangedSubview(action(suggested ? "take.drop.\(t.id)" : "take.off.\(t.id)", suggested ? "Dismiss" : "Detach") { [weak self] _ in
+            self?.run("plan.detach", ["card": card, "takes": .array([.string(t.id.raw)])])
+        })
+        full(line)
+        guard let a, a.layer == nil else { return }
+        let strip = PlanTake(t, asset: a, package: owner?.window?.representedURL)
+        strip.mark = { [weak self] from, to in
+            self?.run("plan.attach", ["card": card, "take": .string(t.id.raw), "from": .number(from), "to": .number(to)])
+        }
+        strip.locate = { [weak self] in
+            guard let self, let window else { return }
+            let panel = NSOpenPanel()
+            panel.message = "Locate \(a.name)"
+            panel.beginSheetModal(for: window) { [weak self] result in
+                guard result == .OK, let url = panel.url else { return }
+                self?.run("media.relink", ["id": .string(a.id.raw), "path": .string(url.path)])
+            }
+        }
+        full(strip)
+    }
+
+    private func attach(to r: PlanComparison.Row, in p: Project) {
+        let card = JSONValue.string(r.card.id.raw)
         let files = SoftPopUp(frame: .zero, pullsDown: true)
-        files.addItem(withTitle: "Attach a file")
+        files.addItem(withTitle: "Attach from Media")
         let media = p.media.filter { !$0.isHyperFrames }
         for a in media { files.menu?.addItem(NSMenuItem(title: a.name, action: nil, keyEquivalent: "")) }
         files.isEnabled = !media.isEmpty
@@ -226,26 +212,24 @@ final class PlanPanel: ControlPanel {
             guard let k = (b as? NSPopUpButton)?.indexOfSelectedItem, k > 0 else { return }
             self?.run("plan.attach", ["card": card, "media": .string(media[k - 1].id.raw)])
         }
-        out.append(NSStackView(views: [action("card.attach", "Attach selected clips") { [weak self] _ in
-            guard let self, let picked = owner?.timeline.selection.sorted(), !picked.isEmpty else { self?.owner?.show("select the clips on the timeline first"); return }
+        let selected = action("card.attach", "Attach selected clips") { [weak self] _ in
+            guard let self, let picked = owner?.timeline.selection.sorted(), !picked.isEmpty else { self?.owner?.show("Select clips in Edit, then attach them."); return }
             run("plan.attach", ["card": card, "clips": .array(picked.map { .string($0.raw) })])
-        }, files]))
-        let up = action("card.up", "Earlier") { [weak self] _ in self?.run("plan.move", ["id": card, "index": .number(Double(i - 1))]) }
-        let down = action("card.down", "Later") { [weak self] _ in self?.run("plan.move", ["id": card, "index": .number(Double(i + 1))]) }
-        up.isEnabled = i > 0
-        down.isEnabled = i + 1 < plan.rows.count
-        let go = action("card.go", "Show") { [weak self] _ in self?.owner?.planStrip.goTo(r) }
-        go.isEnabled = r.start != nil
-        go.toolTip = "Select its clips and go there"
-        out.append(NSStackView(views: [go, up, down, action("card.remove", "Remove") { [weak self] _ in self?.run("plan.remove", ["ids": .array([card])]) }]))
-        return out
+        }
+        full(NSStackView(views: [files, selected]))
+        if r.start != nil {
+            content.addArrangedSubview(action("card.go", "Go to clips") { [weak self] _ in
+                self?.owner?.go(to: .edit)
+                self?.owner?.planStrip.goTo(r)
+            })
+        }
     }
 
     func addCard() {
         let id = EntityID.random("card")
-        (open, fresh) = (id, id)
-        owner?.planStrip.selected = id
-        run("plan.add", ["what": .string("New shot"), "id": .string(id.raw)])
+        fresh = id
+        let index = plan.rows.firstIndex { $0.card.id == open }.map { $0 + 1 } ?? plan.rows.count
+        run("plan.add", ["what": .string(""), "id": .string(id.raw), "index": .number(Double(index))])
     }
 
     func saveChecklist() {
@@ -253,25 +237,35 @@ final class PlanPanel: ControlPanel {
         panel.allowedContentTypes = [.html, .plainText]
         panel.nameFieldStringValue = (project?.name ?? "Plan") + " checklist.html"
         panel.message = "A page with ticks that opens on a phone without a connection. Name it .txt for plain text."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task {
-            guard await owner?.callTool("plan.checklist", .object(["path": .string(url.path)])) != nil else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+        guard let window = owner?.window else { return }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url, let owner = self?.owner else { return }
+            owner.show("Saving the shot list…")
+            Task {
+                guard await owner.callTool("plan.checklist", .object(["path": .string(url.path)])) != nil else {
+                    owner.show("Couldn’t save the shot list. Choose a writable folder.")
+                    return
+                }
+                owner.show("Shot list saved.")
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
         }
     }
 
     // MARK: comments
 
-    private func buildComments(_ p: Project) {
+    private func buildComments(_ p: Project, card: PlanCard? = nil) {
+        let comments = card?.comments ?? p.comments
         let new = field("comment.new", "") { [weak self] s in
             guard let self, !s.trimmingCharacters(in: .whitespaces).isEmpty, let owner else { return }
             var args: [String: JSONValue] = ["text": .string(s), "time": .number(owner.timeline.playhead.seconds)]
             if let m = owner.timeline.markedRange { (args["time"], args["to"]) = (.number(m.start.seconds), .number(m.end.seconds)) }
+            if let card { args = ["text": .string(s), "card": .string(card.id.raw)] }
             controls["comment.new"]?.stringValue = ""
             run("comment.add", args)
         }
-        new.placeholderString = "Comment at the playhead"
-        let done = Toggle(checkboxWithTitle: "Resolved", target: nil, action: nil)
+        new.placeholderString = card == nil ? "Comment at the playhead" : "Comment on this shot"
+        let done = Toggle(checkboxWithTitle: "Show resolved", target: nil, action: nil)
         done.state = resolvedToo ? .on : .off
         register(done, "comment.resolvedToo") { [weak self] b in
             self?.resolvedToo = (b as? NSButton)?.state == .on
@@ -280,15 +274,15 @@ final class PlanPanel: ControlPanel {
         new.setContentHuggingPriority(.init(1), for: .horizontal)
         new.toolTip = "Return adds it"
         full(new)
-        if p.comments.contains(where: \.resolved) { content.addArrangedSubview(done) }
-        let shown = p.comments.filter { resolvedToo || !$0.resolved }.map { ($0, p.place(of: $0)) }.sorted { $0.1.range.start < $1.1.range.start }
-        if shown.isEmpty { full(wide("No open comments. Yours and your agent's appear here and on the ruler, and stay on their moment when the cut changes. ⇧M adds one at the playhead.")) }
+        if comments.contains(where: \.resolved) { content.addArrangedSubview(done) }
+        let shown = comments.filter { resolvedToo || !$0.resolved }.map { ($0, p.place(of: $0)) }.sorted { $0.1.range.start < $1.1.range.start }
+        if shown.isEmpty, card == nil { full(wide("No open comments. Yours and your agent's appear here and on the ruler, and stay on their moment when the cut changes. ⇧M adds one at the playhead.")) }
         for (c, at) in shown { full(commentView(c, at.range, at.there)) }
     }
 
     private func commentView(_ c: Comment, _ at: TimeRange, _ there: Bool) -> NSView {
         let id: JSONValue = .string(c.id.raw), color = c.by == nil ? Theme.you : Theme.agent
-        let when = action("comment.go.\(c.id)", there ? MainWindowController.format(at.start) + (at.isEmpty ? "" : "–" + MainWindowController.format(at.end)) : "cut out") { [weak self] _ in
+        let when = action("comment.go.\(c.id)", there ? MainWindowController.format(at.start) + (at.isEmpty ? "" : "–" + MainWindowController.format(at.end)) : "Cut from the film") { [weak self] _ in
             self?.run("player.seek", ["time": .number(at.start.seconds)])
         }
         let who = label(c.by ?? "You")
@@ -302,7 +296,7 @@ final class PlanPanel: ControlPanel {
             l.isSelectable = true
             return l
         }
-        let top = NSStackView(views: [when, who, NSView(), resolve, remove])
+        let top = NSStackView(views: side == .cards ? [who, NSView(), resolve, remove] : [when, who, NSView(), resolve, remove])
         var rows: [NSView] = [top, says(c.text)]
         for r in c.replies { rows.append(says("\(r.by ?? "You"): \(r.text)")) }
         let answer = field("comment.reply.\(c.id)", "") { [weak self] s in
@@ -310,14 +304,14 @@ final class PlanPanel: ControlPanel {
             self?.controls["comment.reply.\(c.id)"]?.stringValue = ""
             self?.run("comment.reply", ["id": id, "text": .string(s)])
         }
-        answer.placeholderString = "Answer"
+        answer.placeholderString = "Reply"
         rows.append(answer)
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
-        for v in rows where v is NSTextField || v.identifier == Self.stretched {
+        for v in rows where v is NSTextField {
             (v as? NSTextField)?.preferredMaxLayoutWidth = 0
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26).isActive = true
         }
