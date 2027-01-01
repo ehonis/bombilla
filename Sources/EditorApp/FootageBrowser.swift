@@ -140,7 +140,7 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
         onFilter?()
         if empty {
             if files.isEmpty {
-                state.show("film", "No footage yet", "Import files or choose a camera card.", "Import files…") { [weak self] in self?.grid.pool?.importFiles() }
+                state.show("film", "No footage yet", "Import files or choose a camera card.", grid.compact ? "Import and add…" : "Import files…") { [weak self] in self?.grid.pool?.importFiles() }
             } else {
                 state.show("magnifyingglass", "Nothing found", "Try another name or show all files.", "Show all") { [weak self] in self?.showAll() }
             }

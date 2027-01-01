@@ -1275,6 +1275,8 @@ window, or when the person allowed it.
   the asset id alongside the URL. The timeline, picture and plan use the
   marked range. Finder drops use whole files. Selection, drag and import
   follow the filtered order. Hidden ticks remain checked for later.
+  Import in Footage adds to the pool only and selects what came in. In
+  Edit, Import and add places the new clips too, as one undo step.
   Moving four points starts a drag. Cancelling brings Footage back.
 - Panels: Clip holds speed, sound (gain, mute, fades),
   fit and crop, slip, replace, the footage's person matte, a HyperFrames

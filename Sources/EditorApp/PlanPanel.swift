@@ -256,15 +256,7 @@ final class PlanPanel: ControlPanel {
             if let to { args["to"] = .number(to) }
             self?.run("plan.attach", args)
         }
-        strip.locate = { [weak self] in
-            guard let self, let window else { return }
-            let panel = NSOpenPanel()
-            panel.message = "Locate \(a.name)"
-            Task { [weak self] in
-                guard let self, await Sheets.run(panel, on: window, about: owner) == .OK, let url = panel.url else { return }
-                self.run("media.relink", ["id": .string(a.id.raw), "path": .string(url.path)])
-            }
-        }
+        strip.locate = { [weak self] in self?.owner?.mediaPanel.locate(a) }
         full(strip)
     }
 

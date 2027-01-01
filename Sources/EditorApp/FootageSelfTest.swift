@@ -57,6 +57,9 @@ extension MainWindowController {
         go(to: .footage)
         defer { go(to: .edit) }
         let w = footagePlace.card
+        try await testImportFiles(card.appendingPathComponent("DCIM/CLIP_0003.MP4"), check)
+        await testFileProblems(card.appendingPathComponent("DCIM/CLIP_0002.MP4"), check)
+        let tracks = project?.tracks
         Disks.leaving(card.path)
         w.open(.init(title: "Card", path: card.path, symbol: "folder"))
         check("Opening an ejecting folder waits without starting a reader", w.ejecting && w.listing == nil, "")
@@ -79,7 +82,8 @@ extension MainWindowController {
         ok = await until { self.mediaPanel.selected.map(\.id) == [id] }
         check("Import puts it in the media list and selects it", ok, "Wanted \(id), picked \(mediaPanel.browser.grid.picked), shown \(mediaPanel.browser.grid.items.map(\.name))")
 
-        w.showProject()
+        w.showAdded.performClick(nil)
+        check("Show in This project reveals the card import without changing the cut", w.projectShown && w.browser.grid.picked == [id] && project?.tracks == tracks, w.note.stringValue)
         try await testMarkedFile(check)
         try await testBrowser(id, track: track, check)
         try fm.moveItem(at: card, to: away)

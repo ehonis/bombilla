@@ -18,7 +18,7 @@ final class MediaPoolPanel: NSView {
     enum Place: String { case here = "", preview = "preview only", missing }
     private(set) var places: [EntityID: Place] = [:]
 
-    private lazy var add = SoftButton(title: "Import…", target: self, action: #selector(importFiles))
+    private lazy var add = SoftButton(title: "Import and add…", target: self, action: #selector(importFiles))
     private lazy var camera = SoftButton(title: "Camera…", target: self, action: #selector(fromCard))
 
     func refreshTooltips(_ app: AppDelegate) {
@@ -220,7 +220,7 @@ final class MediaPoolPanel: NSView {
         Task {
             guard await Sheets.run(panel, on: owner.window, about: owner) == .OK, let url = panel.url else { return }
             guard owner.openSession === session else { return }
-            await owner.runTool("media.relink", .object(["id": .string(a.id.raw), "path": .string(url.path)]))
+            await owner.locate(a, at: url)
         }
     }
 

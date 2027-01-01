@@ -36,6 +36,8 @@ final class CardView: NSView {
     let importButton = SoftButton(title: "Import", target: nil, action: nil)
     let withPreviews = Toggle(checkboxWithTitle: "Keep previews to edit offline", target: nil, action: nil)
     let note = NSTextField(labelWithString: "")
+    let showAdded = SoftButton(title: "Show in This project", target: nil, action: nil)
+    private var imported: [EntityID] = []
     private let outcome = NSTextField(wrappingLabelWithString: "")
     private let select = SoftButton(title: "Select new", target: nil, action: nil)
     private let none = SoftButton(title: "Deselect", target: nil, action: nil)
@@ -64,7 +66,7 @@ final class CardView: NSView {
         browser.grid.toggle = { [weak self] item, on in self?.tick(item, on) }
         browser.onFilter = { [weak self] in self?.refresh() }
         browser.grid.onSelection = { [weak self] in self?.showSelection() }
-        for v in [side, browser, state, note, outcome, importButton, withPreviews, select, none, add] as [NSView] { addSubview(v) }
+        for v in [side, browser, state, note, outcome, importButton, withPreviews, select, none, add, showAdded] as [NSView] { addSubview(v) }
         side.drawsBackground = false
         side.hasVerticalScroller = true
         sources.orientation = .vertical
@@ -79,6 +81,7 @@ final class CardView: NSView {
         (select.target, select.action) = (self, #selector(tickAll))
         (none.target, none.action) = (self, #selector(tickNone))
         (add.target, add.action) = (owner.mediaPanel, #selector(MediaPoolPanel.importFiles))
+        (showAdded.target, showAdded.action) = (self, #selector(revealImport))
         withPreviews.state = .on
         outcome.font = Theme.body
         outcome.textColor = Theme.text
@@ -110,7 +113,9 @@ final class CardView: NSView {
         button(none, select.frame.maxX + 6)
         button(importButton, end - importButton.intrinsicContentSize.width)
         button(withPreviews, none.frame.maxX + 16)
-        note.frame = NSRect(x: x, y: projectShown ? y + 5 : y - 25, width: max(0, (projectShown ? add.frame.minX - 10 : end) - x), height: 20)
+        showAdded.frame = NSRect(origin: NSPoint(x: end - showAdded.intrinsicContentSize.width, y: y - 30), size: showAdded.intrinsicContentSize)
+        let right = showAdded.isHidden ? end : showAdded.frame.minX - 8
+        note.frame = NSRect(x: x, y: projectShown ? y + 5 : y - 25, width: max(0, (projectShown ? add.frame.minX - 10 : right) - x), height: 20)
     }
 
     func projectChanged() {
@@ -317,6 +322,7 @@ final class CardView: NSView {
         for v in [select, none, withPreviews, importButton] as [NSView] { v.isHidden = !from }
         add.isHidden = !projectShown || !state.isHidden
         note.isHidden = !state.isHidden
+        showAdded.isHidden = !from || busy || imported.isEmpty || outcome.stringValue.isEmpty
         outcome.isHidden = !from || outcome.stringValue.isEmpty
         select.isEnabled = !busy
         none.isEnabled = !busy
@@ -338,6 +344,12 @@ final class CardView: NSView {
             note.toolTip = note.stringValue
         }
         needsLayout = true
+    }
+
+    @objc private func revealImport() {
+        showProject()
+        mainWindow?.mediaPanel.select(imported)
+        browser.grid.revealPicked()
     }
 
     @objc func importTicked() {
@@ -381,7 +393,11 @@ final class CardView: NSView {
             _ = await mainWindow.until(2) { ids.allSatisfy { id in mainWindow.mediaPanel.rows.contains { $0.id == id } } }
             guard mainWindow.openSession === session else { return }
             ticked.subtract(added.map(\.path))
-            if !ids.isEmpty { mainWindow.mediaPanel.select(ids) }
+            imported = ids
+            if !ids.isEmpty {
+                mainWindow.mediaPanel.browser.showAll()
+                mainWindow.mediaPanel.select(ids)
+            }
             let package = session.url
             let bare = previews ? (try? await MediaReads.files.run {
                 added.filter { Previews.made($0, package: package) == nil }.count

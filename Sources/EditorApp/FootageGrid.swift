@@ -215,6 +215,14 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
 
     var selection: [MediaAsset] { items.filter { picked.contains($0.id) && $0.source == nil }.map(\.asset) }
 
+    func revealPicked() {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        if let i = items.firstIndex(where: { picked.contains($0.id) }) {
+            scrollToVisible(rect(i))
+            window?.makeFirstResponder(self)
+        }
+    }
+
     func add() {
         guard items.first?.source == nil else { return }
         pool?.addAtPlayhead()
