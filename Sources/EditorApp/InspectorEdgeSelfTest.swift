@@ -5,6 +5,11 @@ import EditorKit
 extension MainWindowController {
     func testInspectorEdges(asset: EntityID, _ check: (String, Bool, String) -> Void) async throws {
         go(to: .edit, tab: "Effects")
+        // With Media open in a narrow window the inspector drawer covers
+        // the picture's corner. A press there folds Move and scale instead.
+        let hideLibrary = editPlace.columns.drawer && editPlace.showsLibrary
+        if hideLibrary { editPlace.show(library: false) }
+        defer { if hideLibrary { editPlace.show(library: true) } }
         guard let film = try await stage(asset), let a = clip(film.start, film.a), let b = clip(film.start, film.b) else {
             return check("Clips for inspector checks", false, "")
         }
