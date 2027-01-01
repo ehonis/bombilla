@@ -162,7 +162,9 @@ extension MainWindowController {
         if escape, here == .plan, planPlace.board.drag != nil { planPlace.board.cancel(); return true }
         if let view = focused as? TakesKeys, view.takes(key) {
             // Return presses a button as Space does; macOS leaves it out.
-            guard key == "return", let button = view as? NSButton else { return false }
+            guard let button = view as? NSButton else { return false }
+            if held && (key == "return" || key == "space") { return true }
+            guard key == "return" else { return false }
             button.performClick(nil)
             return true
         }

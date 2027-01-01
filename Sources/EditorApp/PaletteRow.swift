@@ -11,10 +11,11 @@ final class PaletteRow: NSButton, Hovering {
     override func mouseExited(with e: NSEvent) { hovered = false }
 
     func show(_ choice: Palette.Choice, _ selected: Bool) {
+        let words = [choice.title, choice.why ?? choice.group, choice.key].joined(separator: " ")
+        if self.choice === choice, self.selected == selected, toolTip == words { return }
         self.choice = choice
         self.selected = selected
         isBordered = false
-        let words = [choice.title, choice.why ?? choice.group, choice.key].joined(separator: " ")
         setAccessibilityLabel(words)
         setAccessibilitySelected(selected)
         setAccessibilityEnabled(choice.why == nil)
