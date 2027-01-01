@@ -238,6 +238,25 @@ extension MainWindowController {
             check("mask mode opens with the mask at \(Int(x * 100))% and the panel brings it back", opened && back && view.isEditingMask, "opened \(opened), back \(back), \(view.mode), steps \(n), \(String(describing: view.clip?.mask))")
             view.exitSpecialMode()
         }
+        if let window, let mask = view.clip?.mask {
+            let frame = window.frame
+            resize(width: Self.least.width, height: Self.least.height)
+            view.mode = .mask
+            window.contentView?.layoutSubtreeIfNeeded()
+            let g = view.maskGeometry(mask)
+            func grab(_ point: CGPoint) -> PictureOverlay.Part? {
+                hand(.leftMouseDown, point, in: view)
+                let part = view.drag?.part
+                hand(.leftMouseUp, point, in: view)
+                return part
+            }
+            let center = grab(CGPoint(x: g.rect.midX, y: g.rect.midY))
+            let radius = grab(g.radiusHandle)
+            check("The smallest window keeps the mask crosshair and corner radius separate",
+                  center == .maskBody && radius == .maskRadius, "\(g.rect), \(String(describing: center)), \(String(describing: radius))")
+            view.exitSpecialMode()
+            window.setFrame(frame, display: true)
+        }
         _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
 
         _ = try await call("clip.setTransform", ["ids": ids, "x": .number(4), "y": .number(4), "scale": .number(0.3)])
