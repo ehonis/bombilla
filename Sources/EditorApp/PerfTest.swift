@@ -11,14 +11,17 @@ import MediaEngine
 extension MainWindowController {
     func perfTool() -> Tool {
         let w = AppBox(value: self)
-        return Tool("ui.perfTest", .manage, "Measure how smooth the window is on a long timeline: builds a scratch project of many cuts from the given video, then times every redraw while the timeline scrolls, zooms, drags and trims a clip, holds a file over it and scrubs, and how closely the player follows a scrub at a person's speed, zoomed in and zoomed out (seeks landed, pictures the compositor made, draw time per event, how late the main thread came back). Reports milliseconds per frame (median, 95th percentile, worst) and frames over the 60 Hz budget. The open project is closed first and opened again at the end.", [
+        return Tool("ui.perfTest", .manage, "Measure how smooth the window is on a long timeline: builds a scratch project of many cuts from the given video, then times every redraw while the timeline scrolls, zooms, drags and trims a clip, holds a file over it and scrubs, and how closely the player follows a scrub at a person's speed, zoomed in and zoomed out (seeks landed, pictures the compositor made, draw time per event, how late the main thread came back). Reports milliseconds per frame (median, 95th percentile, worst) and frames over the 60 Hz budget. Debug builds also time 50 agent edits twice, with and without live marks. The open project is closed first and opened again at the end.", [
             Parameter("media", .string, "A video file to build the scratch project from", required: true),
             Parameter("cuts", .integer, "Clips on the main track; default 500"),
         ]) { _, args in
             let path = (try args.requiredString("media") as NSString).expandingTildeInPath
             let cuts = try args.int("cuts") ?? 500
             guard (2...5000).contains(cuts) else { throw EditorError.invalid("cuts must be 2 to 5000", parameter: "cuts") }
-            return await EditContext.$current.withValue(EditContext(author: .person)) { await w.value.perfTest(media: path, cuts: cuts) }
+            let probe = try await AVMediaProber().probe(URL(fileURLWithPath: path))
+            let longest = 0.5 + Double(min(cuts - 1, 10)) / 10
+            guard probe.video != nil, probe.duration.seconds >= longest else { throw EditorError.invalid("give a video at least \(longest) seconds long", parameter: "media") }
+            return await EditContext.$current.withValue(EditContext(author: .person)) { await w.value.perfTest(media: path, cuts: cuts, probe: probe) }
         }
     }
 
@@ -51,13 +54,12 @@ extension MainWindowController {
                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
-    func perfTest(media path: String, cuts: Int) async -> JSONValue {
+    func perfTest(media path: String, cuts: Int, probe: MediaInfo) async -> JSONValue {
         var out: [String: JSONValue] = [:]
         let previous = await runtime.editor.session?.url
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-perf-\(UUID().uuidString).bombilla")
         do {
             if previous != nil { _ = try await perfCall("project.close", [:]) }
-            let probe = try await AVMediaProber().probe(URL(fileURLWithPath: path))
             let v = probe.video
             _ = try await perfCall("project.create", ["path": .string(dir.path), "name": .string("ui perf test"),
                                                       "width": .number(Double(v?.width ?? 1080)), "height": .number(Double(v?.height ?? 1920)),
@@ -94,6 +96,24 @@ extension MainWindowController {
 
             // Scrolling across the timeline at a working zoom.
             timeline.pixelsPerSecond = 60
+            let clips = project?.tracks.first?.clips ?? []
+            #if DEBUG
+            guard let session = await runtime.editor.session, openSession === session,
+                  clips.count == cuts, !clips.isEmpty else {
+                throw EditorError.invalid("the cuts did not load")
+            }
+            sv.contentView.scroll(to: .zero)
+            let visible = timeline.visibleTimes
+            let seen = clips.filter { visible.start <= $0.start && $0.end <= visible.end }
+            let pool = seen.count > 10 ? seen : clips
+            for shown in [true, false] {
+                out[shown ? "withAgentPlayhead" : "withoutAgentPlayhead"] = try await burst(pool, shown: shown)
+                // Both passes start with the same cuts and the same audio values.
+                try await session.undo(whole: true)
+                await load(session)
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            #endif
             let width = timeline.bounds.width - sv.contentSize.width
             out["scroll"] = Self.summary(timed(240) { i in
                 sv.contentView.scroll(to: NSPoint(x: width * CGFloat(i) / 240, y: 0))
@@ -109,7 +129,6 @@ extension MainWindowController {
 
             // Dragging a clip and trimming one, then putting things back.
             timeline.pixelsPerSecond = 60
-            let clips = project?.tracks.first?.clips ?? []
             // A file held over the main track: the gap opens before and after
             // the clip under it by turns, and all later clips glide.
             if clips.count > 20 {
@@ -204,4 +223,62 @@ extension MainWindowController {
         } while Date() < end
         return await ok()
     }
+
+    #if DEBUG
+    /// The display clock measures intervals between frames, including the
+    /// window following each edit. The other timings are synchronous redraws.
+    private func burst(_ pool: [Clip], shown: Bool) async throws -> JSONValue {
+        let clock = FrameClock()
+        presence.hiddenForTest = !shown
+        presence.view.drawMs = []
+        clock.start(on: timeline)
+        defer {
+            clock.stop()
+            presence.view.drawMs = nil
+            presence.hiddenForTest = false
+            presence.finish()
+        }
+        let agent = EditContext(author: Author(kind: .agent, name: "perf", id: "agent-perf"))
+        try await EditContext.$current.withValue(agent) {
+            _ = try await perfCall("edit.begin", ["title": .string("Quick changes")])
+            for i in 0..<50 {
+                let c = pool[(i * 7) % pool.count]
+                if i % 5 == 4 {
+                    _ = try await perfCall("clip.trim", ["id": .string(c.id.raw), "edge": .string("end"), "by": .number(-0.02), "mode": .string("ripple")])
+                } else {
+                    _ = try await perfCall("clip.setAudio", ["ids": .array([.string(c.id.raw)]), "gainDB": .number(-Double(i % 11 + 1))])
+                }
+                try await Task.sleep(nanoseconds: 60_000_000)
+            }
+        }
+        try await Task.sleep(nanoseconds: 1_300_000_000)
+        let gaps = zip(clock.stamps.dropFirst(), clock.stamps).map { ($0 - $1) * 1000 }
+        guard !gaps.isEmpty else { throw EditorError.invalid("show the timeline to measure its frames") }
+        return .object(["intervals": Self.summary(gaps), "draw": Self.summary(presence.view.drawMs ?? []),
+                        "over25ms": .number(Double(gaps.filter { $0 > 25 }.count))])
+    }
+    #endif
 }
+
+#if DEBUG
+/// The time of every frame the screen asks for.
+@MainActor
+private final class FrameClock: NSObject {
+    private(set) var stamps: [CFTimeInterval] = []
+    private var link: CADisplayLink?
+
+    func start(on view: NSView) {
+        stamps = []
+        let l = view.displayLink(target: self, selector: #selector(tick(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick(_ l: CADisplayLink) { stamps.append(CACurrentMediaTime()) }
+}
+#endif

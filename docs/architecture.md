@@ -891,30 +891,31 @@ window, or when the person allowed it.
 - An agent's steps in a row are a run: one undo for the person, however many
   steps it took. `edit.begin` starts a new run and names it; without it a run
   ends when someone else edits or after 2 minutes.
-- The clips a run changed (`ProjectDiff`) keep a sky name strip until the
-  person edits, undoes or closes the mark. Clips that only slid along are not
-  marked.
-- **While a run is in flight the person sees where it works**
-  (`AgentPresence`): a second playhead in sky glides (150 ms) to where each
-  change lands, and each clip the change touched has a sky ring for about a
-  second. In flight means from a change by the agent until the person edits,
-  the pill is closed, or 10 s pass without a change: the app sees an agent's
-  changes, not its thinking between them, and that bridges the usual pause
-  between two tool calls. An agent that only reads shows nothing. Where a
-  change is comes from what it did, not from command names (`ChangeSpot`, pure
-  and tested): the earliest edge that moved, where a removed clip was, a marker
-  or a comment. None of it is in the project or the journal, and it never moves
-  the person's playhead, scroll or selection or seeks the picture; a click on
-  the pill, or on the mark at the timeline's edge when the playhead is out of
-  view, scrolls there. It is a view of its own over the visible part of the
-  timeline that redraws only where it changed, so the timeline is not drawn
-  again for it. Measured with `ui.agentPerfTest` (debug builds): on 500 cuts
-  with 50 changes 60 ms apart the marks take 0.06 ms to draw (worst 0.5 ms),
-  and as many frames come late with them as without; those late frames, about
-  one per change, are the window following the edit. During a person's drag
-  the marks wait and show when it is let go; with Reduce Motion the playhead
-  jumps and a ring appears and goes. Two agents at once get one playhead,
-  which follows the last one that changed something, as the pill does. VoiceOver is told once per run.
+- The window reads the project, revision, last record and undo group together.
+  Notifications can coalesce. For the uninterrupted tail of the last agent's
+  run, each record travels with its own before and after states from undo.
+  Reopening a project, switching versions, a person's edit, undo and dismissal
+  clear the live marks. Undo by an agent names the undone step in History's
+  words. It never labels the group now underneath.
+- `ProjectDiff` supplies both the lasting sky name strips and the count in the
+  pill. It compares layer definitions and the look each clip inherits or
+  overrides. Surviving clips still in order can slide with a ripple. A reorder
+  keeps the longest sequence in its old order, preferring earlier old indices
+  on ties. `ChangeSpot` finds the earliest touched edge, marker or comment.
+  A removed item beyond the remaining film points to the end.
+- While the agent works, a hollow sky playhead glides to each change in 150 ms.
+  A sky outline inside the touched clips lasts about a second. A drag holds
+  the marks back until release. Reduce Motion skips glides and fades. A
+  separate overlay redraws the affected strips. The person's amber playhead,
+  selection, scroll and playback stay put. Only clicking the pill or edge
+  mark goes to Edit and reveals the destination. The last agent to write
+  has the playhead. Ten seconds of quiet ends the live display, even outside
+  Edit. VoiceOver announces each group once per opening, including across
+  pauses. No presence state goes into the project or journal.
+- In debug builds `ui.perfTest` measures display intervals over two passes
+  from the same cut, with and without live marks. Each pass makes 50 edits
+  with a 60 ms sleep after each, then allows 1.3 s for rings to clear.
+  The `over16ms` count uses intervals strictly over 16.7 ms.
 
 ## UI
 

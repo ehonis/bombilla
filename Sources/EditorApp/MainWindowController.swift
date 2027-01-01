@@ -181,14 +181,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func followSessions() async {
         for await ref in await runtime.editor.sessions() {
             projectWatch?.cancel()
+            presence.reset()
+            showAgentRun(nil)
+            closedRun = nil
+            openSession = ref?.session
+            revision = -1
             await runtime.player.follow()
             guard let session = ref?.session else {
-                openSession = nil
                 project = nil
                 showPlan(nil)
                 timeline.setProject(nil)
-                closedRun = nil
-                showAgentRun(nil)
                 checkCode(nil, nil)
                 versionTabs.update(nil)
                 for w in codeWindows.values { w.update() }
@@ -217,12 +219,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func load(_ session: EditorSession) async {
-        let (p, rev, run) = await (session.project, session.revision, session.agentRun())
-        let last = await session.history(limit: 1).last
-        openSession = session
+        let state = await session.windowState(since: revision)
+        guard openSession === session, !Task.isCancelled, state.revision >= revision else { return }
+        let p = state.project, prior = revision
+        let run = state.run?.id == closedRun ? nil : state.run
         let codeMayDiffer = p.media != project?.media || p.versions != project?.versions || !foreignCode.isEmpty
         project = p
-        revision = rev
+        revision = state.revision
         window?.title = "\(p.name) — Bombilla"
         window?.representedURL = session.url
         // The icon beside the title is the title bar's; ours has none.
@@ -235,8 +238,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         for w in codeWindows.values { w.update() }
         showPlan(p)
         timeline.setProject(p)
-        showAgentRun(run?.id == closedRun ? nil : run)
-        presence.saw(p, revision: rev, last: last, run: run?.id == closedRun ? nil : run)
+        if state.revision != prior {
+            let history = state.last.flatMap { state.run == nil && $0.by == .agent && $0.op != .apply ? $0 : nil }
+            presence.saw(state, since: prior, run: run)
+            showAgentRun(run, history: history)
+        }
         selectionChanged()
         for p in places { p.update() }
         if historyPopup.isShown { await historyList.reload() }
@@ -254,14 +260,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func closeAgentRun() {
         closedRun = agentRun?.id
+        presence.finish()
         showAgentRun(nil)
     }
 
-    private func showAgentRun(_ run: AgentRun?) {
+    private func showAgentRun(_ run: AgentRun?, history: HistoryRecord? = nil) {
         agentRun = run
-        if run == nil { presence.finish() }
         timeline.highlight = run?.clips ?? []
-        agentPill.show(run)
+        agentPill.show(run, history: history, words: history.map { historyList.words($0) })
         topRow.needsLayout = true
     }
 
@@ -328,7 +334,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         var all = appTools() + timelineTools() + [perfTool()]
         #if DEBUG
         all.append(dragTool())
-        all.append(agentPerfTool())
         #endif
         return all.map(Self.startsLooksOver)
     }()
