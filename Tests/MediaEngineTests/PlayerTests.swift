@@ -147,7 +147,8 @@ struct PlayerTests {
     /// not asserted; the jump after it must not keep that picture.
     func wrongAfterLeadingFrames(_ r: Rig, _ jumps: [(before: Int, leading: Int, n: Int)], resting: Int = 0, source: (Int) -> Int) async throws -> [String] {
         var wrong: [String] = []
-        for (before, leading, n) in Array(repeating: jumps, count: 4).flatMap({ $0 }) {
+        for i in 0..<jumps.count * 4 {
+            let (before, leading, n) = jumps[i % jumps.count]
             await r.player.seek(f(before))
             _ = try await shown(r, at: f(before))
             await r.player.seek(f(leading))
@@ -175,9 +176,11 @@ struct PlayerTests {
         let r = try await rig()
         let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
         let clips: [(at: Int, source: Int, frames: Int)] = [(0, 5, 20), (20, 100, 24), (44, 34, 30), (74, 70, 20)]
-        try await r.session.apply([RemoveClips(ids: Self.layout.map { EntityID($0.id) })] + clips.enumerated().map { i, c in
-            AddClip(track: main, asset: "src", start: f(c.at), sourceStart: f(c.source), sourceDuration: f(c.frames), id: EntityID("x\(i)"))
-        })
+        var cmds: [any EditorCommand] = [RemoveClips(ids: Self.layout.map { EntityID($0.id) })]
+        for (i, c) in clips.enumerated() {
+            cmds.append(AddClip(track: main, asset: "src", start: f(c.at), sourceStart: f(c.source), sourceDuration: f(c.frames), id: EntityID("x\(i)")))
+        }
+        try await r.session.apply(cmds)
         await r.player.rebuild()
         #expect(r.player.built?.composition.tracks(withMediaType: .video).count == 1)
         let wrong = try await wrongAfterLeadingFrames(r, [(35, 73, 45), (16, 71, 32), (67, 71, 20), (41, 72, 30)]) { n in
@@ -204,7 +207,9 @@ struct PlayerTests {
                                    AddClip(track: "over", asset: "slow", start: f(0), sourceStart: f(36), sourceDuration: f(60), id: "o")])
         await r.player.rebuild()
         var wrong: [String] = []
-        for n in Array(repeating: [21, 33, 3, 33, 23, 34, 3, 34], count: 3).flatMap({ $0 }) {
+        let jumps: [Int] = [21, 33, 3, 33, 23, 34, 3, 34]
+        for i in 0..<jumps.count * 3 {
+            let n = jumps[i % jumps.count]
             await r.player.seek(f(n))
             let got = try await shown(r, at: f(n))
             if got != 36 + n { wrong.append("frame \(n): shows source \(got.map(String.init) ?? "nothing"), should be \(36 + n)") }
