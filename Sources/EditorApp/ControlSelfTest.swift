@@ -79,6 +79,7 @@ extension MainWindowController {
     func enter(_ text: String, into key: String, end code: UInt16) async -> Int? {
         // The field comes last: while this waits, the panel can put another in its place.
         let before = await steps()
+        window?.contentView?.layoutSubtreeIfNeeded()
         guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
         let p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
         if f.isEditingText {

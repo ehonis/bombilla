@@ -229,6 +229,9 @@ extension MainWindowController {
             window?.resetCursorRects()
             view.display()
             let opened = view.isEditingMask
+            // In a narrow window the panel has made room for the handles: it is opened by hand.
+            if !editPlace.showsInspector { editPlace.show(inspector: true) }
+            window?.contentView?.layoutSubtreeIfNeeded()
             let n = [await enter("50", into: "mask.x", end: 36), await enter("50", into: "mask.y", end: 36)]
             let middle = NSPoint(x: playerView.pictureRect.midX, y: view.canvasTopY + playerView.pictureRect.height / 2)
             let back = await until { view.clip?.mask?.x == 0.5 && view.clip?.mask?.y == 0.5 && view.part(at: middle)?.0 == .maskBody }

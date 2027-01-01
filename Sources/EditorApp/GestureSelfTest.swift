@@ -352,7 +352,11 @@ extension MainWindowController {
         showTab("Effects")
         timeline.select([main.id])
         window?.makeFirstResponder(nil)
-        timeline.zoomToFit()
+        // Wide enough that the middle of the clip does not catch on its ends, in any window.
+        let zoom = timeline.pixelsPerSecond
+        defer { timeline.pixelsPerSecond = zoom }
+        timeline.pixelsPerSecond = 160 / CGFloat(max(0.1, other.duration.seconds))
+        timeline.scrollView?.contentView.scroll(to: NSPoint(x: max(0, timeline.xPosition(other.start) - timeline.header - 20), y: 0))
         /// Every change builds the panel again.
         func slider() async -> TrackSlider? { await steady { self.effectsPanel.controls["scale"] as? TrackSlider } }
         func number() async -> ScrubNumberField? { await steady { self.seenNumber("scale.value") } }
