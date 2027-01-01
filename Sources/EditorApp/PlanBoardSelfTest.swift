@@ -182,12 +182,16 @@ extension MainWindowController {
         func drop(_ label: String) -> Bool {
             b.draggingEntered(drag) == .copy && b.dropLabel == label && b.performDragOperation(drag)
         }
-        let outside = drop("Set reference")
-        let ref = await until { self.project?.plan.first?.reference == url.path }
         _ = try await call("media.import", ["paths": .array([.string(url.path)])])
         _ = await until { self.project?.media.contains { $0.path == url.path } == true }
+        guard let still = project?.media.first(where: { $0.path == url.path }) else { return check("a library picture", false, url.path) }
+        let outside = drop("Set reference")
+        let ref = await until { self.project?.plan.first?.reference == url.path }
+        drag.board.clearContents()
+        drag.board.writeObjects([MediaPoolPanel.writer(still)])
+        check("the board accepts the library drag type", b.registeredDraggedTypes.contains(MediaPoolPanel.fileType), "\(b.registeredDraggedTypes)")
         let inside = drop("Attach footage")
-        let take = await until { self.project?.plan.first?.takes.count == 1 }
+        let take = await until { self.project?.plan.first?.takes.map(\.asset) == [still.id] }
         check("a picture from outside is a reference, a library still is footage", outside && ref && inside && take, b.dropLabel)
         if let id = project?.plan.first?.takes.first?.id {
             _ = try await call("plan.detach", ["card": .string(card.raw), "takes": .array([.string(id.raw)])])

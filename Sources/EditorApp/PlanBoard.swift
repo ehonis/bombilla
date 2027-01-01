@@ -49,7 +49,7 @@ final class PlanBoard: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        registerForDraggedTypes([.fileURL, MediaPoolPanel.layerType])
+        registerForDraggedTypes([.fileURL, MediaPoolPanel.fileType, MediaPoolPanel.layerType])
         images.changed = { [weak self] in self?.needsDisplay = true }
         setAccessibilityRole(.group)
         setAccessibilityLabel("Shot board")
@@ -358,7 +358,7 @@ final class PlanBoard: NSView {
     /// The mark and the drop use the same reading of the pasteboard.
     enum Drop {
         case reference(URL)
-        case takes([URL], [String])
+        case takes(MediaPoolPanel.Drop)
 
         var label: String {
             switch self {
@@ -369,14 +369,10 @@ final class PlanBoard: NSView {
     }
 
     private func read(_ board: NSPasteboard) -> Drop? {
-        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        let media = (board.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }
-        guard !urls.isEmpty || !media.isEmpty else { return nil }
-        if media.isEmpty, urls.count == 1, let url = urls.first {
-            if let file = owner?.project?.media.first(where: { $0.path == url.path }) { return .takes([], [file.id.raw]) }
-            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true { return .reference(url) }
-        }
-        return .takes(urls, media)
+        guard let p = owner?.project, let files = MediaPoolPanel.drop(board, in: p) else { return nil }
+        if case .files(let urls, let layers) = files, layers.isEmpty, urls.count == 1, let url = urls.first,
+           UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true { return .reference(url) }
+        return .takes(files)
     }
 
     override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
@@ -395,8 +391,8 @@ final class PlanBoard: NSView {
         switch action {
         case .reference(let url):
             owner.planPanel.run("plan.update", ["id": .string(id.raw), "reference": .string(url.path)])
-        case .takes(let urls, let media):
-            Task { await owner.attach(files: urls, media: media, to: id) }
+        case .takes(let files):
+            owner.attach(files, to: id)
         }
         return true
     }
