@@ -175,7 +175,8 @@ extension MainWindowController {
         } else { check("a title to work with", false, "") }
         await back(to: start)
 
-        // The same rows after a drag.
+        // The same rows after a drag. In the file a sound track lies between the two that are beside each other here.
+        _ = try await call("track.add", ["kind": .string("audio"), "name": .string("Low")])
         let top = made(try await call("track.add", ["kind": .string("overlay"), "name": .string("Top")]))
         _ = await until { self.timeline.rows.first?.track.id == top }
         var r = await steps()
