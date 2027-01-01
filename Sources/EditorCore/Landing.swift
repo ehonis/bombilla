@@ -139,7 +139,8 @@ public enum Landing {
         var at = start - shut, starts: [Time] = []
         for b in block { starts.append(at); at = at + b.duration }
         let rest = held.subtracting(block.map(\.id)).sorted()
-        let by = starts[block.firstIndex { $0.id == id }!] - c.start
+        guard let lead = block.firstIndex(where: { $0.id == id }) else { return Move() }
+        let by = starts[lead] - c.start
         let along = block.dropFirst().map(\.id) + rest
         for key in rest {
             guard let (i, k) = try? p.locate(clip: key) else { return Move() }
