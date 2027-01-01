@@ -9,15 +9,18 @@ struct WhoSees: View {
     private enum Choice: Hashable { case now(Privacy?), later }
 
     var body: some View {
-        Picker("Who can see it", selection: Binding<Choice> { part.publishAt == nil ? .now(part.privacy) : .later } set: { c in
+        let unset = part.privacy == nil && part.publishAt == nil ? [Choice.now(nil)] : []
+        ShareChoice("Who can see it", Binding<Choice> { part.publishAt == nil ? .now(part.privacy) : .later } set: { c in
             switch c {
             case .now(let p): show(p, nil)
             // The next full hour that leaves time to upload.
             case .later: show(.public, Date(timeIntervalSince1970: ((Date().timeIntervalSince1970 + 3600) / 3600).rounded(.up) * 3600))
             }
-        }) {
-            ForEach(part.platform.privacies, id: \.self) { Text($0.words).tag(Choice.now($0)) }
-            Text("Everyone, at a set time").tag(Choice.later)
+        }, unset + part.platform.privacies.map { Choice.now($0) } + [.later]) {
+            switch $0 {
+            case .now(let p): p?.words ?? "Choose an audience"
+            case .later: "Public at a set time"
+            }
         }
     }
 }
@@ -42,8 +45,8 @@ struct QueueView: View {
         VStack(spacing: 0) {
             if queue.isEmpty, moving.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Nothing in the queue").font(.system(size: 15, weight: .semibold))
-                    Text("Add several videos here, set each one up, and post them all with one click. They go up one after the other.").quiet().frame(maxWidth: 400, alignment: .leading)
+                    Text("No posts queued").font(.system(size: 15, weight: .semibold))
+                    Text("Add videos here or queue drafts from Post. You’ll review them together before they upload in order.").quiet().frame(maxWidth: 400, alignment: .leading)
                     Button("Add videos…") { model.chooseMany() }.soft(.main)
                 }
                 .padding(.horizontal, 24)
@@ -54,7 +57,7 @@ struct QueueView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if !moving.isEmpty { Moving(model: model, posts: moving) }
                         if !queue.isEmpty {
-                            Text("Waiting for you").quiet(11).padding(.top, moving.isEmpty ? 0 : 8)
+                            Text("Waiting for your review").quiet(11).padding(.top, moving.isEmpty ? 0 : 8)
                             ForEach(queue) { p in
                                 QueueRow(model: model, post: p, hurdle: model.hurdle(p, in: queue), first: p.id == queue.first?.id, last: p.id == queue.last?.id)
                             }
@@ -66,14 +69,14 @@ struct QueueView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            if !queue.isEmpty || !moving.isEmpty || model.trouble != nil {
+            if !queue.isEmpty || !moving.isEmpty || model.problem != nil {
                 HStack(spacing: 10) {
                     Button("Add videos…") { model.chooseMany() }.soft()
                     Spacer()
-                    if model.trouble == nil, let n = model.notice { Text(n).font(.system(size: 11)).foregroundStyle(Color(Theme.agent)).lineLimit(2) }
-                    if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(3) }
+                    if model.problem == nil, let n = model.notice { Text(n).font(.system(size: 11)).foregroundStyle(Color(Theme.agent)).lineLimit(2) }
+                    if let t = model.problem { ShareFailure(problem: t) }
                     else if ready < queue.count { Text("\(queue.count - ready) of \(queue.count) cannot go yet").quiet(11) }
-                    if !queue.isEmpty { Button(model.asking ? "Checking…" : ready < 2 ? "Look over and post…" : "Look over and post all \(ready)…") { model.askToSendQueue() }.soft(.main).disabled(ready == 0 || model.asking) }
+                    if !queue.isEmpty { Button(model.asking ? "Checking…" : ready < 2 ? "Review and post…" : "Review and post \(ready)…") { model.askToSendQueue() }.soft(.main).disabled(ready == 0 || model.asking) }
                 }
                 .padding(12)
                 .background(Color(Theme.pane))
@@ -107,13 +110,16 @@ private struct QueueRow: View {
                 }
                 ForEach(post.parts) { p in
                     HStack(spacing: 8) {
-                        Text(model.queued(p)?.kind(p.platform) ?? p.platform.name).frame(width: 92, alignment: .leading)
-                        if p.platform.privacies.isEmpty { Text(p.audience).foregroundStyle(p.audienceColor).lineLimit(1) } else {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(model.queued(p)?.kind(p.platform) ?? p.platform.name).fontWeight(.medium)
+                            Text(model.account(p)?.label ?? "No account selected").quiet().fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 6)
+                        if p.platform.privacies.isEmpty { Text(p.shortAudience).foregroundStyle(p.audienceColor) } else {
                             let show = { (who: Privacy?, at: Date?) in model.change(post) { $0.show(p.id, to: who, from: at) } }
                             WhoSees(part: p, show: show).labelsHidden().fixedSize()
                             if p.publishAt != nil { GoesPublic(part: p, show: show) }
                         }
-                        Spacer(minLength: 0)
                     }
                 }
                 if let h = hurdle {
@@ -144,9 +150,9 @@ private struct Moving: View {
         let halted = model.halted.count
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("On the way").quiet(11)
+                Text("Upload progress").quiet(11)
                 Spacer()
-                if halted > 0 { Button(halted == 1 ? "Go on with 1" : "Go on with all \(halted)") { model.goOnWithAll() }.soft() }
+                if halted > 0 { Button(halted == 1 ? "Resume 1" : "Resume all \(halted)") { model.goOnWithAll() }.soft() }
                 if posts.contains(where: { $0.parts.contains { $0.state == .sending } }) { Button("Stop all") { model.stopAll() }.soft() }
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -157,9 +163,11 @@ private struct Moving: View {
                                 Image(systemName: p.isInLine ? "clock" : p.state.symbol).foregroundStyle(p.state.color).frame(width: 16)
                                 Text(post.title(p)).lineLimit(1)
                                 Text(p.platform.name).quiet(11)
+                                Text(p.shortAudience).quiet(11)
                                 Spacer(minLength: 8)
                                 if let n = p.progress { ProgressView(value: n).frame(width: 110); Text("\(Int(n * 100))%").font(Font(Theme.digits(11))).foregroundStyle(Color(Theme.quiet)) }
-                                else { Text(p.words).foregroundStyle(p.state.color) }
+                                else { Text(p.isInLine ? "Waiting for earlier uploads" : p.words).foregroundStyle(p.state.color) }
+                                Image(systemName: "chevron.right").foregroundStyle(Color(Theme.quiet))
                             }
                             .contentShape(.rect)
                         }
@@ -185,9 +193,9 @@ struct ConfirmAllView: View {
         let parts = sight.rows.map(\.part)
         func n(_ t: String, _ c: NSColor, _ f: (Part) -> Bool) -> (String, Color)? { let n = parts.filter(f).count; return n == 0 ? nil : ("\(n) \(t)", Color(c)) }
         return [
-            n("public at once", Theme.you) { $0.platform == .instagram || ($0.privacy == .public && $0.publishAt == nil) },
-            n("public at a set time", Theme.you) { $0.publishAt != nil },
-            n("for anyone with the link", Theme.you) { $0.privacy == .unlisted },
+            n("public at once", Theme.text) { $0.platform == .instagram || ($0.privacy == .public && $0.publishAt == nil) },
+            n("public at a set time", Theme.text) { $0.publishAt != nil },
+            n("for anyone with the link", Theme.text) { $0.privacy == .unlisted },
             n("only for you", Theme.soundLight) { $0.privacy == .private },
             n(parts.filter { $0.platform == .tiktok }.count == 1 ? "draft for TikTok" : "drafts for TikTok", Theme.soundLight) { $0.platform == .tiktok },
         ].compactMap(\.self)
@@ -199,33 +207,7 @@ struct ConfirmAllView: View {
                 Text("Post these \(sight.posts.count)?").font(.system(size: 15, weight: .semibold))
                 HStack(spacing: 12) { ForEach(sums, id: \.text) { Text($0.text).foregroundStyle($0.color) } }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(sight.rows.enumerated()), id: \.offset) { _, row in
-                        let p = row.part, caption = row.post.caption(p)
-                        HStack(alignment: .top, spacing: 12) {
-                            Thumbnail(image: row.picture, tall: row.file.isTall).frame(width: 80)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(row.post.title(p)).fontWeight(.semibold)
-                                HStack(spacing: 6) {
-                                    Text(row.file.kind(p.platform)).fontWeight(.medium)
-                                    Text(row.account).lineLimit(1)
-                                }
-                                Text(p.audience).foregroundStyle(p.audienceColor)
-                                Text("\(row.file.name), \(row.file.facts)").quiet(11).lineLimit(2).truncationMode(.middle)
-                                if let l = LastLook.length(caption) { Text(l).font(.system(size: 11)).foregroundStyle(Color(Theme.you)) }
-                                Text(caption.isEmpty ? "No caption" : LastLook.shown(caption)).foregroundStyle(Color(caption.isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled).padding(.top, 4)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
-                    }
-                }
-                .edges(of: sight.id, model)
-            }
-            .frame(height: 400)
+            ShareReview(sight: sight, model: model).frame(height: 400)
             HStack {
                 Text("They go up one after the other. Keep Bombilla open until they are through.").quiet(11)
                 Spacer()
@@ -239,5 +221,46 @@ struct ConfirmAllView: View {
         .background(Color(Theme.ground))
         .font(.system(size: 12))
         .foregroundStyle(Color(Theme.text))
+    }
+}
+
+/// The same final review for a draft or a queue. All the words of the
+/// snapshot, including the file and audience, scroll between the two markers.
+struct ShareReview: View {
+    let sight: LastSight
+    var model: PostModel
+
+    var body: some View {
+        let queue = sight.posts.count > 1
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(sight.rows.enumerated()), id: \.offset) { _, row in
+                    let p = row.part, caption = row.post.caption(p)
+                    HStack(alignment: .top, spacing: 12) {
+                        Thumbnail(image: row.picture, tall: row.file.isTall).frame(width: 80)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.post.title(p)).fontWeight(.semibold)
+                            HStack(spacing: 6) {
+                                Text(row.file.kind(p.platform)).fontWeight(.medium)
+                                Text(row.account).lineLimit(queue ? 1 : nil)
+                            }
+                            Text(p.audience).foregroundStyle(p.audienceColor)
+                                #if DEBUG
+                                // Expose the laid-out label to the window self-test.
+                                .textSelection(.enabled)
+                                #endif
+                            Text("\(row.file.name), \(row.file.facts)").quiet(11).lineLimit(queue ? 2 : nil).truncationMode(.middle)
+                            if let l = LastLook.length(caption) { Text(l).font(.system(size: 11)).foregroundStyle(Color(Theme.text)) }
+                            Text(caption.isEmpty ? "No caption" : LastLook.shown(caption)).foregroundStyle(Color(caption.isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled).padding(.top, 4)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+                }
+            }
+            .edges(of: sight.id, model)
+        }
     }
 }

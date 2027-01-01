@@ -15,8 +15,9 @@ final class AccountsModel {
     /// Platforms whose developer app is set up, with its public id.
     private(set) var apps: [Platform: String] = [:]
     private(set) var signingIn: Platform?
-    private(set) var said: [Platform: String] = [:]
-    private(set) var trouble: String?
+    private(set) var said: [Platform: ShareProblem] = [:]
+    private(set) var trouble: ShareProblem?
+    private(set) var waitingSince = Date()
     private var task: Task<Void, Never>?
 
     init(_ accounts: Accounts, browse: @escaping @Sendable (URL) async -> Bool) {
@@ -30,7 +31,7 @@ final class AccountsModel {
             rules = try Dictionary(uniqueKeysWithValues: list.map { ($0.id, try accounts.agentRule($0.id)) })
             apps = Dictionary(uniqueKeysWithValues: try Platform.allCases.compactMap { p in try accounts.book.app(p).map { (p, $0) } })
             trouble = nil
-        } catch { trouble = error.plain.capitalizedFirst }
+        } catch { trouble = ShareProblem("Can’t read your accounts. Check access to the settings folder and reopen Accounts.", error) }
     }
 
     /// Asks the platforms whether every sign-in still holds.
@@ -42,12 +43,17 @@ final class AccountsModel {
 
     func connect(_ p: Platform) {
         task?.cancel()
-        (signingIn, said[p]) = (p, nil)
+        (signingIn, said[p], waitingSince) = (p, nil, Date())
         task = Task {
             do {
                 try await accounts.connect(p, open: browse)
                 NSApp.activate()
-            } catch is CancellationError {} catch { said[p] = "\(error)".capitalizedFirst }
+            } catch is CancellationError {
+            } catch let problem as PostProblem where problem.kind == .cancelled && problem.message == "You did not allow it on \(p.name)'s page, so nothing changed" {
+                // The person declined in the browser.
+            } catch {
+                if !Task.isCancelled { said[p] = ShareProblem("Couldn’t connect to \(p.name).", error) }
+            }
             // Cancelled at the last moment, the account may be there all the same.
             reload()
             if !Task.isCancelled { signingIn = nil }
@@ -65,11 +71,11 @@ final class AccountsModel {
             said[p] = nil
             check()
             return true
-        } catch { said[p] = "\(error)".capitalizedFirst; return false }
+        } catch { said[p] = ShareProblem("Couldn’t save the app. Check both fields and try again.", error); return false }
     }
 
     func forget(_ p: Platform) async {
-        do { try await accounts.forgetApp(p); said[p] = nil } catch { said[p] = "\(error)".capitalizedFirst }
+        do { try await accounts.forgetApp(p); said[p] = nil } catch { said[p] = ShareProblem("Couldn’t remove the app. Sign out of its accounts first.", error) }
         reload()
     }
 
@@ -78,7 +84,7 @@ final class AccountsModel {
         rules[a.id] = rule
         if rule.posts != .never { Notices.ask() }
         Task {
-            do { try await accounts.setAgentRule(a.id, rule) } catch { said[a.platform] = "\(error)".capitalizedFirst }
+            do { try await accounts.setAgentRule(a.id, rule) } catch { said[a.platform] = ShareProblem("Couldn’t save this permission. Check your Keychain and try again.", error) }
             reload()
         }
     }
@@ -93,7 +99,11 @@ final class AccountsModel {
         if signingIn == a.platform { cancel() }
         list.removeAll { $0.id == a.id }
         Task {
-            do { said[a.platform] = try await accounts.signOut(a.id) } catch { said[a.platform] = "\(error)".capitalizedFirst }
+            do {
+                said[a.platform] = try await accounts.signOut(a.id).map {
+                    ShareProblem("Signed out here. Check access on \(a.platform.name).", $0)
+                }
+            } catch { said[a.platform] = ShareProblem("Couldn’t sign out. Reopen Accounts and try again.", error) }
             reload()
         }
     }
@@ -103,13 +113,20 @@ final class AccountsModel {
 /// account can still post.
 struct AccountsView: View {
     var model: AccountsModel
+    var posting: PostModel
+
+    private var needed: Part? {
+        posting.draft?.parts.first { posting.account($0)?.state != .connected }
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)) }
-                ForEach(Platform.allCases) { PlatformCard(model: model, platform: $0) }
-                Text("Sign-ins are kept in this Mac's Keychain. Agents see the names and what they may do here, never a key, and cannot change it.").quiet(11).padding(.horizontal, 4)
+                Text("Set up a free developer app once for each platform, then connect your account.").quiet()
+                Text("By default, agents can prepare drafts. Only you can send them.").quiet()
+                if let t = model.trouble { ShareFailure(problem: t) }
+                ForEach(Platform.allCases) { PlatformCard(model: model, platform: $0, needed: needed?.platform == $0 ? needed : nil) }
+                Text("Sign-ins stay in this Mac’s Keychain. Only you can change what agents may post.").quiet(11).padding(.horizontal, 4)
             }
             .padding(16)
         }
@@ -122,38 +139,57 @@ struct AccountsView: View {
 private struct PlatformCard: View {
     var model: AccountsModel
     let platform: Platform
+    let needed: Part?
     @State private var settingUp = false
+
+    private var offer: String {
+        switch platform {
+        case .youtube: "Videos and Shorts, now or scheduled"
+        case .instagram: "Reels, public as soon as they’re posted"
+        case .tiktok: "Drafts to finish and post on your phone"
+        }
+    }
 
     private var accounts: [Account] { model.list.filter { $0.platform == platform } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text(platform.name).font(.system(size: 15, weight: .semibold))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(platform.name).font(.system(size: 15, weight: .semibold))
+                    Text(offer).quiet()
+                }
                 Spacer()
                 if model.apps[platform] != nil || settingUp {
-                    Button(settingUp ? "Hide app setup" : "App setup") { settingUp.toggle() }.soft(.bare)
+                    Button(settingUp ? "Done" : "Developer app") { settingUp.toggle() }.soft()
                 }
                 if model.signingIn == platform {
                     ProgressView().controlSize(.small)
                     Text("Waiting for your browser").quiet()
                     Button("Cancel") { model.cancel() }.soft()
                 } else if model.apps[platform] == nil {
-                    if !settingUp { Button("Set up") { settingUp = true }.soft(.main) }
+                    if !settingUp { Button("Set up") { settingUp = true }.soft(needed == nil ? .plain : .main) }
                 } else if accounts.isEmpty {
-                    Button("Connect") { model.connect(platform) }.soft(.main).disabled(model.signingIn != nil)
+                    Button("Connect") { model.connect(platform) }.soft(needed == nil ? .plain : .main).disabled(model.signingIn != nil)
                 } else {
-                    Button("Add account") { model.connect(platform) }.soft(.bare).disabled(model.signingIn != nil)
+                    Button("Add account") { model.connect(platform) }.soft().disabled(model.signingIn != nil)
+                }
+            }
+            if model.signingIn == platform {
+                SwiftUI.TimelineView(.periodic(from: model.waitingSince, by: 10)) { time in
+                    if time.date.timeIntervalSince(model.waitingSince) >= 120 {
+                        Text("Still waiting? Cancel, check your default browser in System Settings and connect again.").quiet()
+                    }
                 }
             }
             ForEach(accounts) { a in
-                AccountRow(model: model, account: a)
+                AccountRow(model: model, account: a, needed: needed?.account == a.id)
                 AgentRow(model: model, account: a)
             }
-            if accounts.isEmpty, !settingUp {
-                Text(model.apps[platform] == nil ? "Needs a free developer app of your own, once." : "Nobody is signed in.").quiet()
+            if accounts.isEmpty, model.apps[platform] != nil, !settingUp {
+                Text("No account connected.").quiet()
             }
-            if let s = model.said[platform] { Text(s).foregroundStyle(Color(Theme.wrong)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+            if let s = model.said[platform] { ShareFailure(problem: s) }
             if settingUp { SetupSteps(model: model, platform: platform) { settingUp = false } }
         }
         .padding(16)
@@ -165,11 +201,11 @@ private struct PlatformCard: View {
 private struct AccountRow: View {
     var model: AccountsModel
     let account: Account
+    let needed: Bool
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: account.state == .connected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(Color(account.state == .connected ? Theme.soundLight : Theme.wrong))
+            if account.state == .connected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(Theme.soundLight)) }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(account.name).fontWeight(.medium)
@@ -177,13 +213,13 @@ private struct AccountRow: View {
                 }
                 switch account.state {
                 case .connected: Text("Signed in, ready to post").quiet(11)
-                case .expired: Text(account.problem ?? "The sign-in ended. Connect again").quiet(11)
-                case .missingPermission: Text(account.problem ?? "A permission is missing. Connect again").quiet(11)
+                case .expired: ShareFailure(problem: ShareProblem("Sign-in expired. Reconnect to post.", account.problem ?? ""))
+                case .missingPermission: ShareFailure(problem: ShareProblem("A permission is missing. Reconnect and allow posting.", account.problem ?? ""))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 12)
-            if account.state != .connected { Button("Reconnect") { model.connect(account.platform) }.soft(.main).disabled(model.signingIn != nil) }
+            if account.state != .connected { Button("Reconnect") { model.connect(account.platform) }.soft(needed ? .main : .plain).disabled(model.signingIn != nil) }
             Button("Sign out") { model.signOut(account) }.soft()
         }
     }
@@ -202,29 +238,31 @@ private struct AgentRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("Agents").foregroundStyle(Color(Theme.agent))
-                Picker("What agents may do", selection: choice(\.posts)) {
-                    Text("Only prepare posts").tag(AgentRule.Posts.never)
-                    Text("Post what I have looked at").tag(AgentRule.Posts.afterLook)
-                    Text("Post when I say so, also unseen").tag(AgentRule.Posts.whenAsked)
+                Text("Agents").foregroundStyle(Color(rule.posts == .never ? Theme.quiet : Theme.agent))
+                ShareChoice("What agents may do", choice(\.posts), AgentRule.Posts.allCases) {
+                    switch $0 {
+                    case .never: "Draft only"
+                    case .afterLook: "Post after my review"
+                    case .whenAsked: "Post when I ask, even unseen"
+                    }
                 }
                 if rule.posts != .never {
                     if !account.platform.privacies.isEmpty {
-                        Picker("Who may see it", selection: choice(\.upTo)) {
-                            Text("Private only").tag(Privacy.private)
-                            Text("Up to unlisted").tag(Privacy.unlisted)
-                            Text("Also public").tag(Privacy.public)
+                        ShareChoice("Who may see it", choice(\.upTo), Privacy.allCases) {
+                            switch $0 {
+                            case .private: "Private only"
+                            case .unlisted: "Up to unlisted"
+                            case .public: "Also public"
+                            }
                         }
                     }
-                    Picker("How many", selection: choice(\.perDay)) {
-                        ForEach([1, 3, 5, 10, 20], id: \.self) { Text("\($0) a day").tag($0) }
-                    }
+                    ShareChoice("Limit", choice(\.perDay), [1, 3, 5, 10, 20]) { "\($0) per 24 hours" }
                 }
                 Spacer(minLength: 0)
             }
             .labelsHidden()
             .fixedSize(horizontal: false, vertical: true)
-            Text(words).quiet(11).fixedSize(horizontal: false, vertical: true)
+            if rule.posts != .never { Text(words).quiet(11).fixedSize(horizontal: false, vertical: true) }
         }
         .padding(.leading, 22)
     }
@@ -236,9 +274,9 @@ private struct AgentRow: View {
         case .tiktok: " It lands in your TikTok inbox, and you post it on your phone."
         }
         return switch rule.posts {
-        case .never: "They stage a post, and you send it."
-        case .afterLook: "They stage a post. Once you have looked at it to its end under Share, you can tell them to post it. If it changes after that, you look again." + out
-        case .whenAsked: "Staging and posting stay two steps. When you tell them to stage and post in one go, it goes out without you seeing it." + out
+        case .never: ""
+        case .afterLook: "Agents can post on request after you read the whole draft. Changes require another review." + out
+        case .whenAsked: "When you ask, agents can post without showing you the draft first." + out
         }
     }
 }

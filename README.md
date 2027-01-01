@@ -72,7 +72,7 @@ claude mcp add bombilla -- ssh <mac> /Applications/Bombilla.app/Contents/Helpers
 The Mac with the footage needs Bombilla and Remote Login (System Settings ›
 General › Sharing), and ssh to it must work without a password. Add it with
 File › Footage › Other Macs, or ask your agent to. Footage (⌘2) then lists
-that Mac's cards and folders too, and Share › Export has it under "Where it is made".
+that Mac's cards and folders too, and Share › Export has it under "Export on".
 
 ## Try it
 

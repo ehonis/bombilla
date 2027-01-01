@@ -403,7 +403,10 @@ settings folder, a draft first and the history afterwards.
   a new thing over the window counts by itself. While a post shows, messages go beside the heading, where no word of the post is.
 - **A tool cannot make a look.** Every `ui.*` tool an agent calls, except those that only read, starts the look over, and only
   what the person does after it counts. So a window an agent made taller or full screen does not turn a draft that
-  needed a scroll into one that was read.
+  needed a scroll into one that was read. The draft and both confirmation sheets measure their
+  scroll view and the height of the marked words on each look. Changes to those sizes, the
+  window size or the accounts, a reloaded draft and a film arriving from an export all require
+  fresh input and another look at both ends.
 - **What the app cannot know** is whether the person really said it. `asked` holds their words as the
   agent gives them, shown with the post, and the Mac tells them at once that an agent posts. A program that
   can click on the Mac's screen, or write to the person's Keychain, can do all that the person can.

@@ -28,10 +28,17 @@ final class PostModel {
     @ObservationIgnored var goToExport: () -> Void = {}
     /// The draft that gets the film that is exported next.
     private(set) var waiting: Post?
+    private var exportFailures: [String: ShareProblem] = [:]
+    var draftProblem: ShareProblem? { problem ?? draft.flatMap { exportFailures[$0.id] } }
 
     private(set) var posts: [Post] = []
     /// The draft being written, which may not be on disk yet; nil while a sent post is shown.
-    var draft: Post? { didSet { if draft != oldValue { save() } } }
+    var draft: Post? {
+        didSet {
+            if draft?.id != oldValue?.id { openingAccounts = accounts.list }
+            if draft != oldValue { save() }
+        }
+    }
     private(set) var shown: String?
     /// The page with the queue is open.
     private(set) var showsQueue = false
@@ -45,14 +52,25 @@ final class PostModel {
     /// Videos to choose from in this draft, in the order they were added.
     private(set) var files: [VideoFile] = [] { didSet { if files != oldValue { startReading() } } }
     private(set) var pictures: [String: NSImage] = [:]
+    #if DEBUG
+    var delayPicture = false
+    func testNotice(_ text: String?) { notice = text }
+    #endif
+    var preview: VideoFile? {
+        #if DEBUG
+        if delayPicture { return nil }
+        #endif
+        return files.first
+    }
     /// An agent changed the draft that is open.
     private(set) var notice: String?
     /// Parts whose video the person chose by hand.
     @ObservationIgnored private var picked: Set<String> = []
     private(set) var asking = false
-    private(set) var trouble: String?
+    private(set) var problem: ShareProblem?
+    var trouble: String? { problem?.remedy }
     /// Exactly what the person is asked to confirm, and what then goes out.
-    var confirming: LastSight? { didSet { startReading() } }
+    var confirming: LastSight? { didSet { openingAccounts = accounts.list; changedByTool() } }
     /// Beginnings and ends of pages that are in sight, and those that were since the page came up.
     @ObservationIgnored var inSight: Set<Edge> = []
     @ObservationIgnored private var read: Set<Edge> = []
@@ -60,8 +78,14 @@ final class PostModel {
     /// The page is another one, or longer, before the edges in sight say so.
     private func startReading() { (read, lastInSight) = ([], []) }
     /// When a tool last changed what is shown, or its size changed. A look starts over then.
-    @ObservationIgnored private var changed = Date.distantPast
-    @ObservationIgnored private var size: (page: String, words: CGSize)?
+    @ObservationIgnored private(set) var changed = Date.distantPast
+    @ObservationIgnored private var size: (page: String, words: CGSize, viewport: CGSize, height: CGFloat, accounts: [Account])?
+    // Accounts can change before the first measurement of a new page.
+    @ObservationIgnored private var openingAccounts: [Account]?
+    @ObservationIgnored let pages = NSHashTable<ReadingPage>.weakObjects()
+    func words(on page: String) -> ReadingPage? {
+        pages.allObjects.first { $0.page == page && $0.window != nil }
+    }
     func changedByTool() { startReading(); changed = Date() }
     struct Edge: Hashable { var page: String, end: Bool }
 
@@ -87,13 +111,29 @@ final class PostModel {
         }
     }
 
+    /// Keep even a zero measurement so a collapse and return starts the look over.
+    func laidOut(page: String, words: CGSize, viewport: CGSize, height: CGFloat, accounts: [Account]) -> Bool {
+        if let size, size.page == page,
+           size.words != words || size.viewport != viewport || size.height != height || size.accounts != accounts {
+            changedByTool()
+        } else if let openingAccounts, openingAccounts != accounts {
+            changedByTool()
+        }
+        openingAccounts = nil
+        size = (page, words, viewport, height, accounts)
+        return viewport.width > 0 && viewport.height > 0 && height > 0
+    }
+
     /// What is in full before the person: the sheet, or the open draft as it is on disk.
     private func look() {
         let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
-        let any = CGEventType(rawValue: ~0)!, sight = self.sight(), front = sight.isClear, page = confirming?.id ?? draft?.id ?? ""
-        // However it came to be larger, an animation that goes on after the tool is through included.
-        if front, let size, size.page == page, size.words != sight.words.size { changedByTool() }
-        if front { size = (page, sight.words.size) }
+        let any = CGEventType(rawValue: ~0)!, sight = self.sight(), page = confirming?.id ?? draft?.id ?? ""
+        // Sample the marked content and its clip together with the outer window.
+        // A delayed layout callback could let one look count with the old sizes.
+        let front: Bool
+        if sight.isClear, let words = words(on: page), let scroll = words.enclosingScrollView {
+            front = laidOut(page: page, words: sight.words.size, viewport: scroll.contentSize, height: words.bounds.height, accounts: accounts.list)
+        } else { front = false }
         // Twice in a row: the first time can still be the page as it was before a change.
         if front { read.formUnion(inSight.intersection(lastInSight)) }
         lastInSight = inSight
@@ -101,24 +141,27 @@ final class PostModel {
         onlooker.look(at: there.filter(accounts.letsAgents), inFront: front, inFull: whole, changed: changed, input: Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)))
         let say: String? = draft.flatMap { d in
             guard accounts.letsAgents(d), !d.parts.contains(where: posts.sent) else { return nil }
-            if d == saved, onlooker.has(d) { return "You have seen it, so an agent can post it when you say so" }
-            if sight.hindrance == .offScreen, !accounts.letsUnseen(d) { return "Bring all of the window onto the screen, and an agent can post it when you say so" }
-            return whole || accounts.letsUnseen(d) ? nil : "Scroll to its end, and an agent can post it when you say so"
+            if d == saved, onlooker.has(d) { return "Reviewed. An agent may post this when you ask." }
+            if sight.hindrance == .offScreen, !accounts.letsUnseen(d) { return "Move the whole window onto the screen to let your agent post this on request." }
+            return whole || accounts.letsUnseen(d) ? nil : "Read to the end to let your agent post this on request."
         }
         if say != forAgents { forAgents = say }
     }
 
     /// The posts went out of sight. What the person looks at next starts from the beginning.
     func left() {
-        (lastInSight, size) = ([], nil)
+        startReading()
+        size = nil
+        openingAccounts = accounts.list
         onlooker.look(at: [], inFront: false, inFull: false, changed: changed, input: .distantPast)
     }
 
     private func reload() {
         stamp = book.stamp
         posts = book.all()
+        if let waiting, !posts.contains(where: { $0.id == waiting.id && $0.isDraft && !$0.isQueued }) { stopWaiting() }
         guard let id = draft?.id, saving == nil, let there = posts.first(where: { $0.id == id }), there != saved else { return }
-        if there.isDraft { notice = "\(there.by ?? "an agent") changed this draft. Look at it again.".capitalizedFirst; show(there) } else { draft = nil }
+        if there.isDraft { notice = "\(there.by ?? "an agent") changed this draft. Look at it again.".capitalizedFirst; show(there) } else { (draft, notice, problem) = (nil, nil, nil) }
     }
 
     // MARK: choosing
@@ -127,13 +170,13 @@ final class PostModel {
         guard leave() else { return }
         var p = Post()
         p.parts = parts()
-        (saved, files, notice, trouble, showsQueue) = (p, [], nil, nil, false)
+        (saved, files, notice, problem, showsQueue) = (p, [], nil, nil, false)
         (draft, shown) = (p, p.id)
-        if !paths.isEmpty { Task { await add(paths) } }
+        if !paths.isEmpty { Task { if draft?.id == p.id { await add(paths) } } }
     }
 
     /// Whether the open draft is on disk, so that something else can take its place.
-    /// When it cannot be written, `trouble` says why, beside it.
+    /// When it cannot be written, `problem` says why, beside it.
     func leave() -> Bool { flush(); return draft == nil || draft == saved }
 
     /// One for each account that works.
@@ -143,7 +186,7 @@ final class PostModel {
 
     func open(_ id: String) {
         // What saving had to say is about this draft, so it stays only with it.
-        if draft?.id != id { guard leave() else { return }; (notice, trouble) = (nil, nil) } else { flush() }
+        if draft?.id != id { guard leave() else { return }; (notice, problem) = (nil, nil) } else { flush() }
         guard let p = try? book.post(id) else { return }
         showsQueue = false
         show(p)
@@ -154,10 +197,10 @@ final class PostModel {
 
     private func show(_ p: Post) {
         shown = p.id
-        startReading()
+        changedByTool()
         guard p.isDraft else { draft = nil; return }
         (saved, draft, files) = (p, p, [])
-        Task { await add(p.parts.map(\.file).filter { !$0.isEmpty }, choose: false) }
+        Task { if draft?.id == p.id { await add(p.parts.map(\.file).filter { !$0.isEmpty }, choose: false) } }
     }
 
     /// A new draft with everything of a post that was sent.
@@ -171,15 +214,17 @@ final class PostModel {
         }
         saved = nil
         (draft, shown, files) = (d, d.id, [])
-        Task { await add(d.parts.map(\.file), choose: false) }
+        (notice, problem) = (nil, nil)
+        Task { if draft?.id == d.id { await add(d.parts.map(\.file), choose: false) } }
     }
 
     func discard() {
         saving?.cancel()
         saving = nil
         if waiting?.id == draft?.id { waiting = nil }
+        if let draft { exportFailures[draft.id] = nil }
         if let d = draft { try? book.discard(d.id); accounts.accounts.forgetSeen(d.id); showsQueue = d.isQueued }
-        (draft, saved, shown, files) = (nil, nil, nil, [])
+        (draft, saved, shown, files, notice, problem) = (nil, nil, nil, [], nil, nil)
         reload()
     }
 
@@ -200,23 +245,44 @@ final class PostModel {
         guard let d = draft, d != saved else { return }
         do {
             if let other = try book.save(draft: d, over: saved) { notice = "\(other.by ?? "an agent") changed this draft while you were in it. Yours was kept.".capitalizedFirst }
-            (saved, trouble) = (d, nil)
-        } catch { trouble = error.plain.capitalizedFirst }
+            (saved, problem) = (d, nil)
+        } catch { problem = ShareProblem("Can’t save this draft. Check the settings folder and available space.", error) }
         reload()
     }
 
     /// Reads videos and gives each platform the one of its shape.
     func add(_ paths: [String], choose: Bool = true) async {
-        let id = draft?.id
+        guard let id = draft?.id else { return }
+        let previous = files
+        if choose { exportFailures[id] = nil }
         for path in paths {
             do {
                 let f = try await VideoFile.read(path)
+                await loadPicture(f)
                 guard draft?.id == id else { return }
-                if let i = files.firstIndex(where: { $0.path == f.path }) { files[i] = f } else { files.append(f) }
-                if pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
-            } catch { trouble = error.plain.capitalizedFirst }
+                include(f)
+            } catch {
+                guard draft?.id == id else { return }
+                problem = ShareProblem("Can’t read the video. Choose another file or reconnect its drive.", error)
+            }
         }
-        guard draft?.id == id, var d = draft else { return }
+        if draft?.id == id {
+            let before = draft
+            assignFiles(choose: choose)
+            if before != draft || previous != files { changedByTool() }
+        }
+    }
+
+    private func loadPicture(_ f: VideoFile) async {
+        if pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
+    }
+
+    private func include(_ f: VideoFile) {
+        if let i = files.firstIndex(where: { $0.path == f.path }) { files[i] = f } else { files.append(f) }
+    }
+
+    private func assignFiles(choose: Bool) {
+        guard var d = draft else { return }
         for i in d.parts.indices {
             // Two cards of one channel each keep the video their title and caption are about.
             let alone = !d.parts.contains { $0.id != d.parts[i].id && $0.platform == d.parts[i].platform && $0.account == d.parts[i].account }
@@ -247,31 +313,76 @@ final class PostModel {
 
     private static let kinds: [UTType] = [.mpeg4Movie, .quickTimeMovie, .movie]
 
-    func choose() {
+    func choose(newDraft: Bool = false) {
         let panel = NSOpenPanel()
         (panel.allowsMultipleSelection, panel.allowedContentTypes) = (true, Self.kinds)
         panel.message = "Choose the finished video. Add a vertical and a horizontal version to give each platform its own"
         guard panel.runModal() == .OK else { return }
-        Task { await add(panel.urls.map(\.path)) }
+        let paths = panel.urls.map(\.path)
+        if newDraft { new(paths) } else if let id = draft?.id { Task { if draft?.id == id { await add(paths) } } }
     }
 
     /// To Share › Export, where the film is made. The draft gets the file when it is done.
     func exportFirst() {
-        waiting = draft
+        // An untouched new draft has no file yet. Save it before linking it
+        // so the finished export can still find it after a tab change.
+        guard let draft, !draft.isQueued else { return }
+        if !posts.contains(where: { $0.id == draft.id }) { saved = nil }
+        guard leave() else { return }
+        waitForExport()
         goToExport()
+    }
+
+    func waitForExport() {
+        guard draft?.isQueued != true else { return }
+        waiting = draft
+        if let draft { exportFailures[draft.id] = nil }
+    }
+
+    func exportFailed(_ why: String, for id: String?) {
+        guard let id, waiting?.id == id else { return }
+        waiting = nil
+        exportFailures[id] = .export(why)
     }
 
     func stopWaiting() { waiting = nil }
 
     /// The film is made. True when a draft waited for it and has it now.
-    func exported(_ path: String) async -> Bool {
-        guard let id = waiting?.id else { return false }
+    func exported(_ path: String, to id: String?) async -> Bool {
+        guard let id, waiting?.id == id else { return false }
+        // Reading the film can take long enough to queue or discard the draft.
+        let file: VideoFile
+        do { file = try await VideoFile.read(path) }
+        catch {
+            guard waiting?.id == id else { return false }
+            waiting = nil
+            exportFailures[id] = ShareProblem("Can’t read the exported film. Find the file or export it again.", error)
+            return false
+        }
+        await loadPicture(file)
+        guard waiting?.id == id else { return false }
         waiting = nil
-        guard draft?.id != id else { await add([path]); return true }
-        // Another draft was opened meanwhile: it goes into the file of the one that waited.
-        guard let p = try? book.post(id), p.isDraft, let f = try? await VideoFile.read(path) else { return false }
-        change(p) { d in for i in d.parts.indices where d.parts[i].file.isEmpty { (d.parts[i].file, d.parts[i].fingerprint) = (f.path, f.fingerprint) } }
-        return true
+        if draft?.id == id {
+            guard draft?.isQueued == false, let stored = try? book.post(id), stored.isDraft, !stored.isQueued else { return false }
+            include(file)
+            assignFiles(choose: true)
+            changedByTool()
+            return true
+        }
+        // Edit only the waiting draft, under the book lock. Never clear the
+        // error on the page the person opened in the meantime.
+        var added = false
+        do {
+            try book.edit(draft: id) { d in
+                guard !d.isQueued else { return }
+                for i in d.parts.indices where d.parts[i].file.isEmpty {
+                    (d.parts[i].file, d.parts[i].fingerprint) = (file.path, file.fingerprint)
+                }
+                added = d.parts.contains { $0.file == file.path }
+            }
+        } catch { exportFailures[id] = ShareProblem("Couldn’t add the film. Reopen the draft and choose the video.", error) }
+        reload()
+        return added
     }
 
     func add(_ m: More) {
@@ -288,11 +399,13 @@ final class PostModel {
         panel.message = "Choose the other video. A vertical one of up to 3 minutes becomes a Short"
         guard panel.runModal() == .OK, let path = panel.url?.path else { return }
         Task {
+            guard draft?.id == d.id else { return }
             await add([path], choose: false)
             guard draft?.id == d.id, let f = files.first(where: { $0.path == path }) else { return }
             (part.file, part.fingerprint) = (f.path, f.fingerprint)
             picked.insert(part.id)
             draft?.parts.append(part)
+            changedByTool()
         }
     }
 
@@ -350,7 +463,7 @@ final class PostModel {
             accounts.reload()
             guard draft?.id == id else { return }
             await add(draft?.parts.map(\.file) ?? [], choose: false)
-            if ready, let d = draft {
+            if ready, let d = draft, d.id == id {
                 confirming = LastSight(posts: [d], rows: d.parts.compactMap { p in file(p).map { .init(post: d, part: p, account: account(p)?.label ?? "?", file: $0, picture: picture(p)) } })
             }
         }
@@ -370,7 +483,7 @@ final class PostModel {
         // Only what saving has to say now is about more than the draft that closes.
         notice = nil
         guard leave() else { return }
-        (draft, saved, shown, files, trouble, showsQueue) = (nil, nil, nil, [], nil, true)
+        (draft, saved, shown, files, problem, showsQueue) = (nil, nil, nil, [], nil, true)
         reload()
         Task { await readQueue() }
     }
@@ -385,7 +498,7 @@ final class PostModel {
             if let last = posts.first(where: { $0.isDraft && !$0.isQueued }) { open(last.id) }
         case .sent:
             guard leave() else { return }
-            (draft, saved, shown, files, notice, trouble, showsQueue, resting) = (nil, nil, posts.first { !$0.isDraft }?.id, [], nil, nil, false, .sent)
+            (draft, saved, shown, files, notice, problem, showsQueue, resting) = (nil, nil, posts.first { !$0.isDraft }?.id, [], nil, nil, false, .sent)
             reload()
         }
     }
@@ -393,13 +506,17 @@ final class PostModel {
     /// Into the queue or out of it, for the draft that is open.
     func queueDraft(_ on: Bool) {
         draft?.queue = on ? book.end : nil
-        if on { openQueue() }
+        if on {
+            if waiting?.id == draft?.id { stopWaiting() }
+            openQueue()
+        }
     }
 
     func leaveQueue(_ p: Post) { change(p) { $0.queue = nil } }
 
     func change(_ p: Post, _ edit: (inout Post) -> Void) {
-        do { try book.edit(draft: p.id, edit); trouble = nil } catch { trouble = error.plain.capitalizedFirst }
+        guard showsQueue else { return }
+        do { try book.edit(draft: p.id, edit); problem = nil } catch { problem = ShareProblem("Can’t change the queue. Reopen the draft and try again.", error) }
         reload()
     }
 
@@ -432,9 +549,9 @@ final class PostModel {
                 if p.parts.isEmpty { p.parts = [Part(platform: .youtube, file: f.path)] }
                 p.queue = book.end
                 try book.save(draft: p)
-            } catch { wrong.append("\(error)") }
+            } catch { wrong.append(ShareProblem.text(for: error)) }
         }
-        trouble = wrong.isEmpty ? nil : wrong.joined(separator: "\n").capitalizedFirst
+        if showsQueue { problem = wrong.isEmpty ? nil : ShareProblem("Some videos couldn’t be queued. Check the files and try again.", wrong.joined(separator: "\n")) }
         reload()
     }
 
@@ -444,7 +561,7 @@ final class PostModel {
             if let there = known[path], there?.fingerprint == (try? VideoFile.mark(URL(fileURLWithPath: path))) { continue }
             let f = try? await VideoFile.read(path)
             known[path] = .some(f)
-            if let f, pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
+            if let f { await loadPicture(f) }
         }
     }
 
@@ -491,8 +608,8 @@ final class PostModel {
         let all = halted
         Task {
             var wrong: [String] = []
-            for h in all { do { try await poster.retry(h.post.id, h.part.id) } catch { wrong.append("\(h.post.title): \(error)") } }
-            trouble = wrong.isEmpty ? nil : wrong.joined(separator: "\n")
+            for h in all { do { try await poster.retry(h.post.id, h.part.id) } catch { wrong.append("\(h.post.title) — \(ShareProblem.text(for: error))") } }
+            if showsQueue { problem = wrong.isEmpty ? nil : ShareProblem("Some uploads couldn’t resume. Check Sent.", wrong.joined(separator: "\n")) }
             reload()
         }
     }
@@ -505,22 +622,28 @@ final class PostModel {
         Task {
             do {
                 try await poster.send(seen)
-                if !showsQueue, let one = seen.first, draft == nil || draft?.id == one.id { (draft, saved, shown) = (nil, nil, one.id) }
-            } catch { trouble = error.plain.capitalizedFirst }
+                if !showsQueue, let one = seen.first, draft?.id == one.id { (draft, saved, shown, problem) = (nil, nil, one.id, nil) }
+            } catch {
+                if showsQueue || seen.contains(where: { $0.id == shown }) { problem = ShareProblem("Couldn’t send the post. Check Sent before trying again.", error) }
+            }
             reload()
         }
     }
 
     func retry(_ post: Post, _ part: Part, isNotThere: Bool = false) {
         Task {
-            do { try await poster.retry(post.id, part.id, isNotThere: isNotThere) } catch { trouble = error.plain.capitalizedFirst }
+            do { try await poster.retry(post.id, part.id, isNotThere: isNotThere) } catch {
+                if showsQueue || sent?.id == post.id { problem = ShareProblem("Couldn’t resume. Check the account and video, then try again.", error) }
+            }
             reload()
         }
     }
 
     func check(_ post: Post, _ part: Part) {
         Task {
-            do { try await poster.check(post.id, part.id) } catch { trouble = error.plain.capitalizedFirst }
+            do { try await poster.check(post.id, part.id) } catch {
+                if showsQueue || sent?.id == post.id { problem = ShareProblem("Couldn’t check the upload. Look on the platform before sending again.", error) }
+            }
             reload()
         }
     }
@@ -528,9 +651,9 @@ final class PostModel {
     func stop(_ part: Part) { Task { await poster.stop(part.id) } }
     func refresh() { Task { await poster.refresh() } }
 
-    private static func picture(_ f: VideoFile) async -> NSImage? {
+    static func picture(_ f: VideoFile, size: CGFloat = 240) async -> NSImage? {
         let g = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: f.path)))
-        (g.appliesPreferredTrackTransform, g.maximumSize) = (true, CGSize(width: 240, height: 240))
+        (g.appliesPreferredTrackTransform, g.maximumSize) = (true, CGSize(width: size, height: size))
         guard let (image, _) = try? await g.image(at: CMTime(seconds: min(1, f.seconds / 2), preferredTimescale: 600)) else { return nil }
         return NSImage(cgImage: image, size: .zero)
     }
@@ -540,16 +663,22 @@ final class PostModel {
 struct PostView: View {
     @Bindable var model: PostModel
     let showAccounts: () -> Void
+    let export: ExportModel
     var onPage: (PostModel.Page) -> Void = { _ in }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: Theme.gap) {
             if model.page == .post || (model.page == .sent && model.posts.contains { !$0.isDraft }) { PostList(model: model).frame(width: 240) }
             Group {
-                if model.draft != nil { DraftView(model: model, showAccounts: showAccounts).id(model.shown) }
+                if let draft = model.draft { DraftView(id: draft.id, model: model, showAccounts: showAccounts, export: export).id(draft.id) }
                 else if model.showsQueue { QueueView(model: model) }
                 else if let p = model.sent { SentView(model: model, post: p).id(p.id) }
-                else { Text(model.page == .sent ? "What you post shows here, and how far it is." : "Make a new post, or choose a draft on the left.").quiet().padding(.horizontal, 24).padding(.top, 14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
+                else if model.page == .sent {
+                    Text("Nothing sent yet. Posted videos and upload progress will appear here.").quiet()
+                        .padding(.horizontal, 24).padding(.top, 14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                } else {
+                    ShareStart(model: model, export: export, showAccounts: showAccounts)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -569,7 +698,7 @@ private struct PostList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if model.page == .post { Button { model.new() } label: { Label("New post", systemImage: "plus").frame(maxWidth: .infinity) }.soft() }
+            if model.page == .post && (model.draft != nil || model.accounts.list.contains { $0.state == .connected }) { Button { model.new() } label: { Label("New post", systemImage: "plus").frame(maxWidth: .infinity) }.soft() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     if model.page == .post { section("Drafts", model.posts.filter { $0.isDraft && !$0.isQueued }) } else { section(nil, model.posts.filter { !$0.isDraft }) }
@@ -583,7 +712,7 @@ private struct PostList: View {
     }
 
     @ViewBuilder private func section(_ name: String?, _ posts: [Post]) -> some View {
-        if !posts.isEmpty {
+        if posts.isEmpty { Text("No drafts yet").quiet(11).padding(8).frame(maxWidth: .infinity, alignment: .leading) } else {
             if let name { Text(name).quiet(11).padding(.horizontal, 8).padding(.top, 8) }
             ForEach(posts) { p in
                 Button { model.open(p.id) } label: {
@@ -609,14 +738,34 @@ private struct PostList: View {
 // MARK: a draft
 
 private struct DraftView: View {
+    let id: String
     @Bindable var model: PostModel
     let showAccounts: () -> Void
+    let export: ExportModel
     @State private var discarding = false
 
     private var draft: Binding<Post> { Binding { model.draft ?? Post() } set: { if model.draft != nil { model.draft = $0 } } }
 
     var body: some View {
+        GeometryReader { g in
+            let large = g.size.width >= 900 ? model.preview : nil
+            HStack(spacing: Theme.gap) {
+                editor(large: large)
+                if let f = large {
+                    SharePicture(file: f).id(f.fingerprint + f.path)
+                        .frame(width: min(360, g.size.width * 0.32))
+                        .clipShape(.rect(cornerRadius: Theme.paneRadius))
+                        .padding([.vertical, .trailing], Theme.gap)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .confirmationDialog("Discard this draft?", isPresented: $discarding) { Button("Discard", role: .destructive) { model.discard() } }
+    }
+
+    private func editor(large: VideoFile?) -> some View {
         VStack(spacing: 0) {
+            ShareDestinations(model: model, showAccounts: showAccounts)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if model.draft?.isQueued == true { Button { model.openQueue() } label: { Label("Queue", systemImage: "chevron.left") }.soft(.bare) }
@@ -627,67 +776,80 @@ private struct DraftView: View {
                             Text(n).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    videos
-                    field("Title") { TextField("Name of the video, and its title on YouTube", text: draft.title).softInput() }
+                    videos(large: large)
+                    field("Title") { TextField("Video title", text: draft.title, axis: .vertical).softInput() }
                     field("Caption") { CaptionField(text: draft.caption) }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Where it goes").quiet(11)
                         ForEach(draft.parts) { PartCard(model: model, part: $0, showAccounts: showAccounts) }
                         if !model.more.isEmpty {
-                            HStack(spacing: 6) {
+                            Menu {
                                 ForEach(Array(model.more.enumerated()), id: \.offset) { _, m in
-                                    Button { model.add(m) } label: { Label(m.name, systemImage: "plus") }.soft()
+                                    Button(m.name) { model.add(m) }
                                 }
+                            } label: {
+                                Label("Add destination", systemImage: "plus")
                             }
+                            .menuStyle(.borderlessButton).fixedSize()
                         }
                     }
                 }
-                .edges(of: model.shown ?? "", model)
+                .edges(of: id, model)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
                 .frame(maxWidth: 688, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let t = model.draftProblem {
+                ShareFailure(problem: t)
+                    .padding(.horizontal, 24).padding(.vertical, 6)
+                    .frame(maxWidth: 688, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(spacing: 10) {
                 Button("Discard") { discarding = true }.soft(.bare)
                 Spacer()
-                if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)).lineLimit(2) } else if let h = model.hurdle { Text(h).quiet(11).lineLimit(2).multilineTextAlignment(.trailing) }
+                if let h = model.hurdle { Text(model.waiting?.id == model.draft?.id && export.progress != nil ? "Waiting for the export" : h).quiet(11).lineLimit(2).multilineTextAlignment(.trailing) }
                 else if let s = model.forAgents { Text(s).font(.system(size: 11)).foregroundStyle(Color(Theme.agent)).lineLimit(2).multilineTextAlignment(.trailing) }
                 if model.draft?.isQueued == true {
-                    Button("Take out of the queue") { model.queueDraft(false) }.soft()
+                    Button("Unqueue") { model.queueDraft(false) }.soft()
                     Button("Done") { model.openQueue() }.soft(.main)
                 } else {
-                    Button("Add to the queue") { model.queueDraft(true) }.soft().disabled(!model.ready || model.asking)
-                    Button(model.asking ? "Checking…" : "Look over and post…") { model.askToSend() }.soft(.main).disabled(!model.ready || model.asking)
+                    Button("Queue") { model.queueDraft(true) }.soft().disabled(!model.ready || model.asking)
+                    Button(model.asking ? "Checking…" : "Review and post…") { model.askToSend() }.soft(.main).disabled(!model.ready || model.asking)
                 }
             }
             .padding(12)
             .background(Color(Theme.pane))
         }
-        .confirmationDialog("Discard this draft?", isPresented: $discarding) { Button("Discard", role: .destructive) { model.discard() } }
     }
 
-    private var videos: some View {
+    private func videos(large: VideoFile?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Video").quiet(11)
-            HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(model.files, id: \.path) { f in
                     HStack(spacing: 10) {
-                        Thumbnail(image: model.pictures[f.fingerprint + f.path], tall: f.isTall)
+                        if f != large { Thumbnail(image: model.pictures[f.fingerprint + f.path], tall: f.isTall) }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(f.name).lineLimit(1).truncationMode(.middle)
+                            Text(f.name).fixedSize(horizontal: false, vertical: true).help(f.path)
                             Text(f.facts).quiet(11).fixedSize(horizontal: false, vertical: true)
                             Button("Remove") { model.remove(f) }.buttonStyle(.plain).quiet(11)
                         }
                     }
                     .padding(8)
-                    .frame(maxWidth: 260, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
             }
             HStack(spacing: 8) {
-                Button(model.files.isEmpty ? "Choose a video…" : "Add another version…") { model.choose() }.soft(model.files.isEmpty ? .main : .plain)
-                Button("Export the open project…") { model.exportFirst() }.soft()
+                if let p = export.progress, model.waiting?.id == model.draft?.id {
+                    Text("Exporting \(Int(p * 100))%").monospacedDigit()
+                    Button("Stop") { export.stop() }.soft()
+                } else {
+                    Button(model.files.isEmpty ? "Choose a video…" : "Add another version…") { model.choose() }.soft(model.files.isEmpty ? .main : .plain)
+                    if export.hasProject, model.draft?.isQueued == false { Button("Export this film…") { model.exportFirst() }.soft().disabled(export.progress != nil || export.exportingDraft != nil) }
+                }
             }
         }
     }
@@ -711,25 +873,32 @@ private struct PartCard: View {
                 Spacer()
                 Button { model.draft?.parts.removeAll { $0.id == part.id } } label: { Image(systemName: "xmark") }.soft(.bare).help("Do not post to \(part.platform.name)").accessibilityLabel("Do not post to \(part.platform.name)")
             }
+            let there = model.accounts.list.filter { $0.platform == part.platform }
             HStack(spacing: 8) {
-                let there = model.accounts.list.filter { $0.platform == part.platform }
-                if there.isEmpty { Button("Connect an account…", action: showAccounts).soft() } else {
-                    Picker("Account", selection: $part.account) {
-                        ForEach(there) { Text($0.label).tag(String?.some($0.id)) }
-                        if model.account(part) == nil { Text("Choose an account").tag(part.account) }
-                    }
+                if there.isEmpty { Button("Connect an account…", action: showAccounts).soft() }
+                else if there.count == 1, let a = model.account(part) {
+                    Text(a.label).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    let ids = there.map { Optional($0.id) } + (model.account(part) == nil ? [part.account] : [])
+                    ShareChoice("Account", $part.account, ids) { id in there.first { $0.id == id }?.label ?? "Choose an account" }
                 }
-                if !model.files.isEmpty {
-                    Picker("Video", selection: Binding { part.file } set: { model.pick($0, for: part.id) }) {
-                        ForEach(model.files, id: \.path) { Text($0.name).tag($0.path) }
-                        if model.file(part) == nil { Text(part.file.isEmpty ? "Choose a video" : (part.file as NSString).lastPathComponent).tag(part.file) }
-                    }
-                }
-                if !part.platform.privacies.isEmpty { WhoSees(part: part) { show($0, $1) } }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                if !part.platform.privacies.isEmpty { WhoSees(part: part) { show($0, $1) }.fixedSize() }
             }
-            .labelsHidden()
-            .fixedSize(horizontal: false, vertical: true)
+            if let account = model.account(part) {
+                if there.count > 1 { Text(account.label).fixedSize(horizontal: false, vertical: true) }
+                if account.state != .connected { Button("Reconnect…", action: showAccounts).soft() }
+            }
+            if part.platform.privacies.isEmpty || part.publishAt != nil {
+                Text(part.audience).foregroundStyle(part.audienceColor).fixedSize(horizontal: false, vertical: true)
+            }
+            if model.files.count > 1 || model.file(part) == nil && !part.file.isEmpty {
+                let paths = model.files.map(\.path) + (model.file(part) == nil ? [part.file] : [])
+                ShareChoice("Video", Binding { part.file } set: { model.pick($0, for: part.id) }, paths) {
+                    $0.isEmpty ? "Choose a video" : ($0 as NSString).lastPathComponent
+                }
+                Text(part.file).quiet(11).fixedSize(horizontal: false, vertical: true)
+            }
             if part.publishAt != nil {
                 HStack(spacing: 8) {
                     Text("Goes public").quiet(11)
@@ -737,7 +906,7 @@ private struct PartCard: View {
                     Text("YouTube does it, even if this Mac is off").quiet(11)
                 }
             }
-            if part.title != nil { TextField("Its title on YouTube", text: Binding { part.title ?? "" } set: { part.title = $0 }).softInput() }
+            if part.title != nil { TextField("Its title on YouTube", text: Binding { part.title ?? "" } set: { part.title = $0 }, axis: .vertical).softInput() }
             if part.caption != nil {
                 CaptionField(text: Binding { part.caption ?? "" } set: { part.caption = $0 })
             }
@@ -748,7 +917,7 @@ private struct PartCard: View {
                 Button(part.caption == nil ? "Its own caption" : "Use the shared caption") { part.caption = part.caption == nil ? model.draft?.caption ?? "" : nil }
             }
             .buttonStyle(.plain).quiet(11)
-            Checks(list: model.checks(part))
+            if !part.file.isEmpty || model.waiting?.id != model.draft?.id { Checks(list: model.checks(part)) }
         }
         .padding(14)
         .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
@@ -785,7 +954,7 @@ extension View {
                 .onScrollVisibilityChange(threshold: 0.5) { if $0 { model.inSight.insert(e) } else { model.inSight.remove(e) } }
                 .onDisappear { model.inSight.remove(e) }
         }
-        return overlay(alignment: .top) { mark(false) }.overlay(alignment: .bottom) { mark(true) }
+        return background(ReadingMarker(page: page, model: model)).overlay(alignment: .top) { mark(false) }.overlay(alignment: .bottom) { mark(true) }
     }
 }
 
@@ -812,53 +981,31 @@ private struct ConfirmView: View {
     let sight: LastSight, post: Post
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let compact = sight.rows.count > 5
+        VStack(alignment: .leading, spacing: compact ? 4 : 10) {
             Text(post.parts.count == 1 ? "Post this?" : "Post these \(post.parts.count)?").font(.system(size: 15, weight: .semibold))
-            // Where it goes and who sees it stays in sight, however long a caption is.
-            VStack(alignment: .leading, spacing: 10) {
+            // Keep every audience in sight, even halfway through a long caption.
+            VStack(spacing: compact ? 0 : 4) {
                 ForEach(sight.rows, id: \.part.id) { row in
-                    let p = row.part
-                    HStack(alignment: .top, spacing: 12) {
-                        // One column for the words, whatever the shapes.
-                        Thumbnail(image: row.picture, tall: row.file.isTall).frame(width: sight.rows.contains { !$0.file.isTall } ? 80 : 45)
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(row.file.kind(p.platform)).fontWeight(.semibold)
-                                Text(row.account).lineLimit(1)
-                            }
-                            Text(p.audience).foregroundStyle(p.audienceColor)
-                            Text("\(row.file.name), \(row.file.facts)").quiet(11).lineLimit(2).truncationMode(.middle)
-                            if let l = LastLook.length(post.caption(p)) { Text(l).font(.system(size: 11)).foregroundStyle(Color(Theme.you)) }
-                        }
+                    HStack(spacing: 8) {
+                        Text(row.file.kind(row.part.platform)).fontWeight(.medium).fixedSize()
+                        Text(row.account).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(row.part.audience).foregroundStyle(row.part.audienceColor).fixedSize()
                     }
+                    .lineLimit(1)
+                    .textSelection(.enabled)
                 }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(sight.rows, id: \.part.id) { row in
-                        let p = row.part
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("On \(p.platform.name), \(row.account)\(row.file.kind(p.platform) == "YouTube Short" ? ", the Short" : "")").quiet(11)
-                            if p.platform == .youtube { Text(post.title(p)).fontWeight(.medium) }
-                            Text(post.caption(p).isEmpty ? "No caption" : LastLook.shown(post.caption(p))).foregroundStyle(Color(post.caption(p).isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .edges(of: sight.id, model)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: 220)
-            .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+            ShareReview(sight: sight, model: model).frame(height: 340)
             HStack {
                 Spacer()
                 Button("Go back") { model.confirming = nil }.soft().keyboardShortcut(.cancelAction)
                 Button(post.parts.allSatisfy { $0.platform == .tiktok } ? "Send the draft" : "Post") { model.send([post]) }.soft(.main)
             }
         }
-        .padding(20)
-        .frame(width: 480)
+        .padding(.horizontal, 16)
+        .padding(.vertical, compact ? 5 : 10)
+        .frame(width: 640)
         .background(OwnWindow { model.question = $0 })
         .background(Color(Theme.ground))
         .font(.system(size: 12))
@@ -881,7 +1028,7 @@ private struct SentView: View {
                         Text((post.parts.compactMap(\.sent).min() ?? post.created).formatted(date: .long, time: .shortened)).quiet(11)
                     }
                     Spacer()
-                    Button("Use for a new post") { model.again(post) }.soft(.bare)
+                    Button("Post again…") { model.again(post) }.soft(.bare)
                 }
                 if let who = post.sentBy {
                     VStack(alignment: .leading, spacing: 3) {
@@ -889,7 +1036,7 @@ private struct SentView: View {
                         if let a = post.asked { Text("You said: \(a)").textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
-                if let t = model.trouble { Text(t).foregroundStyle(Color(Theme.wrong)) }
+                if let t = model.problem { ShareFailure(problem: t) }
                 ForEach(post.parts) { SentPart(model: model, post: post, part: $0) }
             }
             .padding(.horizontal, 24)
@@ -923,11 +1070,13 @@ private struct SentPart: View {
                     if let n = part.progress {
                         ProgressView(value: n)
                         Text("\(Int(n * 100))%").font(Font(Theme.digits(11))).foregroundStyle(Color(Theme.quiet))
-                    } else { Text("It goes up when the videos before it are through."); Spacer() }
+                    } else { Text("Waiting for earlier uploads to finish."); Spacer() }
                     Button("Stop") { model.stop(part) }.soft()
                 }
             }
-            if let m = part.message { Text(m.capitalizedFirst).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+            if part.state == .failed || part.state == .unsure {
+                ShareFailure(problem: part.failure, icon: false)
+            } else if let m = part.message { Text(ShareProblem.explanation(m)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
             Text("\((part.file as NSString).lastPathComponent), \(part.audience.lowercasedFirst)").quiet(11)
             if !post.caption(part).isEmpty { Text(post.caption(part)).quiet(11).lineLimit(3).textSelection(.enabled) }
             HStack(spacing: 8) {
@@ -941,10 +1090,10 @@ private struct SentPart: View {
                 if part.state == .processing || part.state == .waiting { Button("Check again") { model.refresh() }.soft() }
                 switch part.state {
                 case .failed: Button("Try again") { model.retry(post, part) }.soft(.main)
-                case .stopped: Button("Go on") { model.retry(post, part) }.soft(.main)
+                case .stopped: Button("Resume") { model.retry(post, part) }.soft(.main)
                 case .unsure:
                     Button("Check again") { model.check(post, part) }.soft(.main)
-                    Button("It is not there, send it again…") { asking = true }.soft()
+                    Button("Not on \(part.platform.name)? Send again…") { asking = true }.soft()
                 default: EmptyView()
                 }
             }
@@ -992,10 +1141,10 @@ extension Part {
     }
 
     /// Calm only where nobody else gets to see it.
-    var audienceColor: Color { Color(privacy == .private || platform == .tiktok ? Theme.soundLight : Theme.you) }
+    var audienceColor: Color { Color(privacy == .private || platform == .tiktok ? Theme.soundLight : Theme.text) }
 
     var words: String {
-        if isInLine { return "In line" }
+        if isInLine { return "Queued" }
         if state == .posted, message == nil, let at = publishAt, at > Date() { return "Goes public \(at.formatted(date: .abbreviated, time: .shortened))" }
         return state.words(platform)
     }
@@ -1019,7 +1168,7 @@ extension Part.State {
         switch self {
         case .posted: Color(Theme.soundLight)
         case .failed: Color(Theme.wrong)
-        case .waiting, .unsure: Color(Theme.you)
+        case .waiting, .unsure: Color(Theme.text)
         default: Color(Theme.quiet)
         }
     }
@@ -1032,7 +1181,7 @@ extension Part.State {
         case .waiting: p == .tiktok ? "Waiting in your TikTok app" : "Waiting"
         case .posted: "Posted"
         case .failed: "Not posted"
-        case .unsure: "Not known"
+        case .unsure: "Status unknown"
         case .stopped: "Stopped"
         }
     }

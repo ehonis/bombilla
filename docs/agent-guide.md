@@ -381,7 +381,7 @@ card across cuts. Reply, resolve and remove them with the same tools.
 - `export_listPresets` shows the formats (reel, story, lesson, youtube,
   master). `export_start` with `path` and `preset` runs as a job; any field
   can be overridden (size, frame rate, dynamic range, codec, bit rate).
-- Follow it with `job_wait` or `export_status`. If it stops, run the same
+- Follow it with `job_wait` or `export_status`. The finished report includes the original `projectId`. If it stops, run the same
   export again: finished segments are reused. After a small edit, exporting
   again renders only what changed.
 - `export_verify` checks the file: frames, duration, codec, color tags,
@@ -412,7 +412,7 @@ say that something is posted before `post_get` does.
 5. When the person says to post it, `post_send` with its `ids` and in `asked` what they said. It
    works where `agents` is `afterLook` or `whenAsked`, for the exact version they looked at
    under Share, to its end: after any change, show it again. Show each one with its own `id`; the list of
-   the queue is not a look, only the sheet behind *Look over and post all…* is. Otherwise they send it themselves. `withoutLook` is for one
+   the queue is not a look, only the sheet behind *Review and post…* is. Otherwise they send it themselves. `withoutLook` is for one
    case: they told you to stage and post in one go, and the account has `whenAsked`. A refusal says
    what to do. Do not look for a way around one.
    Each time you change what the window shows or its size, their look starts over: show the post, then leave

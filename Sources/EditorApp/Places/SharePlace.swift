@@ -25,7 +25,7 @@ final class SharePlace: Place {
         app = NSApp.delegate as! AppDelegate
         form = ExportModel(owner)
         func host(_ v: some View) -> NSView {
-            let h = NSHostingView(rootView: v.tint(Color(Theme.you)))
+            let h = NSHostingView(rootView: v.tint(Color(Theme.text)))
             h.sizingOptions = []
             return h
         }
@@ -46,8 +46,8 @@ final class SharePlace: Place {
             v.trailingAnchor.constraint(equalTo: view.trailingAnchor).isActive = true
         }
         NSLayoutConstraint.activate([heading!.topAnchor.constraint(equalTo: view.topAnchor), room.topAnchor.constraint(equalTo: heading!.bottomAnchor), room.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
-        posts = host(PostView(model: app.posting, showAccounts: { [weak self] in self?.tab = "Accounts" }, onPage: { [weak self] in self?.follow($0) }))
-        accounts = host(AccountsView(model: app.accounts).frame(maxWidth: 796).padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading))
+        posts = host(PostView(model: app.posting, showAccounts: { [weak self] in self?.tab = "Accounts" }, export: form, onPage: { [weak self] in self?.follow($0) }))
+        accounts = host(AccountsView(model: app.accounts, posting: app.posting).frame(maxWidth: 796).padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading))
         heading!.onPick = { [weak self] in self?.tab = $0 }
         arrange()
     }
@@ -101,7 +101,7 @@ final class SharePlace: Place {
     }
 
     /// A draft waits for a film that is being made, not for one that nobody makes.
-    private func leftExport() { if form.progress == nil { app.posting.stopWaiting() } }
+    private func leftExport() { if form.exportingDraft != app.posting.waiting?.id { app.posting.stopWaiting() } }
 
     func resized() { columns.asked.right = owner.sideWidth(owner.memory.export) }
 
