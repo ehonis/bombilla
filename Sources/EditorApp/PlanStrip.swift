@@ -27,7 +27,7 @@ final class PlanStrip: NSView, TakesKeys {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Planned shots")
-        registerForDraggedTypes([.fileURL, MediaPoolPanel.layerType])
+        registerForDraggedTypes([.fileURL, MediaPoolPanel.fileType, MediaPoolPanel.layerType])
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
     }
 

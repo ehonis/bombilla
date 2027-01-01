@@ -113,6 +113,7 @@ extension MainWindowController {
         if let file = mediaPanel.selected.first {
             let item = MediaPoolPanel.writer(file, original: mediaPanel.originals[id])
             check("Preview-only footage drags by id without a broken Finder link", item.string(forType: .fileURL) == nil
+                  && [timeline, playerView, planStrip].allSatisfy { $0.registeredDraggedTypes.contains(MediaPoolPanel.fileType) }
                   && item.string(forType: MediaPoolPanel.fileType) == id.raw && mediaPanel.finderURLs.isEmpty
                   && mediaPanel.menuForSelection().item(withTitle: "Show in Finder") == nil, "")
         }
