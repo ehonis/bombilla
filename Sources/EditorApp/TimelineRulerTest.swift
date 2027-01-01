@@ -57,6 +57,7 @@ extension MainWindowController {
         if case .marker = t.drag { check("a marker can be taken on the pinned ruler", true, "") }
         else { check("a marker can be taken on the pinned ruler", false, "") }
         marker.letGo()
+        _ = await until(10) { t.pendingSeek == nil }
         check("the ruler prints complete quarter seconds", TimelineView.short(1.25, 0.25) == "0:01.25", "")
         t.markedRange = nil
         scroller.scroll(to: .zero)
