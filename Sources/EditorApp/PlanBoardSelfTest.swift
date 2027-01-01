@@ -173,7 +173,7 @@ extension MainWindowController {
     private func testStillDrop(_ card: EntityID, _ check: (String, Bool, String) -> Void) async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: url) }
-        let img = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { r in NSColor.gray.setFill(); r.fill(); return true }
+        let img = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { r in NSColor.white.setFill(); r.fill(); return true }
         guard let data = img.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data) else { return check("a still picture", false, "") }
         try bitmap.representation(using: .png, properties: [:])?.write(to: url)
         let b = planPlace.board, drag = FakeDrag([url], in: window)
@@ -187,6 +187,19 @@ extension MainWindowController {
         guard let still = project?.media.first(where: { $0.path == url.path }) else { return check("a library picture", false, url.path) }
         let outside = drop("Set reference")
         let ref = await until { self.project?.plan.first?.reference == url.path }
+        let loaded = await until { b.rows.first.map { b.images.picture($0.card, owner: self)?.reference == true } == true }
+        let corner = NSRect(x: r.maxX - 27, y: r.minY + 8, width: 20, height: 18)
+        var dark = 0
+        if let image = b.bitmapImageRepForCachingDisplay(in: corner) {
+            b.cacheDisplay(in: corner, to: image)
+            for x in 0..<image.pixelsWide {
+                for y in 0..<image.pixelsHigh where (image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.brightnessComponent ?? 1) < 0.6 { dark += 1 }
+            }
+        }
+        check("The reference icon has a dark backing on white", loaded && dark > 50, "\(dark) dark pixels")
+        let narrow = NSRect(x: 0, y: 0, width: 124, height: 320)
+        let right = PlanBoard.titleRight(narrow, pad: 7, mustHave: true)
+        check("A narrow title leaves room before the star", narrow.maxX - 17 - right >= 12, "")
         drag.board.clearContents()
         drag.board.writeObjects([MediaPoolPanel.writer(still)])
         check("the board accepts the library drag type", b.registeredDraggedTypes.contains(MediaPoolPanel.fileType), "\(b.registeredDraggedTypes)")
