@@ -117,11 +117,11 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         let order = ["Places", "Playback", "Timeline", "Clips", "Selection", "Edit"]
         let bindings = app.runtime.keymap.current.working
         var out = bindings.map { b in
-            (group: Self.group(b.tool), key: AppDelegate.glyphs(b.key), action: Self.describe(b, entries: app.entries))
+            (row: (group: Self.group(b.tool), key: AppDelegate.glyphs(b.key), action: Self.describe(b, entries: app.entries)), binding: b)
         }
         // By name, and the places in the order of the rail, which is that of their keys.
         func rank(_ r: (group: String, key: String, action: String)) -> (Int, String) { (order.firstIndex(of: r.group) ?? 9, r.group == "Places" ? r.key : r.action) }
-        out.sort { rank($0) < rank($1) }
+        out.sort { rank($0.row) < rank($1.row) }
         let boundItems = Set(app.entries.map(ObjectIdentifier.init))
         var menuKeys: [(String, String, String)] = []
         func collectMenuKeys(_ menu: NSMenu, prefix: String) {
@@ -140,10 +140,10 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         for top in NSApp.mainMenu?.items ?? [] {
             if let sub = top.submenu { collectMenuKeys(sub, prefix: top.title) }
         }
-        rows = out + Self.mouse + menuKeys.map { (group: $0.0, key: $0.1, action: $0.2) }
+        rows = out.map(\.row) + Self.mouse + menuKeys.map { (group: $0.0, key: $0.1, action: $0.2) }
         actions = []
         for (i, row) in rows.enumerated() {
-            let b = i < out.count ? bindings.first { AppDelegate.glyphs($0.key) == row.key } : nil
+            let b = i < out.count ? out[i].binding : nil
             let key = Self.spelled(row.key)
             if let b, let index = actions.firstIndex(where: { $0.bindings.first?.tool == b.tool && $0.bindings.first?.args == b.args }) {
                 actions[index].keys.append(key)

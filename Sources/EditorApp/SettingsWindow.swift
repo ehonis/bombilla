@@ -33,7 +33,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         Theme.dress(w)
         super.init(window: w)
 
-        let tabs = NSTabView()
+        let tabs = NSTabView(frame: w.contentLayoutRect)
         // Settings
         for (id, title, width) in [("key", "Setting", 300.0), ("value", "Value", 340.0)] {
             let c = NSTableColumn(identifier: .init(id))
@@ -47,26 +47,11 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         settingsTable.doubleAction = #selector(editSetting)
         filter.placeholderString = "Find a setting or path"
         filter.delegate = self
-        let sScroll = NSScrollView()
-        sScroll.documentView = settingsTable
-        Theme.dress(settingsTable)
-        sScroll.hasVerticalScroller = true
         let sNote = NSTextField(labelWithString: "Double-click a value to change it.")
         sNote.textColor = Theme.quiet
         let footer = NSStackView(views: [sNote, NSView(), paths])
-        let sStack = NSStackView(views: [filter, sScroll, footer])
-        footer.widthAnchor.constraint(equalTo: sStack.widthAnchor, constant: -28).isActive = true
-        settingsTable.rowHeight = 26
         settingsTable.tableColumns.last?.resizingMask = .autoresizingMask
-        sStack.orientation = .vertical
-        sStack.alignment = .leading
-        sStack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 14, right: 14)
-        sScroll.widthAnchor.constraint(equalTo: sStack.widthAnchor, constant: -28).isActive = true
-        filter.widthAnchor.constraint(equalTo: sStack.widthAnchor, constant: -28).isActive = true
-        let sItem = NSTabViewItem(identifier: "settings")
-        sItem.label = "Settings"
-        sItem.view = sStack
-        tabs.addTabViewItem(sItem)
+        addTab("Settings", to: tabs, filter, settingsTable, footer)
 
         // Keys
         for (id, title, width) in [("key", "Key", 142.0), ("action", "Action", 310.0), ("group", "Group", 125.0)] {
@@ -79,11 +64,6 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         keysTable.delegate = self
         keysTable.target = self
         keysTable.doubleAction = #selector(changeKey)
-        let kScroll = NSScrollView()
-        kScroll.documentView = keysTable
-        Theme.dress(keysTable)
-        kScroll.hasVerticalScroller = true
-        keysTable.rowHeight = 26
         keysTable.tableColumns[1].resizingMask = .autoresizingMask
         keysTable.setAccessibilityLabel("Key bindings")
         keyFilter.placeholderString = "Find a key or an action"
@@ -91,28 +71,48 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let add = SoftButton(title: "Add…", target: self, action: #selector(addBinding))
         let reset = SoftButton(title: "Restore defaults", target: self, action: #selector(resetKeys))
         let kBar = NSStackView(views: [change, add, remove, NSView(), details, reset])
-        let kStack = NSStackView(views: [keyFilter, kScroll, kBar])
-        kStack.orientation = .vertical
-        kStack.alignment = .leading
-        kStack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 14, right: 14)
-        for v in [keyFilter, kScroll, kBar] as [NSView] {
-            v.widthAnchor.constraint(equalTo: kStack.widthAnchor, constant: -28).isActive = true
-        }
-        empty.textColor = Theme.quiet
-        empty.translatesAutoresizingMaskIntoConstraints = false
-        kScroll.addSubview(empty)
-        NSLayoutConstraint.activate([empty.centerXAnchor.constraint(equalTo: kScroll.centerXAnchor),
-                                     empty.centerYAnchor.constraint(equalTo: kScroll.centerYAnchor)])
+        addTab("Keys", to: tabs, keyFilter, keysTable, kBar)
         updateActions()
-        let kItem = NSTabViewItem(identifier: "keys")
-        kItem.label = "Keys"
-        kItem.view = kStack
-        tabs.addTabViewItem(kItem)
         w.contentView = tabs
         WindowState.attach(w, name: "Settings", directory: mainWindow.runtime.editor.settings.directory)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// A tab first shown after the window opens can give a stack only
+    /// its fitting size. Reserve all space between search and footer for the list.
+    private func addTab(_ title: String, to tabs: NSTabView, _ search: NSSearchField, _ table: NSTableView, _ bar: NSStackView) {
+        let item = NSTabViewItem(identifier: title.lowercased())
+        item.label = title
+        let page = NSView(frame: tabs.contentRect)
+        page.autoresizingMask = [.width, .height]
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        table.rowHeight = 26
+        Theme.dress(table)
+        for view in [search, scroll, bar] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            page.addSubview(view)
+            view.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: 14).isActive = true
+            view.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -14).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            search.topAnchor.constraint(equalTo: page.topAnchor, constant: 8),
+            scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
+            bar.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
+            bar.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: -14),
+        ])
+        if table === keysTable {
+            empty.textColor = Theme.quiet
+            empty.translatesAutoresizingMaskIntoConstraints = false
+            page.addSubview(empty)
+            empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor).isActive = true
+            empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor).isActive = true
+        }
+        item.view = page
+        tabs.addTabViewItem(item)
+    }
 
     /// Brings the Keys tab to the front.
     func showKeys(select key: String? = nil) {
@@ -159,8 +159,8 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let q = filter.stringValue.lowercased()
         shown = []
         var last = ""
-        for (path, value) in leaves {
-            let name = SettingName(path)
+        let named = leaves.map { (path: $0.key, value: $0.value, name: SettingName($0.key)) }
+        for (path, value, name) in named.sorted(by: { $0.name.group < $1.name.group }) {
             guard q.isEmpty || "\(path) \(name.group) \(name.label)".lowercased().contains(q) else { continue }
             if name.group != last {
                 shown.append((nil, name.group, .null, ""))
