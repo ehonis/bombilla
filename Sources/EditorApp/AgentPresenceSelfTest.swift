@@ -201,8 +201,14 @@ extension MainWindowController {
         }
         _ = await until { v.edge == .right && v.picture.alpha == 1 }
         guard let old = v.target else { return check("a reachable edge mark", false, "") }
+        // The window stops at the screen edge. Measure the space the timeline actually gained.
+        let width = sv.contentView.bounds.width
         resize(width: 1600, height: nil)
-        let ok = await until { (v.target?.midX ?? 0) > old.midX + 100 }
+        let ok = await until {
+            let growth = sv.contentView.bounds.width - width
+            guard growth > 0, let mark = v.target else { return false }
+            return abs(mark.midX - old.midX - growth) < 1
+        }
         func hit(_ rect: NSRect) -> NSView? { v.hitTest(v.convert(NSPoint(x: rect.midX, y: rect.midY), to: v.superview)) }
         let mark = v.target ?? .zero
         check("a resize moves the edge and its hit area together", ok && hit(old) == nil && hit(mark) === v && abs(v.bounds.maxX - mark.maxX - 2) < 1, "\(old) to \(mark)")
