@@ -36,7 +36,7 @@ final class ShotFootage: NSStackView {
         session = owner.openSession
         shot = id
         owner.footagePlace.card.showProject()
-        update()
+        owner.footagePlace.update()
         owner.footagePlace.card.browser.grid.revealPicked()
     }
 
@@ -96,6 +96,7 @@ extension MainWindowController {
             guard item.length(in: p) > .zero else { throw EditorError.invalid("Mark at least one frame of this take.") }
             return Landing.addAtPlayhead([item], at, mode, ids: ids, in: p) + [AttachToCard(card: card, clips: [id])]
         }), session === openSession, let clip = clip(project, id), here == .plan, go(to: .edit) else { return }
+        mediaPanel.select([clip.asset])
         timeline.select([id])
         timeline.reveal([id])
         if let track = project?.tracks.first(where: { $0.clips.contains { $0.id == id } }),

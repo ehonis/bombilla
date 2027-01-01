@@ -17,6 +17,7 @@ extension MainWindowController {
                        AttachToCard(card: first, media: asset.id, from: Time(seconds: 2), to: Time(seconds: 5))], in: openSession)
         button("card.find")
         mediaPanel.select([asset.id])
+        check("Attach is the main action while finding a take", link.add.isEnabled && footagePlace.actions.last?.isHidden == true && footagePlace.card.note.stringValue.contains("to the cut"), footagePlace.card.note.stringValue)
         link.add.performClick(nil)
         let attached = await until { self.here == .plan && self.planPanel.open == last && self.project?.plan.last?.takes.first?.from == Time(seconds: 7) }
         check("Attach returns the marked range to its card without cutting", attached && project?.plan.last?.takes.first?.to == Time(seconds: 9) && project?.tracks == original.tracks, here.rawValue)

@@ -68,8 +68,8 @@ final class FootagePlace: Place {
         if away > 0 { parts.append("\(away) offline, using previews") }
         card.projectSummary = owner.project == nil ? "No project open" : owner.mediaPanel.rows.isEmpty ? "No footage in the project yet" : parts.joined(separator: " · ")
         more.isHidden = files.isEmpty
-        edit.isHidden = owner.project == nil || owner.mediaPanel.rows.isEmpty
         card.projectChanged()
         link.update()
+        edit.isHidden = owner.project == nil || owner.mediaPanel.rows.isEmpty || link.shot != nil
     }
 }

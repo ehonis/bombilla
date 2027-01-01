@@ -311,7 +311,9 @@ final class CardView: NSView {
         if files.count == 1, let file = files.first {
             let duration = file.marks?.duration ?? (file.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : file.info.duration)
             let length = (duration.seconds * 100).rounded() / 100
-            note.stringValue = "Return adds \(file.name) · \(length.formatted()) s" + (file.kind == .file ? "   ·   I and O mark a range" : "")
+            let destination = mainWindow?.footagePlace.link.shot == nil ? "" : " to the cut"
+            let mark = file.kind == .file ? "   ·   I and O mark a range" : ""
+            note.stringValue = "Return adds \(file.name) · \(length.formatted()) s" + destination + mark
         } else {
             note.stringValue = files.isEmpty ? hint : "Return adds \(files.count) selected at the playhead"
         }
