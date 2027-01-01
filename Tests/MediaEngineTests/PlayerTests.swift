@@ -482,6 +482,25 @@ struct PlayerTests {
         try await r.editor.closeProject()
     }
 
+    @Test func seeksBeforeDuringAndAfterReopen() async throws {
+        let r = try await rig(follow: false)
+        await r.player.seek(f(20))
+        await r.player.reopen()
+        #expect(r.player.currentTime == f(20))
+        #expect(try await shown(r, at: f(20)) == Self.expected(20))
+        // Run up to the first suspension, when there is no item to seek yet.
+        let reopening = Task.immediate { @MainActor in await r.player.reopen() }
+        try #require(r.player.built == nil)
+        await r.player.seek(f(28))
+        await reopening.value
+        #expect(r.player.currentTime == f(28))
+        #expect(try await shown(r, at: f(28)) == Self.expected(28))
+        await r.player.seek(f(24))
+        #expect(r.player.currentTime == f(24))
+        #expect(try await shown(r, at: f(24)) == Self.expected(24))
+        try await r.editor.closeProject()
+    }
+
     @Test func reopeningDuringALoopJumpKeepsTheJump() async throws {
         let r = try await seekAfterFiveAppends()
         r.player.setLoop(TimeRange(start: f(5), duration: f(15)))

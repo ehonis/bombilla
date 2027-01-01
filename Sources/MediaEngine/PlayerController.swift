@@ -177,6 +177,7 @@ public final class PlayerController {
         item.audioTimePitchAlgorithm = .spectral
         player.replaceCurrentItem(with: item)
         self.built = built
+        frameRate = built.frameRate
         late = nil
         built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
         watchLoop()
@@ -392,15 +393,16 @@ public final class PlayerController {
     /// mouse stops.
     private var asks = 0
     private var chase: Task<Void, Never>?
+    // Reopening the files briefly leaves no composition to ask.
+    private var frameRate: FrameRate = .fps60
 
     /// Moves the playhead to an exact frame. Returns once the playhead has
     /// landed on the newest time asked for.
     public func seek(_ t: Time) async {
-        let rate = built?.frameRate ?? .fps60
-        let asked = Time.max(.zero, t.snapped(to: rate))
+        let asked = Time.max(.zero, t.snapped(to: frameRate))
         // An edit not picked up yet may change the length (a seek right
         // after adding a long clip): the rebuild clamps to the new end.
-        let behind = await media.editor.session?.revision != revision
+        let behind = await media.editor.session?.revision != revision || built == nil
         // A scrub that has moved on waited for a rebuild here; the newer time may be in already.
         if Task.isCancelled { return }
         restartTime = nil
@@ -410,7 +412,8 @@ public final class PlayerController {
         let task = Task { @MainActor [weak self] in
             while let self {
                 let ask = self.asks
-                guard let goal = self.wanted.map({ Time.min($0, self.duration) }) else { break }
+                // With no item, replaceItem will land the seek on the new one.
+                guard self.built != nil, let goal = self.wanted.map({ Time.min($0, self.duration) }) else { break }
                 let landed = await self.exactSeek(goal)
                 if landed { self.seeksLanded += 1 }
                 guard ask != self.asks else {
@@ -475,8 +478,7 @@ public final class PlayerController {
 
     public func step(frames: Int) async {
         if isPlaying { pause() }
-        let rate = built?.frameRate ?? .fps60
-        await seek(currentTime + Time(ticks: rate.frameDuration.ticks * Int64(frames)))
+        await seek(currentTime + Time(ticks: frameRate.frameDuration.ticks * Int64(frames)))
     }
 
     public enum Jump: String, CaseIterable, Sendable { case start, end, previousEdge, nextEdge }
