@@ -309,12 +309,12 @@ extension AppDelegate: NSMenuItemValidation {
 
 extension MainWindowController: NSMenuItemValidation {
     @objc func undo(_ sender: Any?) {
-        guard takesCommands() else { return }
+        guard project != nil, takesCommands() else { return }
         runBinding(tool: "history.undo", args: .object(["whole": .bool(true)]))
     }
 
     @objc func redo(_ sender: Any?) {
-        guard takesCommands() else { return }
+        guard project != nil, takesCommands() else { return }
         runBinding(tool: "history.redo", args: .object(["whole": .bool(true)]))
     }
 

@@ -340,7 +340,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.go(to: .share, tab: sender is NSMenuItem ? "Post" : posting.page.rawValue)
     }
 
-    @objc func showHistory(_ sender: Any?) { window.historyPopup.open(at: window.rail.foot.history, .maxX) }
+    @objc func showHistory(_ sender: Any?) {
+        guard window.project != nil else { return }
+        window.historyPopup.open(at: window.rail.foot.history, .maxX)
+    }
 
     private(set) var settingsWindow: SettingsWindow?
     @objc func showSettings(_ sender: Any?) {
