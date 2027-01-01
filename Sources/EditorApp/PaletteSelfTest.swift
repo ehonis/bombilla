@@ -3,6 +3,17 @@ import EditorCore
 import EditorKit
 
 extension MainWindowController {
+    func testCoveredMenu(_ cover: String, _ check: (String, Bool, String) -> Void) async {
+        let name = "The menu bar cannot change the film behind " + cover
+        guard let app = NSApp.delegate as? AppDelegate,
+              let item = app.entries.first(where: { ($0.representedObject as? AppDelegate.Entry)?.tool == "marker.add" }),
+              let action = item.action else { return check(name, false, "Missing marker command") }
+        let prior = revision, disabled = !app.enabled(item)
+        let sent = NSApp.sendAction(action, to: item.target, from: item)
+        try? await Task.sleep(for: .milliseconds(100))
+        check(name, disabled && sent && revision == prior, "disabled \(disabled), sent \(sent)")
+    }
+
     func testPalette(_ check: (String, Bool, String) -> Void) async throws {
         go(to: .edit)
         _ = await front(window)
@@ -44,6 +55,7 @@ extension MainWindowController {
         check("the palette shows single-key menu hints", commands.contains { $0.title == "Play forward" && $0.key == "L" }, "")
         topRow.search.performClick(nil)
         check("Search opens the palette from the window", await until { self.palette?.ready == true }, "")
+        await testCoveredMenu("the palette", check)
         palette?.dismiss()
         let buttons = stage.allSubviews.compactMap { $0 as? SoftButton }.filter { $0 !== stage.loop }
         for button in buttons {
@@ -60,6 +72,12 @@ extension MainWindowController {
         let selected = await until { self.palette == nil && self.timeline.selection.count == count }
         check("Select All picks the clips from the palette", all && count > 0 && selected, "")
         clipboard = nil
+        let stale = paletteChoices().first { $0.tool == "clip.remove" && $0.why == nil }
+        let picked = timeline.selection, priorMessage = message?.1
+        timeline.select([])
+        stale?.run()
+        check("A palette delete that lost its selection stays quiet", stale != nil && message?.1 == priorMessage, message?.0 ?? "")
+        timeline.select(Array(picked))
         let copy = await find("copy")
         let prior = await revisionNow()
         press(2, "d", .command)
@@ -94,6 +112,12 @@ extension MainWindowController {
         check("Escape closes the palette", await until { self.palette == nil }, "")
         let typed = await find("jkl")
         check("J K L stay text while typing", typed && !runtime.player.isPlaying, "")
+        let editor = palette?.field.currentEditor() as? NSTextView
+        press(0, "a", .control)
+        let start = await until { editor?.selectedRange() == NSRange(location: 0, length: 0) }
+        press(14, "e", .control)
+        let end = await until { editor?.selectedRange() == NSRange(location: 3, length: 0) }
+        check("Control-A and Control-E move through the palette query", start && end, "")
         press(17, "t", .command)
         press(17, "t", .command, again: true)
         press(26, "7", [.command, .option])

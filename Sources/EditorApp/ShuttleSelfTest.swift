@@ -151,6 +151,7 @@ extension MainWindowController {
         if let id = project?.tracks.first?.clips.first?.id { timeline.select([id]) }
         key(3, "f", [.shift, .command])
         check("full picture by key", await until { self.fullPicture?.isVisible == true }, "")
+        await testCoveredMenu("the full-screen picture", check)
         if let picture = fullPicture {
             picture.reveal()
             picture.resignKey()

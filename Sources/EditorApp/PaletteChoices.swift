@@ -80,6 +80,12 @@ extension MainWindowController {
             return nil
         }
 
+        func send(_ action: Selector, _ item: NSMenuItem) {
+            // The project can change while the palette is open.
+            guard app.enabled(item) else { return }
+            NSApp.sendAction(action, to: item.target, from: item)
+        }
+
         func add(_ name: String, _ group: String, _ tool: String, _ args: JSONValue?, item: NSMenuItem? = nil) {
             // A binding is data, possibly supplied by an agent. Never offer
             // the send tool or any way to change posting permissions.
@@ -102,7 +108,7 @@ extension MainWindowController {
                     ([first] + matches.map { AppDelegate.glyphs($0.key) }.filter { $0 != first }).joined(separator: "  ")
                 } ?? ""
                 command(.init(words.title, group, keys, why: why, tool: tool) {
-                    NSApp.sendAction(action, to: item.target, from: item)
+                    send(action, item)
                 })
             } else {
                 let keys = matches.map { AppDelegate.glyphs($0.key) }.joined(separator: "  ")
@@ -132,7 +138,7 @@ extension MainWindowController {
                     default: why = needProject ?? "Unavailable in this view"
                     }
                 }
-                command(.init(item.title, group, key, why: why) { NSApp.sendAction(action, to: item.target, from: item) })
+                command(.init(item.title, group, key, why: why) { send(action, item) })
             }
         }
 
