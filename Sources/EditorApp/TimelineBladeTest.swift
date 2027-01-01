@@ -294,7 +294,13 @@ extension MainWindowController {
         _ = await back(to: start, 3)
 
         // Other steps that bring its clips back or take them away are no undo of a paste.
-        func settled() async { _ = await until { await self.steps() == self.followed?.revision && self.timeline.pendingSeek == nil } }
+        // The film pulls the playhead back to its end only once it is built again, which takes a slow Mac a while.
+        func settled() async {
+            _ = await until(15) {
+                let now = await self.steps()
+                return now == self.followed?.revision && now == self.runtime.player.revision && self.timeline.pendingSeek == nil && self.timeline.playhead == self.runtime.player.currentTime
+            }
+        }
         for (name, t) in [("an agent's deletion", 4.0), ("a change of version", 4), ("a deletion at the end", 12)] {
             let other = name.contains("version")
             if other { _ = try await call("version.add", ["name": .string("Other")]) }
