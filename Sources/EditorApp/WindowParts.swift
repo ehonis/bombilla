@@ -95,6 +95,7 @@ final class TimelineBar: NSView, HoldsControls {
     let zoom = CommitSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
+    let insert = SoftButton()
     let follow = SoftButton()
     /// Snapping as the button shows it.
     private var caught: Bool?
@@ -145,6 +146,13 @@ final class TimelineBar: NSView, HoldsControls {
         follow.target = self
         follow.action = #selector(followPressed)
         tipButtons.append((follow, "Follow the playhead during playback. Scroll away to pause following.", "ui.followPlayhead", nil))
+        insert.title = "T⌄"
+        insert.side = 28
+        insert.look = .bare
+        insert.setAccessibilityLabel("Insert text or a shape")
+        insert.toolTip = "Insert text or a shape"
+        insert.target = self
+        insert.action = #selector(insertPressed)
         undoButton = b("arrow.uturn.backward", "Undo", "history.undo", ["whole": .bool(true)])
         redoButton = b("arrow.uturn.forward", "Redo", "history.redo", ["whole": .bool(true)])
         let row = NSStackView(views: [
@@ -153,7 +161,7 @@ final class TimelineBar: NSView, HoldsControls {
             b("square.and.line.vertical.and.square", "Split at the playhead", "ui.split"),
             b("arrow.left.to.line", "Cut away what is before the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
             b("arrow.right.to.line", "Cut away what is after the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
-            b("trash", "Delete the selected clips, or the marked range", "clip.remove", ["ids": picked]), space(10),
+            b("trash", "Delete the selected clips, or the marked range", "clip.remove", ["ids": picked]), insert,
             b("bookmark", "Marker at the playhead", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead", "ui.comment"),
             b("mic", "Record your voice at the playhead", "audio.record", ["action": .string("toggle")]),
             stretch, landing, space(4), magnet, space(4), follow, space(4),
@@ -186,6 +194,18 @@ final class TimelineBar: NSView, HoldsControls {
                 item.button.toolTip = resolve(item.label, item.tool, item.args)
             }
         }
+    }
+
+    func insertMenu() -> NSMenu {
+        let menu = NSMenu()
+        for item in NSApp.mainMenu?.item(withTitle: "Insert")?.submenu?.items ?? [] where item.action == #selector(AppDelegate.insertLayer(_:)) {
+            if let copy = item.copy() as? NSMenuItem { menu.addItem(copy) }
+        }
+        return menu
+    }
+
+    @objc private func insertPressed() {
+        insertMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: insert.bounds.maxY), in: insert)
     }
 
     @objc private func pressed(_ b: NSButton) {
