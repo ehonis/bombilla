@@ -455,7 +455,7 @@ struct PlayerTests {
 
     /// Play without a jump must keep the seek, even when the item changes
     /// while the player is decoding the lead-in at the cut.
-    @Test func playingThroughASeekKeepsItsFrame() async throws {
+    @Test(arguments: [false, true]) func playingThroughASeekKeepsItsFrame(reopen: Bool) async throws {
         let r = try await rig(follow: false)
         try await r.session.apply([SlipClip(id: "d", by: f(3))])
         let revision = await r.session.revision
@@ -469,7 +469,8 @@ struct PlayerTests {
         try #require(r.player.currentTime == target)
         try #require(time(r.player.player.currentTime()) < target)
         r.player.play()
-        await r.player.install(next, from: revision)
+        if reopen { await r.player.reopen() }
+        else { await r.player.install(next, from: revision) }
         await seek.value
         #expect(r.player.currentTime >= target)
         for _ in 0..<100 {
@@ -478,6 +479,17 @@ struct PlayerTests {
         }
         r.player.pause()
         #expect(r.player.currentTime > target)
+        try await r.editor.closeProject()
+    }
+
+    @Test func reopeningDuringALoopJumpKeepsTheJump() async throws {
+        let r = try await seekAfterFiveAppends()
+        r.player.setLoop(TimeRange(start: f(5), duration: f(15)))
+        r.player.play()
+        await r.player.reopen()
+        r.player.pause()
+        #expect(r.player.currentTime >= f(5))
+        #expect(r.player.currentTime < f(20))
         try await r.editor.closeProject()
     }
 

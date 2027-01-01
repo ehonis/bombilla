@@ -98,7 +98,9 @@ public final class PlayerController {
     /// Closes every file it plays and opens those that are here now, for
     /// example when a card is about to be taken out. The playhead stays.
     public func reopen() async {
-        wanted = currentTime
+        // As when replacing an item, keep the jump the old item will cancel.
+        wanted = wanted ?? restartTime ?? rawTime
+        restartTime = nil
         player.replaceCurrentItem(with: nil)
         built = nil
         await media.letGo()
