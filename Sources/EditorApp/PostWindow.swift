@@ -23,7 +23,9 @@ final class PostModel {
     @ObservationIgnored weak var question: NSWindow?
     @ObservationIgnored let onlooker: Onlooker
     /// Whether an agent could post the open draft now, where agents may.
-    private(set) var forAgents: String?
+    var forAgents: String? { message?.post == draft ? message?.text : nil }
+    // The file check may still be waiting when another draft comes into view.
+    private var message: (post: Post, text: String)?
     /// Shows Share › Export.
     @ObservationIgnored var goToExport: () -> Void = {}
     /// The draft that gets the film that is exported next.
@@ -157,7 +159,9 @@ final class PostModel {
                 else if !whole { say = "Read to the end to let your agent post this on request." }
             }
         }
-        if say != forAgents { forAgents = say }
+        if let d = draft, let say {
+            if say != forAgents { message = (d, say) }
+        } else if message != nil { message = nil }
     }
 
     /// The posts went out of sight. What the person looks at next starts from the beginning.

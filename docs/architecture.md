@@ -396,6 +396,8 @@ settings folder, a draft first and the history afterwards.
   beginning to its end, and somebody has used the mouse or keyboard since it came up, the digest of its content is kept in the Keychain
   (`Onlooker`). Any change makes another digest, so it needs another look. Going to another place starts
   the look over. An agent can open the draft with `ui.post`, which is why that alone does not count.
+  Share keeps the review message with the exact draft it describes. Switching drafts or
+  editing one hides the old message immediately, even while a file check is waiting.
 - **One type says whether it is in sight** (`Sight`), and it says no until everything says yes: the app is
   the one in use; the window is out and has the keyboard; Share is on Post, Queue or Sent; nothing is asked over it but the
   question about this very post; the words' area is wholly on a screen; and nothing of the app is in front of it. What
