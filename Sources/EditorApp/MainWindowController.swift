@@ -556,7 +556,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let held = down && event.isARepeat
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, windowNumber == self.window?.windowNumber else { return false }
-                if self.mediaPanel.takeFootageKey(key) { return true }
+                if self.mediaPanel.takeFootageKey(key, held: held) { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
                 if held, self.takesOnce(key) { return true }
                 // Also with ⌘, ⌥ or ⌃ down, which change what a drag does.

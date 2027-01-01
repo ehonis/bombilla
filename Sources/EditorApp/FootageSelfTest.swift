@@ -200,6 +200,7 @@ extension MainWindowController {
         let jumped = await until { self.timeline.playhead == .zero || self.project != old }
         check("Return over a library file still follows timeline focus", library.grid.hovered != nil && jumped && project == old && timeline.playhead == .zero, "\(timeline.playhead.seconds)")
         if project != old { _ = try await call("history.undo", [:]); _ = await until { self.project == old } }
+        try await testFootageKeys(id, check)
         library.showAll()
         testGroupDrag(mediaPanel.browser.grid, check)
         go(to: .footage)
@@ -219,6 +220,87 @@ extension MainWindowController {
         b.sort.selectItem(at: 0)
         b.changed()
         mediaPanel.select([id])
+    }
+
+    private func testFootageKeys(_ id: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        let library = mediaPanel.browser.grid
+        guard let tile = library.tiles[0], tile.item.id == id, let before = project else { return check("A file to mark in Edit", false, "") }
+        func steps() async -> Int { await runtime.editor.session?.revision ?? 0 }
+        func undo(_ count: Int) async throws {
+            for _ in 0..<count { _ = try await call("history.undo", [:]) }
+            _ = await until { self.project == before }
+        }
+        func repeats(_ code: UInt16, _ key: String, _ flags: NSEvent.ModifierFlags = [], count: Int = 5) async throws {
+            for _ in 0..<count {
+                press(code, key, flags, again: true)
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            press(code, key, flags, up: true)
+        }
+
+        let range = timeline.markedRange
+        timeline.markedRange = nil
+        window?.makeFirstResponder(timeline)
+        let initial = await steps()
+        press(34, "i", [])
+        let inFilm = await until { self.timeline.markedRange != nil }
+        skim(tile, 0.3)
+        try await repeats(34, "i")
+        check("I held on the timeline stays there when the pointer crosses a file", inFilm && library.hovered === tile && project == before, "\(String(describing: tile.item.asset.marks))")
+        if project != before { try await undo(await steps() - initial) }
+        timeline.markedRange = range
+
+        for flags in [NSEvent.ModifierFlags(), .option] {
+            for (code, key) in [(UInt16(34), "i"), (UInt16(31), "o")] {
+                let name = (flags.isEmpty ? "" : "Option-") + key.uppercased()
+                let r = await steps()
+                skim(tile, 0.4, flags)
+                press(code, key, flags)
+                let marked = await until { tile.item.asset.marks != nil }
+                let first = tile.item.asset.marks
+                skim(tile, 0.6, flags)
+                try await repeats(code, key, flags)
+                let n = await steps() - r
+                check("\(name) held keeps the frame where it was pressed", marked && n == 1 && tile.item.asset.marks == first, "\(n) steps")
+                skim(tile, 0.4, flags)
+                press(code, key, flags)
+                try await Task.sleep(for: .milliseconds(100))
+                let taps = await steps() - r
+                if taps > 0 { _ = try await call("history.undo", [:]) }
+                let back = await until { self.project == before && tile.item.asset.marks == nil }
+                check("\(name) tapped again on the same frame still takes one undo", taps == 1 && back, "\(taps) steps")
+                if !back, taps > 1 { try await undo(taps - 1) }
+            }
+        }
+        library.leave(tile)
+
+        let total = before.tracks.flatMap(\.clips).count
+        for grid in [library, footagePlace.card.browser.grid] {
+            let name = grid.compact ? "Edit" : "Footage"
+            _ = try await call("player.seek", ["time": .number(before.duration.seconds)])
+            _ = await until { self.timeline.playhead == before.duration }
+            if !grid.compact { go(to: .footage) }
+            mediaPanel.select([id])
+            window?.makeFirstResponder(grid)
+            let r = await steps()
+            press(36, "\r", [])
+            // One repeat before the switch to Edit, the rest afterwards.
+            press(36, "\r", [], again: true)
+            let added = await until { self.here == .edit && self.project != before }
+            let at = timeline.playhead
+            try await repeats(36, "\r", count: 4)
+            let n = await steps() - r
+            let clips = project?.tracks.flatMap(\.clips) ?? []
+            let one = clips.count == total + 1 && clips.contains { $0.asset == id && !before.containsID($0.id) }
+            check("Return held in \(name) adds once and leaves the playhead there", added && n == 1 && one && at > .zero && timeline.playhead == at,
+                  "\(n) steps, \(at.seconds) to \(timeline.playhead.seconds)")
+            window?.makeFirstResponder(library)
+            press(36, "\r", [])
+            let again = await until { self.project?.tracks.flatMap(\.clips).count == total + 2 }
+            let count = await steps() - r
+            check("Return pressed again after \(name) adds again", again && count == 2, "\(count) steps")
+            try await undo(count)
+        }
     }
 
     private func testPictureDrop(_ drag: FakeDrag, _ asset: MediaAsset, _ range: TimeRange, _ check: (String, Bool, String) -> Void) async throws {

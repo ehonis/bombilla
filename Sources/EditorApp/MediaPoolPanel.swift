@@ -103,7 +103,15 @@ final class MediaPoolPanel: NSView {
         full?.grid.picked = Set(ids)
     }
 
-    func takeFootageKey(_ key: String) -> Bool { activeGrid.take(key) }
+    /// Repeats belong to the grid that took the press, even after Return
+    /// has switched from Footage to Edit.
+    private var taken: String?
+
+    func takeFootageKey(_ key: String, held: Bool) -> Bool {
+        if held { return key == taken }
+        taken = activeGrid.take(key) ? key : nil
+        return taken != nil
+    }
 
     @objc func importFiles() { (NSApp.delegate as? AppDelegate)?.importMedia(nil) }
 
@@ -143,6 +151,7 @@ final class MediaPoolPanel: NSView {
                     hi = Time.min(end, Time.max(frame, at))
                     if hi - lo < frame { lo = .zero }
                 }
+                if a.marks == TimeRange(start: lo, duration: hi - lo) { return [] }
                 return [MarkMedia(id: a.id, from: lo, to: hi)]
             }
         }
