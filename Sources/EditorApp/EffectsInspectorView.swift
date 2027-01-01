@@ -3,413 +3,216 @@ import EditorCore
 import EditorKit
 import MediaEngine
 
-/// The Effects panel: the selected clip's effects, with controls generated
-/// from each plug-in's manifest, and its transform with keyframes at the
-/// playhead. Every change is a tool call, the same an agent makes.
+/// The Effects panel: a card per effect of the clip with its values, and under
+/// them where the clip is on the canvas and how that is animated
+/// (TransformPanel.swift). Position, scale, rotation and opacity act on every
+/// clip selected; the effects shown are the first one's.
 @MainActor
-final class EffectsInspectorView: NSView {
-    weak var owner: MainWindowController?
-
-    private let content = NSStackView()
-    private var project: Project?
-    private var selection: [EntityID] = []
-    private var transformRows: [KeyframeProperty: (NSSlider, NSTextField, NSButton)] = [:]
-    private var clearButtons: [KeyframeProperty: NSButton] = [:]
+final class EffectsInspectorView: ControlPanel {
+    var selection: [EntityID] = []
+    var playhead = Time.zero
     /// Easing for new keyframes, and set on keyframes at the playhead.
-    private(set) var easing: Keyframe.Easing = .ease
-    private let easingPopup = SoftPopUp(frame: .zero, pullsDown: false)
-    private var playhead = Time.zero
-
-    private static let transformRanges: [(KeyframeProperty, ClosedRange<Double>, String)] = [
-        (.scale, 0.1...4, "Scale"), (.x, -0.5...1.5, "Position X"), (.y, -0.5...1.5, "Position Y"),
-        (.rotation, -180...180, "Rotation"), (.opacity, 0...1, "Opacity"),
-    ]
+    var easing: Keyframe.Easing = .ease
+    /// The transform's controls, which follow the playhead without being built again.
+    var place: PlaceControls?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.backgroundColor = Theme.pane.cgColor
-        content.orientation = .vertical
-        content.alignment = .leading
-        content.spacing = 10
-        content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        let doc = FlippedView()
-        doc.translatesAutoresizingMaskIntoConstraints = false
-        content.translatesAutoresizingMaskIntoConstraints = false
-        doc.addSubview(content)
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.documentView = doc
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
-            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            content.leadingAnchor.constraint(equalTo: doc.leadingAnchor), content.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
-            content.topAnchor.constraint(equalTo: doc.topAnchor), content.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
-        ])
         rebuild()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override var subjects: [EntityID] { selection }
+
     func update(project p: Project?, selection: [EntityID]) {
         project = p
         self.selection = selection
-        // A hidden tab is rebuilt when it is shown: building every control
-        // takes tens of milliseconds, and with nothing selected this runs
-        // each time the playhead reaches another clip (measured: a scrub
-        // across cuts blocked the window for about 50 ms per clip).
-        guard window != nil else { stale = true; return }
-        stale = false
-        rebuild()
+        refresh()
     }
 
-    /// Built for an older project or selection while hidden.
-    private var stale = false
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if stale, window != nil { stale = false; rebuild() }
-    }
-
-    /// Called while paused, so the transform shows its value at the playhead.
     func playheadMoved(_ t: Time) {
         guard t != playhead else { return }
         playhead = t
-        if !stale { refreshTransform() }
-    }
-
-    private var clip: Clip? {
-        guard let p = project, let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
-        return p.tracks[t].clips[c]
-    }
-
-    // MARK: building
-
-    private func rebuild() {
-        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        transformRows = [:]
-        clearButtons = [:]
-        guard let clip else {
-            content.addArrangedSubview(note("Select a clip to add effects to it, or to move, scale and turn it over time."))
-            return
-        }
-        let title = label("Effects", bold: true)
-        let add = SoftPopUp(frame: .zero, pullsDown: true)
-        add.addItem(withTitle: "Add effect")
-        for e in EffectCatalog.shared.all {
-            add.addItem(withTitle: "\(e.manifest.name)  (\(e.manifest.kind.rawValue))")
-            add.lastItem?.representedObject = e.manifest.id
-            add.lastItem?.toolTip = e.manifest.summary
-        }
-        add.target = self
-        add.action = #selector(addEffect(_:))
-        add.controlSize = .small
-        content.addArrangedSubview(NSStackView(views: [title, add]))
-        if clip.effects.isEmpty { content.addArrangedSubview(note("No effects on this clip.")) }
-        for (i, fx) in clip.effects.enumerated() { content.addArrangedSubview(effectBox(fx, index: i, count: clip.effects.count)) }
-        let bad = EffectCatalog.shared.currentProblems
-        if !bad.isEmpty {
-            let why = bad.prefix(3).map { "\(($0.folder as NSString).lastPathComponent): \($0.message)" }.joined(separator: "\n")
-            content.addArrangedSubview(note("\(bad.count) effect\(bad.count == 1 ? "" : "s") could not be read:\n\(why)"))
-        }
-        let again = button("Look for new effects", #selector(reloadEffects))
-        content.addArrangedSubview(again)
-        content.setCustomSpacing(26, after: again)
-        if easingPopup.numberOfItems == 0 {
-            easingPopup.addItems(withTitles: Keyframe.Easing.allCases.map(\.rawValue.capitalized))
-            easingPopup.controlSize = .small
-            easingPopup.target = self
-            easingPopup.action = #selector(easingChanged(_:))
-            easingPopup.toolTip = "How a value moves to the next one: Linear is steady, Ease is slow at both ends, Hold jumps"
-        }
-        easingPopup.selectItem(withTitle: easing.rawValue.capitalized)
-        content.addArrangedSubview(NSStackView(views: [label("Move and scale", bold: true), easingPopup, button("Clear all", #selector(clearKeyframes))]))
-        for (prop, range, name) in Self.transformRanges { content.addArrangedSubview(transformRow(prop, range, name)) }
-        content.addArrangedSubview(note("◆ remembers a value at the playhead. Set another one later and the clip moves between them."))
         refreshTransform()
     }
 
-    private func effectBox(_ fx: EffectInstance, index: Int, count: Int) -> NSView {
-        let m = EffectCatalog.shared.entry(fx.effect)?.manifest
-        let on = Toggle(checkboxWithTitle: "On", target: self, action: #selector(toggleEffect(_:)))
-        on.state = fx.enabled ? .on : .off
-        on.identifier = .init(fx.id.raw)
-        var head: [NSView] = [label("\(m?.name ?? fx.effect) · \(fx.kind.rawValue)", bold: true), NSView(), on]
-        for (t, a, enabled) in [("↑", #selector(effectUp(_:)), index > 0), ("↓", #selector(effectDown(_:)), index < count - 1), ("✕", #selector(removeEffect(_:)), true)] {
-            let b = button(t, a)
-            b.look = .bare
-            b.side = 24
-            b.identifier = .init(fx.id.raw)
-            b.isEnabled = enabled
-            head.append(b)
-        }
-        let box = NSStackView(views: [NSStackView(views: head)])
-        box.orientation = .vertical
-        box.alignment = .leading
-        box.spacing = 8
-        guard let m else {
-            box.addArrangedSubview(note("\(fx.effect) is not on this Mac, so the clip is shown without it."))
-            return box
-        }
-        if fx.kind != .filter, let d = m.duration {
-            box.addArrangedSubview(paramSlider(fx, name: "duration", label: "Duration", value: fx.duration?.seconds ?? d.default,
-                                               range: (d.min ?? 0.04)...(d.max ?? 10), unit: "s"))
-        }
-        for p in m.parameters {
-            let value = fx.params[p.name] ?? p.defaultValue
-            switch p.type {
-            case .number:
-                box.addArrangedSubview(paramSlider(fx, name: p.name, label: p.label ?? p.name, value: value,
-                                                   range: (p.min ?? 0)...(p.max ?? 100), unit: p.unit))
-            case .boolean:
-                let c = Toggle(checkboxWithTitle: p.label ?? p.name, target: self, action: #selector(paramChanged(_:)))
-                c.state = value == 1 ? .on : .off
-                c.identifier = .init("\(fx.id.raw)|\(p.name)")
-                c.toolTip = p.summary
-                box.addArrangedSubview(c)
-            case .choice:
-                let pop = SoftPopUp(frame: .zero, pullsDown: false)
-                pop.addItems(withTitles: p.choices ?? [])
-                pop.selectItem(at: Int(value))
-                pop.controlSize = .small
-                pop.identifier = .init("\(fx.id.raw)|\(p.name)")
-                pop.target = self
-                pop.action = #selector(paramChanged(_:))
-                box.addArrangedSubview(NSStackView(views: [fixed(label(p.label ?? p.name), Theme.rowName), pop]))
-            }
-        }
-        return box
+    /// All the clips selected.
+    var clips: [Clip] {
+        guard let p = project else { return [] }
+        return selection.compactMap { id in (try? p.locate(clip: id)).map { p.tracks[$0.0].clips[$0.1] } }
     }
 
-    private func paramSlider(_ fx: EffectInstance, name: String, label text: String, value: Double,
-                             range: ClosedRange<Double>, unit: String?) -> NSView {
-        let s = CommitSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(paramChanged(_:)))
-        s.identifier = .init("\(fx.id.raw)|\(name)")
-        s.widthAnchor.constraint(equalToConstant: Theme.rowSlider).isActive = true
-        let v = ValueField(string: Self.format(value) + (unit.map { " \($0)" } ?? ""))
-        v.follow(s)
-        return NSStackView(views: [fixed(label(text), Theme.rowName), s, v])
-    }
-
-    private func transformRow(_ prop: KeyframeProperty, _ range: ClosedRange<Double>, _ name: String) -> NSView {
-        let s = CommitSlider(value: 0, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(transformChanged(_:)))
-        s.identifier = .init(prop.rawValue)
-        switch prop { case .scale: s.origin = 1; case .x, .y: s.origin = 0.5; default: break }
-        s.widthAnchor.constraint(equalToConstant: 120).isActive = true
-        let v = ValueField(string: "")
-        v.follow(s)
-        let k = button("◆", #selector(toggleKeyframe(_:)))
-        k.look = .bare
-        k.side = 24
-        k.toolTip = "Remember this value at the playhead"
-        k.identifier = .init(prop.rawValue)
-        k.setButtonType(.pushOnPushOff)
-        transformRows[prop] = (s, v, k)
-        let x = button("✕", #selector(clearProperty(_:)))
-        x.look = .bare
-        x.side = 24
-        x.identifier = .init(prop.rawValue)
-        x.toolTip = "Remove this property's keyframes"
-        clearButtons[prop] = x
-        return NSStackView(views: [fixed(label(name), Theme.rowName), s, v, k, x])
-    }
-
-    private func refreshTransform() {
-        guard let clip else { return }
-        let t = Time.max(clip.start, Time.min(playhead, clip.end))
-        let (tr, op) = clip.animated(at: t)
-        let src = clip.sourceTime(at: t)
-        for (prop, (s, v, k)) in transformRows {
-            let value: Double = switch prop {
-            case .x: tr.x
-            case .y: tr.y
-            case .scale: tr.scale
-            case .rotation: tr.rotation
-            case .opacity: op
-            }
-            s.doubleValue = value
-            v.stringValue = Self.format(value)
-            let ks = clip.keyframes[prop.rawValue] ?? []
-            k.state = ks.contains { abs(($0.time - src).seconds) < 0.5 / 60 } ? .on : .off
-            k.contentTintColor = ks.isEmpty ? nil : Theme.you
-            clearButtons[prop]?.isHidden = ks.isEmpty
-        }
-    }
-
-    // MARK: actions
-
-    private var ids: JSONValue { .array(selection.map { .string($0.raw) }) }
-
-    @objc private func addEffect(_ p: NSPopUpButton) {
-        guard let id = p.selectedItem?.representedObject as? String else { return }
-        Task { await owner?.runTool("effect.add", .object(["clips": ids, "effect": .string(id)])) }
-    }
-
-    private func set(_ fx: String, _ args: [String: JSONValue]) {
-        guard let clip else { return }
-        var a = args
-        a["clip"] = .string(clip.id.raw)
-        a["effect"] = .string(fx)
-        Task { await owner?.runTool("effect.set", .object(a)) }
-    }
-
-    @objc private func toggleEffect(_ b: NSButton) {
-        guard let id = b.identifier?.rawValue else { return }
-        set(id, ["enabled": .bool(b.state == .on)])
-    }
-
-    @objc private func paramChanged(_ c: NSControl) {
-        guard let parts = c.identifier?.rawValue.split(separator: "|").map(String.init), parts.count == 2 else { return }
-        let (fx, name) = (parts[0], parts[1])
-        let value: Double
-        switch c {
-        case let s as NSSlider:
-            if let row = s.superview as? NSStackView, let v = row.arrangedSubviews.last as? NSTextField {
-                v.stringValue = Self.format(s.doubleValue) + (name == "duration" ? " s" : "")
-            }
-            // Apply when the slider is let go, so a drag is one undo step.
-            guard CommitSlider.isFinal(s) else { return }
-            value = (s.doubleValue * 100).rounded() / 100
-        case let b as NSButton: value = b.state == .on ? 1 : 0
-        case let p as NSPopUpButton: value = Double(p.indexOfSelectedItem)
-        default: return
-        }
-        set(fx, name == "duration" ? ["duration": .number(value)] : ["params": .object([name: .number(value)])])
-    }
-
-    private func move(_ b: NSButton, by d: Int) {
-        guard let clip, let id = b.identifier?.rawValue, let i = clip.effects.firstIndex(where: { $0.id.raw == id }) else { return }
-        Task { await owner?.runTool("effect.reorder", .object(["clip": .string(clip.id.raw), "effect": .string(id), "index": .number(Double(i + d))])) }
-    }
-
-    @objc private func effectUp(_ b: NSButton) { move(b, by: -1) }
-    @objc private func effectDown(_ b: NSButton) { move(b, by: 1) }
-
-    @objc private func removeEffect(_ b: NSButton) {
-        guard let clip, let id = b.identifier?.rawValue else { return }
-        Task { await owner?.runTool("effect.remove", .object(["clip": .string(clip.id.raw), "effect": .string(id)])) }
-    }
-
-    /// The clip's keyframes for `prop` with one at the playhead set to `value`.
-    private func keyframes(_ clip: Clip, _ prop: KeyframeProperty, setting value: Double?) -> JSONValue {
-        let t = Time.max(clip.start, Time.min(playhead, clip.end))
-        let src = clip.sourceTime(at: t)
-        var ks = (clip.keyframes[prop.rawValue] ?? []).filter { abs(($0.time - src).seconds) >= 0.5 / 60 }
-        if let value { ks.append(Keyframe(time: src, value: value, easing: easing)) }
-        return .array(ks.sorted { $0.time < $1.time }.map {
-            .object(["time": .number($0.time.seconds), "value": .number($0.value), "easing": .string($0.easing.rawValue)])
-        })
-    }
-
-    @objc private func transformChanged(_ s: NSSlider) {
-        guard let clip, let prop = KeyframeProperty(rawValue: s.identifier?.rawValue ?? "") else { return }
-        transformRows[prop]?.1.stringValue = Self.format(s.doubleValue)
-        let value = (s.doubleValue * 1000).rounded() / 1000
-        guard CommitSlider.isFinal(s) else {
-            // A live picture while dragging (a clip without keyframes on it).
-            if clip.keyframes[prop.rawValue] == nil, var p = project {
-                for id in ids.arrayValue?.compactMap(\.stringValue) ?? [clip.id.raw] {
-                    guard let (t, c) = try? p.locate(clip: EntityID(id)) else { continue }
-                    switch prop {
-                    case .x: p.tracks[t].clips[c].transform.x = value
-                    case .y: p.tracks[t].clips[c].transform.y = value
-                    case .scale: p.tracks[t].clips[c].transform.scale = value
-                    case .rotation: p.tracks[t].clips[c].transform.rotation = value
-                    case .opacity: p.tracks[t].clips[c].opacity = value
-                    }
-                }
-                owner?.preview(p)
-            }
-            return
-        }
-        if clip.keyframes[prop.rawValue] != nil {
-            Task { await owner?.runTool("clip.setKeyframes", .object(["clip": .string(clip.id.raw), "property": .string(prop.rawValue),
-                                                                      "keyframes": keyframes(clip, prop, setting: value), "timeBase": .string("source")])) }
-        } else {
-            Task { await owner?.runTool("clip.setTransform", .object(["ids": ids, prop.rawValue: .number(value)])); owner?.endPreview() }
-        }
-    }
-
-    @objc private func toggleKeyframe(_ b: NSButton) {
-        guard let clip, let prop = KeyframeProperty(rawValue: b.identifier?.rawValue ?? ""), let s = transformRows[prop]?.0 else { return }
-        let adding = b.state == .on
-        Task { await owner?.runTool("clip.setKeyframes", .object(["clip": .string(clip.id.raw), "property": .string(prop.rawValue),
-                                                                  "keyframes": keyframes(clip, prop, setting: adding ? s.doubleValue : nil),
-                                                                  "timeBase": .string("source")])) }
-    }
-
-    @objc private func clearProperty(_ b: NSButton) {
-        guard let clip, let prop = b.identifier?.rawValue else { return }
-        Task { await owner?.runTool("clip.removeKeyframes", .object(["clip": .string(clip.id.raw), "property": .string(prop)])) }
-    }
-
-    @objc private func reloadEffects() {
-        Task { await owner?.runTool("effect.reload", .object([:])); rebuild() }
-    }
-
-    /// Sets the easing for new keyframes and on every keyframe at the playhead.
-    @objc private func easingChanged(_ p: NSPopUpButton) {
-        guard let e = Keyframe.Easing(rawValue: (p.titleOfSelectedItem ?? "").lowercased()) else { return }
-        easing = e
-        guard let clip else { return }
-        let t = Time.max(clip.start, Time.min(playhead, clip.end))
-        let src = clip.sourceTime(at: t)
-        for prop in KeyframeProperty.allCases {
-            var ks = clip.keyframes[prop.rawValue] ?? []
-            guard let i = ks.firstIndex(where: { abs(($0.time - src).seconds) < 0.5 / 60 }), ks[i].easing != e else { continue }
-            ks[i].easing = e
-            let list: JSONValue = .array(ks.map { .object(["time": .number($0.time.seconds), "value": .number($0.value), "easing": .string($0.easing.rawValue)]) })
-            Task { await owner?.runTool("clip.setKeyframes", .object(["clip": .string(clip.id.raw), "property": .string(prop.rawValue),
-                                                                      "keyframes": list, "timeBase": .string("source")])) }
-        }
-    }
-
-    @objc private func clearKeyframes() {
-        guard let clip else { return }
-        Task { await owner?.runTool("clip.removeKeyframes", .object(["clip": .string(clip.id.raw)])) }
-    }
-
-    // MARK: small views
+    var clip: Clip? { clips.first }
+    var ids: JSONValue { .array(selection.map { .string($0.raw) }) }
 
     static func format(_ v: Double) -> String {
         abs(v) >= 10 ? String(Int(v.rounded())) : ControlPanel.number((v * 100).rounded() / 100)
     }
 
-    private func label(_ s: String, bold: Bool = false) -> NSTextField {
-        let l = NSTextField(labelWithString: s)
-        l.font = bold ? Theme.heading : Theme.body
-        l.textColor = bold ? Theme.text : Theme.quiet
-        return l
+    private var clipIsAudioOnly: Bool {
+        guard let p = project, let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return false }
+        if p.tracks[t].kind == .audio { return true }
+        return (try? p.asset(p.tracks[t].clips[c].asset).info.video) == nil
     }
 
-    private func note(_ s: String) -> NSTextField {
-        let l = NSTextField(wrappingLabelWithString: s)
-        l.textColor = Theme.quiet
-        l.font = Theme.small
-        l.preferredMaxLayoutWidth = Theme.row
-        return l
+    // MARK: building
+
+    override func build() {
+        place = nil
+        guard let clip else {
+            addFull(note("Select a clip to add effects or animate its position, scale, rotation and opacity."))
+            return
+        }
+        guard !clipIsAudioOnly else {
+            addFull(note("Effects and transforms are for pictures. This sound's volume and fades are in the Clip panel."))
+            return
+        }
+
+        let add = SoftPopUp(frame: .zero, pullsDown: true)
+        add.addItem(withTitle: "Add effect")
+        for e in EffectCatalog.shared.all {
+            add.menu?.addItem(NSMenuItem(title: "\(e.manifest.name)  (\(e.manifest.kind.rawValue))", action: nil, keyEquivalent: ""))
+            add.lastItem?.representedObject = e.manifest.id
+            add.lastItem?.toolTip = e.manifest.summary
+        }
+        register(add, "effect.add") { [weak self] c in
+            guard let self, let id = (c as? NSPopUpButton)?.selectedItem?.representedObject as? String else { return }
+            self.run("effect.add", ["clips": self.ids, "effect": .string(id)])
+        }
+        let reload = icon("effect.reload", "arrow.clockwise", "Look for new effects") { [weak self] in
+            Task { await self?.owner?.runTool("effect.reload", .object([:])); self?.rebuild() }
+        }
+        let head = NSStackView(views: [title("Effects"), NSView(), add, reload])
+        head.alignment = .centerY
+        head.spacing = 6
+        addFull(head)
+
+        if selection.count > 1 { addFull(note("The effects of the first clip selected. A new one goes on all \(selection.count).")) }
+        if clip.effects.isEmpty { addFull(note("No effects on this clip yet.")) }
+        for (i, fx) in clip.effects.enumerated() { addFull(effectCard(fx, clip.id, index: i, count: clip.effects.count)) }
+        let bad = EffectCatalog.shared.currentProblems
+        if !bad.isEmpty {
+            let why = bad.prefix(3).map { "\(($0.folder as NSString).lastPathComponent): \($0.message)" }.joined(separator: "\n")
+            addFull(note("\(bad.count) effect\(bad.count == 1 ? "" : "s") could not be read:\n\(why)"))
+        }
+        buildTransform()
     }
 
-    private func fixed(_ v: NSView, _ w: CGFloat) -> NSView {
-        v.widthAnchor.constraint(equalToConstant: w).isActive = true
-        return v
-    }
-
-    private func button(_ t: String, _ a: Selector) -> SoftButton {
-        let b = SoftButton(title: t, target: self, action: a)
-        b.bezelStyle = .rounded
-        b.controlSize = .small
+    func icon(_ key: String, _ symbol: String, _ tip: String, _ press: @escaping () -> Void) -> SoftButton {
+        let b = SoftButton(image: Theme.symbol(symbol, 11, .semibold, tip) ?? NSImage(), target: nil, action: nil)
+        b.look = .bare
+        b.side = 22
+        b.toolTip = tip
+        b.setAccessibilityLabel(tip)
+        register(b, key) { _ in press() }
         return b
     }
-}
 
-/// Lays out top-down inside a scroll view.
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
+    private func effectCard(_ fx: EffectInstance, _ clip: EntityID, index: Int, count: Int) -> NSView {
+        let m = EffectCatalog.shared.entry(fx.effect)?.manifest, name = m?.name ?? fx.effect
+        let this: [String: JSONValue] = ["clip": .string(clip.raw), "effect": .string(fx.id.raw)]
+        func change(_ args: [String: JSONValue], _ final: Bool = true) {
+            set("effect.set", this.merging(args) { $1 }, final: final)
+        }
+
+        let on = Toggle(checkboxWithTitle: "", target: nil, action: nil)
+        on.state = fx.enabled ? .on : .off
+        on.toolTip = fx.enabled ? "Turn the effect off" : "Turn the effect on"
+        register(on, fx.id.raw) { change(["enabled": .bool(($0 as? NSButton)?.state == .on)]) }
+        on.setAccessibilityLabel("\(name) on")
+        let kind = note(fx.kind.rawValue)
+        kind.textColor = Theme.faint
+        let up = icon(fx.id.raw + ".up", "chevron.up", "Move effect up") { [weak self] in self?.run("effect.reorder", this.merging(["index": .number(Double(index - 1))]) { $1 }) }
+        let down = icon(fx.id.raw + ".down", "chevron.down", "Move effect down") { [weak self] in self?.run("effect.reorder", this.merging(["index": .number(Double(index + 1))]) { $1 }) }
+        up.isEnabled = index > 0
+        down.isEnabled = index < count - 1
+        let remove = icon(fx.id.raw + ".remove", "xmark", "Remove effect") { [weak self] in self?.run("effect.remove", this) }
+        let heading = title(name)
+        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let head = NSStackView(views: [on, heading, kind, NSView(), up, down, remove])
+        head.alignment = .centerY
+        head.spacing = 4
+
+        let box = NSStackView()
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 8
+        func full(_ v: NSView) {
+            box.addArrangedSubview(v)
+            v.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
+        }
+        full(head)
+        guard let m else {
+            full(note("\(fx.effect) is not on this Mac, so the clip is shown without it."))
+            return card(box)
+        }
+        if fx.kind != .filter, let d = m.duration {
+            let row = valueRow("\(fx.id.raw)|duration", "Duration", fx.duration?.seconds ?? d.default, first: d.default,
+                               (d.min ?? 0.04)...(d.max ?? 10), unit: " s") { change(["duration": .number($0)], $1) }
+            row.isEnabled = fx.enabled
+            full(row)
+        }
+        for p in m.parameters {
+            let value = fx.params[p.name] ?? p.defaultValue, key = "\(fx.id.raw)|\(p.name)", text = p.label ?? p.name
+            func put(_ v: Double, _ final: Bool = true) { change(["params": .object([p.name: .number(v)])], final) }
+            switch p.type {
+            case .number:
+                let unit = p.unit.map { ["%", "°", "×"].contains($0) ? $0 : " \($0)" } ?? ""
+                let row = valueRow(key, text, value, first: p.defaultValue, (p.min ?? 0)...max(p.min ?? 0, p.max ?? 100), unit: unit, put)
+                row.isEnabled = fx.enabled
+                full(row)
+            case .boolean:
+                let c = Toggle(checkboxWithTitle: text, target: nil, action: nil)
+                c.state = value == 1 ? .on : .off
+                c.toolTip = p.summary
+                register(c, key) { put(($0 as? NSButton)?.state == .on ? 1 : 0) }
+                c.isEnabled = fx.enabled
+                box.addArrangedSubview(c)
+            case .choice:
+                let choices = p.choices ?? [], control: NSControl
+                if choices.count <= 3 {
+                    let seg = SegmentedChoice(labels: choices, selected: Int(value), height: 24)
+                    seg.setAccessibilityLabel(text)
+                    register(seg, key) { put(Double(($0 as? SegmentedChoice)?.selectedIndex ?? 0)) }
+                    control = seg
+                } else {
+                    let pop = popup(key, choices, nil) { _ in }
+                    pop.selectItem(at: Int(value))
+                    register(pop, key) { put(Double(($0 as? NSPopUpButton)?.indexOfSelectedItem ?? 0)) }
+                    control = pop
+                }
+                let row = ParameterRow(label: text, control: control) { put(p.defaultValue) }
+                row.isModified = value != p.defaultValue
+                row.isEnabled = fx.enabled
+                full(row)
+            }
+        }
+        return card(box)
+    }
+
+    /// A value of an effect: its track, its number and a reset.
+    private func valueRow(_ key: String, _ text: String, _ value: Double, first: Double, _ range: ClosedRange<Double>, unit: String,
+                          _ put: @escaping (Double, Bool) -> Void) -> ParameterRow {
+        let step = range.upperBound - range.lowerBound <= 10 ? 0.05 : 1.0
+        let s = TrackSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
+        s.style = range.lowerBound < 0 && range.upperBound > 0 ? .neutral : .unipolar
+        s.origin = first
+        s.fineStep = step
+        s.coarseStep = step * 10
+        s.setAccessibilityLabel(text)
+        s.valueFormatter = { ControlDraw.format($0) + unit }
+        let field = ScrubNumberField(width: 54)
+        field.follow(s, unit: unit, step: step, limits: range)
+        field.setAccessibilityLabel("\(text) value")
+        let row = ParameterRow(label: text, control: s, number: field) { put(first, true) }
+        register(s, key) { [weak field, weak row] c in
+            let v = (c.doubleValue * 100).rounded() / 100
+            field?.value = v
+            row?.isModified = abs(v - first) > 0.001
+            put(v, TrackSlider.isFinal(c))
+        }
+        row.isModified = abs(value - first) > 0.001
+        return row
+    }
 }

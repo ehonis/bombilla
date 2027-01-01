@@ -742,7 +742,7 @@ final class TimelineView: NSView {
         boxed = nil
         // What was moved goes back, or is where it belongs by now.
         show(nil, glides: true)
-        owner?.endPreview()
+        owner?.endTimelineFrame()
         owner?.dragSettingsChanged()
         needsDisplay = true
     }

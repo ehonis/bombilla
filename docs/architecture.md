@@ -520,9 +520,20 @@ A look holds the parameters below:
   built composition and read at every frame. A change that only moves look
   values (a drag, or `look.update`) updates that table: no composition is
   built, playback picks the values up at the next frame and a paused frame
-  is drawn again. A color slider follows the mouse through ordinary events
+  is drawn again. When a drag ends, is given up or is refused, the table gets
+  the values of the project as it is stored. A color slider follows the mouse through ordinary events
   rather than NSSlider's tracking loop, in which the player would not draw;
   a double click puts it back to where it started.
+- A control of the inspector that the mouse holds (`DragControl`) ends in one of two ways. Letting go sets
+  the value. Everything else gives it up through `cancelDrag`: Escape, whatever has the keyboard, another place,
+  tab or clip, a closed project, a control that leaves the window or is hidden. Then no command is sent, not
+  even one with the old value: that one would go over what an agent set meanwhile, and make clips that differ
+  the same. The panel shows the project as it is, and a release that comes later does nothing. A click on
+  a slider's track is let go already while it waits for a second one, so going elsewhere sets it. An edit made elsewhere
+  during a drag builds the picture again without it, so what is held then shows itself once more.
+- A window gives the keyboard to what is pressed before the press arrives, so a number in the inspector would be
+  typed in before it is known whether this is a drag. A view in it that never takes the keyboard gets the press
+  (`ScrubNumberField.hitTest`); a click starts the typing at the release.
 - Saturation and vibrance stop at the edge of the color range, so a boost
   never clips a channel and changes brightness.
 - An HSL band reaches from its own hue to the hues of the bands on either
@@ -1030,6 +1041,10 @@ window, or when the person allowed it.
   a frame of another clip. Trimming shows the clip alone, because there the frame
   sought is the clip's own. Nothing lies over the picture while the film runs: whatever was shown or
   on its way when it started is dropped.
+- The picture over the player is the last one asked for. A control that is let go ends only its own preview, so
+  the blade's frame stays when the mouse went straight on to the timeline (`endTimelineFrame` ends that one), and
+  crop mode's picture comes back after it. Escape first gives up what the mouse holds, then goes to what has the
+  keyboard, and only then puts the blade away.
 - ⌘B cuts the selected clips under the playhead, else the clip under it on the
   main track, and says why when it cuts nothing (`Blade.atPlayhead`).
 - **⌥ when a clip is picked up drags a copy, ⌥ pressed later means exactly
@@ -1220,7 +1235,8 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
   without room are in the "…" menu, and the current one always has its tab.
 - **The picture pane is as wide as the film needs.** In Edit a tall film gets its own width and 96 points
   at each side, and the panes beside it get the rest, up to 420 each. The picture pane is the last to give way:
-  under 1180 the left pane starts hidden, under 1000 the right one lies over the picture.
+  under 1180 the left pane starts hidden, under 1000 the right one lies over the picture. There it folds away
+  while crop or the mask is edited on the picture, and comes back after; that is not remembered as a choice.
 - What is in the panes never decides the size of the window: their constraints are weaker than
   the 500 that holds a window at its size. A tool never makes the window larger than the part of its screen that can be seen.
 - `WindowMemory` writes `window.json` in the settings folder: frame, place, tab in each, the sizes of
@@ -1231,7 +1247,7 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
   is done. It turns while a call takes over a second or changed the project just now, and is red when agents cannot connect.
 - Each place says which kinds of keys count in it (`Keys`: window, play, pick, cut), and `keyCounts` asks it for a tool's
   name. A tool nobody sorted counts as a cut, so Delete, ⌘B, nudging and I/O do nothing in Share, where Space still plays. Undo works everywhere.
-- Leaving Edit in the middle of a drag puts back what is held (`TimelineView.putBack`), so letting go never changes a film nobody sees.
+- Leaving Edit in the middle of a drag puts back what is held (`TimelineView.putBack`, `cancelDrag` for the controls), so letting go never changes a film nobody sees.
 - `ui.selfTest` goes through every place and back and checks that playhead and selection stayed.
 
 ### Plan and comments

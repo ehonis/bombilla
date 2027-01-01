@@ -227,7 +227,7 @@ extension MainWindowController {
                 // The test works the window as a person does.
                 return await EditContext.$current.withValue(EditContext(author: .person)) { await w.value.selfTest(media: path) }
             },
-        ]
+        ] + debugTestTools()
     }
 
     /// Going elsewhere is refused while the person answers a question.
@@ -670,21 +670,24 @@ extension MainWindowController {
                 ok = await until { await current(target)?.muted == true }
                 check("Clip panel: mute checkbox", ok)
             }
-            setSlider("cropLeft", 0.1, in: clipPanel)
+            if let f = clipPanel.controls["cropLeft"] as? ScrubNumberField {
+                f.value = 10
+                f.onValueChange?(10, true)
+            }
             ok = await until { (await current(target)?.transform.cropLeft ?? 0) == 0.1 }
-            check("Clip panel: crop slider", ok, "\(await current(target)?.transform.cropLeft ?? -1)")
-            if let fit = clipPanel.controls["fit"] as? NSPopUpButton {
-                fit.selectItem(at: 1)
+            check("Clip panel: crop field", ok, "\(await current(target)?.transform.cropLeft ?? -1)")
+            if let fit = clipPanel.controls["fit"] as? SegmentedChoice {
+                fit.selectedIndex = 1
                 fit.sendAction(fit.action, to: fit.target)
             }
             ok = await until { await current(target)?.transform.fit == .fill }
-            check("Clip panel: fit popup", ok)
-            if let matte = clipPanel.controls["matte"] as? NSPopUpButton {
-                matte.selectItem(at: 1)
+            check("Clip panel: fit segmented choice", ok)
+            if let matte = clipPanel.controls["matte"] as? SegmentedChoice {
+                matte.selectedIndex = 1
                 matte.sendAction(matte.action, to: matte.target)
             }
             ok = await until { (try? await self.currentProject()?.asset(EntityID(asset)).matte) == .vision }
-            check("Clip panel: person matte popup", ok)
+            check("Clip panel: person matte choice", ok)
             _ = try? await call("media.setMatte", ["id": .string(asset), "source": .string("none")])
 
             // Track header buttons.
@@ -865,12 +868,12 @@ extension MainWindowController {
                 showTab("Effects")
                 effectsPanel.update(project: project, selection: [c.id])
                 effectsPanel.playheadMoved(runtime.player.currentTime)
-                if let pop = effectsPanel.allSubviews.compactMap({ $0 as? NSPopUpButton }).first(where: { $0.toolTip?.hasPrefix("How a value moves") == true }) {
-                    pop.selectItem(withTitle: "Hold")
-                    pop.sendAction(pop.action, to: pop.target)
+                if let seg = effectsPanel.allSubviews.compactMap({ $0 as? SegmentedChoice }).first(where: { $0.toolTip?.hasPrefix("How a value moves") == true }) {
+                    seg.selectedIndex = 2
+                    seg.onSelect?(2)
                 }
                 ok = await until { await current(c.id)?.keyframes["scale"]?.first?.easing == .hold }
-                check("Effects panel: easing popup sets the keyframe's easing", ok)
+                check("Effects panel: easing control sets the keyframe's easing", ok)
             }
 
             // Sliders fill from their neutral value.
@@ -945,11 +948,11 @@ extension MainWindowController {
             let verified = exported ? (try? await call("export.verify", ["path": .string(out.path)])) : nil
             check("export from the window writes a playable file", exported && (verified?["frames"]?.doubleValue ?? 0) > 0,
                   "\(message?.0 ?? "") frames \(verified?["frames"]?.doubleValue ?? 0)")
-            // The Accent panel: pick a color in the well and save.
-            if let well = accentPanel.allSubviews.compactMap({ $0 as? NSColorWell }).first,
+            // The Accent panel: pick a color and save.
+            if let swatch = accentPanel.colorFields.first,
                let save = accentPanel.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Save pick" }) {
-                well.color = NSColor(srgbRed: 0x12 / 255.0, green: 0xAB / 255.0, blue: 0x34 / 255.0, alpha: 1)
-                well.sendAction(well.action, to: well.target)
+                swatch.hex = "#12AB34"
+                swatch.onChange?("#12AB34", true)
                 save.performClick(nil)
             }
             ok = await until { await self.currentProject()?.accent?.acc == "#12AB34" }
@@ -958,6 +961,7 @@ extension MainWindowController {
             try await testLayers { check($0, $1, $2) }
             try await testPicture { check($0, $1, $2) }
             try await testColor { check($0, $1, $2) }
+            try await testControls { check($0, $1, $2) }
             try await testPlan { check($0, $1, $2) }
             try await testPlaces { check($0, $1, $2) }
             try await testPosts { check($0, $1, $2) }

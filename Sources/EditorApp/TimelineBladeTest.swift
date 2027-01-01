@@ -12,8 +12,6 @@ extension MainWindowController {
         (p?.tracks ?? []).map { t in "\(t.name): " + t.clips.map { "\($0.start.seconds)-\($0.end.seconds)" }.joined(separator: ", ") }.joined(separator: " | ")
     }
 
-    private func steps() async -> Int { await runtime.editor.session?.revision ?? 0 }
-
     /// Undoes until the project is `start` again, in the window too.
     private func back(to start: Project, _ most: Int = 1) async -> Bool {
         for _ in 0..<most {

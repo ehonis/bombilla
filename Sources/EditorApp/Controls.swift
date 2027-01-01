@@ -48,8 +48,8 @@ final class SoftButton: NSButton, Hovering {
     }
 
     private var hasImage: Bool { image != nil && imagePosition != .noImage }
-    /// A button made from an image alone keeps the system's stock title.
-    private var words: String { side != nil || imagePosition == .imageOnly ? "" : title }
+    /// A button made from an image alone keeps the system's stock title, while a text-only square button still draws its title.
+    private var words: String { imagePosition == .imageOnly || (hasImage && side != nil) ? "" : title }
 
     override var intrinsicContentSize: NSSize {
         if let side { return NSSize(width: side, height: side) }
@@ -78,7 +78,8 @@ final class SoftButton: NSButton, Hovering {
         let s = written, size = s.size(), icon = hasImage ? image : nil
         let iw = icon?.size.width ?? 0, space: CGFloat = icon != nil && !words.isEmpty ? 6 : 0
         // A title too long for its place is cut, never drawn over the edge.
-        let room = max(0, bounds.width - iw - space - 8), tw = min(ceil(size.width), room)
+        let pad: CGFloat = side != nil ? 2 : 8
+        let room = max(0, bounds.width - iw - space - pad), tw = min(ceil(size.width), room)
         var x = ((bounds.width - iw - space - tw) / 2).rounded()
         if let icon {
             let r = NSRect(x: imagePosition == .imageTrailing ? x + tw + space : x, y: ((bounds.height - icon.size.height) / 2).rounded(), width: iw, height: icon.size.height)
@@ -254,7 +255,7 @@ class SoftField: NSTextField, Hovering {
     var hovered = false { didSet { restyle() } }
     /// Looks like plain text until the mouse is over it.
     var shy = false { didSet { restyle() } }
-    private var editing = false { didSet { restyle() } }
+    var isEditingText = false { didSet { restyle() } }
 
     override class var cellClass: AnyClass? {
         get { FieldCell.self }
@@ -281,9 +282,9 @@ class SoftField: NSTextField, Hovering {
         restyle()
     }
 
-    private func restyle() {
-        layer?.backgroundColor = (editing ? Theme.ground : hovered && isEnabled ? Theme.controlHover : shy ? .clear : Theme.control).cgColor
-        layer?.borderWidth = editing ? 1.5 : 0
+    func restyle() {
+        layer?.backgroundColor = (isEditingText ? Theme.ground : hovered && isEnabled ? Theme.controlHover : shy ? .clear : Theme.control).cgColor
+        layer?.borderWidth = isEditingText ? 1.5 : 0
         layer?.borderColor = Theme.you.cgColor
     }
 
@@ -308,12 +309,38 @@ class SoftField: NSTextField, Hovering {
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
         if ok {
-            editing = true
+            isEditingText = true
             (currentEditor() as? NSTextView)?.insertionPointColor = Theme.you
         }
         return ok
     }
-    override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); editing = false }
+    /// AppKit ends editing when a field gets another size and starts it again:
+    /// a panel laid out while someone types would set the half of a number.
+    private(set) var isResizing = false
+    override func setFrameSize(_ size: NSSize) {
+        guard isEditingText, size != frame.size, let editor = currentEditor() else { return super.setFrameSize(size) }
+        let text = editor.string, range = editor.selectedRange
+        isResizing = true
+        super.setFrameSize(size)
+        isResizing = false
+        guard let now = currentEditor() else { return }
+        isEditingText = true
+        now.string = text
+        now.selectedRange = range
+    }
+
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        isResizing ? false : super.sendAction(action, to: target)
+    }
+
+    /// Return ends editing and starts it again at once, with the text selected.
+    override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); isEditingText = currentEditor() != nil }
+
+    /// Stops typing without setting what was typed.
+    func abandon() {
+        abortEditing()
+        isEditingText = false
+    }
 }
 
 /// The value beside a slider. Click it to type one.

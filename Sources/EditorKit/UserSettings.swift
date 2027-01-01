@@ -387,6 +387,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
     public var timeline = TimelineSettings()
     /// By the name used for them in tools and menus.
     public var macs: [String: OtherMac] = [:]
+    /// The inspector sections someone opened or folded, by name; the others are as they come.
+    public var openSections: [String: Bool] = [:]
 
     public init(mcp: MCP, undoDepth: Int, recentProjects: [String], projectPresets: [String: ProjectSettings],
                 cutRules: CutRules,
@@ -425,6 +427,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         footage = try c.decodeIfPresent(FootageSettings.self, forKey: .footage) ?? d.footage
         timeline = try c.decodeIfPresent(TimelineSettings.self, forKey: .timeline) ?? d.timeline
         macs = try c.decodeIfPresent([String: OtherMac].self, forKey: .macs) ?? [:]
+        openSections = try c.decodeIfPresent([String: Bool].self, forKey: .openSections) ?? [:]
     }
 
     public static func defaults() -> UserSettings {

@@ -3,29 +3,31 @@ import EditorCore
 import EditorKit
 import MediaEngine
 
-/// The Clip panel: what a selected clip is made of besides color and
-/// effects. Speed, sound (gain, mute, fades), fit and crop, slip, replacing
-/// the file, the person matte of its footage and, for a HyperFrames layer,
-/// its render. A layer made by code shows the controls its code declares
-/// (LayerPanel.swift). Track-wide sound tools (silence cuts, loudness) sit at the
-/// bottom. Every control is a tool call, the same an agent makes.
+/// The Clip panel: context-scoped collapsible sections for speed, sound,
+/// face covers, fit & crop (with on-picture crop button), slip & replace,
+/// mask, person cut-out, credit and track sound. Hides what does not apply
+/// to the selected clip kind.
 @MainActor
 final class ClipInspectorView: ControlPanel {
     var selection: [EntityID] = []
     let resultLabel = NSTextField(wrappingLabelWithString: "")
 
-    /// Slider rows: identifier → (slider, value label, unit).
-    private var valueLabels: [String: (ValueField, String)] = [:]
-
     override init(frame: NSRect) {
         super.init(frame: frame)
         resultLabel.font = Theme.small
         resultLabel.textColor = Theme.quiet
-        resultLabel.preferredMaxLayoutWidth = Theme.row
         rebuild()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Another tab came to the front: its controls are about the real picture.
+        if window == nil { owner?.playerView.overlay.exitSpecialMode() }
+        owner?.playerView.overlay.onModeChange = { [weak self] in self?.showPictureModes() }
+        showPictureModes()
+    }
 
     func update(project p: Project?, selection: [EntityID]) {
         project = p
@@ -37,10 +39,24 @@ final class ClipInspectorView: ControlPanel {
     var writingCredit: EntityID?
     /// Says whether the layer's render is ready.
     weak var stateLabel: NSStackView?
+    /// Why the handles on the picture cannot be used now, by their button.
+    var pictureNotes: [String: NSTextField] = [:]
 
     var clip: Clip? {
         guard let p = project, let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
         return p.tracks[t].clips[c]
+    }
+
+    /// All the clips selected.
+    var clips: [Clip] {
+        guard let p = project else { return [] }
+        return selection.compactMap { id in (try? p.locate(clip: id)).map { p.tracks[$0.0].clips[$0.1] } }
+    }
+
+    /// Whether the clips selected differ in something: its control shows a dash.
+    func mixed<V: Equatable>(_ value: (Clip) -> V) -> Bool {
+        let all = clips.map(value)
+        return all.contains { $0 != all[0] }
     }
 
     private var track: Track? {
@@ -55,165 +71,224 @@ final class ClipInspectorView: ControlPanel {
 
     // MARK: building
 
-    override var subject: EntityID? { selection.first }
+    override var subjects: [EntityID] { selection }
 
     override func build() {
-        valueLabels = [:]
         stateLabel = nil
+        pictureNotes = [:]
         guard project != nil else {
-            content.addArrangedSubview(note("Open or create a project."))
+            addFull(note("Open or create a project."))
             return
         }
         if let clip, let asset {
-            if asset.isHyperFrames { buildHyperFrames(asset) } else { buildClip(clip, asset) }
+            if asset.isHyperFrames {
+                buildHeader(clip, asset, kind: "HyperFrames")
+                buildHyperFrames(asset)
+            } else {
+                buildClip(clip, asset)
+            }
             if asset.info.video != nil { buildMask(clip) }
             buildAnchor(clip)
             if asset.layer == nil, !asset.isHyperFrames { buildCredit(asset) }
         } else {
-            content.addArrangedSubview(note("Select a clip to change its speed, sound and crop, or to cover a face in it."))
+            addFull(note("Select a clip to change its speed, sound and crop, or to cover a face in it."))
         }
         buildTrackSound()
-        content.addArrangedSubview(resultLabel)
+        if !resultLabel.stringValue.isEmpty { addFull(resultLabel) }
+    }
+
+    private func buildHeader(_ clip: Clip, _ asset: MediaAsset, kind: String) {
+        let count = selection.count
+        let heading = title(count > 1 ? "\(count) clips" : asset.name)
+        let pill = NSTextField(labelWithString: kind)
+        pill.font = Theme.font(10, .semibold)
+        pill.textColor = Theme.quiet
+        let pillWrap = NSView()
+        pillWrap.wantsLayer = true
+        pillWrap.layer?.backgroundColor = Theme.raised.cgColor
+        pillWrap.layer?.cornerRadius = 5
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pillWrap.addSubview(pill)
+        NSLayoutConstraint.activate([
+            pill.leadingAnchor.constraint(equalTo: pillWrap.leadingAnchor, constant: 6),
+            pill.trailingAnchor.constraint(equalTo: pillWrap.trailingAnchor, constant: -6),
+            pill.topAnchor.constraint(equalTo: pillWrap.topAnchor, constant: 2),
+            pill.bottomAnchor.constraint(equalTo: pillWrap.bottomAnchor, constant: -2),
+        ])
+        let row = NSStackView(views: [heading, NSView(), pillWrap])
+        row.alignment = .centerY
+        row.spacing = 8
+        addFull(row)
+    }
+
+    private func clipKindName(_ asset: MediaAsset) -> String {
+        if let layer = asset.layer {
+            switch layer.engine {
+            case .text: return "Title"
+            case .shape: return "Shape"
+            case .html, .script: return "Layer"
+            }
+        }
+        if asset.info.video == nil { return "Sound" }
+        if asset.isImage { return "Image" }
+        return "Footage"
     }
 
     private func buildClip(_ clip: Clip, _ asset: MediaAsset) {
         let count = selection.count
-        section(count > 1 ? "\(count) clips" : asset.name)
+        let isNativeLayer = asset.layer?.isNative == true
+        let isCodeLayer = asset.layer != nil && !isNativeLayer
+        let isFootage = asset.info.video != nil && asset.layer == nil && !asset.isHyperFrames
+
+        buildHeader(clip, asset, kind: clipKindName(asset))
+
+        // Layer controls (text, shape, html/script) come first
         if count == 1, asset.layer != nil { buildLayer(asset) }
 
-        // Speed
-        if !asset.isImage {
-            content.addArrangedSubview(sliderRow("speed", "Speed", clip.speed, 0.1...4, "×"))
-            let presets = NSStackView(views: [0.5, 1, 1.22, 1.5, 2].map { v in
-                let b = button("\(EffectsInspectorView.format(v))×", #selector(speedPreset(_:)))
-                b.tag = Int(v * 100)
-                return b
-            })
-            content.addArrangedSubview(presets)
+        // Speed: shown for footage, audio, and timed code layers; hidden on still images & native text/shape layers
+        if !asset.isImage, !isNativeLayer {
+            let speedSec = FoldingSection(key: "clip.speed", title: "Speed", defaultOpen: !isCodeLayer, showDivider: asset.layer != nil) { [weak self] in
+                self?.run("clip.setSpeed", ["ids": self?.ids ?? .array([]), "speed": .number(1)])
+            }
+            let isMixed = mixed(\.speed)
+            speedSec.isDirty = abs(clip.speed - 1) > 0.005 || isMixed
+            let speedCtl = SteppedSpeedControl()
+            speedCtl.speed = clip.speed
+            speedCtl.sourceDuration = clip.sourceDuration.seconds
+            if isMixed { speedCtl.showMixed() }
+            // The length changes with the speed, so nothing shows on the picture until it is set.
+            speedCtl.onChange = { [weak self] v, final in
+                guard let self, final else { return }
+                self.run("clip.setSpeed", ["ids": self.ids, "speed": .number(v)])
+            }
+            controls["speed"] = speedCtl.slider
+            speedSec.addFull(speedCtl)
+            addFull(speedSec)
         }
 
-        if asset.info.video != nil, count == 1 { buildCovers(clip, asset) }
+        // Face covers (footage only, single selection)
+        if isFootage, count == 1 { buildCovers(clip, asset) }
 
-        // Sound
+        // Sound (clips with audio)
         if asset.info.audio != nil {
-            section("Sound")
-            content.addArrangedSubview(volumeRow(clip.gainDB))
-            content.addArrangedSubview(sliderRow("fadeIn", "Fade in", clip.fadeIn.seconds, 0...5, "s"))
-            content.addArrangedSubview(sliderRow("fadeOut", "Fade out", clip.fadeOut.seconds, 0...5, "s"))
-            let mute = Toggle(checkboxWithTitle: "Mute this clip", target: self, action: #selector(muteChanged(_:)))
+            let soundSec = FoldingSection(key: "clip.sound", title: "Sound", defaultOpen: true, showDivider: true) { [weak self] in
+                guard let self else { return }
+                self.run("clip.setAudio", ["ids": self.ids, "gainDB": .number(0), "fadeIn": .number(0), "fadeOut": .number(0), "muted": .bool(false)])
+            }
+            let someMuted = clips.contains(where: \.muted)
+            let volume = volumeRow(clip.gainDB)
+            let fadeIn = fadeRow("fadeIn", "Fade in", clip.fadeIn.seconds, mixed: mixed(\.fadeIn))
+            let fadeOut = fadeRow("fadeOut", "Fade out", clip.fadeOut.seconds, mixed: mixed(\.fadeOut))
+            for row in [volume, fadeIn, fadeOut] {
+                row.isEnabled = !clip.muted || mixed(\.muted)
+                soundSec.addFull(row)
+            }
+            soundSec.isDirty = someMuted || [volume, fadeIn, fadeOut].contains(where: \.isModified)
+            let mute = Toggle(checkboxWithTitle: count > 1 ? "Mute these clips" : "Mute this clip", target: nil, action: nil)
             mute.state = clip.muted ? .on : .off
-            controls["muted"] = mute
-            content.addArrangedSubview(mute)
-        }
-
-        // Picture: fit and crop
-        if asset.info.video != nil, asset.layer?.isNative != true {
-            section("Fit and crop")
-            let fit = SoftPopUp(frame: .zero, pullsDown: false)
-            fit.addItems(withTitles: ["Fit (whole picture)", "Fill (cover the canvas)"])
-            fit.selectItem(at: clip.transform.fit == .fit ? 0 : 1)
-            fit.controlSize = .small
-            fit.target = self
-            fit.action = #selector(fitChanged(_:))
-            controls["fit"] = fit
-            content.addArrangedSubview(NSStackView(views: [fixed(label("Fit"), Theme.rowName), fit]))
-            content.addArrangedSubview(sliderRow("cropLeft", "Crop left", clip.transform.cropLeft, 0...0.9, ""))
-            content.addArrangedSubview(sliderRow("cropRight", "Crop right", clip.transform.cropRight, 0...0.9, ""))
-            content.addArrangedSubview(sliderRow("cropTop", "Crop top", clip.transform.cropTop, 0...0.9, ""))
-            content.addArrangedSubview(sliderRow("cropBottom", "Crop bottom", clip.transform.cropBottom, 0...0.9, ""))
-        }
-
-        // Slip and replace (one clip)
-        if count == 1, !asset.isImage {
-            section("Show another moment")
-            content.addArrangedSubview(note("The clip keeps its place and length; the footage inside it moves."))
-            content.addArrangedSubview(NSStackView(views: [(-1.0, "1 s earlier"), (-1.0 / 30, "−1 frame"), (1.0 / 30, "+1 frame"), (1.0, "1 s later")].map { by, t in
-                let b = button(t, #selector(slip(_:)))
-                b.identifier = .init(String(by))
-                return b
-            }))
-        }
-        if count == 1, let p = project {
-            let others = p.media.filter { $0.id != asset.id && !$0.isHyperFrames && ($0.info.video != nil) == (asset.info.video != nil) }
-            if !others.isEmpty {
-                let pop = SoftPopUp(frame: .zero, pullsDown: true)
-                pop.addItem(withTitle: "Replace with…")
-                for m in others {
-                    pop.addItem(withTitle: m.name)
-                    pop.lastItem?.representedObject = m.id.raw
-                }
-                pop.controlSize = .small
-                pop.target = self
-                pop.action = #selector(replaceMedia(_:))
-                controls["replace"] = pop
-                content.addArrangedSubview(pop)
+            register(mute, "muted") { [weak self] c in
+                guard let self else { return }
+                self.run("clip.setAudio", ["ids": self.ids, "muted": .bool((c as? NSButton)?.state == .on)])
             }
+            soundSec.add(mute)
+            addFull(soundSec)
         }
 
-        // Person matte of the footage
-        if asset.info.video != nil, !asset.isImage, asset.layer == nil {
-            section("Person cut-out")
-            let pop = SoftPopUp(frame: .zero, pullsDown: false)
-            pop.addItems(withTitles: ["Off", "Found on this Mac", "Imported masks"])
-            pop.selectItem(at: asset.matte == .vision ? 1 : asset.matte == .imported ? 2 : 0)
-            pop.controlSize = .small
-            pop.target = self
-            pop.action = #selector(matteChanged(_:))
-            controls["matte"] = pop
-            var row: [NSView] = [fixed(label("Cut-out"), Theme.rowName), pop]
+        // Fit and crop (video clips, never native text/shape layers)
+        if asset.info.video != nil, !isNativeLayer { buildCrop(clip, isCodeLayer: isCodeLayer) }
+
+        // Any single clip can show other media, a still or a title too.
+        let replace = count == 1 ? replaceMenu(asset) : nil
+
+        // Slip and replace: only what runs has other parts to slip to.
+        if count == 1, !asset.isImage, !isNativeLayer {
+            let slipSec = FoldingSection(key: "clip.slip", title: replace == nil ? "Slip" : "Slip and replace", defaultOpen: false, showDivider: true)
+            let offsetLabel = NSTextField(labelWithString: String(format: "%.2fs", clip.sourceStart.seconds))
+            offsetLabel.font = Theme.digits(11, .medium)
+            offsetLabel.textColor = Theme.quiet
+            offsetLabel.alignment = .center
+            let jog = NSStackView(views: [
+                slipButton(-1.0, "−1s"), slipButton(-1.0 / 30, "−1f"),
+                offsetLabel,
+                slipButton(1.0 / 30, "+1f"), slipButton(1.0, "+1s"),
+            ])
+            jog.spacing = 4
+            jog.alignment = .centerY
+            slipSec.add(jog)
+            if let replace { slipSec.add(replace) }
+            addFull(slipSec)
+        } else if let replace {
+            let row = NSStackView(views: [replace, NSView()])
+            addFull(row)
+        }
+
+        // Person matte (footage only)
+        if isFootage, !asset.isImage {
+            let matteSec = FoldingSection(key: "clip.matte", title: "Person cut-out", defaultOpen: asset.matte != nil, showDivider: true)
+            matteSec.isDirty = asset.matte != nil
+            let seg = SegmentedChoice(segments: [
+                SegmentedChoice.Segment("Off"),
+                SegmentedChoice.Segment("On Mac", toolTip: "Detect person on this Mac"),
+                SegmentedChoice.Segment("Masks", toolTip: "Use imported masks"),
+            ], selected: asset.matte == .vision ? 1 : asset.matte == .imported ? 2 : 0, height: 24)
+            seg.setAccessibilityLabel("Person cut-out mode")
+            register(seg, "matte") { [weak self] c in
+                guard let self, let asset = self.asset, let s = c as? SegmentedChoice, let idx = s.selectedIndex else { return }
+                self.run("media.setMatte", ["id": .string(asset.id.raw), "source": .string(["none", "vision", "imported"][idx])])
+            }
+            matteSec.addFull(seg)
             if asset.matte != nil {
-                row.append(button("Make", #selector(matteGenerate)))
-                row.append(button("Status", #selector(matteStatus)))
+                matteSec.add(NSStackView(views: [button("Make", #selector(matteGenerate)), button("Status", #selector(matteStatus))]))
             }
-            content.addArrangedSubview(NSStackView(views: row))
+            addFull(matteSec)
         }
     }
 
+    private func replaceMenu(_ asset: MediaAsset) -> NSView? {
+        let others = (project?.media ?? []).filter { $0.id != asset.id && !$0.isHyperFrames && ($0.info.video != nil) == (asset.info.video != nil) }
+        guard !others.isEmpty else { return nil }
+        let pop = SoftPopUp(frame: .zero, pullsDown: true)
+        pop.addItem(withTitle: "Replace media…")
+        for m in others {
+            pop.menu?.addItem(NSMenuItem(title: m.name, action: nil, keyEquivalent: ""))
+            pop.lastItem?.representedObject = m.id.raw
+        }
+        pop.controlSize = .small
+        pop.target = self
+        pop.action = #selector(replaceMedia(_:))
+        controls["replace"] = pop
+        return pop
+    }
+
+    private func slipButton(_ by: Double, _ title: String) -> SoftButton {
+        let b = button(title, #selector(slip(_:)))
+        b.identifier = .init(String(by))
+        return b
+    }
+
     private func buildHyperFrames(_ asset: MediaAsset) {
-        section(asset.name)
-        content.addArrangedSubview(note("A HyperFrames page. Your agent changes it through its files; here you can render what is out of date and check it."))
-        content.addArrangedSubview(NSStackView(views: [button("Render", #selector(hfRender)), button("Status", #selector(hfStatus)),
-                                                       button("Check", #selector(hfCheck))]))
+        addFull(note("A HyperFrames page. Your agent changes it through its files; here you can render what is out of date and check it."))
+        addFull(NSStackView(views: [button("Render", #selector(hfRender)), button("Status", #selector(hfStatus)),
+                                    button("Check", #selector(hfCheck))]))
     }
 
     private func buildTrackSound() {
         let name = track?.name ?? "main track"
-        section(track?.kind == .audio ? "Sound on \(name)" : "Sound on the main track")
-        content.addArrangedSubview(NSStackView(views: [button("Find pauses", #selector(findSilence)), button("Remove pauses", #selector(applySilence)), button("Close gaps", #selector(closeGaps))]))
-        content.addArrangedSubview(NSStackView(views: [button("Even out loudness", #selector(normalize)), button("Measure", #selector(loudness)), button("Soften cuts", #selector(joinFades))]))
+        let openByDefault = clip == nil || asset?.info.video == nil
+        let sec = FoldingSection(key: "clip.trackSound", title: track?.kind == .audio ? "Sound on \(name)" : "Main track sound",
+                                 defaultOpen: openByDefault, showDivider: true)
+        sec.add(buttonRows([button("Find pauses", #selector(findSilence)), button("Remove pauses", #selector(applySilence)), button("Close gaps", #selector(closeGaps)),
+                            button("Even loudness", #selector(normalize)), button("Measure", #selector(loudness)), button("Soften cuts", #selector(joinFades))]))
+        addFull(sec)
     }
 
     // MARK: actions
 
     var ids: JSONValue { .array(selection.map { .string($0.raw) }) }
-    /// The track the track-wide sound tools act on: the clip's audio track, else the main track (the tools' default).
     private var trackArg: [String: JSONValue] {
         guard let t = track, t.kind == .audio else { return [:] }
         return ["track": .string(t.id.raw)]
     }
-
-    @objc private func sliderChanged(_ s: NSSlider) {
-        guard let key = s.identifier?.rawValue else { return }
-        if key == "gainDB" {
-            let g = fader.gain(at: s.doubleValue)
-            valueLabels[key]?.0.stringValue = Self.formatDB(g)
-            guard CommitSlider.isFinal(s), g != clip?.gainDB else { return }
-            run("clip.setAudio", ["ids": ids, "gainDB": .number(g)])
-            return
-        }
-        if let (l, unit) = valueLabels[key] { l.stringValue = EffectsInspectorView.format(s.doubleValue) + unit }
-        guard CommitSlider.isFinal(s) else { return }
-        let v = (s.doubleValue * 100).rounded() / 100
-        switch key {
-        case "speed": run("clip.setSpeed", ["ids": ids, "speed": .number(max(0.1, v))])
-        case "gainDB", "fadeIn", "fadeOut": run("clip.setAudio", ["ids": ids, key: .number(v)])
-        default: run("clip.setTransform", ["ids": ids, key: .number(v)])
-        }
-    }
-
-    @objc private func speedPreset(_ b: NSButton) { run("clip.setSpeed", ["ids": ids, "speed": .number(Double(b.tag) / 100)]) }
-    @objc private func muteChanged(_ b: NSButton) { run("clip.setAudio", ["ids": ids, "muted": .bool(b.state == .on)]) }
-    @objc private func fitChanged(_ p: NSPopUpButton) { run("clip.setTransform", ["ids": ids, "fit": .string(p.indexOfSelectedItem == 0 ? "fit" : "fill")]) }
 
     @objc private func slip(_ b: NSButton) {
         guard let clip, let by = Double(b.identifier?.rawValue ?? "") else { return }
@@ -223,11 +298,6 @@ final class ClipInspectorView: ControlPanel {
     @objc private func replaceMedia(_ p: NSPopUpButton) {
         guard let clip, let id = p.selectedItem?.representedObject as? String else { return }
         run("clip.replaceMedia", ["id": .string(clip.id.raw), "asset": .string(id)])
-    }
-
-    @objc private func matteChanged(_ p: NSPopUpButton) {
-        guard let asset else { return }
-        run("media.setMatte", ["id": .string(asset.id.raw), "source": .string(["none", "vision", "imported"][p.indexOfSelectedItem])])
     }
 
     @objc private func matteGenerate() {
@@ -310,9 +380,9 @@ final class ClipInspectorView: ControlPanel {
         run("timeline.setJoinFades", a)
     }
 
-    /// Runs a tool and shows a short reading of its result under the panel.
     func report(_ tool: String, _ args: [String: JSONValue], _ text: @escaping @MainActor (JSONValue) -> String) {
         resultLabel.stringValue = "\(tool)…"
+        if resultLabel.superview == nil { addFull(resultLabel) }
         Task {
             guard let r = await owner?.callTool(tool, .object(args)) else { resultLabel.stringValue = ""; return }
             resultLabel.stringValue = text(r)
@@ -328,36 +398,76 @@ final class ClipInspectorView: ControlPanel {
         g <= VolumeFader.standard.floor ? "-60 dB" : String(format: "%+.1f dB", g).replacingOccurrences(of: "+0.0", with: "0.0")
     }
 
-    /// Volume on an audio taper: fine near 0 dB, silence only at the left end.
-    /// The slider's value is the position (0...1); the label shows dB.
-    private func volumeRow(_ gain: Double) -> NSView {
-        fader = VolumeFader.standard.covering(gain)
-        let row = sliderRow("gainDB", "Volume", fader.position(of: gain), 0...1, "")
-        if let s = controls["gainDB"] as? CommitSlider { s.origin = fader.position(of: 0) }
-        valueLabels["gainDB"]?.0.stringValue = Self.formatDB(gain)
+    /// Volume on an audio taper.
+    private func volumeRow(_ gain: Double) -> ParameterRow {
+        let fader = VolumeFader.standard.covering(clips.map(\.gainDB).max() ?? gain)
+        self.fader = fader
+        let s = TrackSlider(value: fader.position(of: gain), minValue: 0, maxValue: 1, target: nil, action: nil)
+        s.style = .taper(fader)
+        s.origin = fader.position(of: 0)
+        s.fineStep = 0.02
+        s.coarseStep = 0.08
+        s.setAccessibilityLabel("Volume")
+        s.valueFormatter = { Self.formatDB(fader.gain(at: $0)) }
+
+        let field = ScrubNumberField(width: 58)
+        field.follow(s, step: 0.5, format: Self.formatDB, limits: -60...24,
+                     toSlider: { fader.position(of: $0) }, fromSlider: { fader.gain(at: $0) })
+        field.value = gain
+        field.setAccessibilityLabel("Volume value")
+
+        let row = ParameterRow(label: "Volume", control: s, number: field) { [weak self] in
+            guard let self else { return }
+            self.run("clip.setAudio", ["ids": self.ids, "gainDB": .number(0)])
+        }
+        register(s, "gainDB") { [weak self, weak field, weak row] c in
+            guard let self else { return }
+            // The number set it if both stand at the same place. Past an end of
+            // the track, or between two steps of it, only the number has the value.
+            let typed = field.flatMap { fader.position(of: $0.value) == c.doubleValue ? $0.value : nil }
+            let g = typed ?? fader.gain(at: c.doubleValue)
+            field?.value = g
+            row?.isModified = abs(g) > 0.05
+            if TrackSlider.isFinal(c) { self.run("clip.setAudio", ["ids": self.ids, "gainDB": .number(g)]) }
+        }
+        let isMixed = mixed(\.gainDB)
+        row.isModified = abs(gain) > 0.05 || isMixed
+        (s.isMixed, field.isMixed) = (isMixed, isMixed)
         return row
     }
 
-    func sliderRow(_ key: String, _ text: String, _ value: Double, _ range: ClosedRange<Double>, _ unit: String) -> NSView {
-        let s = CommitSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(sliderChanged(_:)))
-        s.identifier = .init(key)
-        if key == "speed" { s.origin = 1 }
-        let u = unit.isEmpty ? "" : unit == "×" ? unit : " \(unit)"
-        let v = ValueField(string: EffectsInspectorView.format(value) + u)
-        valueLabels[key] = (v, u)
-        controls[key] = s
-        // The volume slider holds a position; what is typed is dB.
-        return slide(text, s, v) { [weak self] t in
-            guard let n = ValueField.number(t) else { return nil }
-            return key == "gainDB" ? self?.fader.position(of: n) : n
+    /// A fade's length. Longer than 5 s can be typed.
+    private func fadeRow(_ key: String, _ text: String, _ value: Double, mixed isMixed: Bool) -> ParameterRow {
+        let s = TrackSlider(value: value, minValue: 0, maxValue: 5, target: nil, action: nil)
+        s.style = .unipolar
+        s.origin = 0
+        s.fineStep = 0.05
+        s.coarseStep = 0.25
+        s.setAccessibilityLabel(text)
+        s.valueFormatter = { ControlDraw.format($0) + " s" }
+        let field = ScrubNumberField(width: 54)
+        field.follow(s, unit: " s", step: 0.05, limits: 0...3600)
+        field.setAccessibilityLabel("\(text) value")
+        let row = ParameterRow(label: text, control: s, number: field) { [weak self] in
+            guard let self else { return }
+            self.run("clip.setAudio", ["ids": self.ids, key: .number(0)])
         }
+        register(s, key) { [weak self, weak field, weak row] c in
+            guard let self else { return }
+            let v = (c.doubleValue * 100).rounded() / 100
+            field?.value = v
+            row?.isModified = v > 0.001
+            if TrackSlider.isFinal(c) { self.run("clip.setAudio", ["ids": self.ids, key: .number(v)]) }
+        }
+        row.isModified = value > 0.001 || isMixed
+        (s.isMixed, field.isMixed) = (isMixed, isMixed)
+        return row
     }
 
-    func button(_ t: String, _ a: Selector) -> NSButton {
+    func button(_ t: String, _ a: Selector) -> SoftButton {
         let b = SoftButton(title: t, target: self, action: a)
         b.bezelStyle = .rounded
         b.controlSize = .small
         return b
     }
-
 }

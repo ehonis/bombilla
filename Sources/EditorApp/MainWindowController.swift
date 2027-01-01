@@ -129,6 +129,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.refreshStatus()
             self?.mediaPanel.lookAgain()
             self?.accentTab.skill.pictureChanged()
+            // Someone else's edit took what is being dragged out of the picture.
+            if self?.isWithoutLooks == false { self?.showHeldAgain() }
         }
         installKeys()
         Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
@@ -335,6 +337,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Called by the timeline when the selected clips change.
     func selectionChanged() {
         let target = inspectorTarget()
+        if target != lastPanelTarget, let p = project, lastPanelTarget.allSatisfy({ (try? p.locate(clip: $0)) != nil }) {
+            for panel in [inspector, effectsPanel, clipPanel] as [NSView] { PanelFocus.settle(in: panel) }
+        }
         lastPanelTarget = target
         inspector.update(project: project, selection: target)
         effectsPanel.update(project: project, selection: target)
@@ -549,7 +554,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func installKeys() {
         keyUpMonitor = watchHeldKeys()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            // Local monitors run on the main thread. Only plain values cross into the actor.
             let down = event.type == .keyDown
             let key = down ? Keymap.normalize(MainWindowController.keyString(event)) : ""
             let windowNumber = event.windowNumber, escape = down && event.keyCode == 53
@@ -557,16 +561,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, windowNumber == self.window?.windowNumber else { return false }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
+                if escape, self.cancelHeld() || self.timeline.dragStarted && self.timeline.drag != nil && self.timeline.cancelDrag() { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
                 if held, self.takesOnce(key) { return true }
-                // Also with ⌘, ⌥ or ⌃ down, which change what a drag does.
-                if escape, self.timeline.cancelDrag() { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
+                if (self.window?.firstResponder as? TakesKeys)?.takes(key) == true { return false }
+                if escape, self.here == .edit, self.timeline.cancelDrag() { return true }
                 if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
                 return self.handleKey(key)
             }
             return handled ? nil : event
         }
+    }
+
+    /// Escape: gives up the control the mouse holds. False when it holds none.
+    private func cancelHeld() -> Bool {
+        guard let held = window?.contentView.flatMap({ PanelFocus.held(in: $0) }) else { return false }
+        held.cancelDrag()
+        return true
     }
 
     /// Runs the binding of a normalized key string; false when none.
@@ -648,7 +660,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         stage.play.playing = p.isPlaying
         // While a seek from scrubbing is on its way the player is behind.
         if timeline.pendingSeek == nil || p.isPlaying { timeline.playhead = t }
-        if !p.isPlaying { effectsPanel.playheadMoved(t); accentPanel.playheadMoved(t) }
+        if !p.isPlaying { effectsPanel.playheadMoved(t); accentPanel.playheadMoved(t); inspector.playheadMoved(t) }
         wordsPanel.playheadMoved(t)
         if here == .color { colorPlace.strip.moved() }
         // With nothing selected the panels follow the clip under the playhead;
@@ -676,6 +688,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var previewPending: (project: Project, fast: Bool)?
     /// A preview lies over the player.
     var previewShown = false
+    /// Counts the previews, so the end of one does not take away the next.
+    private(set) var previewCount = 0
+    /// Whether the player's own table may hold values the project does not have.
+    private var previewedLive = false
     private var previewEnds: Task<Void, Never>?
     /// The film under the blade.
     private(set) lazy var filmStill = FilmStill(self)
@@ -685,11 +701,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// What is in the hand now shows its own picture: the end of the last one
     /// does not take it away, and what was still being made for that comes too late.
+    private var pairActive = false
+
     func previewBegins(_ what: Preview) {
-        for t in [previewEnds, previewTask] { t?.cancel() }
-        (previewPending, previewTask) = (nil, nil)
+        previewEnds?.cancel()
+        dropPreview()
         filmStill.stop()
-        if what == .pair { stopEdge() } else { twoUp.stop() }
+        pairActive = what == .pair
+        if pairActive { stopEdge() } else { twoUp.stop() }
+    }
+
+    private func stopPair() {
+        pairActive = false
+        twoUp.stop()
     }
 
     /// Shows the frame under the playhead as `p` would draw it, without
@@ -699,11 +723,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// When only slider values of existing looks, or covers, differ, they go straight
     /// into the player's table: playback picks them up at the next
     /// frame and a paused frame is drawn again. No composition is built.
-    func preview(_ p: Project) {
+    func preview(_ wanted: Project) {
+        let p = playerView.overlay.staged(wanted)
+        previewCount += 1
+        previewEnds?.cancel()
+        filmStill.stop()
+        stopEdge()
+        stopPair()
+        playerView.hidePair()
         var fast = false
         if let project, runtime.player.built != nil { fast = project.differsOnlyLive(from: p) }
         if fast {
             runtime.player.previewLive(p)
+            previewedLive = true
             // The player draws the paused frame again with the new values;
             // a still left from a slower preview would hide it. On a frame
             // the player cannot show itself (an exact still lies over it),
@@ -715,20 +747,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         guard !runtime.player.isPlaying else { return }
-        // The end of the last one does not take this one away.
-        previewEnds?.cancel()
         previewPending = (p, fast)
         guard previewTask == nil else { return }
         previewTask = Task { [weak self] in
-            while let self, let next = self.previewPending {
+            while let self, !Task.isCancelled, let next = self.previewPending {
                 self.previewPending = nil
+                let count = self.previewCount
                 let t = self.runtime.player.currentTime
                 let width = Int(self.playerView.bounds.width * (self.window?.backingScaleFactor ?? 2))
                 let built = next.fast ? self.runtime.player.built : try? await self.runtime.media.composition(for: next.project, preview: self.runtime.player.previewMode)
                 let image = if let built { try? await FrameCapture.timelineFrame(built, at: t, maxWidth: max(320, width)) } else { CGImage?.none }
                 // What is wanted by now is for the one that came after it.
                 if Task.isCancelled { return }
-                if let image {
+                if let image, self.previewPending != nil || self.previewCount == count {
                     self.playerView.showStill(image)
                     self.previewShown = true
                 }
@@ -737,7 +768,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Until every picture that was asked for has been shown.
     func previewThrough() async { await previewTask?.value }
 
     /// The clip whose edge is being trimmed, by itself and as long as its file
@@ -753,11 +783,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard !runtime.player.isPlaying else { return }
         guard let p = project, let a = try? p.asset(c.asset), a.info.video != nil, !a.isImage else {
             // Nothing of its own to show, so neither what the same drag showed before.
-            twoUp.stop()
+            stopPair()
             return dropPair()
         }
         previewBegins(.edge)
         edgeWanted = (c, edge, by)
+        previewCount += 1
         guard edgeTask == nil else { return }
         edgeTask = Task { [weak self] in
             while let self, let next = self.edgeWanted {
@@ -799,22 +830,43 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return (c.id, c.sourceStart, built, room.start)
     }
 
-    /// The drag ended and its change was applied: back to the player once
-    /// it has the new picture.
+    /// The drag ended, and its change was applied, refused or given up: back to
+    /// the player once it has the picture of the project as it is stored.
     func endPreview() {
-        previewPending = nil
-        stopEdge()
-        filmStill.stop()
-        twoUp.stop()
+        // Crop mode shows its own picture until it is left.
+        guard !playerView.overlay.isCropping else { return }
+        endLivePreview()
+        // The mouse is on the timeline by now: its frame stays until that ends.
+        guard !showsTimelineFrame else { return }
         guard previewShown || previewTask != nil else { return }
+        let count = previewCount
         previewEnds?.cancel()
         previewEnds = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            // The last picture may still be on its way, and would stay over the player for good.
+            // A frame still being made would come after this and stay.
             await self?.previewThrough()
-            guard let self, !Task.isCancelled, self.previewShown, self.previewTask == nil, self.edgeTask == nil, self.filmStill.time == nil else { return }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard let self, !Task.isCancelled, self.previewCount == count, self.previewTask == nil, !self.showsTimelineFrame else { return }
             self.uncover()
         }
+    }
+
+    /// Whether the picture is the timeline's: an edge being trimmed, or what is under the blade.
+    private var showsTimelineFrame: Bool { pairActive || edgeTask != nil || edgeClip != nil || filmStill.time != nil }
+
+    /// The edge was let go or the blade is elsewhere: the picture is the player's again, or crop mode's.
+    func endTimelineFrame() {
+        let was = showsTimelineFrame
+        stopEdge()
+        filmStill.stop()
+        stopPair()
+        if was, playerView.overlay.isCropping, let project { preview(project) }
+        endPreview()
+    }
+
+    /// The blade shows its frame now: one asked for before must not come over it.
+    func dropPreview() {
+        previewTask?.cancel()
+        (previewPending, previewTask) = (nil, nil)
     }
 
     /// Takes a preview away from over the player.
@@ -839,22 +891,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         (edgeWanted, edgeTask, edgeClip) = (nil, nil, nil)
     }
 
-    /// The film runs, or the picture goes to another place: nothing lies over it,
-    /// nor comes to later, whatever was shown or on its way.
+    /// The film runs: nothing lies over it, nor comes to later, whatever was
+    /// shown or on its way when it started.
     func clearStills() {
-        for t in [previewEnds, previewTask, stillTask] { t?.cancel() }
-        (previewPending, previewTask) = (nil, nil)
+        for t in [previewEnds, stillTask] { t?.cancel() }
+        dropPreview()
         stopEdge()
         filmStill.stop()
-        twoUp.stop()
+        stopPair()
         guard previewShown || stillFor != nil else { return }
         (previewShown, stillFor, stillShownAt) = (false, nil, nil)
         playerView.hidePair()
         playerView.showStill(nil)
     }
 
+    /// Puts the project's values back into the player's table: a drag that
+    /// changed nothing leaves its last ones there, and no rebuild follows to
+    /// replace them. They come from the session: right after a change this
+    /// window still has the project before it, which would flash.
+    private func endLivePreview() {
+        guard previewedLive else { return }
+        let count = previewCount
+        Task { [weak self] in
+            guard let p = await self?.runtime.editor.session?.project, let self, self.previewCount == count else { return }
+            self.previewedLive = false
+            self.runtime.player.previewLive(p)
+        }
+    }
+
     /// What was held went back: the picture under the pair never changed.
-    func dropPair() { if playerView.showsPair { clearStills() } }
+    func dropPair() {
+        guard playerView.showsPair else { return }
+        clearStills()
+        if playerView.overlay.isCropping, let project { preview(project) }
+    }
 
     /// While paused on a frame the player cannot show exactly, shows that
     /// frame decoded in order instead (FrameCapture), until play or a move.

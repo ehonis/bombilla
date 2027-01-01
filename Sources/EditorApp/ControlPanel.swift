@@ -6,7 +6,7 @@ import EditorKit
 /// control is a tool call, the same an agent makes, and a field someone is
 /// typing in survives the building.
 @MainActor
-class ControlPanel: NSView {
+class ControlPanel: NSView, HoldsControls {
     weak var owner: MainWindowController?
     let content = NSStackView()
     var project: Project?
@@ -15,8 +15,10 @@ class ControlPanel: NSView {
     private var handlers: [ObjectIdentifier: (NSControl) -> Void] = [:]
     var rebuilding = false
     /// What the panel shows, for a field being typed in.
-    private var builtFor: EntityID?
+    private var builtFor: [EntityID] = []
+    private var builtIn: EntityID?
     private var settling: Timer?
+    private var afterDrag: Timer?
     /// Built for an older project or selection while hidden.
     private var stale = false
 
@@ -24,6 +26,8 @@ class ControlPanel: NSView {
     func build() {}
     /// The object the controls are about: typing goes on only while it is the same.
     var subject: EntityID? { nil }
+    /// The same for a panel about several.
+    var subjects: [EntityID] { subject.map { [$0] } ?? [] }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -32,7 +36,7 @@ class ControlPanel: NSView {
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 10
-        content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        content.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 16, right: 14)
         let doc = TopDownView()
         doc.translatesAutoresizingMaskIntoConstraints = false
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -56,6 +60,12 @@ class ControlPanel: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Adds `view` to `content` stretched cleanly to the panel's inner width (300–420 pt).
+    func addFull(_ view: NSView) {
+        content.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -28).isActive = true
+    }
+
     /// Builds the panel again, or once it is shown: building every control
     /// takes tens of milliseconds, and with nothing selected this runs each
     /// time the playhead reaches another clip (measured: a scrub across cuts
@@ -68,28 +78,78 @@ class ControlPanel: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // A window made in code works out the order of Tab once, and every
+        // control of a panel built after that would have none.
+        window?.autorecalculatesKeyViewLoop = true
         if stale, window != nil { stale = false; rebuild() }
     }
 
     func rebuild() {
+        let same = subjects == builtFor && project?.id == builtIn
+        // The control under the mouse stays until it is let go, unless
+        // its clip is no longer the one shown: then the drag is given up.
+        if same, PanelFocus.held(in: content) != nil { return rebuildAfterDrag() }
+        if PanelFocus.dropDrags(in: content) { InspectorEdits.cancelPreview(in: owner) }
+        afterDrag?.invalidate()
+        afterDrag = nil
         // Someone may be typing in a field while an agent edits: the field
-        // that takes its place goes on with the same text.
-        let typing = typed()
+        // that takes its place goes on with the same text. What was typed for
+        // another clip goes with that clip's field.
+        let focus = PanelFocus.take(from: content)
         rebuilding = true
-        defer { rebuilding = false; goOnTyping(typing) }
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
         controls = [:]
         handlers = [:]
         build()
+        rebuilding = false
+        builtFor = subjects
+        builtIn = project?.id
+        if same { focus?.give(to: content) }
     }
 
+    func cancelDrags() {
+        guard PanelFocus.dropDrags(in: content) else { return }
+        InspectorEdits.cancelPreview(in: owner)
+        // Not at once: this also runs while AppKit takes the panel out of the window.
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
+    }
+
+    private func rebuildAfterDrag() {
+        guard afterDrag == nil else { return }
+        afterDrag = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] t in
+            guard let self else { return t.invalidate() }
+            MainActor.assumeIsolated {
+                guard PanelFocus.held(in: self.content) == nil else { return }
+                self.afterDrag?.invalidate()
+                self.afterDrag = nil
+                self.refresh()
+            }
+        }
+    }
+
+    /// Sets something. When it is refused the panel shows the stored values again.
     func run(_ tool: String, _ args: [String: JSONValue]) {
-        Task { await owner?.runTool(tool, .object(args)) }
+        InspectorEdits.commit(tool, args, in: owner) { [weak self] in self?.rebuild() }
+    }
+
+    /// A control's value: shown on the picture while it is dragged, set when it is let go.
+    func set(_ tool: String, _ args: [String: JSONValue], final: Bool) {
+        if final { run(tool, args) } else { InspectorEdits.preview(tool, args, in: owner) }
     }
 
     // MARK: small views
 
+    /// Names a number field. It has its own way to set its value, `onValueChange`,
+    /// so its target and action stay its own.
+    func register(_ f: ScrubNumberField, _ key: String, _ change: @escaping (_ value: Double, _ final: Bool) -> Void) {
+        f.controlSize = .small
+        f.identifier = .init(key)
+        f.onValueChange = change
+        controls[key] = f
+    }
+
     func register(_ c: NSControl, _ key: String, width: CGFloat? = nil, _ change: @escaping (NSControl) -> Void) {
+        assert(!(c is ScrubNumberField), "a number field sets its value through onValueChange")
         c.controlSize = .small
         c.identifier = .init(key)
         c.target = self
@@ -141,27 +201,13 @@ class ControlPanel: NSView {
         l.font = Theme.heading
         l.textColor = Theme.text
         l.lineBreakMode = .byTruncatingMiddle
-        l.widthAnchor.constraint(lessThanOrEqualToConstant: Theme.row).isActive = true
         return l
     }
 
     /// Starts a group of controls: its name, with room above it.
     func section(_ s: String) {
-        if let last = content.arrangedSubviews.last { content.setCustomSpacing(26, after: last) }
+        if let last = content.arrangedSubviews.last { content.setCustomSpacing(22, after: last) }
         content.addArrangedSubview(title(s))
-    }
-
-    /// A slider's row: name, slider, and its value, which can be typed.
-    func slide(_ name: String, _ s: NSSlider, _ v: ValueField, _ read: @escaping (String) -> Double? = ValueField.number) -> NSView {
-        s.widthAnchor.constraint(equalToConstant: Theme.rowSlider).isActive = true
-        v.follow(s, read)
-        if let key = s.identifier?.rawValue {
-            v.identifier = .init(key + ".value")
-            controls[key + ".value"] = v
-        }
-        let row = NSStackView(views: [fixed(label(name), Theme.rowName), s, v])
-        row.spacing = 8
-        return row
     }
 
     func label(_ s: String) -> NSTextField {
@@ -175,7 +221,6 @@ class ControlPanel: NSView {
         let l = NSTextField(wrappingLabelWithString: s)
         l.textColor = Theme.quiet
         l.font = Theme.small
-        l.preferredMaxLayoutWidth = Theme.row
         return l
     }
 
@@ -184,40 +229,54 @@ class ControlPanel: NSView {
         return v
     }
 
+    /// Buttons side by side, in as many rows as they need in the narrowest panel (300 pt).
+    func buttonRows(_ buttons: [NSButton]) -> NSView {
+        let rows = NSStackView()
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = 6
+        var row = NSStackView(), used: CGFloat = .infinity
+        for b in buttons {
+            let w = b.fittingSize.width
+            if used + 6 + w > 272 {
+                row = NSStackView()
+                row.spacing = 6
+                rows.addArrangedSubview(row)
+                used = -6
+            }
+            row.addArrangedSubview(b)
+            used += 6 + w
+        }
+        return rows
+    }
+
+    /// A raised box around some controls that belong together.
+    static func card(_ inner: NSView, inset: CGFloat = 10) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.backgroundColor = Theme.raised.withAlphaComponent(0.65).cgColor
+        box.layer?.cornerRadius = 9
+        box.layer?.cornerCurve = .continuous
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(inner)
+        NSLayoutConstraint.activate([
+            inner.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: inset),
+            inner.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -inset),
+            inner.topAnchor.constraint(equalTo: box.topAnchor, constant: inset),
+            inner.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -inset),
+        ])
+        return box
+    }
+
     func separator() -> NSView {
         let b = NSView()
         b.wantsLayer = true
         b.layer?.backgroundColor = Theme.line.cgColor
-        b.widthAnchor.constraint(equalToConstant: Theme.row).isActive = true
         b.heightAnchor.constraint(equalToConstant: 1).isActive = true
         return b
     }
 
-    // MARK: a field that outlives the panel being built again
-
-    struct Typing {
-        var key: String, subject: EntityID?, range: NSRange
-        /// Set when something was typed: a field that is only in focus shows
-        /// what an agent or an undo just made of its value.
-        var text: String?
-    }
-
-    func typed() -> Typing? {
-        guard let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor, let f = editor.delegate as? NSControl,
-              let key = f.identifier?.rawValue, controls[key] === f else { return nil }
-        let typed = (f as? ParamField).map { $0.given != editor.string } ?? true
-        return Typing(key: key, subject: builtFor, range: editor.selectedRange(), text: typed ? editor.string : nil)
-    }
-
-    func goOnTyping(_ t: Typing?) {
-        builtFor = subject
-        guard let t, t.subject == builtFor, let f = controls[t.key] as? NSTextField else { return }
-        window?.makeFirstResponder(f)
-        guard let editor = f.currentEditor() else { return }
-        if let text = t.text { editor.string = text }
-        let length = (editor.string as NSString).length, start = min(t.range.location, length)
-        editor.selectedRange = NSRange(location: start, length: min(t.range.length, length - start))
-    }
+    func card(_ inner: NSView, inset: CGFloat = 10) -> NSView { Self.card(inner, inset: inset) }
 }
 
 /// A text field that also tells what is in it while someone types.

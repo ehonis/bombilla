@@ -198,14 +198,23 @@ extension MainWindowController {
         guard without != isWithoutLooks, let p = project else { return }
         isWithoutLooks = without
         guard without else {
+            // Also after a quick tap, with the picture without them still on its way:
+            // the end waits for it, and leaves alone a drag that has begun by then.
             preview(p)
-            // After a quick tap the picture without them can still be on its way, and would stay.
-            Task { await previewThrough(); if !isWithoutLooks { endPreview() } }
+            let count = previewCount
+            showHeldAgain()
+            if previewCount == count { endPreview() }
             return
         }
         var plain = p
         for i in plain.looks.indices { plain.looks[i].enabled = false }
         preview(plain)
+    }
+
+    /// What is held shows once more as it is under the mouse; its own end comes.
+    func showHeldAgain() {
+        window?.contentView.flatMap { PanelFocus.held(in: $0) }?.showAgain()
+        playerView.overlay.showAgain()
     }
 
     // MARK: undo made elsewhere

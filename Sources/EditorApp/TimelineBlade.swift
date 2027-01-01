@@ -97,7 +97,7 @@ extension TimelineView {
         if new?.caught == true, new?.time != aim?.time { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted) }
         aim = new
         needsDisplay = true
-        if let new, paused { owner?.filmStill.show(new.time) } else if owner?.filmStill.time != nil { owner?.endPreview() }
+        if let new, paused { owner?.filmStill.show(new.time) } else if owner?.filmStill.time != nil { owner?.endTimelineFrame() }
     }
 
     /// Cuts where the line is. The playhead stays where it was.

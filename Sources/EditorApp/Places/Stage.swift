@@ -103,7 +103,8 @@ final class Stage: Pane {
 
     private func arrange() {
         bar.isHidden = !hasFilm
-        guide.isHidden = !hasFilm || isBare
+        // Beside a tall picture it would lie over what a tool writes there.
+        guide.isHidden = !hasFilm || isBare || handles
         player.showsGuide = !isBare
         player.overlay.isHidden = isBare && !handles
     }

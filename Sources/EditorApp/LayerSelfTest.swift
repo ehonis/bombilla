@@ -10,11 +10,23 @@ extension MainWindowController {
         func layer(_ id: EntityID) async -> MediaAsset? { await currentProject()?.media.first { $0.id == id } }
         func set(_ key: String, _ value: String) {
             guard let c = clipPanel.controls[key] else { return }
-            if let p = c as? NSPopUpButton { p.selectItem(withTitle: value) } else { c.stringValue = value }
+            if let p = c as? NSPopUpButton {
+                p.selectItem(withTitle: value)
+            } else if let seg = c as? SegmentedChoice,
+                      let idx = seg.segments.firstIndex(where: { $0.title?.lowercased() == value.lowercased() || $0.accessibilityLabel?.lowercased() == value.lowercased() }) {
+                seg.selectedIndex = idx
+            } else {
+                c.stringValue = value
+            }
             c.sendAction(c.action, to: c.target)
         }
         func slide(_ key: String, _ value: Double) {
             guard let c = clipPanel.controls[key] else { return }
+            if let f = c as? ScrubNumberField {
+                f.value = value
+                f.onValueChange?(value, true)
+                return
+            }
             c.doubleValue = value
             c.sendAction(c.action, to: c.target)
         }
@@ -55,7 +67,7 @@ extension MainWindowController {
         _ = await until { self.project?.value(of: textLayer, "size") == .number(150) }
         set("mask", "Ellipse")
         ok = await until { self.clip(await self.currentProject(), text ?? "")?.mask?.shape == .ellipse && self.clipPanel.controls["mask.x"] != nil }
-        slide("mask.x", 0.25)
+        slide("mask.x", 25)
         let masked = await until { self.clip(await self.currentProject(), text ?? "")?.mask?.x == 0.25 }
         check("mask: a shape and a slider", ok && masked, "\(String(describing: clip(await currentProject(), text ?? "")?.mask))")
 

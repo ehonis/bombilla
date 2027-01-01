@@ -37,6 +37,16 @@ private func fx(_ id: String, _ kind: EffectKind, _ d: Double? = nil) -> EffectI
         #expect(p.tracks[0].clips[0].animated(at: s(0)).transform.x == 0.5, "other properties untouched")
     }
 
+    @Test func mergedKeyframesKeepTheOthers() throws {
+        var p = makeProject()
+        try run(&p, AddClip(track: "main", asset: "cam", sourceStart: s(0), sourceDuration: s(10), id: "a"))
+        try run(&p, SetKeyframes(clip: "a", property: .scale, keyframes: [Keyframe(time: s(1), value: 1), Keyframe(time: s(3), value: 2)]))
+        try run(&p, SetKeyframes(clip: "a", property: .scale, keyframes: [Keyframe(time: s(2), value: 5), Keyframe(time: s(3), value: 3)], merge: true))
+        #expect(p.tracks[0].clips[0].keyframes["scale"]!.map(\.value) == [1, 5, 3], "one added, one on its frame replaced")
+        try run(&p, SetKeyframes(clip: "a", property: .scale, keyframes: [Keyframe(time: s(2), value: 4)]))
+        #expect(p.tracks[0].clips[0].keyframes["scale"]!.map(\.value) == [4], "without merge these are all")
+    }
+
     @Test func keyframesRefuseBadInput() throws {
         var p = makeProject()
         try run(&p, AddClip(track: "main", asset: "cam", sourceDuration: s(10), id: "a"))

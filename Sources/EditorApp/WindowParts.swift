@@ -83,7 +83,7 @@ final class Toast: NSView {
 
 /// What people do most on the timeline, as buttons over it, and its zoom.
 @MainActor
-final class TimelineBar: NSView {
+final class TimelineBar: NSView, HoldsControls {
     weak var owner: MainWindowController?
     let zoom = CommitSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
@@ -175,6 +175,8 @@ final class TimelineBar: NSView {
     @objc private func zoomed() {
         owner?.timeline.pixelsPerSecond = CGFloat(exp(Self.far + zoom.doubleValue * (Self.near - Self.far)))
     }
+
+    func cancelDrags() { if PanelFocus.dropDrags(in: self) { zoomed() } }
 
     func show(_ pps: CGFloat) {
         guard zoom.isFinal else { return }

@@ -85,6 +85,24 @@ extension MainWindowController {
         if let o = view.outlines.first { await drag(o.corners[2], by: 30, 30) }
         ok = await until { (self.clip(await self.currentProject(), above)?.transform.scale ?? 0) > 0.42 }
         check("its corner resizes it", ok, "\(String(describing: clip(await currentProject(), above)?.transform))")
+
+        // On-picture rotation handle rotates the clip in one undo step.
+        if let rh = view.rotateHandlePoint { await drag(rh, by: 45, 25) }
+        ok = await until { abs(self.clip(await self.currentProject(), above)?.transform.rotation ?? 0) > 2 }
+        check("on-picture rotate handle rotates the selected clip", ok, "\(String(describing: clip(await currentProject(), above)?.transform.rotation))")
+
+        // On-picture mask mode moves the mask and adjusts its feather.
+        _ = try await call("clip.setMask", ["ids": .array([.string(main.id.raw)]), "shape": .string("rectangle"), "width": .number(0.7), "height": .number(0.5)])
+        _ = await until { self.clip(self.project, main.id)?.mask != nil }
+        timeline.select([main.id])
+        _ = await until { self.timeline.selection == [main.id] && view.outlines.contains { $0.part == .clip } }
+        view.toggleMaskMode()
+        await drag(NSPoint(x: r.midX, y: r.midY), by: 24, 16)
+        ok = await until { (self.clip(await self.currentProject(), main.id)?.mask?.x ?? 0.5) > 0.53 }
+        check("on-picture mask mode drags the mask position", ok && view.isEditingMask, "\(String(describing: clip(await currentProject(), main.id)?.mask))")
+        _ = try await call("clip.setMask", ["ids": .array([.string(main.id.raw)]), "remove": .bool(true)])
+        view.exitSpecialMode()
+
         _ = try await call("clip.remove", ["ids": .array([.string(above.raw)])])
         timeline.select([])
     }
