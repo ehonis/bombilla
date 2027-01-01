@@ -252,7 +252,7 @@ import Testing
         func at(_ t: Double, _ asset: EntityID, _ mode: Landing.Mode = .makeRoom) throws -> Project {
             try apply(Landing.addAtPlayhead([.init(try p.asset(asset), clip: "new")], s(t), mode, ids: .init(), in: p), to: p)
         }
-        #expect(map(try at(5, "short"), "main")[1] == "new 4.0-7.0")
+        #expect(map(try at(5, "short"), "main")[2] == "new 5.0-8.0")
         #expect(map(try at(5, "short", .overwrite), "main") == ["a 0.0-4.0", "b 4.0-5.0", "new 5.0-8.0", "c 8.0-12.0"])
         // A picture stays at the playhead: on a free track, else a new one.
         #expect(map(try at(13, "still"), "over").last == "new 13.0-18.0")

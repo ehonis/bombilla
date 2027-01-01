@@ -36,4 +36,12 @@ extension LandingTests {
         #expect(q.tracks[1].clips.first?.start == s(11))
         #expect(q.tracks[2].clips.first(where: { $0.id == "tap" })?.start == s(7))
     }
+
+    @Test func librarySplitsAtThePlayheadAndMovesTheTail() throws {
+        let p = try short(project(), 3)
+        let q = try apply(Landing.addAtPlayhead([.init(try p.asset("short"), clip: "new")], s(5), .makeRoom, ids: .init(), in: p), to: p)
+        let clips = q.tracks[0].clips
+        #expect(clips.map(\.start) == [s(0), s(4), s(5), s(8), s(11)])
+        #expect(clips[2].id == "new" && clips[3].sourceStart == s(16))
+    }
 }

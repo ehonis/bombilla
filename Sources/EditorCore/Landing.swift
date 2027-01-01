@@ -293,13 +293,13 @@ public enum Landing {
     }
 
     /// The commands that put new clips at the playhead, as from the library:
-    /// footage between the clips of the main track (or from `footageAt` on),
+    /// footage inserted into the main track (or from `footageAt` on),
     /// everything else on a track that is free at that moment, else on a new one.
     public static func addAtPlayhead(_ items: [Item], _ playhead: Time, _ mode: Mode, footageAt: Time? = nil, ids new: IDs, in p: Project) -> [any EditorCommand] {
         let cut = footageAt ?? playhead
         let footage = items.filter { !$0.sound && !$0.over }, rest = items.filter { i in !footage.contains { $0.clip == i.clip } }
         let main = p.tracks.first { $0.kind == .main && !$0.locked }
-        var out = add(main == nil ? [] : footage, at: cut, mouse: cut, Way(mode), ids: new, in: p) { _ in .track(main!.id) }
+        var out = add(main == nil ? [] : footage, at: cut, mouse: cut, Way(mode, exact: true), ids: new, in: p) { _ in .track(main!.id) }
         out += add(main == nil ? items : rest, at: playhead, mouse: playhead, Way(.overwrite), ids: new, in: p) { sound in
             let all = (main == nil ? items : rest).filter { $0.sound == sound }.reduce(Time.zero) { $0 + $1.length(in: p) }
             let kind: TrackKind = sound ? .audio : .overlay

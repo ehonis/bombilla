@@ -1264,7 +1264,8 @@ window, or when the person allowed it.
   right-click menus on clips, headers, the ruler and markers. Footage
   dropped on the picture goes to the end of the main track, pictures and sound
   to a free overlay or audio track at the playhead. Return or a double-click in
-  the library does the same at the playhead, with footage between the clips.
+  the library adds footage exactly at the playhead. Make room splits Main there
+  and moves the tail. Overwrite starts there too. Only drags use the midpoint.
 - The inspector for effects and looks is generated from parameter schemas.
 - The keymap maps key chords to tools with fixed arguments; `$playhead` and
   `$selection` are filled in when the key is pressed. The default follows

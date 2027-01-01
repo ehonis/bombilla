@@ -443,6 +443,8 @@ extension MainWindowController {
         _ = await until { self.timeline.playhead == s(3.5) }
         mediaPanel.select([asset])
         mediaPanel.addAtPlayhead()
-        await result("the library puts footage between the clips at the playhead") { at($0, a) == 0 && at($0, b) == 4 + long.seconds }
+        await result("the library splits Main at the playhead and moves the tail") { p in
+            at(p, a) == 0 && at(p, b) == 4 + long.seconds && p.tracks[0].clips.contains { $0.start == s(3.5) && $0.duration == long }
+        }
     }
 }
