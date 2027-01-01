@@ -202,15 +202,19 @@ extension MainWindowController {
             // the end waits for it, and leaves alone a drag that has begun by then.
             preview(p)
             let count = previewCount
-            // What is held shows again as it is under the mouse, and its own end comes.
-            window?.contentView.flatMap { PanelFocus.held(in: $0) }?.showAgain()
-            playerView.overlay.showAgain()
+            showHeldAgain()
             if previewCount == count { endPreview() }
             return
         }
         var plain = p
         for i in plain.looks.indices { plain.looks[i].enabled = false }
         preview(plain)
+    }
+
+    /// What is held shows once more as it is under the mouse; its own end comes.
+    func showHeldAgain() {
+        window?.contentView.flatMap { PanelFocus.held(in: $0) }?.showAgain()
+        playerView.overlay.showAgain()
     }
 
     // MARK: undo made elsewhere

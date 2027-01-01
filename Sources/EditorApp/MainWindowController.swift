@@ -129,6 +129,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.refreshStatus()
             self?.mediaPanel.lookAgain()
             self?.accentTab.skill.pictureChanged()
+            // Someone else's edit took what is being dragged out of the picture.
+            if self?.isWithoutLooks == false { self?.showHeldAgain() }
         }
         installKeys()
         Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in

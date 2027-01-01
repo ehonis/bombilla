@@ -529,7 +529,8 @@ A look holds the parameters below:
   tab or clip, a closed project, a control that leaves the window or is hidden. Then no command is sent, not
   even one with the old value: that one would go over what an agent set meanwhile, and make clips that differ
   the same. The panel shows the project as it is, and a release that comes later does nothing. A click on
-  a slider's track is let go already while it waits for a second one, so going elsewhere sets it.
+  a slider's track is let go already while it waits for a second one, so going elsewhere sets it. An edit made elsewhere
+  during a drag builds the picture again without it, so what is held then shows itself once more.
 - A window gives the keyboard to what is pressed before the press arrives, so a number in the inspector would be
   typed in before it is known whether this is a drag. A view in it that never takes the keyboard gets the press
   (`ScrubNumberField.hitTest`); a click starts the typing at the release.

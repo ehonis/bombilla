@@ -62,6 +62,7 @@ extension MainWindowController {
         try await testGivenUp(main, ids, check)
         try await testLeftBehind(main, ids, check)
         try await testCompareInDrag(look, check)
+        try await testAgentInDrag(main, ids, look, check)
         try await testDrawer(main, ids, check)
         _ = try await call("look.remove", ["id": .string(look.raw)])
         showTab("Clip")
@@ -268,6 +269,69 @@ extension MainWindowController {
             check("the key for the looks let go in a drag\(first ? " that began under it" : "") shows the drag again at once", without && dragged != stored && now == dragged && stays == dragged && back && n == 0,
                   "without \(without), the drag again \(now == dragged) and stays \(stays == dragged), the stored picture \(now == stored), given up \(back), \(n) steps")
         }
+    }
+
+    // MARK: an agent at the same time
+
+    /// An agent changes another clip while something is held: what is held, what it shows and the keyboard stay.
+    private func testAgentInDrag(_ main: Clip, _ ids: JSONValue, _ look: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        guard let other = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first(where: { $0.id != main.id }) else { return check("two clips", false, "") }
+        _ = try await call("clip.setMask", ["ids": ids, "shape": .string("rectangle"), "width": .number(0.5), "height": .number(0.5)])
+        timeline.select([main.id])
+        let view = playerView.overlay, agent = EditContext(author: Author(kind: .agent, name: "self-test", id: "gesture-test"))
+        func table() -> LookUniforms? { runtime.player.built?.live.current(look) }
+        for what in ["exposure", "exposure.value", "cropLeft", "crop", "mask"] {
+            showTab(what.hasPrefix("exposure") ? "Color" : "Clip")
+            if here == .color { inspector.showTab("Adjust") }
+            view.mode = what == "crop" ? .crop : what == "mask" ? .mask : .transform
+            _ = await until { self.clip(self.project, main.id)?.mask != nil && self.previewShown == (what == "crop") }
+            await pause(0.4)
+            let before = await steps()
+            var v: NSView? = view, at = NSPoint.zero
+            if what == "crop" || what == "mask" {
+                let corner = what == "crop" ? view.outlines.first { $0.part == .clip }?.corners.first : view.clip?.mask.map { view.maskGeometry($0).corners[0] }
+                guard let corner else { check("\(what) to hold", false, "no handle"); continue }
+                hand(.leftMouseDown, corner, in: view)
+                for d in [8, 16, 24] { hand(.leftMouseDragged, NSPoint(x: corner.x + CGFloat(d), y: corner.y + CGFloat(d)), in: view) }
+                at = NSPoint(x: corner.x + 24, y: corner.y + 24)
+            } else {
+                window?.makeFirstResponder(nil)
+                v = await steady { what == "exposure" ? self.slider(what, in: self.inspector) : self.seenNumber(what) }
+                guard let v else { check("\(what) to hold", false, "no control"); continue }
+                at = await take(v, by: 21)
+            }
+            guard let v else { continue }
+            /// What is under the mouse, in words.
+            func now() -> String { v === view ? "\((view.drag?.command?.args ?? [:]).sorted { $0.key < $1.key }) \(view.outlines.first?.corners ?? [])" : "\((v as? NSControl)?.doubleValue ?? -1) held \((v as? any DragControl)?.isHeld == true)" }
+            // A mask is shown on a still, and that takes a moment to draw.
+            if what == "mask" { _ = await until { self.previewShown } }
+            let was = now(), keyboard = window?.firstResponder, live = table(), shown = previewShown
+            for gain in [-2.0, -4] {
+                try await EditContext.$current.withValue(agent) { _ = try await call("clip.setAudio", ["ids": .array([.string(other.id.raw)]), "gainDB": .number(gain)]) }
+                // Its marks, the panels and the player follow in their own time.
+                await pause(0.5)
+            }
+            let lost = table() != live
+            _ = try await EditContext.$current.withValue(agent) { try await call("look.update", ["id": .string(look.raw), "saturation": .number(12)]) }
+            _ = await until { self.project?.looks.first { $0.id == look }?.saturation == 12 }
+            // The agent's color with the one that is held.
+            var mixed = project?.looks.first { $0.id == look }
+            if let f = seenNumber("exposure.value"), what.hasPrefix("exposure") { mixed?.exposure = f.value }
+            let both = mixed.map { LookUniforms($0) }
+            await pause(0.5)
+            let still = now(), keeps = window?.firstResponder === keyboard, picture = previewShown == shown && !lost && table() == both
+            post(key: 53)
+            _ = await until { self.heldNow == nil && view.drag == nil }
+            hand(.leftMouseUp, at, in: v)
+            await pause(0.3)
+            let n = await steps() - before
+            check("an agent's edits while \(what) is held leave its value, its picture and the keyboard alone", still == was && keeps && picture && n == 3,
+                  "\(was) then \(still), keyboard \(keeps), picture \(picture) (lost with the first \(lost), a still \(previewShown)), \(n) steps")
+            view.exitSpecialMode()
+            _ = try await call("look.update", ["id": .string(look.raw), "saturation": .number(0)])
+        }
+        _ = try await call("clip.setAudio", ["ids": .array([.string(other.id.raw)]), "gainDB": .number(other.gainDB)])
+        _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
     }
 
     // MARK: the drawer
