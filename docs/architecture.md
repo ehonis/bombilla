@@ -1127,6 +1127,9 @@ window, or when the person allowed it.
 - A track held by its name passes another once it covers half of it, counted from
   where the tracks were when it was taken, so tracks of unequal height do not
   flicker. Pictures stay above sound, and the main track is not held.
+- The ruler and marker lane stay at the visible top while tracks scroll. Their
+  drawings and hit targets share that origin. Labels leave four points around
+  the playhead cap and range grips. Track names and buttons stay centered together.
 - **The marked range stays** until Escape (with nothing selected), ⌥X or a new one.
   It used to go with any click, which is no use for a mark that is set to work
   with. An in mark alone reaches to the end of the film. Where a mark and the

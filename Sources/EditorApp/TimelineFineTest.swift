@@ -89,7 +89,7 @@ extension MainWindowController {
         d.go(by: 0, 0, .control)
         check("  one side again without ⌘", await until { self.playerView.pair.says == nil && self.previewShown }, "")
         let frames = Int((0.5 / frame.seconds).rounded())
-        check("a trim speaks of seconds, frames and footage left", timeline.plan?.label == "+0.50 s  +\(frames) frames" && timeline.plan?.note.contains("4.50 s long") == true && timeline.plan?.note.contains("footage left") == true, "\(timeline.plan?.label ?? "") \(timeline.plan?.note ?? "")")
+        check("a trim speaks of seconds, frames and footage left", timeline.plan?.label == "Ripple +0.50 s  +\(frames) frames" && timeline.plan?.note.contains("4.50 s long") == true && timeline.plan?.note.contains("footage left") == true, "\(timeline.plan?.label ?? "") \(timeline.plan?.note ?? "")")
         d.cancel()
 
         // , and .
@@ -168,6 +168,8 @@ extension MainWindowController {
         }
         _ = handleKey("cmd+z")
         _ = await until { let p = await self.currentProject(); return p?.tracks == start.tracks && self.timeline.project?.tracks == start.tracks }
+
+        try await testPinnedRuler(check)
 
         // The marks.
         func marks() -> [Double] { timeline.markedRange.map { [$0.start.seconds, $0.end.seconds] } ?? [] }

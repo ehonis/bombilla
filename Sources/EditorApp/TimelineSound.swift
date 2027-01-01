@@ -47,7 +47,7 @@ extension TimelineView {
 
     func soundHandle(at p: CGPoint) -> SoundHandle? {
         // ⌥ picks up a copy wherever the clip is taken.
-        guard p.y >= rulerHeight, tool == .select, !modifiers.contains(.option), let (r, c) = hit(p), !r.track.locked, (try? project?.asset(c.asset))?.info.audio != nil else { return nil }
+        guard p.y >= rulerBottom, tool == .select, !modifiers.contains(.option), let (r, c) = hit(p), !r.track.locked, (try? project?.asset(c.asset))?.info.audio != nil else { return nil }
         let rect = clipRect(c, in: r), area = soundArea(rect, sound: r.track.kind == .audio)
         guard shapes(c, rect) else { return nil }
         let near = [TrimClip.Edge.start, .end].map { e in (e, knob(c, e, rect, area)) }.min { abs($0.1.x - p.x) < abs($1.1.x - p.x) }!

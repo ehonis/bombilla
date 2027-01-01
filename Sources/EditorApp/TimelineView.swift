@@ -102,6 +102,10 @@ final class TimelineView: NSView {
         didSet {
             guard oldValue != playhead else { return }
             playheadChanges += 1
+            // A whole time label may appear or disappear beside the cap.
+            for t in [oldValue, playhead] {
+                setNeedsDisplay(NSRect(x: x(t) - 96, y: rulerTop, width: 192, height: Self.timesHeight))
+            }
             setNeedsDisplay(stripRect(for: oldValue))
             setNeedsDisplay(stripRect(for: playhead))
         }
@@ -507,7 +511,7 @@ final class TimelineView: NSView {
     /// little outside the clip where there is nothing, and shrinks on short
     /// clips so their middle can still be grabbed.
     func edge(at p: CGPoint) -> (Row, Clip, TrimClip.Edge)? {
-        guard tool == .select, p.y >= rulerHeight, p.x >= visibleRect.minX + header, let r = row(atY: p.y), !r.track.locked else { return nil }
+        guard tool == .select, p.y >= rulerBottom, p.x >= visibleRect.minX + header, let r = row(atY: p.y), !r.track.locked else { return nil }
         if let (r, c) = hit(p) {
             let rect = clipRect(c, in: r), zone = min(8, rect.width / 4)
             if p.x - rect.minX < zone { return (r, c, .start) }
@@ -524,7 +528,7 @@ final class TimelineView: NSView {
 
     func hit(_ p: CGPoint) -> (Row, Clip)? {
         // The track names cover the left of the visible area.
-        guard let r = row(atY: p.y), p.x >= visibleRect.minX + header else { return nil }
+        guard p.y >= rulerBottom, let r = row(atY: p.y), p.x >= visibleRect.minX + header else { return nil }
         let t = Time(seconds: Double((p.x - header) / pps))
         guard let i = r.track.clipIndex(containing: t) else { return nil }
         return (r, r.track.clips[i])
@@ -614,15 +618,15 @@ final class TimelineView: NSView {
         mouseInWindow = e.locationInWindow
         dragStarted = false
         drag = nil
-        if p.y >= rulerHeight, p.x < visibleRect.minX + header { return pressHeader(at: p, e) }
+        if p.y >= rulerBottom, p.x < visibleRect.minX + header { return pressHeader(at: p, e) }
         endDrag()
         modifiers = e.modifierFlags
-        if tool == .blade, p.y >= rulerHeight, hit(p) != nil { return cut(at: p) }
+        if tool == .blade, p.y >= rulerBottom, hit(p) != nil { return cut(at: p) }
         beginDrag()
         (scrubbedFrom, markedBefore) = (playhead, markedRange)
         let fine = FineMove(e.modifierFlags)
         let shape = soundHandle(at: p), edge = shape?.fade == nil ? edge(at: p) : nil
-        if let (r, c) = edge.map({ ($0.0, $0.1) }) ?? (p.y >= rulerHeight ? hit(p) : nil) {
+        if let (r, c) = edge.map({ ($0.0, $0.1) }) ?? (p.y >= rulerBottom ? hit(p) : nil) {
             if fine == nil, e.modifierFlags.contains(.shift) {
                 if selection.contains(c.id) { selection.remove(c.id); needsDisplay = true; return }
                 selection.insert(c.id)
@@ -640,7 +644,7 @@ final class TimelineView: NSView {
                 (copying, optionCopies) = (e.modifierFlags.contains(.option), e.modifierFlags.contains(.option))
                 if copying { NSCursor.dragCopy.set() }
             }
-        } else if p.y >= rulerHeight {
+        } else if p.y >= rulerBottom {
             // A click there is told from a box when the mouse comes up.
             drag = .box(from: p, kept: e.modifierFlags.contains(.shift) ? selection : [])
         } else if e.modifierFlags.contains(.option) {
@@ -937,13 +941,16 @@ final class TimelineView: NSView {
         if let l = loop {
             let end = Time.min(l.end, Time.max(p.duration, l.start))
             Theme.you.setFill()
-            NSBezierPath(roundedRect: NSRect(x: x(l.start), y: Self.timesHeight - 3, width: x(end) - x(l.start), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+            NSBezierPath(roundedRect: NSRect(x: x(l.start), y: timesBottom - 3, width: x(end) - x(l.start), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
         }
         drawMarks()
         // Track names stay at the left edge while scrolling.
         Theme.pane.setFill()
         NSRect(x: visible.minX, y: dirty.minY, width: header, height: dirty.height).intersection(dirty).fill()
+        NSGraphicsContext.saveGraphicsState()
+        NSRect(x: visible.minX, y: rulerBottom, width: visible.width, height: max(0, visible.height - rulerHeight)).clip()
         for r in rows where NSRect(x: visible.minX, y: r.y, width: header, height: r.height + 3).intersects(dirty) { drawHeader(r) }
+        NSGraphicsContext.restoreGraphicsState()
         drawPlan()
         drawPlayhead()
         drawAim()
@@ -961,17 +968,17 @@ final class TimelineView: NSView {
         let px = x(playhead).rounded()
         guard px >= visibleRect.minX + header - 1 else { return }
         if playing, !Accessibility.reduceMotion, let glow = NSGradient(colors: [Theme.you.withAlphaComponent(0), Theme.you.withAlphaComponent(0.3), Theme.you.withAlphaComponent(0)]) {
-            glow.draw(in: NSRect(x: px - 11, y: rulerHeight, width: 22, height: bounds.height - rulerHeight), angle: 0)
+            glow.draw(in: NSRect(x: px - 11, y: rulerBottom, width: 22, height: bounds.height - rulerBottom), angle: 0)
         }
         NSColor.black.withAlphaComponent(0.35).setFill()
-        NSRect(x: px - 2, y: rulerHeight, width: 4, height: bounds.height - rulerHeight).fill()
+        NSRect(x: px - 2, y: rulerBottom, width: 4, height: bounds.height - rulerBottom).fill()
         Theme.you.setFill()
-        NSRect(x: px - 1, y: 12, width: 2, height: bounds.height - 12).fill()
+        NSRect(x: px - 1, y: rulerTop + 12, width: 2, height: bounds.height - rulerTop - 12).fill()
         let top = NSBezierPath()
-        top.appendRoundedRect(NSRect(x: px - 6, y: 3, width: 12, height: 11), xRadius: 3.5, yRadius: 3.5)
-        top.move(to: NSPoint(x: px - 5.5, y: 11))
-        top.line(to: NSPoint(x: px, y: 19))
-        top.line(to: NSPoint(x: px + 5.5, y: 11))
+        top.appendRoundedRect(NSRect(x: px - 6, y: rulerTop + 3, width: 12, height: 11), xRadius: 3.5, yRadius: 3.5)
+        top.move(to: NSPoint(x: px - 5.5, y: rulerTop + 11))
+        top.line(to: NSPoint(x: px, y: rulerTop + 19))
+        top.line(to: NSPoint(x: px + 5.5, y: rulerTop + 11))
         top.close()
         top.fill()
     }
@@ -1207,7 +1214,7 @@ final class TimelineView: NSView {
             item("Remove Marker", #selector(menuRemoveMarker(_:)), mk.id.raw)
             return m
         }
-        if p.y < rulerHeight {
+        if p.y < rulerBottom {
             item("Add Marker Here", #selector(menuAddMarker(_:)))
             item("Comment Here…", #selector(menuComment(_:)))
             m.addItem(.separator())

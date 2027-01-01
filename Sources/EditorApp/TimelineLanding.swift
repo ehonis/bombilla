@@ -27,6 +27,7 @@ extension TimelineView {
     /// What is under the mouse. A new track, once shown, stays for the rest of
     /// the drag, so the tracks do not jump back while the mouse goes on.
     func place(atY y: CGFloat) -> Landing.Place {
+        if y < rulerBottom, rulerTop > 0 { return .track(rows.first { $0.y + $0.height > rulerBottom }?.track.id ?? "") }
         for r in rows where y < r.y + r.height + 3 {
             if y < r.y, r.track.id == rows.first?.track.id { return r.track.kind == .audio ? .track(r.track.id) : .above }
             return r.track.id == ids.overlay ? .above : r.track.id == ids.sound ? .below : .track(r.track.id)
@@ -292,10 +293,10 @@ extension TimelineView {
         let held = { (r: Row) in r.track.id == plan.refused || r.track.clips.contains { plan.clips.contains($0.id) } || plan.hand.contains { $0.track == r.track.id } }
         let lands = plan.refused ?? plan.lead.flatMap { id in rows.first { $0.track.clips.contains { $0.id == id } }?.track.id }
         guard let lane = rows.first(where: { $0.track.id == lands }) ?? rows.first(where: held) else {
-            box.origin.y = min(max(seen.minY + 2, box.minY), seen.maxY - box.height - 2)
+            box.origin.y = min(max(rulerBottom + 2, box.minY), seen.maxY - box.height - 2)
             return box
         }
-        let top = max(seen.minY + 2, rulerHeight + 1), bottom = seen.maxY - box.height - 2
+        let top = rulerBottom + 2, bottom = seen.maxY - box.height - 2
         // Over the lane first, then under it, then beside the other tracks.
         let nearest = rows.sorted { (a: Row, b: Row) in abs(a.y - lane.y) < abs(b.y - lane.y) }
         let places = nearest.flatMap { (r: Row) -> [CGFloat] in [r.y - box.height - 7, r.y + r.height + 4] }
@@ -343,9 +344,9 @@ extension TimelineView {
     private func drawGuide(_ px: CGFloat, _ plan: Plan) {
         guard px >= visibleRect.minX + header - 1 else { return }
         NSColor.black.withAlphaComponent(0.4).setFill()
-        NSRect(x: px - 1.75, y: rulerHeight, width: 3.5, height: bounds.height - rulerHeight).fill()
+        NSRect(x: px - 1.75, y: rulerBottom, width: 3.5, height: bounds.height - rulerBottom).fill()
         Theme.text.setFill()
-        NSRect(x: px - 0.75, y: rulerHeight - 6, width: 1.5, height: bounds.height - rulerHeight + 6).fill()
+        NSRect(x: px - 0.75, y: rulerBottom - 6, width: 1.5, height: bounds.height - rulerBottom + 6).fill()
         for r in rows where r.track.clips.contains(where: { plan.clips.contains($0.id) }) {
             for y in [r.y, r.y + r.height - 2.5] { NSBezierPath(roundedRect: NSRect(x: px - 5, y: y, width: 10, height: 2.5), xRadius: 1.25, yRadius: 1.25).fill() }
         }
