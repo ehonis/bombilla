@@ -86,10 +86,10 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
 
     /// What the keys do together with the mouse on the timeline.
     static let mouse: [(group: String, key: String, action: String)] = [
-        ("Drag", "Select the clips a box touches: start where there is nothing"), ("⇧ Drag", "Add to the selection with a box, or take out of it"),
-        ("⌥ Drag", "Drag a copy of the clip: ⌥ before you pick it up"), ("Drag, then ⌥", "Cut in exactly at the mouse; on an edge, the other way to trim"),
-        ("⌘ Drag", "Overwrite in place of making room, or the other way round; on an edge, move the cut"), ("⌃ Drag", "Move freely, without catching on edges"),
-        ("⌥ Drag ruler", "Mark a range"), ("Double-click", "On the volume line: as recorded"), ("⇧ Click", "With the blade: cut every track"), ("Hold B", "The blade until you let go"),
+        ("Drag", "Box: select what it touches"), ("⇧ Drag", "Box: add or take out"), ("⌥ Drag", "Drag a copy of a clip"),
+        ("Drag, then ⌥", "Cut in exactly at the mouse"), ("⌘ Drag", "Overwrite, or make room, for this one"), ("⌃ Drag", "Move without catching on edges"),
+        ("⌥ Drag edge", "Trim the other way"), ("⌘ Drag edge", "Move the cut between two clips"), ("⌥ Drag ruler", "Mark a range"),
+        ("Double-click", "Volume line: as recorded"), ("⇧ Click", "Blade: cut every track"), ("Hold B", "Blade until you let go"),
     ].map { (group: "Mouse", key: $0.0, action: $0.1) }
 
     func reload() {
