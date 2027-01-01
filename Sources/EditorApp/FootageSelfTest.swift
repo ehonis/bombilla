@@ -2,9 +2,38 @@ import AppKit
 import EditorCore
 import EditorKit
 
-/// The self-test's part on footage: a card is read, its clip imported with a
-/// preview, the card goes away and comes back. `movie` is used up.
 extension MainWindowController {
+    /// A fresh timeline and grid have no cached pictures or sound to fall back on.
+    func testCardReaders(_ p: Project, in folder: URL, _ check: (String, Bool, String) -> Void) async throws {
+        guard var movie = p.media.first, movie.info.audio != nil else { return }
+        let link = folder.appendingPathComponent("card.mov")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: movie.path))
+        defer { try? FileManager.default.removeItem(at: link) }
+        movie.path = link.path
+        var sound = movie, film = p
+        sound.id = "sound"
+        sound.info.video = nil
+        film.media = [movie]
+        let cut = TimelineView(frame: .zero), browser = FootageBrowser()
+        browser.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
+        window?.contentView?.addSubview(browser)
+        defer { browser.removeFromSuperview() }
+        browser.layoutSubtreeIfNeeded()
+        let grid = browser.grid
+        Disks.leaving(link.path)
+        cut.setProject(film)
+        grid.display([movie, sound].map { FootageItem(asset: $0, local: link.path) }, reset: true)
+        let skipped = await until { !cut.loading.contains(movie.id) }
+        let blank = cut.waveforms[movie.id] == nil && grid.tiles[0]?.image == nil && grid.tiles[1]?.samples == nil
+        Disks.stayed(link.path)
+        cut.lookAgain()
+        grid.lookAgain()
+        let restored = await until(10) { cut.waveforms[movie.id] != nil && grid.tiles[0]?.image != nil && grid.tiles[1]?.samples != nil }
+        check("after a refused eject the timeline and footage tiles fill in without an edit", skipped && blank && restored, "skipped \(skipped), blank \(blank), restored \(restored)")
+    }
+
+    /// The self-test's part on footage: a card is read, its clip imported with a
+    /// preview, the card goes away and comes back. `movie` is used up.
     func testFootage(_ movie: URL, _ check: (String, Bool, String) -> Void) async throws {
         let fm = FileManager.default, top = fm.temporaryDirectory.appendingPathComponent("bombilla-uitest-card-\(UUID().uuidString)")
         let card = top.appendingPathComponent("CARD"), away = top.appendingPathComponent("AWAY")

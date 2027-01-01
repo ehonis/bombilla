@@ -111,6 +111,11 @@ final class ClipStrip: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
+    func lookAgain() {
+        films.lookAgain()
+        update()
+    }
+
     func update() {
         let p = owner.project, package = owner.window?.representedURL
         let main = p?.tracks.first { $0.kind == .main }?.clips ?? []

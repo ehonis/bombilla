@@ -104,6 +104,15 @@ import VideoToolbox
         return root
     }
 
+    @Test func leavingFilesAreNotListedAsBroken() async throws {
+        let folder = try Self.card(), clip = folder.appendingPathComponent("DCIM/clip.mov")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data().write(to: clip)
+        Disks.leaving(folder.path)
+        defer { Disks.stayed(folder.path) }
+        await #expect(throws: CancellationError.self) { try await Footage.read(clip, .video) }
+    }
+
     @Test func anUnreadableFolderIsNotAnEmptyCard() async throws {
         let folder = try Self.card(), fm = FileManager.default
         defer {

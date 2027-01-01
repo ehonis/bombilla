@@ -110,15 +110,23 @@ final class FootageGrid: NSView, NSDraggingSource {
             tile.frame = rect(i)
             tiles[i] = tile
             addSubview(tile)
-            guard item.sound, let path = item.local else { continue }
-            sounds[i] = Task { [weak tile] in
-                let levels = try? await AnalysisTools.levels.envelope(for: item.asset, reading: path)
-                guard !Task.isCancelled else { return }
-                tile?.samples = levels?.peakDB
-                tile?.needsDisplay = true
-            }
+            sound(i, tile)
         }
         pictures()
+    }
+
+    private func sound(_ i: Int, _ tile: FootageTile) {
+        let item = tile.item
+        guard item.sound, tile.samples == nil, let path = item.local else { return }
+        sounds.removeValue(forKey: i)?.cancel()
+        guard !Disks.isLeaving(path) else { return }
+        sounds[i] = Task { [weak self, weak tile] in
+            let levels = try? await AnalysisTools.levels.envelope(for: item.asset, reading: path)
+            guard !Task.isCancelled else { return }
+            self?.sounds[i] = nil
+            tile?.samples = levels?.peakDB
+            tile?.needsDisplay = true
+        }
     }
 
     private func pictures() {
@@ -155,7 +163,9 @@ final class FootageGrid: NSView, NSDraggingSource {
 
     func lookAgain() {
         films.lookAgain()
-        if let tile = hovered, let f = tile.fraction, let path = tile.item.local, !tile.item.sound {
+        pictures()
+        for (i, tile) in tiles { sound(i, tile) }
+        if let tile = hovered, let f = tile.fraction, let path = tile.item.local, !tile.item.sound, !Disks.isLeaving(path) {
             scrub.stop()
             scrub.show(tile, at: f * tile.item.length, path: path)
         }

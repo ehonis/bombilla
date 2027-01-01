@@ -45,12 +45,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if leaving {
                 window.mediaPanel.browser.grid.letGo()
-                window.footagePlace.card.browser.grid.letGo()
+                window.footagePlace.card.letGo()
                 await AnalysisTools.levels.letGo()
                 await runtime.player.reopen()
             } else { await runtime.player.rebuild() }
+            window.timeline.lookAgain()
+            window.colorPlace.strip.lookAgain()
+            window.mediaPanel.browser.grid.lookAgain()
             window.mediaPanel.lookAgain()
-            if !leaving { window.footagePlace.card.reload() }
+            if leaving { window.footagePlace.card.browser.grid.lookAgain() }
+            else { window.footagePlace.card.reload() }
         }
         Task { await window.followSessions() }
         Task { await window.followLayers() }

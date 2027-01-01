@@ -44,7 +44,7 @@ final class CardView: NSView {
     private(set) var place: Source?
     private(set) var rows: [Row] = []
     private(set) var ticked: Set<String> = []
-    private var listing: Task<Void, Never>?
+    private(set) var listing: Task<Void, Never>?
     var discovery: Task<Void, Never>?
     var asleep = Set<String>()
     private var projectID: EntityID?
@@ -190,6 +190,13 @@ final class CardView: NSView {
         refresh()
     }
 
+    func letGo() {
+        browser.grid.letGo()
+        guard let listing, let place, place.mac == nil, Disks.isLeaving(place.path) else { return }
+        listing.cancel()
+        message("eject", "Ejecting \(place.title)…", "")
+    }
+
     func open(_ p: Source) {
         guard !busy else { return }
         outcome.stringValue = ""
@@ -210,9 +217,12 @@ final class CardView: NSView {
             do {
                 let r = try await tool.call(mainWindow.runtime.editor, arguments: .object(p.mac.map { ["path": .string(p.path), "on": .string($0)] } ?? ["path": .string(p.path)]))
                 guard !Task.isCancelled else { return }
+                listing = nil
                 fill(r, p)
             } catch {
                 guard !Task.isCancelled else { return }
+                if p.mac == nil, Disks.isLeaving(p.path) { return letGo() }
+                listing = nil
                 let remote = p.mac != nil && asleep.contains(p.mac ?? "")
                 let reason = ((error as? EditorError)?.message ?? error.localizedDescription).replacingOccurrences(of: p.path, with: p.title)
                 message(p.symbol, remote ? "Mac asleep or offline" : "Can’t read this source",

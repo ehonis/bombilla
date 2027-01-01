@@ -118,7 +118,7 @@ final class Filmstrips {
     }
 
     /// Forgets files that may have changed or come back.
-    func lookAgain() { blank = [] }
+    func lookAgain() { stop(); blank = [] }
 
     nonisolated private static func still(_ url: URL) -> CGImage? {
         guard let s = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }

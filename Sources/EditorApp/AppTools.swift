@@ -399,6 +399,7 @@ extension MainWindowController {
             let ov = EntityID(ovR["applied"]?.arrayValue?.first?["args"]?["id"]?.stringValue ?? "")
             let o1 = try await add(ov, 10, 30, 3)
             _ = await until { self.project?.tracks.count == 2 && self.project?.tracks.last?.clips.count == 1 }
+            if let project { try await testCardReaders(project, in: dir, check) }
             timeline.pixelsPerSecond = 60
             timeline.scrollView?.contentView.scroll(to: .zero)
             let pps = Double(timeline.pixelsPerSecond)

@@ -31,6 +31,7 @@ enum AudioReader {
         out.audioMix = audioMix
         out.audioTimePitchAlgorithm = .spectral
         reader.add(out)
+        try Task.checkCancellation()
         guard reader.startReading() else { throw reader.error ?? EditorError(.io, "cannot read sound") }
         var buf = [Float]()
         while let sb = out.copyNextSampleBuffer(), let bb = CMSampleBufferGetDataBuffer(sb) {

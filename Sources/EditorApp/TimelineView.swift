@@ -60,8 +60,9 @@ final class TimelineView: NSView {
     /// The mouse over the timeline, in the window, with no button down.
     var hovering: NSPoint?
     /// Sound levels per media file (dB per 10 ms), loaded in the background.
-    private var waveforms: [EntityID: [Float]] = [:]
-    private var loading = Set<EntityID>()
+    private(set) var waveforms: [EntityID: [Float]] = [:]
+    private(set) var loading = Set<EntityID>()
+    private var diskChange = 0
     /// Open comments where they are now.
     private(set) var comments: [(comment: Comment, range: TimeRange)] = []
     /// The render a layer's sound levels were read from.
@@ -368,19 +369,35 @@ final class TimelineView: NSView {
 
     private var finding: Task<Void, Never>?
 
+    func lookAgain() {
+        diskChange += 1
+        films.lookAgain()
+        findFilms()
+        loadWaveforms()
+        needsDisplay = true
+    }
+
     func loadWaveforms() {
         guard let p = project else { return }
         let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) } + (drop?.items.map(\.asset.id) ?? [])), package = owner?.window?.representedURL
         for a in p.media where used.contains(a.id) && a.layer != nil && a.info.audio != nil { loadLayerSound(a, in: p) }
         for a in p.media where a.layer == nil && used.contains(a.id) && a.info.audio != nil && waveforms[a.id] == nil && !loading.contains(a.id) {
-            loading.insert(a.id)
-            Task { [weak self] in
-                let file = try? await MediaReads.files.run { a.here(package: package) }
-                let e = try? await AnalysisTools.levels.envelope(for: file ?? a)
-                await MainActor.run {
-                    self?.loading.remove(a.id)
-                    if let e { self?.waveforms[a.id] = e.rmsDB; self?.needsDisplay = true }
-                }
+            loadWaveform(a, package: package)
+        }
+    }
+
+    private func loadWaveform(_ a: MediaAsset, package: URL?) {
+        loading.insert(a.id)
+        let change = diskChange
+        Task { [weak self] in
+            let file = try? await MediaReads.files.run { a.here(package: package) }
+            let e = try? await AnalysisTools.levels.envelope(for: file ?? a)
+            guard let self else { return }
+            loading.remove(a.id)
+            if let e { waveforms[a.id] = e.rmsDB; needsDisplay = true }
+            else if change != diskChange, project?.media.contains(a) == true {
+                // The disk changed while this id was still in loading. Retry once for that change.
+                loadWaveform(a, package: owner?.window?.representedURL)
             }
         }
     }
