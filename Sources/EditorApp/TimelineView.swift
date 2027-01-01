@@ -406,9 +406,9 @@ final class TimelineView: NSView {
             guard let self else { return }
             loading.remove(a.id)
             if let e { waveforms[a.id] = e.rmsDB; needsDisplay = true }
-            else if change != diskChange, project?.media.contains(a) == true {
+            else if change != diskChange, let current = project?.media.first(where: { $0.id == a.id }) {
                 // The disk changed while this id was still in loading. Retry once for that change.
-                loadWaveform(a, package: owner?.window?.representedURL)
+                loadWaveform(current, package: owner?.window?.representedURL)
             }
         }
     }

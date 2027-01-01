@@ -50,9 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await AnalysisTools.levels.letGo()
                 await runtime.player.reopen()
             } else { await runtime.player.rebuild() }
-            window.timeline.lookAgain()
+            Self.refreshReaders(window.timeline, window.mediaPanel.browser.grid)
             window.colorPlace.strip.lookAgain()
-            window.mediaPanel.browser.grid.lookAgain()
             window.mediaPanel.lookAgain()
             if leaving { window.footagePlace.card.browser.grid.lookAgain() }
             else {
@@ -338,6 +337,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if sender is NSMenuItem, posting.page == .post, posting.draft == nil { posting.new() }
         window.sharePlace.show(posting.page)
         window.go(to: .share, tab: sender is NSMenuItem ? "Post" : posting.page.rawValue)
+    }
+
+    static func refreshReaders(_ timeline: TimelineView, _ grid: FootageGrid) {
+        timeline.lookAgain()
+        grid.lookAgain()
     }
 
     @objc func showHistory(_ sender: Any?) {

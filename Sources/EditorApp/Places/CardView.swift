@@ -45,6 +45,7 @@ final class CardView: NSView {
     private(set) var rows: [Row] = []
     private(set) var ticked: Set<String> = []
     private(set) var listing: Task<Void, Never>?
+    private(set) var ejecting = false
     var discovery: Task<Void, Never>?
     var asleep = Set<String>()
     private var projectID: EntityID?
@@ -194,11 +195,20 @@ final class CardView: NSView {
         browser.grid.letGo()
         guard let listing, let place, place.mac == nil, Disks.isLeaving(place.path) else { return }
         listing.cancel()
-        message("eject", "Ejecting \(place.title)…", "")
+        showEject(place)
     }
 
-    func open(_ p: Source) {
+    private func showEject(_ source: Source) {
+        listing = nil
+        ejecting = true
+        message("eject", "Ejecting \(source.title)…", "")
+    }
+
+    func open(_ source: Source) {
         guard !busy else { return }
+        var p = source
+        if p.mac == nil { p.path = (p.path as NSString).expandingTildeInPath }
+        ejecting = false
         outcome.stringValue = ""
         listing?.cancel()
         offlineMac = nil
@@ -211,6 +221,7 @@ final class CardView: NSView {
         browser.grid.picked = []
         sidebar()
         heading?.numbers = p.title
+        if p.mac == nil, Disks.isLeaving(p.path) { return showEject(p) }
         message("", "Reading \(p.title)…", "Looking for video, sound and pictures.")
         listing = Task { [weak self] in
             guard let self, let mainWindow, let tool = mainWindow.runtime.tool("footage.list") else { return }

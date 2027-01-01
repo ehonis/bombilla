@@ -26,10 +26,22 @@ extension MainWindowController {
         let skipped = await until { !cut.loading.contains(movie.id) }
         let blank = cut.waveforms[movie.id] == nil && grid.tiles[0]?.image == nil && grid.tiles[1]?.samples == nil
         Disks.stayed(link.path)
-        cut.lookAgain()
-        grid.lookAgain()
+        AppDelegate.refreshReaders(cut, grid)
         let restored = await until(10) { cut.waveforms[movie.id] != nil && grid.tiles[0]?.image != nil && grid.tiles[1]?.samples != nil }
         check("after a refused eject the timeline and footage tiles fill in without an edit", skipped && blank && restored, "skipped \(skipped), blank \(blank), restored \(restored)")
+
+        // Before the missing file's read comes back, the same asset is
+        // marked and its disk is back.
+        let retry = TimelineView(frame: .zero)
+        var offline = film
+        offline.media[0].path = link.path + ".gone"
+        offline.media[0].fingerprint += "-offline"
+        retry.setProject(offline)
+        film.media[0].marks = TimeRange(start: .zero, duration: Time(seconds: 1))
+        retry.setProject(film)
+        retry.lookAgain()
+        let returned = await until(10) { retry.waveforms[movie.id] != nil }
+        check("A disk change retries a waveform even when marks changed during the read", returned, "")
     }
 
     /// The self-test's part on footage: a card is read, its clip imported with a
@@ -45,7 +57,11 @@ extension MainWindowController {
         go(to: .footage)
         defer { go(to: .edit) }
         let w = footagePlace.card
+        Disks.leaving(card.path)
         w.open(.init(title: "Card", path: card.path, symbol: "folder"))
+        check("Opening an ejecting folder waits without starting a reader", w.ejecting && w.listing == nil, "")
+        Disks.stayed(card.path)
+        w.reload()
         var ok = await until(10) { w.rows.count == 3 }
         check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 2, "\(w.rows)")
         w.browser.search.stringValue = "0001"
