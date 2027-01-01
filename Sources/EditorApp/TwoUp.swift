@@ -82,7 +82,8 @@ final class TwoUp {
                 film = (p, built)
             }
             guard let b = film?.built else { return nil }
-            return try? await FrameCapture.timelineFrame(b, at: Time.max(.zero, Time.min(s.at, b.duration - b.frameRate.frameDuration)), maxWidth: width)
+            // Past its end there is none: its last frame may be one of another clip.
+            return try? await FrameCapture.timelineFrame(b, at: s.at, maxWidth: width)
         }
         guard let c = s.clip else { return nil }
         if solos[c.id]?.source != c.sourceStart {
