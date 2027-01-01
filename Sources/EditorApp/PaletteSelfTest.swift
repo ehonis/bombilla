@@ -27,6 +27,8 @@ extension MainWindowController {
             timeline.pixelsPerSecond = before
         }
         func find(_ word: String) async -> Bool {
+            // Another app can take the keyboard between searches.
+            comeForward()
             press(40, "k", .command)
             for c in word { press(c == " " ? 49 : 0, String(c), []) }
             return await until { self.palette?.field.stringValue == word && self.palette?.ready == true }
