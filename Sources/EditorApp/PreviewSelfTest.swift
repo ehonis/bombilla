@@ -14,25 +14,25 @@ extension MainWindowController {
         return image?.dataProvider?.data as Data?
     }
 
-    private func slider(_ key: String, in panel: NSView) -> TrackSlider? {
+    func slider(_ key: String, in panel: NSView) -> TrackSlider? {
         panel.allSubviews.lazy.compactMap { $0 as? TrackSlider }.first { $0.identifier?.rawValue == key }
     }
 
-    private func number(_ key: String, in panel: NSView) -> ScrubNumberField? {
+    func number(_ key: String, in panel: NSView) -> ScrubNumberField? {
         panel.allSubviews.lazy.compactMap { $0 as? ScrubNumberField }.first { $0.key == key + ".value" }
     }
 
-    private func knob(_ s: TrackSlider) -> NSPoint {
+    func knob(_ s: TrackSlider) -> NSPoint {
         let r = (s.cell as? TrackSliderCell)?.knobRect(flipped: s.isFlipped) ?? .zero
         return NSPoint(x: r.midX, y: r.midY)
     }
 
     /// Takes the knob and moves it, without letting go. Returns where the mouse is.
-    private func pull(_ s: TrackSlider, by dx: CGFloat) async -> NSPoint {
+    func pull(_ s: TrackSlider, by dx: CGFloat) async -> NSPoint {
         let from = knob(s)
-        s.mouseDown(with: mouse(.leftMouseDown, from, in: s))
+        hand(.leftMouseDown, from, in: s)
         for k in 1...4 {
-            s.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: from.x + dx * CGFloat(k) / 4, y: from.y), in: s))
+            hand(.leftMouseDragged, NSPoint(x: from.x + dx * CGFloat(k) / 4, y: from.y), in: s)
             await pause(0.03)
         }
         return NSPoint(x: from.x + dx, y: from.y)
@@ -41,11 +41,11 @@ extension MainWindowController {
     /// Drags a number out and, with `back`, to where it began.
     private func pull(_ f: ScrubNumberField, back: Bool, midway: () async -> Void = {}) async {
         let p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
-        f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
-        for x in [5, 10, 15, 20] { f.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: p.x + CGFloat(x), y: p.y), in: f)) }
+        hand(.leftMouseDown, p, in: f)
+        for x in [5, 10, 15, 20] { hand(.leftMouseDragged, NSPoint(x: p.x + CGFloat(x), y: p.y), in: f) }
         await midway()
-        if back { for x in [15, 10, 5, 0] { f.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: p.x + CGFloat(x), y: p.y), in: f)) } }
-        f.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: p.x + (back ? 0 : 20), y: p.y), in: f))
+        if back { for x in [15, 10, 5, 0] { hand(.leftMouseDragged, NSPoint(x: p.x + CGFloat(x), y: p.y), in: f) } }
+        hand(.leftMouseUp, NSPoint(x: p.x + (back ? 0 : 20), y: p.y), in: f)
     }
 
     // MARK: values that go straight into the player's table
@@ -81,7 +81,7 @@ extension MainWindowController {
         window?.makeFirstResponder(s)
         post(key: 53)
         _ = await until { s.isFinal }
-        s.mouseUp(with: mouse(.leftMouseUp, at, in: s))
+        hand(.leftMouseUp, at, in: s)
         await over("Escape in a color slider's drag", seen, before)
 
         before = await steps()
@@ -93,12 +93,12 @@ extension MainWindowController {
         curve.layoutSubtreeIfNeeded()
         before = await steps()
         window?.makeFirstResponder(curve)
-        curve.mouseDown(with: mouse(.leftMouseDown, curve.place([0.5, 0.5]), in: curve))
-        for y in [0.6, 0.75, 0.9] { curve.mouseDragged(with: mouse(.leftMouseDragged, curve.place([0.5, y]), in: curve)) }
+        hand(.leftMouseDown, curve.place([0.5, 0.5]), in: curve)
+        for y in [0.6, 0.75, 0.9] { hand(.leftMouseDragged, curve.place([0.5, y]), in: curve) }
         seen = await until { table() != stored }
         post(key: 53)
         _ = await until { !curve.isDragging }
-        curve.mouseUp(with: mouse(.leftMouseUp, curve.place([0.5, 0.9]), in: curve))
+        hand(.leftMouseUp, curve.place([0.5, 0.9]), in: curve)
         await over("Escape in a curve's drag", seen, before)
         inspector.showTab("Adjust")
 
@@ -122,12 +122,12 @@ extension MainWindowController {
         before = await steps()
         if let o = outline() {
             let p = NSPoint(x: (o.corners[0].x + o.corners[2].x) / 2, y: (o.corners[0].y + o.corners[2].y) / 2)
-            view.mouseDown(with: mouse(.leftMouseDown, p, in: view))
-            for d in [10, 20, 30] { view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: p.x + CGFloat(d), y: p.y), in: view)) }
+            hand(.leftMouseDown, p, in: view)
+            for d in [10, 20, 30] { hand(.leftMouseDragged, NSPoint(x: p.x + CGFloat(d), y: p.y), in: view) }
             seen = await until { box() != there }
             post(key: 53)
             let back = await until { view.drag == nil && box() == there }
-            view.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: p.x + 30, y: p.y), in: view))
+            hand(.leftMouseUp, NSPoint(x: p.x + 30, y: p.y), in: view)
             await pause(0.5)
             let n = await steps() - before
             check("Escape in a box's drag: the player shows it where it is stored", seen && back && box() == there && n == 0, "seen \(seen), back \(back), \(n) steps")
@@ -141,7 +141,7 @@ extension MainWindowController {
         at = await pull(s, by: 60)
         seen = await until { table() != stored }
         let dragged = table()
-        s.mouseUp(with: mouse(.leftMouseUp, at, in: s))
+        hand(.leftMouseUp, at, in: s)
         var flashes = 0
         let end = Date().addingTimeInterval(1)
         while Date() < end {
@@ -172,10 +172,10 @@ extension MainWindowController {
                 let first = await stored()
                 var before = await steps()
                 let p = knob(s)
-                s.mouseDown(with: mouse(.leftMouseDown, p, in: s))
-                s.mouseUp(with: mouse(.leftMouseUp, p, in: s))
-                s.mouseDown(with: mouse(.leftMouseDown, p, in: s, clicks: 2))
-                s.mouseUp(with: mouse(.leftMouseUp, p, in: s, clicks: 2))
+                hand(.leftMouseDown, p, in: s)
+                hand(.leftMouseUp, p, in: s)
+                hand(.leftMouseDown, p, in: s, clicks: 2)
+                hand(.leftMouseUp, p, in: s, clicks: 2)
                 await pause(0.5)
                 let click = await steps() - before
                 var seen = false
@@ -186,7 +186,7 @@ extension MainWindowController {
                 window?.makeFirstResponder(s)
                 post(key: 53)
                 _ = await until { s.isFinal }
-                s.mouseUp(with: mouse(.leftMouseUp, at, in: s))
+                hand(.leftMouseUp, at, in: s)
                 await pause(0.5)
                 let escape = await steps() - before - click - scrub, gone = await until { !self.previewShown }
                 let kept = await stored() == first
@@ -347,13 +347,12 @@ extension MainWindowController {
             let n = await steps()
             guard let c = view.outlines.first(where: { $0.part == .clip })?.corners ?? view.clip?.mask.map({ view.maskGeometry($0).corners }), c.count == 4 else { wrong.append("\(mode): nothing to hold"); continue }
             let p = mode == .crop ? NSPoint(x: c[0].x, y: (c[0].y + c[3].y) / 2) : NSPoint(x: (c[0].x + c[2].x) / 2, y: (c[0].y + c[2].y) / 2)
-            view.mouseDown(with: mouse(.leftMouseDown, p, in: view))
-            for d in [10, 20, 30] { view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: p.x + CGFloat(d), y: p.y + CGFloat(d)), in: view)) }
+            hand(.leftMouseDown, p, in: view)
+            for d in [10, 20, 30] { hand(.leftMouseDragged, NSPoint(x: p.x + CGFloat(d), y: p.y + CGFloat(d)), in: view) }
             if view.drag?.moved != true { wrong.append("\(mode): not held") }
-            let up = mouse(.leftMouseUp, NSPoint(x: p.x + 30, y: p.y + 30), in: view)
             go(to: .color)
             if view.mode != .transform || view.drag != nil || !view.isHidden || stage.handles { wrong.append("\(mode): still on") }
-            view.mouseUp(with: up)
+            hand(.leftMouseUp, NSPoint(x: p.x + 30, y: p.y + 30), in: view)
             await pause(0.5)
             if !(await until { !self.previewShown }) { wrong.append("\(mode): its picture stays") }
             if await steps() != n { wrong.append("\(mode): \(await steps() - n) steps") }

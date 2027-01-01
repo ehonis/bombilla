@@ -4,7 +4,7 @@ import EditorKit
 import MediaEngine
 
 /// The self-test's part on the inspector's controls, worked as a person does:
-/// text goes through the real field editor, keys through the window's queue,
+/// text goes through the real field editor, keys and the mouse through the window,
 /// drags in small steps. Whatever is set is one undo step, and only one.
 /// A control that is missing fails its check.
 extension MainWindowController {
@@ -21,6 +21,30 @@ extension MainWindowController {
     func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in v: NSView, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: v.convert(p, to: nil), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                            windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+    }
+
+    /// Where the mouse is in the window: a control can be gone from it before the button is let go.
+    private static var mouseAt = NSPoint.zero
+
+    /// Gives the window an event of the mouse, as the system does. Who gets it, and what a
+    /// press does to the keyboard first, is the window's to say, and part of what is checked.
+    func hand(_ type: NSEvent.EventType, _ p: NSPoint, in v: NSView, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1) {
+        if type == .leftMouseDown, v.enclosingScrollView != nil {
+            v.scrollToVisible(v.bounds)
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }
+        if v.window != nil { Self.mouseAt = v.convert(p, to: nil) }
+        let at = Self.mouseAt, number = window?.windowNumber ?? 0
+        @Sendable func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: at, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: number, context: nil, eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1)!
+        }
+        // Text that gets a press waits for the release before it returns. Where it
+        // should not have got one, the check fails instead of waiting for good.
+        let rescue = Timer(timeInterval: 1, repeats: false) { _ in MainActor.assumeIsolated { NSApp.postEvent(event(.leftMouseUp), atStart: false) } }
+        if type == .leftMouseDown { RunLoop.main.add(rescue, forMode: .common) }
+        window?.sendEvent(event(type))
+        rescue.invalidate()
     }
 
     func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
@@ -44,14 +68,13 @@ extension MainWindowController {
         let before = await steps()
         guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
         let p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
-        let up = mouse(.leftMouseUp, p, in: f)
         if f.isEditingText {
             // The text itself then waits for the mouse-up, and only looks for it in the queue.
-            NSApp.postEvent(up, atStart: false)
-            f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
+            NSApp.postEvent(mouse(.leftMouseUp, p, in: f), atStart: false)
+            hand(.leftMouseDown, p, in: f)
         } else {
-            f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
-            f.mouseUp(with: up)
+            hand(.leftMouseDown, p, in: f)
+            hand(.leftMouseUp, p, in: f)
         }
         guard let editor = window?.firstResponder as? NSTextView, editor.delegate === f else { return nil }
         editor.selectAll(nil)
@@ -66,15 +89,15 @@ extension MainWindowController {
     private func scrub(_ key: String, by dx: Int) async -> Int? {
         let before = await steps()
         guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
-        // A number being typed in selects text instead, and waits for a mouse-up.
+        // In a number being typed in a drag selects text, and waits for a mouse-up.
         if f.isEditingText { window?.makeFirstResponder(nil) }
         let p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
-        f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
+        hand(.leftMouseDown, p, in: f)
         for i in 1...dx {
-            f.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: p.x + CGFloat(i), y: p.y), in: f))
+            hand(.leftMouseDragged, NSPoint(x: p.x + CGFloat(i), y: p.y), in: f)
             if i % 5 == 0 { await pause(0.02) }
         }
-        f.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: p.x + CGFloat(dx), y: p.y), in: f))
+        hand(.leftMouseUp, NSPoint(x: p.x + CGFloat(dx), y: p.y), in: f)
         _ = await until { await self.steps() != before }
         await pause(0.4)
         return await steps() - before
@@ -86,6 +109,7 @@ extension MainWindowController {
         let t = main.start + Time(seconds: min(0.5, main.duration.seconds / 2)).snapped(to: .fps30)
         _ = try await call("player.seek", ["time": .number(t.seconds)])
         _ = await until { self.timeline.playhead == t }
+        NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         try await testNumbers(main, ids, check)
         try await testControlKeys(main, ids, check)
@@ -95,6 +119,7 @@ extension MainWindowController {
         try await testOutOfView(main, ids, check)
         try await testEscapeOnTimeline(main, ids, check)
         try await testPicturePlaces(main, ids, check)
+        try await testGestures(main, ids, check)
         _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
         playerView.overlay.exitSpecialMode()
         timeline.select([])
@@ -184,9 +209,9 @@ extension MainWindowController {
         func points() -> Int { inspector.shownLook?.curves["all"]?.count ?? 0 }
         let start = curve.place([0.5, 0.5])
         window?.makeFirstResponder(curve)
-        curve.mouseDown(with: mouse(.leftMouseDown, start, in: curve))
-        for y in [0.54, 0.58, 0.62] { curve.mouseDragged(with: mouse(.leftMouseDragged, curve.place([0.5, y]), in: curve)) }
-        curve.mouseUp(with: mouse(.leftMouseUp, curve.place([0.5, 0.62]), in: curve))
+        hand(.leftMouseDown, start, in: curve)
+        for y in [0.54, 0.58, 0.62] { hand(.leftMouseDragged, curve.place([0.5, y]), in: curve) }
+        hand(.leftMouseUp, curve.place([0.5, 0.62]), in: curve)
         let drawn = await until { points() == 3 }
         let clips = await currentProject()?.tracks.flatMap(\.clips).count
         post(key: 51)
@@ -226,11 +251,11 @@ extension MainWindowController {
             let shown = await until { box() != nil && self.previewShown }
             guard view.isCropping, shown, let c = box() else { check("crop on the picture in \(fit)", false, "mode \(view.mode), the whole clip shows \(shown)"); continue }
             let before = await steps(), y = (c[0].y + c[3].y) / 2
-            view.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: c[0].x, y: y), in: view))
+            hand(.leftMouseDown, NSPoint(x: c[0].x, y: y), in: view)
             var off: CGFloat = 0
             // The first two points are a click's.
             for d in stride(from: CGFloat(4), through: 40, by: 2) {
-                view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: c[0].x + d, y: y), in: view))
+                hand(.leftMouseDragged, NSPoint(x: c[0].x + d, y: y), in: view)
                 if Int(d) % 10 == 0 { await pause(0.05) }
                 guard let k = box() else { off = 999; break }
                 off = max(off, abs(k[0].x - c[0].x - d), abs(k[1].x - c[1].x), abs(k[0].y - c[0].y), abs(k[2].y - c[2].y))
@@ -240,13 +265,13 @@ extension MainWindowController {
             window?.makeFirstResponder(view)
             post(key: 53)
             let put = await until { box().map { abs($0[0].x - c[0].x) < 1 } == true }
-            view.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: c[0].x + 40, y: y), in: view))
+            hand(.leftMouseUp, NSPoint(x: c[0].x + 40, y: y), in: view)
             await pause(0.4)
             var n = await steps() - before
             check("Escape in the drag sets nothing and keeps the clip selected", put && n == 0 && view.isCropping && timeline.selection == [main.id], "\(n) steps, box back \(put)")
-            view.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: c[0].x, y: y), in: view))
-            for d in stride(from: CGFloat(4), through: 40, by: 4) { view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: c[0].x + d, y: y), in: view)) }
-            view.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: c[0].x + 40, y: y), in: view))
+            hand(.leftMouseDown, NSPoint(x: c[0].x, y: y), in: view)
+            for d in stride(from: CGFloat(4), through: 40, by: 4) { hand(.leftMouseDragged, NSPoint(x: c[0].x + d, y: y), in: view) }
+            hand(.leftMouseUp, NSPoint(x: c[0].x + 40, y: y), in: view)
             _ = await until { (self.clip(await self.currentProject(), main.id)?.transform.cropLeft ?? 0) > 0 }
             await pause(0.3)
             n = await steps() - before

@@ -1,0 +1,352 @@
+import AppKit
+import EditorCore
+import EditorKit
+import MediaEngine
+
+/// The self-test's part on how a gesture ends. Every press, drag and release is an
+/// event of the window, because who gets it is decided there: a number that is
+/// pressed, a control that has left the window and a pane over the picture were
+/// all right when they were called one by one.
+extension MainWindowController {
+    /// Presses `v` in its middle, a slider at its knob, and moves by `dx` without
+    /// letting go. Returns where the mouse is.
+    @discardableResult
+    private func take(_ v: NSView, by dx: CGFloat) async -> NSPoint {
+        if let curve = v as? CurveEditor {
+            hand(.leftMouseDown, curve.place([0.5, 0.5]), in: curve)
+            for y in [0.6, 0.7, 0.8] { hand(.leftMouseDragged, curve.place([0.5, y]), in: curve) }
+            return curve.place([0.5, 0.8])
+        }
+        // A dial near its edge: from the middle there is no angle.
+        let from = (v as? TrackSlider).map(knob) ?? NSPoint(x: v.bounds.midX, y: v is RotaryDial ? v.bounds.minY + 5 : v.bounds.midY)
+        hand(.leftMouseDown, from, in: v)
+        for k in 1...7 {
+            hand(.leftMouseDragged, NSPoint(x: from.x + dx * CGFloat(k) / 7, y: from.y), in: v)
+            await pause(0.02)
+        }
+        return NSPoint(x: from.x + dx, y: from.y)
+    }
+
+    private var root: NSView { window?.contentView ?? NSView() }
+    private var heldNow: (any DragControl)? { PanelFocus.held(in: root) }
+
+    /// A number that can be seen, by its own name or its slider's with ".value".
+    private func seenNumber(_ key: String) -> ScrubNumberField? {
+        root.allSubviews.lazy.compactMap { $0 as? ScrubNumberField }.first { $0.key == key && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
+    private func typing(in f: ScrubNumberField?) -> NSTextView? {
+        (window?.firstResponder as? NSTextView).flatMap { f != nil && $0.delegate === f ? $0 : nil }
+    }
+
+    /// The key that shows the film without its looks, down or up.
+    private func postCompare(_ type: NSEvent.EventType) {
+        NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
+                         context: nil, characters: "\\", charactersIgnoringModifiers: "\\", isARepeat: false, keyCode: 42).map { NSApp.postEvent($0, atStart: false) }
+    }
+
+    private func takeBack() async throws {
+        let before = await currentProject()
+        _ = try await call("history.undo", [:])
+        _ = await until { self.project != before }
+        await pause(0.3)
+    }
+
+    func testGestures(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        let look = EntityID("look_hand")
+        _ = try await call("look.create", ["id": .string(look.raw), "name": .string("hand"), "exposure": .number(30)])
+        _ = try await call("look.assign", ["look": .string(look.raw), "clips": ids])
+        timeline.select([main.id])
+        _ = await until { self.clip(self.project, main.id)?.look == look && self.lastPanelTarget == [main.id] }
+        try await testDraggedNumbers(main, ids, check)
+        try await testGivenUp(main, ids, check)
+        try await testLeftBehind(main, ids, check)
+        try await testCompareInDrag(look, check)
+        try await testDrawer(main, ids, check)
+        _ = try await call("look.remove", ["id": .string(look.raw)])
+        showTab("Clip")
+    }
+
+    // MARK: numbers
+
+    private func testDraggedNumbers(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        for (tab, key) in [("Clip", "cropLeft"), ("Effects", "position.x"), ("Effects", "scale.value"), ("Color", "exposure.value")] {
+            showTab(tab)
+            if tab == "Color" { inspector.showTab("Adjust") }
+            window?.makeFirstResponder(nil)
+            guard let f = await steady({ self.seenNumber(key) }) else { check("\(key): a number to drag", false, "no such number"); continue }
+            var before = await steps()
+            let was = f.value, pictures = previewCount
+            let at = await take(f, by: 21)
+            let typed = window?.firstResponder is NSText, moved = f.value != was, shown = previewCount > pictures
+            hand(.leftMouseUp, at, in: f)
+            _ = await until { await self.steps() != before }
+            await pause(0.4)
+            var n = await steps() - before
+            check("\(key): a press on the number and a drag show on the picture and are one step", !typed && moved && shown && n == 1 && !(window?.firstResponder is NSText),
+                  "typed in \(typed), moved \(moved), shown \(shown), \(n) steps")
+            if n > 0 { try await takeBack() }
+
+            guard let g = await steady({ self.seenNumber(key) }) else { check("\(key): a number to click", false, "gone"); continue }
+            before = await steps()
+            let p = NSPoint(x: g.bounds.midX, y: g.bounds.midY)
+            hand(.leftMouseDown, p, in: g)
+            let early = g.isEditingText
+            hand(.leftMouseUp, p, in: g)
+            let editor = typing(in: g), all = editor?.selectedRange().length == editor?.string.utf16.count
+            post(key: 48)
+            _ = await until { !g.isEditingText }
+            await pause(0.2)
+            n = await steps() - before
+            let next = (window?.firstResponder as? NSTextView)?.delegate as? ScrubNumberField
+            check("\(key): a click types over it, and Tab goes on", !early && editor != nil && all && n == 0 && !g.isEditingText && (key != "cropLeft" || next?.key == "cropRight"),
+                  "typed in before the release \(early), after it \(editor != nil), all selected \(all), \(n) steps, then at \(next?.key ?? "no number")")
+            window?.makeFirstResponder(nil)
+        }
+
+        // What is half typed in one number is set when another is taken, and that one still drags.
+        showTab("Clip")
+        for drags in [true, false] {
+            window?.makeFirstResponder(nil)
+            guard let left = await steady({ self.seenNumber("cropLeft") }), let top = seenNumber("cropTop") else { check("two numbers", false, "gone"); continue }
+            let before = await steps(), p = NSPoint(x: left.bounds.midX, y: left.bounds.midY)
+            hand(.leftMouseDown, p, in: left)
+            hand(.leftMouseUp, p, in: left)
+            typing(in: left)?.insertText("12", replacementRange: NSRange(location: 0, length: typing(in: left)?.string.utf16.count ?? 0))
+            let at = await take(top, by: drags ? 21 : 0)
+            hand(.leftMouseUp, at, in: top)
+            _ = await until { await self.steps() == before + (drags ? 2 : 1) }
+            await pause(0.6)
+            let n = await steps() - before, tr = clip(await currentProject(), main.id)?.transform, into = typing(in: seenNumber("cropTop")) != nil
+            check("a number half typed is set when another is \(drags ? "dragged" : "clicked")", abs((tr?.cropLeft ?? 0) - 0.12) < 1e-9 && ((tr?.cropTop ?? 0) > 0) == drags && n == (drags ? 2 : 1) && into == !drags,
+                  "\(n) steps, left \(tr?.cropLeft ?? -1), top \(tr?.cropTop ?? -1), typing in the other \(into)")
+            window?.makeFirstResponder(nil)
+            _ = try await call("clip.setTransform", ["ids": ids, "cropLeft": .number(0), "cropTop": .number(0)])
+            _ = await until { self.clip(self.project, main.id)?.transform.cropLeft == 0 }
+        }
+    }
+
+    // MARK: Escape
+
+    private func testGivenUp(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        guard let other = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first(where: { $0.id != main.id }) else { return check("two clips", false, "") }
+        func both() async -> [Clip?] { let p = await currentProject(); return [clip(p, main.id), clip(p, other.id)] }
+        /// Takes a control, gives it up with Escape and lets go; what went wrong, or nil.
+        func escape(_ key: String, _ find: () -> NSView?, meanwhile: () async throws -> Int = { 0 }) async throws -> String? {
+            guard let v = await steady(find) else { return "\(key): no control" }
+            let was = await both(), before = await steps()
+            let at = await take(v, by: 18)
+            let held = heldNow != nil, others = try await meanwhile()
+            post(key: 53)
+            let free = await until { self.heldNow == nil }
+            await pause(0.4)
+            let early = await steps() - before - others
+            hand(.leftMouseUp, at, in: v)
+            await pause(0.4)
+            let n = await steps() - before - others, same = others > 0 ? true : await both() == was, over = await until { !self.previewShown }
+            return held && free && early == 0 && n == 0 && same && over ? nil : "\(key): held \(held), given up \(free), \(early) then \(n) steps, as before \(same), preview over \(over)"
+        }
+        let pair: JSONValue = .array([.string(main.id.raw), .string(other.id.raw)])
+        _ = try await call("clip.setTransform", ["ids": .array([.string(other.id.raw)]), "scale": .number(2), "x": .number(0.3), "rotation": .number(45)])
+        _ = await until { self.clip(self.project, other.id)?.transform.scale == 2 }
+        timeline.select([main.id, other.id])
+        showTab("Effects")
+        _ = await until { Set(self.lastPanelTarget) == [main.id, other.id] }
+        var wrong: [String] = []
+        for key in ["scale", "rotation", "position", "scale.value", "position.x"] {
+            if let w = try await escape(key, { self.effectsPanel.controls[key] ?? self.seenNumber(key) }) { wrong.append(w) }
+        }
+        let dash = await until { self.seenNumber("scale.value")?.isMixed == true }
+        check("Escape in a drag over clips that differ leaves each as it was, also after the release", wrong.isEmpty && dash, "\(wrong.joined(separator: "; ")) dash \(dash)")
+
+        timeline.select([main.id])
+        _ = try await call("clip.setTransform", ["ids": pair, "scale": .number(1), "x": .number(0.5), "rotation": .number(0)])
+        _ = try await call("clip.setKeyframes", ["clip": .string(main.id.raw), "property": .string("scale"),
+                                                 "keyframes": .array([.object(["time": .number(0), "value": .number(1)]), .object(["time": .number(main.duration.seconds), "value": .number(1.75)])])])
+        _ = await until { self.clip(self.project, main.id)?.keyframes.isEmpty == false && self.lastPanelTarget == [main.id] }
+        let animated = try await escape("an animated scale", { self.effectsPanel.controls["scale"] })
+        check("and sets no keyframe on a clip that is animated", animated == nil, animated ?? "")
+        _ = try await call("clip.removeKeyframes", ["clip": .string(main.id.raw)])
+
+        let r = try await call("effect.add", ["clips": ids, "effect": .string("blur.gaussian")])
+        let fx = r["added"]?.arrayValue?.first?["effect"]?.stringValue ?? ""
+        func stored() async -> EffectInstance? { clip(await currentProject(), main.id)?.effects.first { $0.id.raw == fx } }
+        var agents: EffectInstance?
+        let w = try await escape("radius", { self.slider("\(fx)|radius", in: self.effectsPanel) }, meanwhile: {
+            _ = try await call("effect.set", ["clip": .string(main.id.raw), "effect": .string(fx), "params": .object(["radius": .number(42)])])
+            agents = await stored()
+            return 1
+        })
+        let kept = await stored(), shows = await until { self.number("\(fx)|radius", in: self.effectsPanel)?.value == 42 }
+        check("what an agent sets in a drag stays when the drag is given up, and shows", w == nil && agents != nil && kept == agents && shows, "\(w ?? "") kept \(kept == agents), shown \(shows)")
+        _ = try await call("effect.remove", ["clip": .string(main.id.raw), "effect": .string(fx)])
+    }
+
+    // MARK: out of sight
+
+    private func testLeftBehind(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        let r = try await call("effect.add", ["clips": ids, "effect": .string("blur.gaussian")])
+        let fx = r["added"]?.arrayValue?.first?["effect"]?.stringValue ?? ""
+        let other = project?.tracks.first { $0.kind == .main }?.clips.first { $0.id != main.id }
+        func table() -> LookUniforms? { runtime.player.built?.live.current(EntityID("look_hand")) }
+        func open(_ what: String) {
+            timeline.select([main.id])
+            showTab(what == "scale" || what == "radius" ? "Effects" : "Color")
+            if here == .color { inspector.showTab(what == "curve" ? "Curves" : "Adjust") }
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }
+        func find(_ what: String) -> NSView? {
+            switch what {
+            case "scale": effectsPanel.controls["scale"]
+            case "radius": slider("\(fx)|radius", in: effectsPanel)
+            case "exposure": slider("exposure", in: inspector)
+            default: inspector.curveEditor
+            }
+        }
+        for what in ["scale", "radius", "exposure", "curve"] {
+            var wrong: [String] = []
+            for way in [what == "scale" || what == "radius" ? "color" : "edit", "plan", "share", "and back", "another clip", "another tab"] {
+                open(what)
+                guard let v = await steady({ find(what) }) else { wrong.append("\(way): no control"); continue }
+                _ = await until { !self.previewShown }
+                let before = await steps(), stored = table()
+                let at = await take(v, by: 20)
+                let held = heldNow != nil
+                switch way {
+                case "another clip": timeline.select(other.map { [$0.id] } ?? [])
+                case "another tab": if here == .color { inspector.showTab("Film") } else { editPlace.tab = "Clip" }
+                case "and back": go(to: .plan); open(what)
+                default: go(to: PlaceName(rawValue: way) ?? .plan)
+                }
+                window?.contentView?.layoutSubtreeIfNeeded()
+                let free = (v as? any DragControl)?.isHeld == false && heldNow == nil
+                await pause(0.3)
+                let early = await steps() - before
+                hand(.leftMouseUp, at, in: v)
+                await pause(0.3)
+                let n = await steps() - before, over = await until { !self.previewShown && table() == stored }
+                if !held || !free || early != 0 || n != 0 || !over { wrong.append("\(way): held \(held), given up \(free), \(early) then \(n) steps, preview over \(over)") }
+            }
+            check("\(what) held while the window goes elsewhere is given up, and the release sets nothing", wrong.isEmpty, wrong.joined(separator: "; "))
+        }
+        open("scale")
+        _ = try await call("effect.remove", ["clip": .string(main.id.raw), "effect": .string(fx)])
+    }
+
+    // MARK: without the looks
+
+    private func testCompareInDrag(_ look: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        showTab("Color")
+        inspector.showTab("Adjust")
+        window?.makeFirstResponder(nil)
+        func table() -> LookUniforms? { runtime.player.built?.live.current(look) }
+        guard let s = await steady({ self.slider("exposure", in: self.inspector) }) else { return check("a look to compare", false, "") }
+        _ = await until { !self.previewShown && table() != nil }
+        let stored = table(), before = await steps()
+        var dragged: LookUniforms?
+        for first in [false, true] {
+            if first {
+                postCompare(.keyDown)
+                _ = await until { self.isWithoutLooks }
+            }
+            let at = await take(s, by: 40)
+            if !first {
+                dragged = table()
+                postCompare(.keyDown)
+                _ = await until { self.isWithoutLooks }
+            }
+            let without = isWithoutLooks && (first || table() != dragged)
+            postCompare(.keyUp)
+            _ = await until { !self.isWithoutLooks }
+            let now = table()
+            await pause(0.6)
+            let stays = table()
+            post(key: 53)
+            _ = await until { s.isFinal }
+            hand(.leftMouseUp, at, in: s)
+            let back = await until { table() == stored && !self.previewShown }, n = await steps() - before
+            check("the key for the looks let go in a drag\(first ? " that began under it" : "") shows the drag again at once", without && dragged != stored && now == dragged && stays == dragged && back && n == 0,
+                  "without \(without), the drag again \(now == dragged) and stays \(stays == dragged), the stored picture \(now == stored), given up \(back), \(n) steps")
+        }
+    }
+
+    // MARK: the drawer
+
+    private func testDrawer(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        guard let window else { return }
+        let view = playerView.overlay, size = window.frame, asked = editPlace.columns.asked, hides = memory.hidesInspector
+        func settle() { window.contentView?.layoutSubtreeIfNeeded() }
+        _ = try await call("clip.setMask", ["ids": ids, "shape": .string("rectangle"), "width": .number(0.8), "height": .number(0.5)])
+        timeline.select([main.id])
+        showTab("Clip")
+        resize(width: 900, height: 800)
+        let scroll = clipPanel.content.enclosingScrollView
+        var wrong: [String] = []
+        for width in [340.0, 300] {
+            for (mode, key, end) in [(PictureOverlay.Mode.crop, "crop.onPicture", UInt16(53)), (.mask, "mask.onPicture", 36)] {
+                let at = "\(mode) at \(Int(width))"
+                editPlace.columns.asked.right = width
+                editPlace.show(inspector: true)
+                settle()
+                guard let b = await steady({ self.clipPanel.controls[key] as? NSButton }), !editPlace.inspector.isHidden else { wrong.append("\(at): no open drawer"); continue }
+                b.scrollToVisible(b.bounds)
+                settle()
+                let place = scroll?.contentView.bounds.origin, p = NSPoint(x: b.bounds.midX, y: b.bounds.midY)
+                // A button waits for the release itself, and looks for it in the queue.
+                NSApp.postEvent(mouse(.leftMouseUp, p, in: b), atStart: false)
+                hand(.leftMouseDown, p, in: b)
+                _ = await until { view.mode == mode && (mode == .mask || self.previewShown) }
+                settle()
+                if view.mode != mode { wrong.append("\(at): not on") }
+                if !editPlace.inspector.isHidden { wrong.append("\(at): the drawer lies over the picture") }
+                func handles() -> [NSPoint] {
+                    if mode == .crop { return view.outlines.first { $0.part == .clip }?.corners ?? [] }
+                    return view.clip?.mask.map { let g = view.maskGeometry($0); return g.corners + [g.radiusHandle, g.featherHandle] } ?? []
+                }
+                let under = handles().filter { !view.bounds.insetBy(dx: -1, dy: -1).contains($0) || window.contentView?.superview?.hitTest(view.convert($0, to: nil)) !== view }
+                if handles().count < 4 || !under.isEmpty { wrong.append("\(at): out of reach \(under) of \(handles())") }
+                if width == 340, let corner = handles().dropFirst().first {
+                    let before = await steps()
+                    hand(.leftMouseDown, corner, in: view)
+                    for d in [8, 16, 24] { hand(.leftMouseDragged, NSPoint(x: corner.x - CGFloat(d), y: corner.y + CGFloat(d)), in: view) }
+                    hand(.leftMouseUp, NSPoint(x: corner.x - 24, y: corner.y + 24), in: view)
+                    _ = await until { await self.steps() != before }
+                    await pause(0.4)
+                    if await steps() != before + 1 { wrong.append("\(at): the right corner cannot be dragged") } else { try await takeBack() }
+                }
+                if width == 300 {
+                    toggleInspector(nil)
+                    settle()
+                    if editPlace.inspector.isHidden || view.mode != mode { wrong.append("\(at): cannot be opened by hand, mode \(view.mode)") }
+                    window.makeFirstResponder(view)
+                }
+                post(key: end)
+                _ = await until { view.mode == .transform }
+                settle()
+                await pause(0.3)
+                let now = scroll?.contentView.bounds.origin
+                if editPlace.inspector.isHidden || editPlace.inspector.tab != "Clip" || abs((now?.y ?? -9) - (place?.y ?? 9)) > 1 {
+                    wrong.append("\(at): not back as it was, hidden \(editPlace.inspector.isHidden), \(editPlace.inspector.tab), at \(String(describing: now)) not \(String(describing: place))")
+                }
+                if memory.hidesInspector != hides { wrong.append("\(at): remembered") }
+            }
+        }
+        check("an inspector that lies over the picture folds away for crop and mask, and comes back as it was", wrong.isEmpty, wrong.joined(separator: "; "))
+
+        // Beside the picture it is in nobody's way.
+        window.setFrame(size, display: true)
+        resize(width: 1300, height: 800)
+        editPlace.show(inspector: true)
+        settle()
+        view.mode = .crop
+        settle()
+        let stays = editPlace.columns.drawer || !editPlace.inspector.isHidden
+        view.exitSpecialMode()
+        check("an inspector beside the picture stays", stays, "\(window.frame.width)")
+        editPlace.columns.asked = asked
+        memory.hidesInspector = hides
+        window.setFrame(size, display: true)
+        editPlace.resized()
+        _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
+    }
+}
