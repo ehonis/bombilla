@@ -142,35 +142,38 @@ public final class PlayerController {
     /// Installs a composition that may already be behind the latest edit.
     func install(_ built: BuiltComposition, from: Int) async {
         if let old = self.built, old.composition === built.composition, player.currentItem != nil {
-            // Only looks changed: the compositor already reads the new
-            // values; a paused frame is drawn again with them.
+            // The compositor already reads the new looks.
             if player.rate == 0 { redrawFrame() }
+            // Undo can make this very item's end final.
+            if let kept = wanted, kept > duration { await land(kept, from: from) }
             return
         }
         let wasPlaying = player.rate != 0
-        let now = player.currentTime()
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
         // asked for that time last.
-        let keep = wanted.map(cm) ?? (now.isNumeric ? now : .zero)
-        // Until the new item has landed there, this is where the playhead is.
-        let kept = time(keep)
+        let kept = wanted ?? rawTime
         wanted = kept
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
         item.audioMix = built.audioMix
         item.audioTimePitchAlgorithm = .spectral
         player.replaceCurrentItem(with: item)
-        let end = cm(built.duration)
         self.built = built
         late = nil
         built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
         watchLoop()
-        let target = time(CMTimeMinimum(keep, end))
-        // A time asked for meanwhile is not reached yet.
-        if await exactSeek(target), wanted == kept { wanted = nil }
-        redrawLate()
+        await land(kept, from: from)
         if wasPlaying { player.play() }
+    }
+
+    private func land(_ kept: Time, from revision: Int) async {
+        let target = Time.min(kept, duration)
+        defer { redrawLate() }
+        guard await exactSeek(target) else { return }
+        // A newer edit may put the requested frame past this item's end.
+        if target < kept, let latest = await media.editor.session?.revision, latest > revision { return }
+        if wanted == kept { wanted = nil }
     }
 
     /// Draws the paused frame again (after its looks changed): a new copy of
