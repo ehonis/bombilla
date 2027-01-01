@@ -728,20 +728,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         stage.play.playing = p.isPlaying
         // While a seek from scrubbing is on its way the player is behind.
         if timeline.pendingSeek == nil || p.isPlaying { timeline.playhead = t }
-        if !p.isPlaying { effectsPanel.playheadMoved(t); accentPanel.playheadMoved(t); inspector.playheadMoved(t) }
+        if !p.isPlaying { accentPanel.playheadMoved(t); inspector.playheadMoved(t) }
         wordsPanel.playheadMoved(t)
         if here == .color { colorPlace.strip.moved() }
         // With nothing selected the panels follow the clip under the playhead;
         // during a scrub only where it ends.
         if !p.isPlaying, !timeline.isScrubbing, timeline.selection.isEmpty, inspectorTarget() != lastPanelTarget { selectionChanged() }
         updateStill(t, playing: p.isPlaying)
-        if outlined?.0 != timeline.playhead || outlined?.1 != p.isPlaying {
-            outlined = (timeline.playhead, p.isPlaying)
-            playerView.overlay.update()
-        }
+        updateTransformFrame()
         timelineBar.showFollow(timelineSettings.followPlayhead)
         (timeline.scrollView as? TimelineScroll)?.follow(timeline, enabled: timelineSettings.followPlayhead)
         if let m = message, Date().timeIntervalSince(m.1) >= 6 { message = nil; refreshStatus() }
+    }
+
+    /// The row and the picture must agree even between a seek and the next player tick.
+    func updateTransformFrame() {
+        let t = timeline.playhead, playing = runtime.player.isPlaying
+        if !playing { effectsPanel.playheadMoved(t) }
+        if outlined?.0 != t || outlined?.1 != playing {
+            outlined = (t, playing)
+            playerView.overlay.update()
+        }
     }
 
     /// The moment the outlines on the picture are for.

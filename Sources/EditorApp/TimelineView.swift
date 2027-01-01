@@ -864,6 +864,7 @@ final class TimelineView: NSView {
     func go(to t: Time) {
         playhead = t
         pendingSeek = t
+        owner?.updateTransformFrame()
         scrubTask?.cancel()
         scrubTask = Task { [weak self] in
             await self?.owner?.runTool("player.seek", .object(["time": .number(t.seconds)]))

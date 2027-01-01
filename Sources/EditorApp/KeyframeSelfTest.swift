@@ -45,25 +45,34 @@ extension MainWindowController {
             _ = try await call("clip.setKeyframes", ["clip": .string(c.id.raw), "property": .string(property),
                 "keyframes": .array([.object(["time": .number(t.seconds), "value": .number(value), "easing": .string("linear")])])])
         }
+        func position() -> String {
+            "panel \(panel.playhead.ticks), timeline \(timeline.playhead.ticks), pendingSeek \(timeline.pendingSeek.map { String($0.ticks) } ?? "nil"), player \(runtime.player.currentTime.ticks)"
+        }
+        func arrived(_ t: Time) -> Bool {
+            panel.playhead == t && timeline.playhead == t && timeline.pendingSeek == nil && runtime.player.currentTime == t
+        }
         func seek(_ t: Time, _ c: Clip) async throws {
+            let revision = await steps()
+            _ = await until { self.runtime.player.revision == revision && self.timeline.pendingSeek == nil }
             _ = try await call("player.seek", ["time": .number(t.seconds)])
             timeline.select([c.id])
-            _ = await until { panel.selection == [c.id] && panel.playhead == t && panel.place != nil }
+            _ = await until { panel.selection == [c.id] && arrived(t) && panel.place != nil }
         }
         func diamond(_ p: KeyframeProperty) async {
             if let button = await steady({ panel.place?.keys[p] }) { await Hands.click(button) }
         }
-        func dragCorner() async {
-            picture.mode = .transform
-            _ = await until { picture.outlines.contains { $0.part == .clip } }
-            guard let corner = picture.outlines.first(where: { $0.part == .clip })?.corners.first else { return }
-            let p = picture.handleCenter(corner), n = await steps()
+        func dragCorner() -> String {
+            let at = position()
+            guard let corner = picture.outlines.first(where: { $0.part == .clip })?.corners.first else { return "no corner, " + at }
+            let p = picture.handleCenter(corner)
             let q = NSPoint(x: p.x + (picture.bounds.midX - p.x) / 5, y: p.y + (picture.bounds.midY - p.y) / 5)
             hand(.leftMouseDown, p, in: picture)
+            let down = picture.drag?.time.ticks
             hand(.leftMouseDragged, q, in: picture)
             hand(.leftMouseUp, q, in: picture)
-            _ = await until { await self.steps() > n }
+            return "\(at), drag \(down.map(String.init) ?? "missed")"
         }
+        picture.mode = .transform
         try await key(b, "scale", b.start, 1)
         try await seek(a.start, b)
         let before = panel.place?.keys[.scale]?.keyframeState == .here && panel.place?.scope.stringValue == "1 key"
@@ -103,21 +112,44 @@ extension MainWindowController {
         let linear = await until(1) { self.clip(self.project, a.id)?.keyframes["y"]?.first?.easing == .linear }
         check("The Y diamond takes Linear from X", linear && panel.place?.easing.selectedIndex == 0, "")
         await diamond(.y)
-        await dragCorner()
-        let added = await until(1) { self.clip(self.project, a.id)?.keyframes["scale"]?.count == 2 }
-        check("A picture drag takes Linear from X", added && panel.place?.easing.selectedIndex == 0
-              && clip(project, a.id)?.keyframes["scale"]?.last?.easing == .linear, "")
+        let ready = await until {
+            arrived(t) && self.clip(self.project, a.id)?.keyframes["y"] == nil && panel.place?.scope.stringValue == "1 key"
+                && picture.outlines.contains { $0.part == .clip }
+        }
+        let first = ready ? dragCorner() : position()
+        let added = await until(1) { picture.drag == nil && self.clip(self.project, a.id)?.keyframes["scale"]?.count == 2 }
+        let scale = clip(project, a.id)?.keyframes["scale"] ?? []
+        check("A picture drag takes Linear from X", ready && added && panel.place?.easing.selectedIndex == 0
+              && scale.last?.time == a.sourceTime(at: t) && scale.last?.easing == .linear, "ready \(ready), \(first), \(scale)")
 
         let odd = rate.time(ofFrame: 13)
         try await key(a, "scale", a.start + odd, 0.7)
         _ = try await call("clip.setSpeed", ["ids": .array([.string(a.id.raw)]), "speed": .number(2)])
         try await seek(a.start, a)
+        let target = a.start + rate.time(ofFrame: 6)
         if let next = await steady({ panel.place?.next }) { await Hands.click(next) }
-        let stepped = await until { panel.playhead == a.start + rate.time(ofFrame: 6) && panel.place?.keys[.scale]?.keyframeState == .here }
-        await dragCorner()
-        _ = await until(1) { self.clip(self.project, a.id)?.keyframes["scale"]?.first?.value != 0.7 }
+        let stepped = await until {
+            arrived(target) && panel.place?.keys[.scale]?.keyframeState == .here && picture.outlines.contains { $0.part == .clip }
+        }
+        let second = stepped ? dragCorner() : position()
+        _ = await until { picture.drag == nil }
         let keys = clip(project, a.id)?.keyframes["scale"] ?? []
         check("After Next at 2× a corner drag updates the odd frame in place", stepped && keys.count == 1
-              && keys.first?.time == a.sourceStart + odd && keys.first?.value != 0.7, "\(keys)")
+              && keys.first?.time == a.sourceStart + odd && keys.first?.value != 0.7, "stepped \(stepped), \(second), \(keys)")
+
+        // Keep the seek task queued on the main actor until the gesture ends.
+        // A ruler click and Next can both arrive before the player catches up.
+        try await seek(t, a)
+        timeline.go(to: a.start)
+        let atStart = panel.playhead == a.start && panel.place?.scope.stringValue == "New keys"
+        if let next = panel.place?.next, next.isEnabled { next.sendAction(next.action, to: next.target) }
+        let here = runtime.player.currentTime == t && timeline.pendingSeek == target && timeline.playhead == target
+            && panel.playhead == target && panel.place?.keys[.scale]?.keyframeState == .here
+        let pending = dragCorner()
+        let landed = await until { picture.drag == nil && arrived(target) }
+        let after = clip(project, a.id)?.keyframes["scale"] ?? []
+        check("Next supersedes a pending scrub before a picture drag", atStart && here && landed && after.count == 1
+              && after.first?.time == a.sourceStart + odd && after.first?.value != keys.first?.value,
+              "start \(atStart), stepped \(here), \(pending), landed \(landed), \(after)")
     }
 }

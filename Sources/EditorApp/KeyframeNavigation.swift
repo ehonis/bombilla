@@ -78,7 +78,7 @@ extension EffectsInspectorView {
     func stepKey(_ forward: Bool) {
         let keys = navigation
         guard let t = forward ? keys.next : keys.previous else { return }
-        Task { await owner?.runTool("player.seek", .object(["time": .number(t.seconds)])) }
+        owner?.timeline.go(to: t)
     }
 }
 
