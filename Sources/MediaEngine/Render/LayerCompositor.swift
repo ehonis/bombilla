@@ -75,6 +75,8 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         var asset: EntityID? = nil
         /// The clip, when covers of its file show on it.
         var covered: Clip? = nil
+        /// How long one frame of its file lasts on the timeline, in seconds.
+        var frameLength: Double? = nil
 
         /// The layer at timeline time `t`.
         func layer(at t: Time, live: LiveTable) -> RenderLayer {
@@ -98,6 +100,8 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     let sdrPreview: Bool
     /// How SDR output is to be read on screen.
     let live: LiveTable
+    /// Told when a track hands over another moment's frame.
+    let late: LateFrames
 
     let enablePostProcessing = false
     /// True: every output frame is rendered, even when no source frame
@@ -117,12 +121,13 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     }
 
     init(timeRange: CMTimeRange, entries: [Entry], hdr: Bool, sdrPreview: Bool,
-         live: LiveTable) {
+         live: LiveTable, late: LateFrames) {
         self.timeRange = timeRange
         self.entries = entries
         self.hdr = hdr
         self.sdrPreview = sdrPreview
         self.live = live
+        self.late = late
     }
 }
 
@@ -169,10 +174,15 @@ final class LayerCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         var layers: [(CVPixelBuffer, RenderLayer)] = []
         var mattes: [Int: CVPixelBuffer] = [:]
         let now = time(request.compositionTime)
+        var late = false
         for e in instruction.entries where e.draw {
             if let pb = e.still ?? request.sourceFrame(byTrackID: e.trackID) {
                 layers.append((pb, e.layer(at: now, live: instruction.live)))
-                if let m = e.matteTrackID, let mp = request.sourceFrame(byTrackID: m) { mattes[layers.count - 1] = mp }
+                if e.still == nil, LateFrames.isLate(pb, at: now, length: e.frameLength) { late = true }
+                if let m = e.matteTrackID, let mp = request.sourceFrame(byTrackID: m) {
+                    mattes[layers.count - 1] = mp
+                    if LateFrames.isLate(mp, at: now, length: e.frameLength) { late = true }
+                }
             } else {
                 MissedFrames.record(request.compositionTime)
             }
@@ -182,8 +192,13 @@ final class LayerCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         }
         let out = Unchecked(output)
         let seed = Float(request.compositionTime.seconds.truncatingRemainder(dividingBy: 1000))
+        let wrong = late
         RenderGraph.shared.render(layers, mattes: mattes, into: output, hdr: instruction.hdr, sdrPreview: instruction.sdrPreview, seed: seed) { error in
-            if let error { request.finish(with: error) } else { request.finish(withComposedVideoFrame: out.value); Self.count() }
+            if let error { return request.finish(with: error) }
+            LateFrames.mark(out.value, late: wrong)
+            request.finish(withComposedVideoFrame: out.value)
+            Self.count()
+            if wrong { instruction.late.drew(now) }
         }
     }
 

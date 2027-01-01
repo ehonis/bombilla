@@ -299,6 +299,19 @@ and the design that follows from it:
   one, frame capture and the paused player read those first frames from
   it, and the sound comes from the timeline as it is. Plain playback from
   0 s can still show other frames for those first few frames.
+- On macOS 27 a jump can also leave any other frame wrong, when open-GOP video
+  is on more than one track (an overlay, or a spare track beside the main one):
+  AVFoundation asks the compositor once, with one track still on the frame it
+  showed before (measured: one jump in three, a step back by one frame two times
+  in five, steps forward never; never on macOS 26 or with closed-GOP files).
+  Every decoded frame carries its own time, so the compositor tells the player
+  when one does not fit (`LateFrames`), and while paused the player draws again
+  until it does: 1 to 7 drawings, a few milliseconds, at most 24. Waiting for
+  the picture before a seek returns (`seekingWaitsForVideoCompositionRendering`)
+  does not help.
+- Not solved: a jump to a leading frame in the middle of a clip, on either
+  macOS, leaves the picture from before. Only those at a clip's start have a
+  still over them.
 
 ### Memory and disk
 

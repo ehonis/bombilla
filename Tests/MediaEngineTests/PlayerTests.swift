@@ -68,8 +68,10 @@ struct PlayerTests {
         for _ in 0..<200 {
             var shownAt = CMTime.invalid
             // Only a picture made for this very frame counts, not one left from before.
+            // One the compositor marked as wrong (`LateFrames`) is replaced within
+            // milliseconds; if it stays, the frame counts as having no picture.
             if let pb = r.output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: &shownAt),
-               shownAt.isNumeric, abs(shownAt.seconds - want.seconds) < 0.5 / 30 {
+               shownAt.isNumeric, abs(shownAt.seconds - want.seconds) < 0.5 / 30, !LateFrames.isMarked(pb) {
                 CVPixelBufferLockBaseAddress(pb, .readOnly)
                 defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
                 let row = CVPixelBufferGetBytesPerRow(pb)
@@ -116,6 +118,27 @@ struct PlayerTests {
         }
         #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
         #expect(stills > 0 && stills < frames.count / 2, "most frames come straight from the player")
+        try await r.editor.closeProject()
+    }
+
+    /// An overlay over the main track: on macOS 27 one jump in three drew a
+    /// track from the frame it showed before, and left it (#29).
+    @Test(.timeLimit(.minutes(2))) func seeksWithAnOverlayLandOnTheirFrame() async throws {
+        let r = try await rig()
+        try await r.session.apply([AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "src", start: f(0), sourceStart: f(100), sourceDuration: f(53), id: "o")])
+        await r.player.rebuild()
+        // Leading frames inside a clip (29 to 31 of every 32) never come out of a jump, on any macOS.
+        let frames = (0..<53).filter { (100 + $0) % 32 < 29 && r.player.built?.inOrderStart(at: f($0)) == nil }
+        var g = SplitMix64Player(29)
+        var wrong: [String] = []
+        for _ in 0..<120 {
+            let n = frames.randomElement(using: &g)!
+            await r.player.seek(f(n))
+            let got = try await shown(r, at: f(n))
+            if got != n { wrong.append("frame \(n): shows source \(got.map(String.init) ?? "nothing"), should be \(n)") }
+        }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
         try await r.editor.closeProject()
     }
 

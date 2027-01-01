@@ -155,10 +155,12 @@ public final class PlayerController {
             player.replaceCurrentItem(with: item)
             let end = cm(built.duration)
             self.built = built
+            built.late.onLate { [weak self] t in Task { @MainActor in self?.drewLate(at: t) } }
             watchLoop()
             let target = time(CMTimeMinimum(keep, end))
             // A time asked for meanwhile is not reached yet.
             if await exactSeek(target), wanted == kept { wanted = nil }
+            redrawLate()
             if wasPlaying { player.play() }
             revision = from
             lastError = missing
@@ -177,6 +179,32 @@ public final class PlayerController {
         // new composition; a seek to the same frame makes it draw for sure.
         if item.status != .readyToPlay || wanted != nil { return }
         player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    /// The last picture drawn from another moment's frame (see `LateFrames`)
+    /// and how often that frame has been drawn late in a row.
+    private var late: (time: Time, drawings: Int)?
+
+    private func drewLate(at t: Time) {
+        // Frame captures draw with the same composition, anywhere.
+        guard isFrame(t, at: currentTime) else { return }
+        late = (t, late?.time == t ? late!.drawings + 1 : 1)
+        redrawLate()
+    }
+
+    /// Draws the paused frame again when its picture shows another moment's
+    /// frame. If the new picture is late too it comes back here, so this goes
+    /// on until the picture is right. A seek on its way is left alone: it asks
+    /// here once it has landed. Where the app lays a still over there is no need.
+    private func redrawLate() {
+        guard player.rate == 0, wanted == nil, let late, late.drawings <= LateFrames.limit,
+              isFrame(late.time, at: rawTime), built?.inOrderStart(at: late.time) == nil else { return }
+        redrawFrame()
+    }
+
+    /// Whether the frame drawn for `t` is the one on screen at `playhead`.
+    private func isFrame(_ t: Time, at playhead: Time) -> Bool {
+        t <= playhead && playhead < t + (built?.frameRate ?? .fps60).frameDuration
     }
 
     /// Shows looks and covers that are not applied yet (a slider or a box being dragged)
@@ -295,6 +323,7 @@ public final class PlayerController {
                 }
             }
             self?.chase = nil
+            self?.redrawLate()
         }
         chase = task
         await task.value
@@ -312,6 +341,7 @@ public final class PlayerController {
         seeks += 1
         let this = seeks
         let askAtStart = asks
+        if late?.time != target { late = nil }
         guard let built, let from = built.inOrderStart(at: target), from < target else {
             return await player.seek(to: cm(target), toleranceBefore: .zero, toleranceAfter: .zero)
         }
