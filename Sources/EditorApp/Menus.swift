@@ -298,7 +298,7 @@ extension AppDelegate: NSMenuItemValidation {
             return (window.project?.versions.count ?? 0) >= 2 && window.takesCommands(whileTyping: true)
         case #selector(runEntry(_:)):
             guard let e = item.representedObject as? Entry else { return false }
-            return window.takesCommands(whileTyping: e.tool == "ui.place") && window.works(e.tool, e.args)
+            return window.takesCommands(whileTyping: e.whileTyping) && window.works(e.tool, e.args)
         default:
             return true
         }
