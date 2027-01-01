@@ -1342,7 +1342,15 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 
 ### Starting and finding work
 
-With no project, every place shows Welcome. Recent covers read the last saved
+Welcome has no selected place. Without a project, Plan and Edit start a
+film through the same save panel as the Welcome buttons. Color waits for a
+project. Footage can browse sources and Share has the same posts and accounts,
+with Export available once a film is open. The export form and draft use
+only media in the active cut and require a positive duration. A finished file
+keeps its job’s project revision so a later edit is visible even when the
+length stays the same.
+
+Recent covers read the last saved
 snapshot and the first available picture on a visible video track. This takes
 no project lock, runs no code from the project and skips footage with a cover
 on it. Check the journal before the snapshot, since compaction writes the

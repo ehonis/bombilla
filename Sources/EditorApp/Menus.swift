@@ -284,7 +284,9 @@ extension AppDelegate: NSMenuItemValidation {
             return window.isExporting
         case #selector(showPalette(_:)):
             return window.fullPicture == nil && window.window?.attachedSheet == nil
-        case #selector(showHistory(_:)), #selector(showNotes(_:)), #selector(showAccounts(_:)), #selector(showPost(_:)):
+        case #selector(showAccounts(_:)), #selector(showPost(_:)):
+            return window.takesCommands(whileTyping: true)
+        case #selector(showHistory(_:)), #selector(showNotes(_:)):
             return hasProject
         case #selector(closeProject(_:)), #selector(projectSettings(_:)), #selector(importMedia(_:)), #selector(insertLayer(_:)),
              #selector(verifyExport(_:)), #selector(showTab(_:)), #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomToFit(_:)):
@@ -355,7 +357,7 @@ extension MainWindowController: NSMenuItemValidation {
     /// time a menu opens, and before a key runs one: it only reads.
     func works(_ tool: String, _ args: JSONValue?) -> Bool {
         guard keyCounts(tool) else { return false }
-        if tool == "ui.place" { return true }
+        if tool == "ui.place" { return placeAvailable(args) }
         guard let project else { return false }
         switch tool {
         case "ui.moveCard": return planPlace.board.canMove(Int(args?["by"]?.doubleValue ?? 0))

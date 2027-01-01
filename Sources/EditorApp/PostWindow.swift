@@ -860,7 +860,8 @@ private struct DraftView: View {
                     Button("Stop") { export.stop() }.soft()
                 } else {
                     Button(model.files.isEmpty ? "Choose a video…" : "Add another version…") { model.choose() }.soft(model.files.isEmpty ? .main : .plain)
-                    if export.hasProject, model.draft?.isQueued == false { Button("Export this film…") { model.exportFirst() }.soft().disabled(export.progress != nil || export.exportingDraft != nil) }
+                    if export.hasProject, !export.hasCut, model.draft?.isQueued == false { Button("Add a clip in Edit") { export.edit() }.soft() }
+                    if export.hasCut, model.draft?.isQueued == false { Button("Export this film…") { model.exportFirst() }.soft().disabled(export.progress != nil || export.exportingDraft != nil) }
                 }
             }
         }

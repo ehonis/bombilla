@@ -5,6 +5,7 @@ import EditorKit
 @MainActor
 final class FootagePlace: Place {
     let name = PlaceName.footage
+    let needsProject = false
     let view = NSView()
     let card: CardView
     let link: ShotFootage

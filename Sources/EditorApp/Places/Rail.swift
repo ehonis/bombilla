@@ -7,9 +7,24 @@ final class Rail: NSView {
     private let items: [RailItem]
     let foot = RailFoot()
     var onPick: ((PlaceName) -> Void)?
-    var selected = PlaceName.edit { didSet { for v in items { v.on = v.place == selected; v.ringed = focused && v.on } } }
+    private(set) var selected: PlaceName?
+    private var hasProject = true
+    private var cursor = PlaceName.plan
+
+    func show(project: Bool, selected: PlaceName?) {
+        guard hasProject != project || self.selected != selected else { return }
+        hasProject = project
+        self.selected = selected
+        cursor = selected ?? .plan
+        for v in items {
+            v.on = v.place == selected
+            v.enabled = project || v.place != .color
+            v.ringed = focused && v.place == cursor
+            v.updateTip()
+        }
+    }
     /// The arrow keys move through the places while it has the keyboard.
-    private var focused = false { didSet { for v in items { v.ringed = focused && v.on } } }
+    private var focused = false { didSet { for v in items { v.ringed = focused && v.place == cursor } } }
 
     init() {
         items = PlaceName.allCases.map(RailItem.init)
@@ -32,7 +47,7 @@ final class Rail: NSView {
         setAccessibilityRole(.radioGroup)
         setAccessibilityLabel("Places")
         setAccessibilityChildren(items + [foot])
-        selected = .edit
+        show(project: false, selected: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -44,7 +59,7 @@ final class Rail: NSView {
     }
 
     /// The shortcuts as the menu has them now.
-    func tips(_ key: (PlaceName) -> String) { for v in items { v.toolTip = v.place.title + key(v.place) } }
+    func tips(_ key: (PlaceName) -> String) { for v in items { v.shortcut = key(v.place); v.updateTip() } }
 
     // MARK: keyboard
 
@@ -56,14 +71,17 @@ final class Rail: NSView {
 
     /// Whether it took the key, asked before the shortcuts are.
     func take(_ key: String) -> Bool {
-        let all = PlaceName.allCases, i = all.firstIndex(of: selected)!
+        let all = items.filter(\.enabled).map(\.place)
+        let i = all.firstIndex(of: cursor) ?? 0
         switch key {
-        case "up", "left": onPick?(all[max(0, i - 1)])
-        case "down", "right": onPick?(all[min(all.count - 1, i + 1)])
-        case "home": onPick?(all[0])
-        case "end": onPick?(all[all.count - 1])
+        case "up", "left": cursor = all[max(0, i - 1)]
+        case "down", "right": cursor = all[min(all.count - 1, i + 1)]
+        case "home": cursor = all[0]
+        case "end": cursor = all[all.count - 1]
+        case "return" where !hasProject, "space" where !hasProject: onPick?(cursor)
         default: return false
         }
+        if hasProject { onPick?(cursor) }
         focused = true
         return true
     }
@@ -74,6 +92,12 @@ final class Rail: NSView {
 final class RailItem: NSView, Hovering {
     let place: PlaceName
     var press: () -> Void = {}
+    var enabled = true { didSet { needsDisplay = true; setAccessibilityEnabled(enabled) } }
+    var shortcut = ""
+    func updateTip() {
+        toolTip = enabled ? place.title + shortcut : "Open or start a film to use Color."
+        setAccessibilityHelp(toolTip)
+    }
     var on = false { didSet { if on != oldValue { needsDisplay = true; setAccessibilityValue(on) } } }
     var ringed = false { didSet { if ringed != oldValue { needsDisplay = true } } }
     var count = 0 { didSet { if count != oldValue { needsDisplay = true; name() } } }
@@ -98,12 +122,12 @@ final class RailItem: NSView, Hovering {
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }
     override func mouseExited(with e: NSEvent) { hovered = false }
-    override func mouseDown(with e: NSEvent) { press() }
-    override func accessibilityPerformPress() -> Bool { press(); return true }
+    override func mouseDown(with e: NSEvent) { if enabled { press() } }
+    override func accessibilityPerformPress() -> Bool { guard enabled else { return false }; press(); return true }
 
     override func draw(_ dirty: NSRect) {
         let square = NSRect(x: (bounds.width - 48) / 2, y: 2, width: 48, height: 48), shape = NSBezierPath(roundedRect: square, xRadius: 10, yRadius: 10)
-        if on || hovered {
+        if on || hovered && enabled {
             (on ? Theme.control : Theme.pane).setFill()
             shape.fill()
         }
@@ -112,7 +136,7 @@ final class RailItem: NSView, Hovering {
             shape.lineWidth = FocusRing.width
             shape.stroke()
         }
-        let ink = on || hovered ? Theme.text : Theme.quiet
+        let ink = !enabled ? Theme.faint : on || hovered ? Theme.text : Theme.quiet
         if let i = Theme.symbol(place.symbol, 17, ink) {
             i.draw(in: NSRect(x: ((bounds.width - i.size.width) / 2).rounded(), y: (20 - i.size.height / 2).rounded(), width: i.size.width, height: i.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }

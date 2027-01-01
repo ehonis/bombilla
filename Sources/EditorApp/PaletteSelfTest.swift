@@ -138,10 +138,7 @@ extension MainWindowController {
 
     func testWelcome(_ path: String, _ check: (String, Bool, String) -> Void) async throws {
         guard await until(3, { !self.welcome.isHidden }) else { return check("Welcome without a project", false, "") }
-        for place in [PlaceName.share, .footage, .edit] {
-            go(to: place)
-            check("Welcome in " + place.title, !welcome.isHidden && welcome.new.window === window, "")
-        }
+        await testWelcomePlaces(check)
         _ = await front(window)
         welcome.show([])
         await testButtonKeys(welcome.new, "New film", check)
@@ -159,7 +156,8 @@ extension MainWindowController {
         }
         check("Tab leaves the last Welcome button for the window", await until { outsideWelcome() }, String(describing: window?.firstResponder))
         window?.makeFirstResponder(nil)
-        for name in ["Accounts…", "Agent Notes", "Save Frame…"] {
+        check("Accounts works without a project", commands.contains { $0.title == "Accounts…" && $0.why == nil }, "")
+        for name in ["Agent Notes", "Save Frame…"] {
             check(name + " needs a project", commands.first { $0.title == name }?.why == "Open a project first", "")
         }
         let file = URL(fileURLWithPath: path)

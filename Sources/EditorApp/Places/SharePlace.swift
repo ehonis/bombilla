@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 final class SharePlace: Place {
     let name = PlaceName.share
+    let needsProject = false
     let view = NSView()
     let form: ExportModel
     static let labels = ["Export", "Post", "Queue", "Sent", "Accounts"]
@@ -52,13 +53,13 @@ final class SharePlace: Place {
         arrange()
     }
 
-    var tabs: [String] { Self.labels }
+    var tabs: [String] { owner.project == nil ? Array(Self.labels.dropFirst()) : Self.labels }
     private var current: String
     var tab: String {
         get { current }
         set {
             // A question about a post is open: what it is about stays behind it.
-            guard Self.labels.contains(newValue), newValue != current, owner.window?.attachedSheet == nil else { return heading!.select(current) }
+            guard tabs.contains(newValue), newValue != current, owner.window?.attachedSheet == nil else { return heading!.select(current) }
             // Neither does a draft that cannot be saved go out of sight.
             guard mayLeave() || PostModel.Page(rawValue: newValue) == .post else { return heading!.select(current) }
             let last = current
@@ -89,6 +90,7 @@ final class SharePlace: Place {
         owner.mediaPanel.lookAgain()
         form.refresh()
         app.accounts.reload()
+        if !tabs.contains(current) { current = "Post" }
         turnPage()
         arrange()
         if current == "Accounts" { app.accounts.check() }
@@ -125,7 +127,7 @@ final class SharePlace: Place {
     }
 
     private func arrange() {
-        heading!.select(current)
+        showTabs()
         owner.memory.tabs["share"] = current
         let v = current == "Export" ? columns : current == "Accounts" ? accounts : posts
         if v.superview !== room {
@@ -140,8 +142,18 @@ final class SharePlace: Place {
         count()
     }
 
+    private func showTabs() {
+        if let control = heading?.tabs, control.segmentCount != tabs.count {
+            control.segmentCount = tabs.count
+            for (i, label) in tabs.enumerated() { control.setLabel(label, forSegment: i) }
+            control.invalidateIntrinsicContentSize()
+        }
+        heading?.select(current)
+    }
+
     func update() {
         form.refresh()
+        if view.window != nil { showTabs() }
         count()
     }
 
