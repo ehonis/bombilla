@@ -87,7 +87,9 @@ public enum Footage {
 
     private static func check(_ url: URL) throws {
         try Task.checkCancellation()
-        if Disks.isLeaving(url.path) { throw CancellationError() }
+        if Disks.isLeaving(url.path) {
+            throw EditorError(.io, "\(url.path) is on a disk that is being ejected. Wait a moment, reconnect the disk if needed, and try again.")
+        }
     }
 
     private static func walk(_ root: URL) throws -> ([(URL, File.Kind)], [String: Int]) {
