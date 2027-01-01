@@ -14,7 +14,7 @@ final class TimelineScroll: NSScrollView {
         guard event.modifierFlags.isDisjoint(with: [.command, .option]) else { return }
         // A trackpad may deliver the movement after this event returns.
         let dx = abs(event.scrollingDeltaX)
-        if before != contentView.bounds.minX || (dx >= 2 && dx > abs(event.scrollingDeltaY)) { byHand = true }
+        if before != contentView.bounds.minX || dx > abs(event.scrollingDeltaY) { byHand = true }
     }
 
     override func reflectScrolledClipView(_ clip: NSClipView) {
