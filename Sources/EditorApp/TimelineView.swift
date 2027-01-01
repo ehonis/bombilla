@@ -533,7 +533,7 @@ final class TimelineView: NSView {
 
     func zoom(by factor: CGFloat, anchorX: CGFloat? = nil) {
         guard let sv = scrollView else { return }
-        let anchor = anchorX ?? x(playhead)
+        let anchor = anchorX ?? zoomAnchor
         let anchorTime = Double((anchor - header) / pps)
         let screenOffset = anchor - sv.contentView.bounds.origin.x
         // From a whole frame many pixels wide down to hours on one screen.
@@ -587,7 +587,10 @@ final class TimelineView: NSView {
 
     override func scrollWheel(with e: NSEvent) {
         if e.modifierFlags.contains(.command) {
-            zoom(by: e.scrollingDeltaY > 0 ? 1.1 : 1 / 1.1, anchorX: convert(e.locationInWindow, from: nil).x)
+            let dy = e.scrollingDeltaY
+            guard dy != 0 else { return }
+            let factor = e.hasPreciseScrollingDeltas ? exp(dy * 0.012) : (dy > 0 ? 1.1 : 1 / 1.1)
+            zoom(by: factor, anchorX: convert(e.locationInWindow, from: nil).x)
         } else if e.modifierFlags.contains(.option), headerCursor(at: convert(e.locationInWindow, from: nil)) != nil {
             if e.scrollingDeltaY != 0 { scaleHeights(by: exp(Double(e.scrollingDeltaY) * (e.hasPreciseScrollingDeltas ? 0.006 : 0.05))) }
         } else {
@@ -686,6 +689,7 @@ final class TimelineView: NSView {
             dragStarted = true
             // Sideways it is the clip that is taken, not its volume.
             if case .volume(let id) = drag, abs(dragPoint.x - downPoint.x) > abs(dragPoint.y - downPoint.y), let c = clip(id) { drag = .move(clip: id, grab: downPoint.x - x(c.start)) }
+            if case .move = drag, !copying { NSCursor.closedHand.set() }
             // What changes is looked at with the film standing. Played on with the clip in the hand, it runs.
             if let p = project, let id = drag?.framed, let (t, _) = try? p.locate(clip: id), p.tracks[t].kind != .audio, owner?.runtime.player.isPlaying == true {
                 owner?.runtime.player.pause()
@@ -735,7 +739,10 @@ final class TimelineView: NSView {
         case .height: resizing = nil
         case .move, .trim, .marker, .box, .volume, .fade, .slip, .slide, .track: break
         }
+        let last = mouseInWindow
         dropDrag()
+        if let last, visibleRect.contains(convert(last, from: nil)) { hovering = last; hoverAgain() }
+        else { NSCursor.arrow.set() }
         owner?.dropPair()
         return true
     }
@@ -773,10 +780,10 @@ final class TimelineView: NSView {
     override func mouseUp(with e: NSEvent) {
         guard let d = drag else { return }
         // Over what is under the mouse now, once this is done.
-        if hovering != nil {
+        if visibleRect.contains(convert(e.locationInWindow, from: nil)) {
             hovering = e.locationInWindow
             DispatchQueue.main.async { [weak self] in self?.hoverAgain() }
-        }
+        } else { NSCursor.arrow.set() }
         if dragStarted, case .scrub = d {} else if dragStarted, let last = mouseInWindow, last != e.locationInWindow {
             mouseInWindow = e.locationInWindow
             modifiers = e.modifierFlags

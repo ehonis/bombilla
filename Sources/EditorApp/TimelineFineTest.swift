@@ -14,6 +14,8 @@ extension MainWindowController {
         }
         try runtime.editor.settings.update { $0.timeline = .init() }
         guard let (main, over, a, b, _, o, start) = try await stage(asset) else { return check("a timeline to work on", false, "") }
+        try await testSlipButtons(start, a, check)
+        await testNavigation(start, a, main, check)
         let frame = start.settings.frameRate.frameDuration
         func s(_ x: Double) -> Time { Time(seconds: x) }
         func told(_ p: Project?) -> String {
@@ -82,7 +84,7 @@ extension MainWindowController {
         let y = timeline.point(at: .zero, track: main)?.y ?? 0
         var d = HandDrag(self, at: NSPoint(x: timeline.xPosition(s(4)) - 3, y: y), .command)
         d.go(by: 20, 0, [.command, .control])
-        check("⌘ on an edge moves the cut, and says what is left", timeline.plan?.label.hasPrefix("Cut +0.50 s") == true && timeline.plan?.note.contains("of footage left") == true, "\(timeline.plan?.label ?? "") \(timeline.plan?.note ?? "")")
+        check("⌘ on an edge moves the cut, and says what is left", timeline.plan?.label.hasPrefix("Roll +0.50 s") == true && timeline.plan?.note.contains("of footage left") == true, "\(timeline.plan?.label ?? "") \(timeline.plan?.note ?? "")")
         check("  with both sides in the picture", await until { self.playerView.pair.says?.first?.contains("last frame") == true }, playerView.pair.says?.joined(separator: " | ") ?? "none")
         d.go(by: 0, 0, .control)
         check("  one side again without ⌘", await until { self.playerView.pair.says == nil && self.previewShown }, "")

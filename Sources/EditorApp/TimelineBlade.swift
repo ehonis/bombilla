@@ -53,7 +53,8 @@ extension TimelineView {
         if let over, edge(at: p) == nil, let fine = FineMove(modifiers) { return over.0.track.locked ? .operationNotAllowed : fine == .slip ? Self.slip : Self.slide }
         if let h = soundHandle(at: p) { return h.fade == nil ? .resizeUpDown : .resizeLeftRight }
         if edge(at: p) != nil { return .resizeLeftRight }
-        return modifiers.contains(.option) && over?.0.track.locked == false ? .dragCopy : .arrow
+        guard over?.0.track.locked == false else { return .arrow }
+        return modifiers.contains(.option) ? .dragCopy : .openHand
     }
 
     /// The scissors of the bar, with a dark rim so they show on any clip.

@@ -136,6 +136,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return true
         }
         timeline.owner = self
+        runtime.player.onNavigate = { [weak self] in self?.timeline.revealDestination($0) }
         runtime.player.onRebuild = { [weak self] in
             // A new picture (or new look values): an exact still is made again.
             if let self, !self.previewShown { self.stillFor = nil }

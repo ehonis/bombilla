@@ -653,6 +653,14 @@ final class PictureOverlay: NSView, TakesKeys {
             let r = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
             addCursor(r, .openHand)
         }
+        for outline in outlines where outline.corners.count == 4 {
+            for (i, corner) in outline.corners.enumerated() {
+                let opposite = outline.corners[(i + 2) % 4]
+                let down = (corner.x - opposite.x) * (corner.y - opposite.y) > 0
+                let cursor = NSCursor.frameResize(position: down ? .topLeft : .topRight, directions: .all)
+                addCursor(CGRect(x: corner.x - 9, y: corner.y - 9, width: 18, height: 18), cursor)
+            }
+        }
         if let rh = rotateHandlePoint {
             addCursor(CGRect(x: rh.x - 10, y: rh.y - 10, width: 20, height: 20), .pointingHand)
         }

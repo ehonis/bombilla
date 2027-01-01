@@ -16,6 +16,8 @@ public final class PlayerController {
     public var lastError: String? { playbackError.map { String(describing: $0) } }
     /// Called on the main actor after each rebuild.
     public var onRebuild: (() -> Void)?
+    /// An explicit step or jump, separate from scrubbing and playback.
+    public var onNavigate: ((Time) -> Void)?
     /// A new run of playback, even if no window tick saw the pause.
     public var onStart: (() -> Void)?
 
@@ -490,6 +492,7 @@ public final class PlayerController {
 
     public func step(frames: Int) async {
         if isPlaying { pause() }
+        defer { onNavigate?(currentTime) }
         await seek(currentTime + Time(ticks: frameRate.frameDuration.ticks * Int64(frames)))
     }
 
@@ -498,6 +501,7 @@ public final class PlayerController {
     /// Start or end of the timeline, or the nearest clip edge before or after
     /// the playhead.
     public func jump(_ j: Jump, in project: Project, tracks: [EntityID]? = nil) async {
+        defer { if !isPlaying { onNavigate?(currentTime) } }
         switch j {
         case .start: await seek(.zero)
         case .end: await seek(duration)

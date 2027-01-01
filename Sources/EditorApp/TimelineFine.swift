@@ -50,11 +50,11 @@ extension TimelineView {
             let (a, b) = edge == .end ? (c, clips[ci + 1]) : (clips[ci - 1], c)
             // Nowhere yet, what is left is that of the clip in the hand.
             let whose = t.by == .zero ? c : t.by < .zero ? b : a
-            out.label = "Cut " + Self.amount(t.by, rate)
+            out.label = "Roll " + Self.amount(t.by, rate)
             out.note = t.why ?? left.map { "\(name(whose, p)) has \($0)" } ?? ""
             showCut(a, b, by: t.by, p, in: out.project, track: p.tracks[ti])
         } else {
-            out.label = Self.amount(longer, rate)
+            out.label = (t.mode == .ripple ? "Ripple " : "Trim ") + Self.amount(longer, rate)
             out.note = [String(format: "%.2f s long", (c.duration + longer).seconds), t.why ?? left].compactMap { $0 }.joined(separator: "  ")
             owner?.previewEdge(of: c, edge, by: t.by)
         }

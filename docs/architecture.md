@@ -1092,6 +1092,8 @@ window, or when the person allowed it.
   earlier part. Slide moves the clip, or the selected ones on its track, and what
   touches them gives and takes the room (`clip.slide`); their own part of the file
   stays. Each stops where the file or a neighbor ends and the label says which.
+  Inspector slip buttons move a source frame per press, or a project frame
+  for sound without pictures. The trim label names Ripple, Trim or Roll.
 - While footage slips, a clip slides or a cut moves, the picture is the two frames
   that change, side by side (`TwoUp`): first and last of the clip, or the last
   before and the first after. On the main track each comes from a composition of
@@ -1401,6 +1403,9 @@ The two edges of a loop are watched, each in its own direction. The full-screen
 picture uses another layer of the same player on the editor display. The
 timeline pages in either direction, leaving a manual scroll alone until
 the playhead catches up or playback starts over (`timeline.followPlayhead`).
+A paused step or jump reveals the destination once, with 40 points to spare.
+Zoom keeps the head still if visible, otherwise the middle of the visible time
+range. Pinch and vertical ⌘-scroll hold the time under the pointer.
 
 Playback draws ahead. After a loop the notice for a late frame 21 arrived
 while the clock still read 20. Dropping that notice left 20 showing on 21
