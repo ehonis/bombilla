@@ -166,10 +166,9 @@ extension MainWindowController {
             func stored() async -> EffectInstance? { clip(await currentProject(), main.id)?.effects.first { $0.id.raw == fx } }
             for name in names {
                 let key = "\(fx)|\(name)"
-                _ = await until { self.slider(key, in: self.effectsPanel) != nil }
-                await pause(0.3)
+                let s = await steady { self.slider(key, in: self.effectsPanel) }
                 effectsPanel.layoutSubtreeIfNeeded()
-                guard let s = slider(key, in: effectsPanel), let f = number(key, in: effectsPanel) else { check("\(effect) \(name)", false, "no control"); continue }
+                guard let s, let f = number(key, in: effectsPanel) else { check("\(effect) \(name)", false, "no control"); continue }
                 let first = await stored()
                 var before = await steps()
                 let p = knob(s)
@@ -201,7 +200,7 @@ extension MainWindowController {
                 let n = await steps() - before, now = await stored()
                 check("\(effect) \(name): a real change is one step", n == 1 && now != first, "\(n) steps")
             }
-            guard let on = effectsPanel.controls[fx] as? NSButton else { check("\(effect) has a switch", false, ""); continue }
+            guard let on = await steady({ self.effectsPanel.controls[fx] as? NSButton }) else { check("\(effect) has a switch", false, ""); continue }
             var before = await steps()
             on.sendAction(on.action, to: on.target)
             await pause(0.5)
@@ -230,11 +229,10 @@ extension MainWindowController {
             window?.resetCursorRects()
             view.display()
             let opened = view.isEditingMask
-            _ = await enter("50", into: "mask.x", end: 36)
-            _ = await enter("50", into: "mask.y", end: 36)
+            let n = [await enter("50", into: "mask.x", end: 36), await enter("50", into: "mask.y", end: 36)]
             let middle = NSPoint(x: playerView.pictureRect.midX, y: view.canvasTopY + playerView.pictureRect.height / 2)
             let back = await until { view.clip?.mask?.x == 0.5 && view.clip?.mask?.y == 0.5 && view.part(at: middle)?.0 == .maskBody }
-            check("mask mode opens with the mask at \(Int(x * 100))% and the panel brings it back", opened && back && view.isEditingMask, "opened \(opened), back \(back), \(view.mode)")
+            check("mask mode opens with the mask at \(Int(x * 100))% and the panel brings it back", opened && back && view.isEditingMask, "opened \(opened), back \(back), \(view.mode), steps \(n), \(String(describing: view.clip?.mask))")
             view.exitSpecialMode()
         }
         _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])

@@ -26,10 +26,24 @@ extension MainWindowController {
     func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
     func steps() async -> Int { Int(await runtime.editor.session?.revision ?? 0) }
 
+    /// A control of a panel once the panel is no longer being built again: every
+    /// change does that, and two changes close together do it twice.
+    func steady<V: NSView>(_ find: () -> V?) async -> V? {
+        var v: V?
+        _ = await until {
+            v = find()
+            await pause(0.3)
+            return v != nil && v === find()
+        }
+        return v
+    }
+
     /// Clicks into a number, types and presses a key; returns the undo steps it made.
     func enter(_ text: String, into key: String, end code: UInt16) async -> Int? {
+        // The field comes last: while this waits, the panel can put another in its place.
+        let before = await steps()
         guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
-        let before = await steps(), p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
+        let p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
         let up = mouse(.leftMouseUp, p, in: f)
         if f.isEditingText {
             // The text itself then waits for the mouse-up, and only looks for it in the queue.
@@ -50,10 +64,11 @@ extension MainWindowController {
 
     /// Drags a number sideways, a point at a time; returns the undo steps it made.
     private func scrub(_ key: String, by dx: Int) async -> Int? {
+        let before = await steps()
         guard let f = clipPanel.controls[key] as? ScrubNumberField else { return nil }
         // A number being typed in selects text instead, and waits for a mouse-up.
         if f.isEditingText { window?.makeFirstResponder(nil) }
-        let before = await steps(), p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
+        let p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
         f.mouseDown(with: mouse(.leftMouseDown, p, in: f))
         for i in 1...dx {
             f.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: p.x + CGFloat(i), y: p.y), in: f))
@@ -183,8 +198,8 @@ extension MainWindowController {
         showTab("Effects")
         for id in ["scale", "rotation", "position"] {
             _ = await until { self.effectsPanel.controls[id] != nil }
-            guard let v = effectsPanel.controls[id] else { check("arrows on \(id)", false, "no such control"); continue }
             let at = timeline.playhead, before = await steps()
+            guard let v = effectsPanel.controls[id] else { check("arrows on \(id)", false, "no such control"); continue }
             window?.makeFirstResponder(v)
             post(key: 124)
             let set = await until { await self.steps() == before + 1 }
