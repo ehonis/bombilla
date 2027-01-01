@@ -172,6 +172,7 @@ extension EffectsInspectorView {
 
     /// Shows the values at the playhead. A control being dragged is left alone.
     func refreshTransform() {
+        let clips = self.clips
         guard let c = place, !clips.isEmpty, PanelFocus.held(in: content) == nil else { return }
         let navigation = self.navigation
         c.showKeys(navigation, new: preferredEasing)
@@ -179,7 +180,7 @@ extension EffectsInspectorView {
         for p in KeyframeProperty.allCases {
             let values = now.map { Self.value(p, $0) }
             show(p, values[0], mixed: values.contains { $0 != values[0] })
-            let here = navigation.here.contains { $0.property == p }
+            let here = Set(navigation.here.filter { $0.property == p }.map(\.clip)).count == clips.count
             let animated = clips.contains { $0.keyframes[p.rawValue]?.isEmpty == false }
             c.keys[p]?.keyframeState = here ? .here : animated ? .animatedElsewhere : .off
         }
@@ -254,11 +255,13 @@ extension EffectsInspectorView {
         let adding = b.keyframeState != .here
         let keys = navigation, ease = easing(for: keys)
         batch(clips.compactMap { c in
+            let existing = keys.key(p, of: c)
             if adding {
+                guard existing == nil else { return nil }
                 let value = Self.value(p, c.animated(at: keys.moment(c)))
                 return ("clip.setKeyframes", keys.keyframe(value, p, of: c, easing: ease))
             }
-            guard let k = keys.here.first(where: { $0.clip == c.id && $0.property == p })?.key else { return nil }
+            guard let k = existing else { return nil }
             return ("clip.removeKeyframes", ["clip": .string(c.id.raw), "property": .string(p.rawValue), "timeBase": .string("source"),
                                              "from": .number(k.time.seconds), "to": .number(k.time.seconds)])
         }, final: true)

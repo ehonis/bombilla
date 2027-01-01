@@ -21,14 +21,19 @@ struct KeyframeNavigation {
         self.rate = rate
         head = playhead.snapped(to: rate)
         for clip in clips {
-            let frame = moment(clip)
+            let frame = moment(clip), last = clip.end - rate.frameDuration
             for property in KeyframeProperty.allCases {
                 guard let keys = clip.keyframes[property.rawValue] else { continue }
+                var matched = false
                 for key in keys where key.time >= clip.sourceStart && key.time <= clip.sourceEnd {
                     let ticks = Double((key.time - clip.sourceStart).ticks) / clip.speed
-                    let t = (clip.start + Time(ticks: Int64(ticks.rounded()))).snapped(to: rate)
-                    if t == frame {
+                    let snapped = (clip.start + Time(ticks: Int64(ticks.rounded()))).snapped(to: rate)
+                    let t = Time.min(snapped, last)
+                    // Keys are in source order. An end key shares the last visible
+                    // frame only when that frame has no key of its own.
+                    if t == frame, snapped == t || !matched {
                         here.append(Hit(clip: clip.id, property: property, key: key))
+                        matched = true
                     }
                     if t < head {
                         previous = Time.max(previous ?? t, t)
@@ -51,9 +56,13 @@ struct KeyframeNavigation {
         return first
     }
 
+    func key(_ property: KeyframeProperty, of clip: Clip) -> Keyframe? {
+        here.first { $0.clip == clip.id && $0.property == property }?.key
+    }
+
     /// Keep the exact source time of a key between film frames after a speed change.
     func keyframe(_ value: Double, _ property: KeyframeProperty, of clip: Clip, easing: Keyframe.Easing) -> [String: JSONValue] {
-        let key = here.first { $0.clip == clip.id && $0.property == property }?.key
+        let key = key(property, of: clip)
         let time = key?.time ?? clip.sourceTime(at: moment(clip))
         return ["clip": .string(clip.id.raw), "property": .string(property.rawValue), "timeBase": .string("source"), "merge": .bool(true),
                 "keyframes": .array([.object(["time": .number(time.seconds), "value": .number(value), "easing": .string((key?.easing ?? easing).rawValue)])])]

@@ -10,6 +10,7 @@ extension MainWindowController {
         }
         comeForward()
         testScrubLimits(check)
+        try await testKeyframeBoundaries(a, b, film.start.settings.frameRate, check)
         try await testKeyEdits(a, b, film.start.settings.frameRate, check)
         _ = try await call("clip.removeKeyframes", ["clip": .string(a.id.raw)])
         _ = await until { self.effectsPanel.clip?.keyframes.isEmpty == true }
