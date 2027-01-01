@@ -292,6 +292,7 @@ extension MainWindowController {
         board.mouseDown(with: board.event(.leftMouseDown, at: point))
         board.mouseUp(with: board.event(.leftMouseUp, at: point))
         let ticked = await until { self.project?.plan.first?.shotOnDay == true }
+        testShootList(check)
         _ = try await call("project.close", [:])
         _ = await until { self.project == nil }
         _ = try await call("project.open", ["path": .string(url.path)])

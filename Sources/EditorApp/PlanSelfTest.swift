@@ -14,6 +14,7 @@ extension MainWindowController {
             c.sendAction(c.action, to: c.target)
         }
         go(to: .plan, tab: "Board")
+        try await testFirstShot(check)
         let presets = planPlace.start.presets
         if let template = runtime.editor.settings.current.planTemplates.first, !template.shots.isEmpty, !template.name.isEmpty {
             presets.selectItem(at: 1)

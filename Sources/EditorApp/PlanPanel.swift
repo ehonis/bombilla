@@ -77,7 +77,7 @@ final class PlanPanel: ControlPanel {
 
     private func buildCards(_ p: Project) {
         guard let i = plan.rows.firstIndex(where: { $0.card.id == open }) else {
-            full(wide("Choose a card to set its framing, camera and length. Drop a picture on it for reference."))
+            full(wide("Add a shot to set its framing, camera and length."))
             return
         }
         let r = plan.rows[i], c = r.card, id = JSONValue.string(c.id.raw)

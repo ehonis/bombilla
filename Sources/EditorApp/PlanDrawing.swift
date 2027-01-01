@@ -37,7 +37,7 @@ extension PlanBoard {
             for group in groups {
                 words(group.title, NSRect(x: 20, y: group.y, width: bounds.width - 40, height: 24), Theme.heading)
             }
-            if order.isEmpty { words("Add a suggested shot to the plan to check it off.", bounds.insetBy(dx: 20, dy: 20), Theme.body, Theme.quiet) }
+            if order.isEmpty { words(toShootOnly ? "All shots are covered." : "Add a suggested shot to the plan to check it off.", bounds.insetBy(dx: 20, dy: 20), Theme.body, Theme.quiet) }
         }
         let held = drag?.gap == nil ? nil : drag
         if let gap = held?.gap {

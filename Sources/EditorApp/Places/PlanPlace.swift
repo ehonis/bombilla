@@ -14,6 +14,7 @@ final class PlanPlace: Place {
     private let scroll = NSScrollView()
     let start = PlanStart()
     private let mode = SoftTabs(labels: ["Board", "On the day"], trackingMode: .selectOne, target: nil, action: nil)
+    let remaining = Toggle(checkboxWithTitle: "To shoot", target: nil, action: nil)
     private let add = SoftButton(title: "Add card", target: nil, action: nil)
     private let list = SoftButton(title: "Shot list for your phone…", target: nil, action: nil)
     private unowned let owner: MainWindowController
@@ -31,6 +32,9 @@ final class PlanPlace: Place {
         mode.selectedSegment = 0
         mode.target = self
         mode.action = #selector(pick)
+        remaining.target = self
+        remaining.action = #selector(filter)
+        remaining.toolTip = "Show only shots without footage or a filming tick"
         add.look = .main
         add.target = self
         add.action = #selector(addCard)
@@ -38,7 +42,7 @@ final class PlanPlace: Place {
         list.action = #selector(checklist)
         list.toolTip = "Save a copy of the checklist as a web page or plain text"
 
-        let pane = Pane(), tools = NSStackView(views: [mode, add, NSView(), bar.input])
+        let pane = Pane(), tools = NSStackView(views: [mode, add, remaining, NSView(), bar.input])
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.documentView = board
@@ -114,6 +118,7 @@ final class PlanPlace: Place {
         var parts = ["\(count) card\(count == 1 ? "" : "s")"]
         if board.day {
             parts.append("\(waiting) to shoot")
+            parts.append("\(own.filter { $0.card.shotOnDay }.count) checked off")
         } else {
             let cut = own.filter { $0.state == .inCut }.count
             if cut > 0 { parts.append("\(cut) in the cut") }
@@ -126,12 +131,16 @@ final class PlanPlace: Place {
         list.isEnabled = !own.isEmpty
         mode.isEnabled = !empty
         add.isHidden = empty
+        remaining.isHidden = !board.day
+        if empty { remaining.state = .off }
+        board.toShootOnly = remaining.state == .on
         scroll.isHidden = empty
         start.isHidden = !empty
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
         if empty { start.update(owner.runtime.editor.settings.current.planTemplates) }
         start.shape = shape
         board.update(plan.rows, shape)
+        if board.day && board.toShootOnly { selectVisibleShot() }
         bar.update(plan)
         if empty, board.day { tab = "Board" }
     }
@@ -142,6 +151,17 @@ final class PlanPlace: Place {
         NSAccessibility.post(element: board, notification: .selectedChildrenChanged)
         bar.needsDisplay = true
         if reveal { board.revealSelection() }
+    }
+
+    private func selectVisibleShot() {
+        guard let i = board.order.first, !board.order.contains(where: { board.rows[$0].card.id == board.selected }) else { return }
+        owner.planPanel.show(card: board.rows[i].card.id)
+    }
+
+    @objc private func filter() {
+        update()
+        board.revealSelection()
+        NSAccessibility.post(element: board, notification: .layoutChanged)
     }
 
     @objc private func pick() { tab = tabs[mode.selectedSegment] }
