@@ -40,6 +40,8 @@ public final class PlayerController {
             watcher?.cancel()
             watcher = nil
             observedSession = nil
+            forgetSeek()
+            late = nil
             player.replaceCurrentItem(with: nil)
             built = nil
             revision = -1
@@ -53,6 +55,8 @@ public final class PlayerController {
             return
         }
         observedSession = id
+        forgetSeek()
+        late = nil
         watcher?.cancel()
         await rebuild()
         let changes = await session.changes()
@@ -135,6 +139,7 @@ public final class PlayerController {
             lastError = missing
         } catch {
             lastError = "\(error)"
+            await settleEnd(from: from)
         }
         onRebuild?()
     }
@@ -144,10 +149,13 @@ public final class PlayerController {
         if let old = self.built, old.composition === built.composition, player.currentItem != nil {
             // The compositor already reads the new looks.
             if player.rate == 0 { redrawFrame() }
-            // Undo can make this very item's end final.
-            if let kept = wanted, kept > duration { await land(kept, from: from) }
-            return
+        } else {
+            await replaceItem(with: built)
         }
+        await settleEnd(from: from)
+    }
+
+    private func replaceItem(with built: BuiltComposition) async {
         let wasPlaying = player.rate != 0
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
@@ -163,17 +171,20 @@ public final class PlayerController {
         late = nil
         built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
         watchLoop()
-        await land(kept, from: from)
+        let target = Time.min(kept, duration)
+        if await exactSeek(target), target == kept, wanted == kept { wanted = nil }
+        redrawLate()
         if wasPlaying { player.play() }
     }
 
-    private func land(_ kept: Time, from revision: Int) async {
-        let target = Time.min(kept, duration)
-        defer { redrawLate() }
-        guard await exactSeek(target) else { return }
-        // A newer edit may put the requested frame past this item's end.
-        if target < kept, let latest = await media.editor.session?.revision, latest > revision { return }
-        if wanted == kept { wanted = nil }
+    /// Even a failed build can make the installed item's end final.
+    /// During reopen there is no item yet, so keep the playhead for the retry.
+    private func settleEnd(from revision: Int) async {
+        guard let kept = wanted, kept > duration else { return }
+        if let latest = await media.editor.session?.revision, latest > revision { return }
+        guard built != nil, wanted == kept else { return }
+        wanted = chase == nil ? nil : duration
+        redrawLate()
     }
 
     /// Draws the paused frame again (after its looks changed): a new copy of
@@ -274,14 +285,20 @@ public final class PlayerController {
     private func again() {
         guard let loop else { return }
         let rate = player.rate == 0 ? 1 : player.rate
+        forgetSeek()
         player.seek(to: cm(Time.min(loop.start, duration)), toleranceBefore: .zero, toleranceAfter: .zero)
         player.rate = rate
     }
 
     public func play(rate: Float = 1) {
-        if let loop, !(loop.start <= currentTime && currentTime < loop.end - Time(seconds: 0.02)) {
+        let t = currentTime
+        if let loop, !(loop.start <= t && t < loop.end - Time(seconds: 0.02)) {
+            forgetSeek()
             player.seek(to: cm(loop.start), toleranceBefore: .zero, toleranceAfter: .zero)
-        } else if currentTime >= duration - Time(seconds: 0.05) { player.seek(to: .zero) }
+        } else if t >= duration - Time(seconds: 0.05) {
+            forgetSeek()
+            player.seek(to: .zero)
+        }
         player.rate = rate
     }
 
@@ -292,6 +309,12 @@ public final class PlayerController {
     /// Where the last seek is going until it has landed; a rebuild in the
     /// meantime goes there instead of back to the old time.
     private var wanted: Time?
+
+    /// A new session or a playback jump supersedes even a seek still stepping.
+    private func forgetSeek() {
+        wanted = nil
+        asks += 1
+    }
 
     /// Seeks that reached their frame, for measuring how often the picture
     /// follows a scrub (`ui.perfTest`).

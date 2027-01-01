@@ -437,6 +437,93 @@ struct PlayerTests {
         try await r.editor.closeProject()
     }
 
+    @Test(arguments: [false, true]) func restartingPlaybackReplacesTheSeek(loop: Bool) async throws {
+        let r = try await seekAfterFiveAppends()
+        if loop { r.player.setLoop(TimeRange(start: f(5), duration: f(15))) }
+        r.player.play()
+        try await Task.sleep(for: .milliseconds(200))
+        if loop { await r.player.rebuild() }
+        r.player.pause()
+        #expect(r.player.currentTime < f(40))
+        try await r.editor.closeProject()
+    }
+
+    /// Play without a jump must keep the seek, even when the item changes
+    /// while the player is decoding the lead-in at the cut.
+    @Test func playingThroughASeekKeepsItsFrame() async throws {
+        let r = try await rig(follow: false)
+        try await r.session.apply([SlipClip(id: "d", by: f(3))])
+        let revision = await r.session.revision
+        let next = try await r.media.composition(preview: r.player.previewMode)
+        let target = f(39)
+        let seek = Task { await r.player.seek(target) }
+        for _ in 0..<1000 {
+            if r.player.currentTime == target { break }
+            await Task.yield()
+        }
+        try #require(r.player.currentTime == target)
+        try #require(time(r.player.player.currentTime()) < target)
+        r.player.play()
+        await r.player.install(next, from: revision)
+        await seek.value
+        #expect(r.player.currentTime >= target)
+        for _ in 0..<100 {
+            if r.player.currentTime > target { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        r.player.pause()
+        #expect(r.player.currentTime > target)
+        try await r.editor.closeProject()
+    }
+
+    @Test(arguments: [false, true]) func aSeekBelongsToOneSession(followClose: Bool) async throws {
+        let r = try await seekAfterFiveAppends()
+        try await r.editor.closeProject()
+        if followClose {
+            await r.player.follow()
+            #expect(r.player.currentTime == .zero)
+        }
+        _ = try await r.editor.openProject(at: r.session.url.path)
+        await r.player.follow()
+        #expect(r.player.currentTime != f(89))
+        try await r.editor.closeProject()
+    }
+
+    /// A missing file gets a partial build. An unreadable movie fails the build.
+    func appendUnreadableMovie(_ r: Rig) async throws {
+        let file = r.session.url.deletingLastPathComponent().appendingPathComponent("bad.mov")
+        try Data("not a movie".utf8).write(to: file)
+        let project = await r.session.project
+        let main = try #require(project.tracks.first { $0.kind == .main }).id
+        let info = try #require(project.media.first).info
+        try await r.session.apply([AddMedia(assets: [MediaAsset(id: "bad", path: file.path, name: "bad", fingerprint: "bad", info: info)]),
+                                   AddClip(track: main, asset: "bad", start: project.duration, sourceStart: .zero, sourceDuration: f(8))])
+    }
+
+    @Test func aFailedBuildEndsTheSeekAtTheInstalledEnd() async throws {
+        let r = try await seekAfterFiveAppends()
+        try await appendUnreadableMovie(r)
+        await r.player.rebuild()
+        #expect(r.player.lastError != nil)
+        #expect(r.player.currentTime == f(85))
+        try await r.editor.closeProject()
+    }
+
+    @Test func aFailedReopenKeepsThePlayheadUntilTheFilesReturn() async throws {
+        let r = try await rig(follow: false)
+        await r.player.seek(f(20))
+        try await appendUnreadableMovie(r)
+        await r.player.reopen()
+        #expect(r.player.lastError != nil)
+        #expect(r.player.built == nil)
+        try await r.session.undo()
+        await r.player.rebuild()
+        #expect(r.player.lastError == nil)
+        #expect(r.player.currentTime == f(20))
+        #expect(try await shown(r, at: f(20)) == Self.expected(20))
+        try await r.editor.closeProject()
+    }
+
     @Test func anEditKeepsThePlayheadAndColorDoesNotRebuild() async throws {
         let r = try await rig()
         await r.player.seek(f(20))
