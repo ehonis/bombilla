@@ -279,7 +279,8 @@ final class AccentPanel: NSView, HoldsControls {
         hiAutoRow.isModified = abs(accent.hiPercent - 72) > 0.5
         hiSlider.style = .gradient([Self.color(accent.stops[0]), .white])
         let ok = accent.inkContrast >= 4.5, glassOK = accent.glassContrast >= 4.5
-        var lines = [String(format: "%@ text on it: %@ (%.1f to 1)", accent.ink == Accent.dark ? "Dark" : "White", ok ? "easy to read" : "hard to read", accent.inkContrast),
+        let background = accent.mode == .solid ? accent.acc : accent.mode == .gradient ? "the gradient" : "all three colors"
+        var lines = [String(format: "%@ text on %@: %@ (%.1f to 1)", accent.ink == Accent.dark ? "Dark" : "White", background, ok ? "easy to read" : "hard to read", accent.inkContrast),
                      String(format: "As text on a dark panel: %@ (%.1f to 1)", glassOK ? "easy to read" : "hard to read", accent.glassContrast)]
         if !ok { lines.append("Neither dark nor white text reads well on every part of it") }
         metrics.stringValue = lines.joined(separator: "\n")
@@ -535,7 +536,7 @@ final class AccentPreview: NSView, WKNavigationDelegate {
     .k-cutsolid .k-big { color: var(--acc-ink); text-shadow: none; }
     #sample { position: absolute; bottom: 230px; left: 80px; color: white; font-weight: 750; font-size: 94px; text-shadow: 0 3px 12px #000; }
     #sample::after { content: ""; display: block; height: 15px; margin-top: 18px; background: var(--acc-grad); }
-    body:not(.examples) #kit, body:not(.examples) .row2, .examples #sample, .examples #bgMain, .hide-k #sample { display: none; }
+    body:not(.examples) #kit, body:not(.examples) .row2, .examples #sample, .hide-k #sample, .hide-k #bgMain { display: none; }
     #stMain { background: #242424; }
     </style></head><body>
     <div class="wrap">
@@ -545,8 +546,8 @@ final class AccentPreview: NSView, WKNavigationDelegate {
           <div id="sample">Lower third</div>
           <div id="kit">
           <svg class="lines" width="1080" height="1920" style="position:absolute;left:0;top:0;overflow:visible"><path class="k-dash" d="M 750 1230 C 780 1290 780 1330 720 1370"/></svg>
-          <div class="k k-vio" style="left:50%;top:250px;transform:translateX(-50%)"><svg width="40" height="40" viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>Key word 123</div>
-          <div class="k k-glass" style="left:50px;top:700px;width:380px">
+          <div class="k k-vio" style="left:60px;top:1080px"><svg width="40" height="40" viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>Key word 123</div>
+          <div class="k k-glass" style="left:60px;top:700px;width:420px">
             <div class="k-t gv" style="font-size:74px;line-height:96px">24%</div>
             <div class="k-t" style="font-size:40px;line-height:58px">Text on glass</div>
             <div class="k-s" style="font-size:30px;line-height:46px">Light subtitle</div>
