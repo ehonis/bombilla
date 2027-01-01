@@ -278,8 +278,11 @@ public enum ExportEngine {
         throw EditorError(.io, "segment \(s.index) could not be read: no frame came for \(stallLimit) s, even reading from the start of the timeline. Raise export.stallSeconds in the settings if the machine is just slow.")
     }
 
+    typealias AppendFrame = @Sendable (AVAssetWriterInputPixelBufferAdaptor, CVPixelBuffer, CMTime) -> Bool
+
     static func renderSegment(_ built: BuiltComposition, _ s: Segment, offset: Time = .zero, settings: [String: Any], to url: URL,
-                              readFrom earlier: Time? = nil, stallLimit: Double) async throws -> Int {
+                              readFrom earlier: Time? = nil, stallLimit: Double,
+                              append: AppendFrame = { $0.append($1, withPresentationTime: $2) }) async throws -> Int {
         let reader = try AVAssetReader(asset: built.composition)
         let tracks = try await built.composition.loadTracks(withMediaType: .video)
         let out = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: [
@@ -301,7 +304,7 @@ public enum ExportEngine {
 
         let state = Unchecked(SegmentState())
         let guarded = GuardedReader(reader, out)
-        let box = Unchecked((guarded, input, adaptor))
+        let box = Unchecked((guarded, writer, input, adaptor))
         let startTime = cm(s.start + offset), endTime = cm(s.end + offset), shift = cm(offset)
         let half = CMTime(value: 1, timescale: 240_000 / max(1, Int32(built.frameRate.frameDuration.ticks / 2)))
         // The watchdog: a single read longer than `stallLimit` is given up.
@@ -314,9 +317,10 @@ public enum ExportEngine {
         }
         defer { watchdog.cancel() }
         do {
-            try await Self.pumpVideo(box, state: state, from: startTime, to: endTime, half: half, shift: shift)
+            try await Self.pumpVideo(box, segment: s.index + 1, state: state, from: startTime, to: endTime, half: half, shift: shift, append: append)
         } catch {
-            if error is Stalled { writer.cancelWriting() }
+            if !(error is Stalled) { guarded.cancel() }
+            if writer.status == .writing { writer.cancelWriting() }
             throw error
         }
         writer.endSession(atSourceTime: endTime)
@@ -325,30 +329,39 @@ public enum ExportEngine {
         return state.value.frames
     }
 
-    typealias VideoPipe = Unchecked<(GuardedReader, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor)>
+    typealias VideoPipe = Unchecked<(GuardedReader, AVAssetWriter, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor)>
 
     /// Feeds a segment's frames to the encoder: a plain loop that waits a
     /// moment whenever the encoder is full. AVFoundation's callback
     /// (requestMediaDataWhenReady) is not used: in a release build Swift
     /// treats that closure as main-actor code and traps when AVFoundation
     /// runs it on its own queue (found exporting from the app and bombilla).
-    static func pumpVideo(_ box: VideoPipe, state: Unchecked<SegmentState>, from startTime: CMTime, to endTime: CMTime,
-                          half: CMTime, shift: CMTime) async throws {
-        let (reader, input, adaptor) = box.value
+    static func pumpVideo(_ box: VideoPipe, segment: Int, state: Unchecked<SegmentState>, from startTime: CMTime, to endTime: CMTime,
+                          half: CMTime, shift: CMTime, append: AppendFrame) async throws {
+        let (reader, writer, input, adaptor) = box.value
+        func failure() -> EditorError {
+            writerError(segment: segment, frame: state.value.frames + 1, status: writer.status, error: writer.error)
+        }
         while true {
             try Task.checkCancellation()
-            guard input.isReadyForMoreMediaData else { try await Task.sleep(nanoseconds: 500_000); continue }
-            guard let sb = try await reader.next(), let pb = CMSampleBufferGetImageBuffer(sb) else {
+            guard writer.status == .writing else { throw failure() }
+            let sample = try await reader.next()
+            try Task.checkCancellation()
+            // Reading can take long enough for the writer to fail or fill up.
+            // Keep this frame until the input will take it.
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing else { throw failure() }
+                try await Task.sleep(nanoseconds: 500_000)
+            }
+            guard writer.status == .writing else { throw failure() }
+            guard let sb = sample, let pb = CMSampleBufferGetImageBuffer(sb) else {
                 input.markAsFinished()
                 return
             }
             let t = CMSampleBufferGetPresentationTimeStamp(sb)
             // Frames before the segment come from the in-order lead; skip them.
             if t < startTime - half || t >= endTime - half { continue }
-            guard adaptor.append(pb, withPresentationTime: t - shift) else {
-                reader.cancel()
-                throw EditorError(.io, "the encoder refused a frame")
-            }
+            guard append(adaptor, pb, t - shift) else { throw failure() }
             state.value.frames += 1
         }
     }

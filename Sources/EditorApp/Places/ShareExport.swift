@@ -42,6 +42,8 @@ extension ShareProblem {
             "Not enough space. Choose another folder or free up space."
         } else if reason == "no permission to write the export" || (reason.hasPrefix("folder /") && reason.hasSuffix(" does not exist")) {
             "Can’t write the film. Choose another folder and try again."
+        } else if reason.hasPrefix("couldn’t encode frame ") {
+            "Couldn’t encode a frame. Try exporting again."
         } else if reason.hasPrefix("the originals of ") {
             "Can’t find the footage. Reconnect the originals or use previews."
         } else if reason.hasPrefix("cannot reach ") || (!reason.contains("/") && reason.hasSuffix(" is not reachable over ssh")) {
