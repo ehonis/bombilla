@@ -46,6 +46,7 @@ struct ShareStart: View {
                     if export.progress != nil { Text("Another export is running.").quiet() }
                 }
                 Button("Choose a video…") { model.choose(newDraft: true) }.soft(export.hasProject ? .plain : .main)
+                if !model.showsList { Button("New post") { model.new() }.soft(.bare) }
             }
         }
         .fixedSize(horizontal: false, vertical: true)

@@ -677,14 +677,17 @@ struct PostView: View {
 
     var body: some View {
         HStack(spacing: Theme.gap) {
-            if model.page == .post || (model.page == .sent && model.posts.contains { !$0.isDraft }) { PostList(model: model).frame(width: 240) }
+            if model.showsList { PostList(model: model).frame(width: 240) }
             Group {
                 if let draft = model.draft { DraftView(id: draft.id, model: model, showAccounts: showAccounts, export: export).id(draft.id) }
                 else if model.showsQueue { QueueView(model: model) }
                 else if let p = model.sent { SentView(model: model, post: p).id(p.id) }
                 else if model.page == .sent {
-                    Text("Nothing sent yet. Posted videos and upload progress will appear here.").quiet()
-                        .padding(.horizontal, 24).padding(.top, 14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Posted videos and upload progress will appear here.").quiet()
+                        Button("Start a draft") { model.turn(to: .post) }.soft(.main)
+                    }
+                    .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
                     ShareStart(model: model, export: export, showAccounts: showAccounts)
                 }
@@ -1196,7 +1199,7 @@ extension Part.State {
     }
 }
 
-private extension Post {
+extension Post {
     /// The state that most needs a look.
     var worst: Part.State? {
         isDraft ? nil : [Part.State.failed, .unsure, .stopped, .sending, .processing, .waiting, .posted].first { s in parts.contains { $0.state == s } }

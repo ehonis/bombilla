@@ -6,6 +6,7 @@ import EditorKit
 /// next, and how the window shares out its room.
 extension MainWindowController {
     func testPlaces(_ check: (String, Bool, String) -> Void) async throws {
+        testPostCounts(check)
         guard let first = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first else { return check("a clip for the places", false, "") }
         func place(_ n: PlaceName) -> (any Place)? { places.first { $0.name == n } }
         go(to: .edit)

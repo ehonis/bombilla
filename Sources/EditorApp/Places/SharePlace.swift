@@ -147,7 +147,6 @@ final class SharePlace: Place {
 
     /// The line under the heading; also called every second, as posts go out by themselves.
     func count() {
-        let posts = app.posting.poster.book.all(), queued = posts.filter(\.isQueued).count, drafts = posts.filter { $0.isDraft && !$0.isQueued }.count, sent = posts.filter { !$0.isDraft }.count
         func n(_ k: Int, _ one: String, _ many: String) -> String { "\(k) \(k == 1 ? one : many)" }
         switch current {
         case "Export":
@@ -157,8 +156,7 @@ final class SharePlace: Place {
             let k = app.accounts.list.count
             heading!.numbers = k == 0 ? "No account connected" : n(k, "account", "accounts")
         default:
-            let parts = [drafts > 0 ? n(drafts, "draft", "drafts") : "", queued > 0 ? "\(queued) in the queue" : "", sent > 0 ? "\(sent) sent" : ""].filter { !$0.isEmpty }
-            heading!.numbers = parts.isEmpty ? "Nothing posted yet" : parts.joined(separator: " · ")
+            heading!.numbers = Self.summary(app.posting.poster.book.all())
         }
     }
 }
