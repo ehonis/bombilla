@@ -41,12 +41,14 @@ struct QueueView: View {
         let queue = model.queue, ready = model.sendable.count, moving = model.moving
         VStack(spacing: 0) {
             if queue.isEmpty, moving.isEmpty {
-                VStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("Nothing in the queue").font(.system(size: 15, weight: .semibold))
-                    Text("Add several videos here, set each one up, and post them all with one click. They go up one after the other.").quiet().multilineTextAlignment(.center).frame(maxWidth: 340)
+                    Text("Add several videos here, set each one up, and post them all with one click. They go up one after the other.").quiet().frame(maxWidth: 400, alignment: .leading)
                     Button("Add videos…") { model.chooseMany() }.soft(.main)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
@@ -58,9 +60,10 @@ struct QueueView: View {
                             }
                         }
                     }
-                    .padding(20)
-                    .frame(maxWidth: 640, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: 688, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if !queue.isEmpty || !moving.isEmpty || model.trouble != nil {
@@ -124,7 +127,7 @@ private struct QueueRow: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     private func icon(_ name: String, _ help: String, _ act: @escaping () -> Void) -> some View {
@@ -166,7 +169,7 @@ private struct Moving: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+            .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 }
@@ -217,7 +220,7 @@ struct ConfirmAllView: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+                        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
                     }
                 }
                 .edges(of: sight.id, model)
@@ -232,6 +235,7 @@ struct ConfirmAllView: View {
         }
         .padding(20)
         .frame(width: 560)
+        .background(OwnWindow { model.question = $0 })
         .background(Color(Theme.ground))
         .font(.system(size: 12))
         .foregroundStyle(Color(Theme.text))

@@ -3,7 +3,7 @@ import EditorKit
 import Foundation
 
 /// What the person lets agents do with one account. They choose it in the
-/// Accounts window. What counts is in the Keychain, out of reach of every tool;
+/// accounts under Share. What counts is in the Keychain, out of reach of every tool;
 /// `accounts.json` has a copy, so agents know where they stand.
 public struct AgentRule: Codable, Equatable, Sendable {
     public enum Posts: String, Codable, CaseIterable, Sendable {
@@ -45,7 +45,7 @@ extension Accounts {
 
     public nonisolated func agentRule(_ account: String) throws -> AgentRule { try secrets.value(Self.rule(account)) ?? AgentRule() }
 
-    /// Only the Accounts window calls this.
+    /// Only Share › Accounts calls this.
     public func setAgentRule(_ account: String, _ rule: AgentRule) throws {
         guard try book.account(account) != nil else { return }
         try secrets.set(Self.rule(account), rule)
@@ -76,16 +76,25 @@ extension Accounts {
     private let accounts: Accounts
     private var shown: [String] = [], since = Date.distantPast
     private var noted: [String: String] = [:], asked: [String: String] = [:]
+    #if DEBUG
+    /// The self-test has no hand to move the mouse with. Not in a build that people use.
+    public var pretendedInput: Date?
+    #endif
 
     public init(_ accounts: Accounts) { self.accounts = accounts }
 
-    /// To be called again and again. `inFull`: its beginning and its end were in sight.
+    /// To be called again and again. `inFront`: see `Sight`. `inFull`: its beginning and its end
+    /// were in sight. `changed`: when a tool last changed what is shown or how large it is; what
+    /// was touched before that says nothing about what is seen since.
     /// `input`: when the mouse or keyboard was last used.
-    public func look(at posts: [Post], inFront: Bool, inFull: Bool, input: Date, now: Date = Date()) {
+    public func look(at posts: [Post], inFront: Bool, inFull: Bool, changed: Date, input: Date, now: Date = Date()) {
+        #if DEBUG
+        let input = pretendedInput ?? input
+        #endif
         let all = inFront ? posts.map(\.content) : []
         if all != shown { (shown, since) = (all, now) }
         // A second before counts too: a change typed there is saved a moment later.
-        guard !all.isEmpty, inFull, now.timeIntervalSince(since) >= 2, input > since.addingTimeInterval(-1) else { return }
+        guard !all.isEmpty, inFull, now.timeIntervalSince(max(since, changed)) >= 2, input > since.addingTimeInterval(-1), input > changed else { return }
         for p in posts where noted[p.id] != p.content {
             if (try? accounts.note(seen: p)) != nil { noted[p.id] = p.content }
         }
@@ -190,7 +199,7 @@ extension PostTools {
             let posts = try await poster.send(ids, by: who, asked: try args.requiredString("asked"), withoutLook: try args.bool("withoutLook") ?? false, before: before)
             await after(posts, who)
             return .object(["posts": .array(posts.map { p in .object(["id": .string(p.id), "title": .string(p.title), "state": .string("sent")]) }),
-                            "next": .string("On its way, not posted yet. post_get tells what became of it, with links. If something fails, the person goes on with it in the Post window")])
+                            "next": .string("On its way, not posted yet. post_get tells what became of it, with links. If something fails, the person goes on with it under Share")])
         }
     }
 }

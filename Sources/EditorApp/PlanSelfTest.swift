@@ -7,14 +7,14 @@ extension MainWindowController {
     func testPlan(_ check: (String, Bool, String) -> Void) async throws {
         guard let clips = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips, let first = clips.first else { return check("a clip for the plan", false, "") }
         func plan() async -> [PlanCard] { await currentProject()?.plan ?? [] }
-        func press(_ key: String) { (planPanel.controls[key] as? NSButton)?.performClick(nil) }
+        func press(_ key: String) { ((planPanel.controls[key] ?? commentsPanel.controls[key]) as? NSButton)?.performClick(nil) }
         func type(_ key: String, _ value: String) {
-            guard let c = planPanel.controls[key] else { return }
+            guard let c = planPanel.controls[key] ?? commentsPanel.controls[key] else { return }
             c.stringValue = value
             c.sendAction(c.action, to: c.target)
         }
         showTab("Plan")
-        press("plan.add")
+        planPanel.addCard()
         var ok = await until { self.planPanel.plan.rows.count == 1 && self.planPanel.controls["card.what"] != nil }
         check("Add card opens an empty card", ok, "\(planPanel.controls.keys.sorted())")
         type("card.what", "The door")
@@ -36,6 +36,7 @@ extension MainWindowController {
         check("Attach selected clips fills the card", ok && missing == ["card_hill"], "\(missing ?? [])")
 
         // The second card dragged in front of the first.
+        go(to: .edit)
         window?.contentView?.layoutSubtreeIfNeeded()
         timeline.zoomToFit()
         func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
@@ -58,6 +59,7 @@ extension MainWindowController {
             }
         }
         let take = await plan().first?.takes.first?.id.raw ?? ""
+        go(to: .plan)
         ok = await until { self.planPanel.controls["take.drop.\(take)"] != nil }
         press("take.drop.\(take)")
         let gone = await until { await plan().first?.takes.isEmpty == true }
@@ -67,22 +69,22 @@ extension MainWindowController {
         let at = first.start + Time(seconds: min(0.4, first.duration.seconds / 2)).snapped(to: .fps30)
         _ = try await call("player.seek", ["time": .number(at.seconds)])
         _ = await until { self.timeline.playhead == at }
-        planPanel.show(comment: nil)
+        showComment(nil)
         type("comment.new", "Hold this longer")
         ok = await until { self.project?.comments.count == 1 }
         guard let note = project?.comments.first else { return check("a comment at the playhead", false, "") }
         check("a comment is pinned to the playhead", ok && note.pin?.clip == first.id && note.by == nil, "\(note)")
         _ = try await call("player.seek", ["time": .number(0)])
-        planPanel.show(card: nil)
+        editPlace.tab = "Media"
         if let p = timeline.commentPoint(note.id) {
             let e = NSEvent.mouseEvent(with: .leftMouseDown, location: timeline.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
             timeline.mouseDown(with: e)
         }
-        ok = await until { self.planPanel.side == .comments && self.timeline.playhead == at }
+        ok = await until { self.editPlace.library.tab == "Comments" && self.timeline.playhead == at }
         check("a click on its bubble goes there and opens it", ok, "\(timeline.playhead.seconds) \(at.seconds)")
         type("comment.reply.\(note.id)", "Done")
-        ok = await until { self.project?.comments.first?.replies == [.init(text: "Done")] && self.planPanel.controls["comment.resolve.\(note.id)"] != nil }
+        ok = await until { self.project?.comments.first?.replies == [.init(text: "Done")] && self.commentsPanel.controls["comment.resolve.\(note.id)"] != nil }
         press("comment.resolve.\(note.id)")
         let resolved = await until { self.project?.comments.first?.resolved == true && self.timeline.commentPoint(note.id) == nil }
         check("a comment is answered and resolved", ok && resolved, "\(String(describing: project?.comments.first))")

@@ -22,7 +22,8 @@ APP, MEDIA, OUT = (os.path.abspath(p) for p in sys.argv[1:4])
 PORT = 19798
 os.makedirs(OUT, exist_ok=True)
 home = tempfile.mkdtemp(prefix="bombilla-app-")
-env = dict(os.environ, BOMBILLA_HOME=home)
+# Made-up accounts, in a debug build only: what counts as a look at a post is checked with them.
+env = dict(os.environ, BOMBILLA_HOME=home, BOMBILLA_FAKE_PLATFORMS="connected")
 settings = os.path.join(home, "settings.json")
 subprocess.run([f"{APP}/Contents/Helpers/bombilla", "info"], env=env, check=True, stdout=subprocess.DEVNULL)
 with open(settings) as f:
@@ -119,7 +120,7 @@ try:
         clip = call("job_wait", id=call("footage_import", paths=[volume])["jobId"], timeout=120)["result"]["added"][0]
         time.sleep(1)
         with open(os.path.join(OUT, "card.png"), "wb") as f:
-            f.write(call("ui_screenshot", window="Import from Card")["png"])
+            f.write(call("ui_screenshot")["png"])
         call("clip_add", track=project["tracks"][0]["id"], asset=clip["id"], start=0, sourceStart=0, sourceDuration=30)
         time.sleep(1)
         call("player_play")

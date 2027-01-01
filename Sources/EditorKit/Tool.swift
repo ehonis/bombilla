@@ -106,3 +106,12 @@ public struct Args: Sendable {
         .object(values.filter { !keys.contains($0.key) })
     }
 }
+
+extension Error {
+    /// For the person. The system's own errors print their codes and paths when they are asked for
+    /// themselves, so those say what they say in a dialog.
+    public var plain: String {
+        let e = self as NSError
+        return [NSCocoaErrorDomain, NSPOSIXErrorDomain, NSURLErrorDomain].contains(e.domain) ? e.localizedDescription : "\(self)"
+    }
+}

@@ -2,7 +2,7 @@ import EditorKit
 import Posting
 import SwiftUI
 
-/// What the Accounts window shows and does.
+/// What Share › Accounts shows and does.
 @MainActor @Observable
 final class AccountsModel {
     let accounts: Accounts
@@ -30,7 +30,7 @@ final class AccountsModel {
             rules = try Dictionary(uniqueKeysWithValues: list.map { ($0.id, try accounts.agentRule($0.id)) })
             apps = Dictionary(uniqueKeysWithValues: try Platform.allCases.compactMap { p in try accounts.book.app(p).map { (p, $0) } })
             trouble = nil
-        } catch { trouble = "\(error)".capitalizedFirst }
+        } catch { trouble = error.plain.capitalizedFirst }
     }
 
     /// Asks the platforms whether every sign-in still holds.
@@ -158,7 +158,7 @@ private struct PlatformCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.paneRadius, style: .continuous))
+        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
@@ -237,7 +237,7 @@ private struct AgentRow: View {
         }
         return switch rule.posts {
         case .never: "They stage a post, and you send it."
-        case .afterLook: "They stage a post. Once you have looked at it to its end in the Post window, you can tell them to post it. If it changes after that, you look again." + out
+        case .afterLook: "They stage a post. Once you have looked at it to its end under Share, you can tell them to post it. If it changes after that, you look again." + out
         case .whenAsked: "Staging and posting stay two steps. When you tell them to stage and post in one go, it goes out without you seeing it." + out
         }
     }

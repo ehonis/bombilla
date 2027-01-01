@@ -4,13 +4,13 @@ import EditorKit
 import MediaEngine
 import QuickLookThumbnailing
 
-/// File › Import from Card: everything a camera recorded, oldest first, on a
-/// card, in a folder or on another Mac. What is chosen goes to the media
-/// pool, with a small preview so the card can be taken out.
+/// Everything a camera recorded, oldest first, on a card, in a folder or on
+/// another Mac. What is chosen goes to the media pool, with a small preview so
+/// the card can be taken out.
 @MainActor
-final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+final class CardView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     /// A card or folder to look in.
-    struct Place: Equatable {
+    struct Source: Equatable {
         var title: String
         var path: String
         var mac: String?
@@ -24,7 +24,7 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         var inProject: Bool
     }
 
-    weak var mainWindow: MainWindowController?
+    private weak var mainWindow: MainWindowController?
     let places = SoftPopUp(frame: .zero, pullsDown: false)
     let table = NSTableView()
     let importButton = SoftButton(title: "Import", target: nil, action: nil)
@@ -32,8 +32,8 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
     private let ejectButton = SoftButton(title: "Eject", target: nil, action: nil)
     private let progress = NSProgressIndicator()
     private let note = NSTextField(wrappingLabelWithString: "")
-    private(set) var found: [Place] = []
-    private(set) var place: Place?
+    private(set) var found: [Source] = []
+    private(set) var place: Source?
     private(set) var rows: [Row] = []
     private(set) var ticked: Set<String> = []
     private var pictures: [String: NSImage] = [:]
@@ -41,16 +41,9 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
     private var listing: Task<Void, Never>?
     private var job: String?
 
-    init(mainWindow: MainWindowController) {
-        self.mainWindow = mainWindow
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        w.title = "Import from Card"
-        Theme.dress(w)
-        w.minSize = NSSize(width: 640, height: 360)
-        w.isReleasedWhenClosed = false
-        super.init(window: w)
-        w.center()
-
+    init(_ owner: MainWindowController) {
+        mainWindow = owner
+        super.init(frame: .zero)
         for (id, title, width) in [("on", "", 24.0), ("picture", "", 72.0), ("name", "Name", 180.0), ("recorded", "Recorded", 130.0), ("length", "Length", 70.0),
                                    ("size", "Size", 70.0), ("format", "Format", 190.0)] {
             let c = NSTableColumn(identifier: .init(id))
@@ -79,7 +72,6 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         importButton.look = .main
         importButton.target = self
         importButton.action = #selector(importTicked)
-        importButton.keyEquivalent = "\r"
         withPreviews.state = .on
         let all = SoftButton(title: "All", target: self, action: #selector(tickAll)), none = SoftButton(title: "None", target: self, action: #selector(tickNone))
         all.toolTip = "Choose every file that is not in the project"
@@ -87,20 +79,22 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         progress.maxValue = 1
         progress.isHidden = true
         note.textColor = Theme.quiet
-        note.font = .systemFont(ofSize: 11)
+        note.font = Theme.small
         note.maximumNumberOfLines = 2
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        let from = NSTextField(labelWithString: "From")
+        (from.font, from.textColor) = (Theme.body, Theme.quiet)
         func space() -> NSView { let v = NSView(); v.setContentHuggingPriority(.init(1), for: .horizontal); return v }
-        let top = NSStackView(views: [NSTextField(labelWithString: "From"), places, ejectButton, space(), all, none])
+        let top = NSStackView(views: [from, places, ejectButton, space(), all, none])
         let bottom = NSStackView(views: [withPreviews, space(), importButton])
         let stack = NSStackView(views: [top, scroll, note, progress, bottom])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-        w.contentView = stack
-        for v in [top, scroll, note, progress, bottom] { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true }
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 24, bottom: 16, right: 20)
+        cover(stack)
+        for v in [top, scroll, note, progress, bottom] { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -44).isActive = true }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -111,16 +105,16 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
 
     /// Looks for cards here and on the other Macs, and shows the first one.
     func reload() {
-        let here = Footage.cards().map { Place(title: $0.name, path: $0.path, symbol: $0.camera ? "sdcard" : "externaldrive") }
+        let here = Footage.cards().map { Source(title: $0.name, path: $0.path, symbol: $0.camera ? "sdcard" : "externaldrive") }
         show(places: here + found.filter { p in p.mac != nil || p.symbol == "folder" && !here.contains { $0.path == p.path } })
         for (name, mac) in mainWindow?.runtime.editor.settings.current.macs ?? [:] {
-            for f in mac.footage { add(Place(title: "\((f as NSString).lastPathComponent) on \(name)", path: f, mac: name, symbol: "desktopcomputer")) }
+            for f in mac.footage { add(Source(title: "\((f as NSString).lastPathComponent) on \(name)", path: f, mac: name, symbol: "desktopcomputer")) }
             Task { [weak self] in
                 // A Mac that is asleep is no reason for a message here.
                 guard let tool = self?.mainWindow?.runtime.tool("footage.cards"), let editor = self?.mainWindow?.runtime.editor,
                       let r = try? await tool.call(editor, arguments: .object(["on": .string(name)])) else { return }
                 for c in r["cards"]?.arrayValue ?? [] {
-                    if let t = c["name"]?.stringValue, let p = c["path"]?.stringValue { self?.add(Place(title: "\(t) on \(name)", path: p, mac: name, symbol: "desktopcomputer")) }
+                    if let t = c["name"]?.stringValue, let p = c["path"]?.stringValue { self?.add(Source(title: "\(t) on \(name)", path: p, mac: name, symbol: "desktopcomputer")) }
                 }
             }
         }
@@ -134,13 +128,13 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         }
     }
 
-    private func add(_ p: Place) {
+    private func add(_ p: Source) {
         guard !found.contains(where: { $0.path == p.path && $0.mac == p.mac }) else { return }
         show(places: found + [p])
         if place == nil { open(p) }
     }
 
-    private func show(places list: [Place]) {
+    private func show(places list: [Source]) {
         found = list
         places.removeAllItems()
         for p in found {
@@ -176,17 +170,17 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
             a.addButton(withTitle: "Look")
             a.addButton(withTitle: "Cancel")
             let path = a.runModal() == .alertFirstButtonReturn ? field.stringValue.trimmingCharacters(in: .whitespaces) : ""
-            if !path.isEmpty { open(Place(title: "\((path as NSString).lastPathComponent) on \(mac)", path: path, mac: mac, symbol: "desktopcomputer")) }
+            if !path.isEmpty { open(Source(title: "\((path as NSString).lastPathComponent) on \(mac)", path: path, mac: mac, symbol: "desktopcomputer")) }
             return
         }
         let panel = NSOpenPanel()
         (panel.canChooseDirectories, panel.canChooseFiles) = (true, false)
         panel.message = "Choose a folder of footage"
-        if panel.runModal() == .OK, let u = panel.url { open(Place(title: u.lastPathComponent, path: u.path, symbol: "folder")) }
+        if panel.runModal() == .OK, let u = panel.url { open(Source(title: u.lastPathComponent, path: u.path, symbol: "folder")) }
     }
 
     /// Lists what is there.
-    func open(_ p: Place) {
+    func open(_ p: Source) {
         if !found.contains(where: { $0.path == p.path && $0.mac == p.mac }) { found.append(p) }
         place = p
         show(places: found)
@@ -247,6 +241,9 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
 
     static func size(_ mb: Double) -> String { mb >= 1000 ? String(format: "%.1f GB", mb / 1000) : mb >= 10 ? "\(Int(mb.rounded())) MB" : String(format: "%.1f MB", mb) }
 
+    /// Another project can have other files of this card.
+    func projectChanged() { refresh() }
+
     private func refresh() {
         let busy = job != nil
         importButton.title = busy ? "Stop" : ticked.isEmpty ? "Import" : "Import \(ticked.count)"
@@ -286,7 +283,6 @@ final class FootageWindow: NSWindowController, NSTableViewDataSource, NSTableVie
                 ticked = []
                 table.reloadData()
                 refresh()
-                mainWindow.showTab("Media")
                 _ = await mainWindow.until(2) { ids.allSatisfy { id in mainWindow.mediaPanel.rows.contains { $0.id == id } } }
                 mainWindow.mediaPanel.select(ids)
                 say("\(ids.count) file\(ids.count == 1 ? "" : "s") added to the Media list." + (failed.isEmpty ? "" : " \(failed.count) could not be read.")
@@ -437,7 +433,7 @@ extension MainWindowController {
             a.runModal()
             return
         }
-        a.messageText = "Copy \(files.count) file\(files.count == 1 ? "" : "s"), \(FootageWindow.size(plan["megabytes"]?.doubleValue ?? 0))?"
+        a.messageText = "Copy \(files.count) file\(files.count == 1 ? "" : "s"), \(CardView.size(plan["megabytes"]?.doubleValue ?? 0))?"
         a.informativeText = "Only what the film uses, whole files. Every copy is compared with its original, and the project then uses the copies." + (away.isEmpty ? "" : "\n\nNot connected, so not copied: " + away.joined(separator: ", ") + ".")
         a.addButton(withTitle: "Copy")
         a.addButton(withTitle: "Cancel")

@@ -56,8 +56,11 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         add.image = Theme.symbol("plus", 11, .semibold)
         add.imagePosition = .imageLeading
         let spare = b("Remove unused", #selector(removeUnused), "Take files no clip uses out of the project. They stay on disk")
+        spare.image = Theme.symbol("trash", 12, .medium, "Remove unused")
+        spare.imagePosition = .imageOnly
+        spare.setAccessibilityLabel("Remove unused")
         unused = spare
-        let bar = NSStackView(views: [add, b("From a card…", #selector(fromCard), "See everything on a camera card and take what you want (⇧⌘I)"), spare])
+        let bar = NSStackView(views: [add, b("From card…", #selector(fromCard), "See everything on a camera card and take what you want (⇧⌘I)"), spare])
         info.textColor = Theme.quiet
         info.font = Theme.small
         info.lineBreakMode = .byTruncatingMiddle
@@ -133,6 +136,7 @@ final class MediaPoolPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             guard now != places else { return }
             places = now
             films.lookAgain()
+            owner?.footageChecked()
             table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: IndexSet(table.tableColumns.indices))
             summary()
         }

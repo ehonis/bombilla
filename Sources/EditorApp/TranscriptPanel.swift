@@ -64,7 +64,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
         status.lineBreakMode = .byTruncatingTail
         picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let top = NSStackView(views: [picker, b("Import…", #selector(importJSON)), b("Remove", #selector(remove))])
-        let title = NSTextField(labelWithString: "Find a moment by what was said")
+        let title = NSTextField(wrappingLabelWithString: "Find a moment by what was said")
         title.font = Theme.heading
         title.textColor = Theme.text
         let how = NSTextField(wrappingLabelWithString: "Ask your agent to transcribe a clip, and every word shows here at its place in the cut. Click a word to go to it.")

@@ -72,6 +72,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
 
     static func group(_ tool: String) -> String {
         if ["ui.landing", "ui.snap"].contains(tool) { return "Timeline" }
+        if tool == "ui.place" { return "Places" }
         return switch tool.split(separator: ".").first.map(String.init) ?? "" {
         case "player": "Playback"
         case "history": "Edit"
@@ -83,11 +84,13 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
 
     func reload() {
         guard let app else { return }
-        let order = ["Playback", "Timeline", "Clips", "Selection", "Edit"]
+        let order = ["Places", "Playback", "Timeline", "Clips", "Selection", "Edit"]
         var out = app.runtime.keymap.current.bindings.map { b in
             (group: Self.group(b.tool), key: AppDelegate.glyphs(b.key), action: Self.describe(b, entries: app.entries))
         }
-        out.sort { (order.firstIndex(of: $0.group) ?? 9, $0.action) < (order.firstIndex(of: $1.group) ?? 9, $1.action) }
+        // By name, and the places in the order of the rail, which is that of their keys.
+        func rank(_ r: (group: String, key: String, action: String)) -> (Int, String) { (order.firstIndex(of: r.group) ?? 9, r.group == "Places" ? r.key : r.action) }
+        out.sort { rank($0) < rank($1) }
         // Keys of the menus themselves.
         var menuKeys: [(String, String, String)] = []
         for top in NSApp.mainMenu?.items ?? [] {

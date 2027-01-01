@@ -53,6 +53,23 @@ import Testing
         #expect(Keymap.normalize("command+option+b") == "alt+cmd+b")
     }
 
+    /// Keys written before there were places get the places' keys once. One taken out after that stays out.
+    @Test func aPlaceKeyThePersonRemovedStaysRemoved() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-k-\(UUID().uuidString)")
+        let settings = try UserSettingsStore(directory: dir)
+        let file = dir.appendingPathComponent("keymap.json")
+        func places(_ k: Keymap) -> Int { k.bindings.filter { $0.tool == "ui.place" }.count }
+
+        try Data(#"{"name":"mine","bindings":[{"key":"space","tool":"player.toggle"}]}"#.utf8).write(to: file)
+        let old = KeymapStore(settings: settings)
+        #expect(places(old.current) == places(.capcut) && places(.capcut) > 4)
+
+        var k = old.current
+        k.bindings.removeAll { $0.tool == "ui.place" }
+        try old.save(k)
+        #expect(places(KeymapStore(settings: settings).current) == 0)
+    }
+
     @Test func allToolNamesAreValidForMCPAndUnique() throws {
         let names = try runtime().tools.map { MCPHandler.mcpName($0.name) }
         #expect(Set(names).count == names.count)

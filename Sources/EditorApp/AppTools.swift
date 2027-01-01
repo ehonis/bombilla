@@ -12,7 +12,7 @@ extension MainWindowController {
     func appTools() -> [Tool] {
         let w = AppBox(value: self)
         return [
-            Tool("ui.state", .read, "What the person is looking at: the open project, the playhead, the clips they selected, the clip under the playhead, the part of the timeline in view, a range they marked and which side panel is open. Start here when they say \"this\" or \"here\".") { _, _ in
+            Tool("ui.state", .read, "What the person is looking at: the open project, the playhead, the clips they selected, the clip under the playhead, the part of the timeline in view, a range they marked and the place of the window they are in. Start here when they say \"this\" or \"here\".") { _, _ in
                 await MainActor.run { w.value.uiState() }
             },
             Tool("ui.screenshot", .read, "A picture of the app window as it is on screen: the player's frame, the panels and the timeline. Works with the window covered or the display asleep.", [
@@ -77,7 +77,46 @@ extension MainWindowController {
                     return .object(["loop": p.loop.map { .object(["start": .number($0.start.seconds), "end": .number($0.end.seconds)]) } ?? .null])
                 }
             },
-            Tool("ui.panel", .manage, "Bring one of the panels on the right to the front. Clip holds the controls of a selected layer.", [
+            Tool("ui.place", .manage, "Go to one of the places of the window: plan (the cards and your notes), footage (cards and folders to import from), edit (the timeline), color, or share (export, posts, accounts). The playhead and the selection stay. It can also show or hide Edit's side panes and size the window. Answers with what is on the screen then, `window` its real size included.", [
+                Parameter("place", .oneOf(PlaceName.allCases.map(\.rawValue)), "Place; default the one that is shown"),
+                Parameter("tab", .string, "Part of it. edit: Media, Words, Comments, Clip, Effects. color: Grade, Accent. share: Export, Post, Queue, Sent, Accounts"),
+                Parameter("library", .oneOf(["show", "hide", "toggle"]), "Edit's left pane"),
+                Parameter("inspector", .oneOf(["show", "hide", "toggle"]), "Edit's right pane"),
+                Parameter("width", .number, "Width of the window in points; no more than the screen has"),
+                Parameter("height", .number, "Height of the window in points"),
+                Parameter("fullScreen", .boolean, "Fill the screen, or go back to a window"),
+            ]) { _, args in
+                let asked = try args.string("place"), tab = try args.string("tab")
+                func pane(_ k: String) throws -> String? {
+                    guard let v = try args.string(k) else { return nil }
+                    guard ["show", "hide", "toggle"].contains(v) else { throw EditorError.invalid("\(k) is one of show, hide, toggle", parameter: k) }
+                    return v
+                }
+                let library = try pane("library"), inspector = try pane("inspector")
+                let width = try args.double("width"), height = try args.double("height"), full = try args.bool("fullScreen")
+                try await MainActor.run {
+                    let me = w.value
+                    let name = try asked.map { a in
+                        guard let n = PlaceName(rawValue: a) else { throw EditorError.invalid("place is one of \(PlaceName.allCases.map(\.rawValue).joined(separator: ", "))", parameter: "place") }
+                        return n
+                    } ?? me.here
+                    let names = me.places.first { $0.name == name }!.tabs
+                    if let tab, !names.contains(tab) { throw EditorError.invalid(names.isEmpty ? "\(name.rawValue) has no tabs" : "tab is one of \(names.joined(separator: ", "))", parameter: "tab") }
+                    try me.goAsked(name, tab)
+                    if let library { me.editPlace.show(library: library == "toggle" ? !me.editPlace.showsLibrary : library == "show") }
+                    if let inspector { me.editPlace.show(inspector: inspector == "toggle" ? !me.editPlace.showsInspector : inspector == "show") }
+                }
+                if let full { await w.value.fill(full) }
+                return try await MainActor.run {
+                    let me = w.value
+                    if width != nil || height != nil {
+                        guard !me.fullScreen else { throw EditorError(.conflict, "the window fills the screen. Give fullScreen false too to size it") }
+                        me.resize(width: width.map { CGFloat($0) }, height: height.map { CGFloat($0) })
+                    }
+                    return me.uiState()
+                }
+            },
+            Tool("ui.panel", .manage, "Bring a panel to the front, in the place it is in. Clip holds the controls of a selected layer. ui.place goes to a place.", [
                 Parameter("panel", .oneOf(MainWindowController.tabLabels), "Panel", required: true),
                 Parameter("tab", .oneOf(InspectorView.tabLabels + ["Cards", "Comments"]), "Tab of the Color panel, or Cards or Comments of the Plan panel"),
                 Parameter("card", .id, "Card of the plan to open"),
@@ -85,52 +124,74 @@ extension MainWindowController {
                 let name = try args.requiredString("panel")
                 guard MainWindowController.tabLabels.contains(name) else { throw EditorError.invalid("panel is one of \(MainWindowController.tabLabels.joined(separator: ", "))", parameter: "panel") }
                 let tab = try args.string("tab"), card = try args.string("card").map { EntityID($0) }
-                return await MainActor.run {
+                return try await MainActor.run {
+                    try w.value.askable()
+                    if name == "Plan", tab == "Comments", card == nil { w.value.showComment(nil); return w.value.uiState() }
                     w.value.showTab(name)
-                    if let card { w.value.planPanel.show(card: card) } else if tab == "Cards" { w.value.planPanel.show(card: nil) } else if tab == "Comments" { w.value.planPanel.show(comment: nil) }
-                    else if let tab { w.value.inspector.showTab(tab) }
+                    if let card { w.value.planPanel.show(card: card) } else if tab == "Cards" { w.value.planPanel.show(card: nil) }
+                    else if let tab, tab != "Comments" { w.value.inspector.showTab(tab) }
                     return w.value.uiState()
                 }
             },
-            Tool("ui.footage", .manage, "Open the window that shows a card or folder with pictures of its clips, for the person to choose what to import. Without a path it shows the first card.", [
+            Tool("ui.footage", .manage, "Go to Footage, which shows a card or folder with pictures of its clips, for the person to choose what to import. Without a path it shows the first card.", [
                 Parameter("path", .string, "Card or folder"),
                 Parameter("on", .string, "Another Mac (mac.set) it is on"),
             ]) { _, args in
                 let path = try args.string("path"), mac = try args.string("on")
-                return await MainActor.run {
-                    (NSApp.delegate as? AppDelegate)?.importFromCard(nil)
-                    if let path { (NSApp.delegate as? AppDelegate)?.footageWindow?.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
-                    return .object(["window": .string("Import from Card")])
+                return try await MainActor.run {
+                    let me = w.value
+                    try me.goAsked(.footage, nil)
+                    if let path { me.footagePlace.card.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
+                    return .object(["place": .string(me.here.rawValue), "path": me.footagePlace.card.place.map { .string($0.path) } ?? .null])
                 }
             },
-            Tool("ui.window", .manage, "Open one of the app's other windows for the person: history (every change, and going back to one), settings, keys, shortcuts, notes (what agents wrote down) or accounts (where the person signs in to YouTube, Instagram and TikTok).", [
-                Parameter("window", .oneOf(["history", "settings", "keys", "shortcuts", "notes", "accounts"]), "Window", required: true),
+            Tool("ui.window", .manage, "Open something of the app for the person: history (every change, and going back to one), project (its name, size and frame rate), agent (what you do, and how to connect), settings, keys, shortcuts, notes (what agents wrote down, in Plan) or accounts (where the person signs in to YouTube, Instagram and TikTok, in Share).", [
+                Parameter("window", .oneOf(["history", "project", "agent", "settings", "keys", "shortcuts", "notes", "accounts"]), "What to open", required: true),
             ]) { _, args in
                 let name = try args.requiredString("window")
-                try await MainActor.run {
-                    guard let app = NSApp.delegate as? AppDelegate else { return }
+                return try await MainActor.run {
+                    guard let app = NSApp.delegate as? AppDelegate else { return .null }
+                    let me = w.value
+                    try me.askable()
                     switch name {
                     case "history": app.showHistory(nil)
+                    case "project": app.projectSettings(nil)
+                    case "agent": me.agentPopup.open(at: me.rail.foot.agent, .maxX)
                     case "settings": app.showSettings(keys: false)
                     case "keys": app.showSettings(keys: true)
                     case "shortcuts": app.showShortcuts(nil)
                     case "notes": app.showNotes(nil)
                     case "accounts": app.showAccounts(nil)
-                    default: throw EditorError.invalid("window is one of history, settings, keys, shortcuts, notes, accounts", parameter: "window")
+                    default: throw EditorError.invalid("window is one of history, project, agent, settings, keys, shortcuts, notes, accounts", parameter: "window")
                     }
+                    let isOpen = switch name {
+                    case "history": me.historyPopup.isShown
+                    case "project": me.projectPopup.isShown
+                    case "agent": me.agentPopup.isShown
+                    case "shortcuts": app.shortcutsWindow?.window?.isVisible == true
+                    case "notes": me.here == .plan
+                    case "accounts": me.here == .share && me.sharePlace.tab == "Accounts"
+                    default: app.settingsWindow?.window?.isVisible == true
+                    }
+                    guard isOpen else { throw EditorError(.conflict, "\(name) did not open; \(me.stays)") }
+                    return .object(["window": .string(name), "place": .string(me.here.rawValue), "tab": me.place.tab.isEmpty ? .null : .string(me.place.tab)])
                 }
-                return .object(["window": .string(name)])
             },
-            Tool("ui.post", .manage, "Show the person a draft from post_prepare in the Post window, or the window itself. They look at account, video, caption and privacy, and send it, or tell you to (post_send).", [
+            Tool("ui.post", .manage, "Show the person a draft from post_prepare under Share, or the posts themselves. They look at account, video, caption and privacy, and send it, or tell you to (post_send). Answers with the post that is on the screen then.", [
                 Parameter("id", .string, "Post id"),
                 Parameter("queue", .boolean, "Show the queue, where they send several with one click"),
             ]) { _, args in
                 let id = try args.string("id"), queue = try args.bool("queue") ?? false
                 return try await MainActor.run {
                     guard let app = NSApp.delegate as? AppDelegate else { return .null }
+                    let me = w.value
+                    try me.askable()
                     if let id { _ = try app.posting.poster.book.post(id); app.posting.open(id) } else if queue { app.posting.openQueue() }
                     app.showPost(nil)
-                    return .object(["window": .string("Post"), "post": id.map { .string($0) } ?? .null])
+                    guard me.here == .share, id == nil || app.posting.inView == id, !queue || id != nil || app.posting.showsQueue else {
+                        throw EditorError(.conflict, "\(id ?? "the queue") is not shown; \(me.stays)")
+                    }
+                    return .object(["place": .string(me.here.rawValue), "tab": .string(me.sharePlace.tab), "post": me.sharePlace.showsPosts ? app.posting.inView.map { .string($0) } ?? .null : .null])
                 }
             },
             PostTools.send((NSApp.delegate as! AppDelegate).posting.poster) {
@@ -148,7 +209,7 @@ extension MainWindowController {
                 return try await MainActor.run {
                     guard w.value.project?.media.first(where: { $0.id == id })?.layer?.isNative == false else { throw EditorError(.notFound, "no layer with source \(id); see layer.list") }
                     w.value.editCode(id)
-                    return .object(["open": .string(id.raw)])
+                    return .object(["open": w.value.codeWindows[id]?.window?.isVisible == true ? .string(id.raw) : .null])
                 }
             },
             Tool("ui.guide", .manage, "Show over the player what a crop keeps: 3:4 is what a profile grid shows of a post, 4:5 a feed post, 1:1 a square. Only on screen, never in the export.", [
@@ -156,14 +217,18 @@ extension MainWindowController {
             ]) { _, args in
                 let a = try args.requiredString("aspect")
                 guard let g = Guide(rawValue: a) else { throw EditorError.invalid("aspect is 3:4, 4:5, 1:1 or none", parameter: "aspect") }
-                return await MainActor.run { w.value.setGuide(g); return .object(["guide": .string(g.rawValue)]) }
+                return await MainActor.run { w.value.setGuide(g); return .object(["guide": .string(w.value.playerView.guide.rawValue)]) }
             },
             Tool("ui.key", .manage, "Press a shortcut in the app as the owner would (for example cmd+b, q, w, space, home, end, up, down); it acts on the timeline's selection and playhead.", [
                 Parameter("key", .string, "Key with modifiers, for example cmd+shift+z", required: true),
             ]) { _, args in
                 let k = try args.requiredString("key")
                 let handled = await MainActor.run { w.value.handleKey(k) }
-                guard handled else { throw EditorError.invalid("no shortcut \(k); see keymap.get", parameter: "key") }
+                guard handled else {
+                    let known = await MainActor.run { w.value.runtime.keymap.current.bindings.contains { Keymap.normalize($0.key) == Keymap.normalize(k) } ? w.value.here.title : nil }
+                    if let known { throw EditorError.invalid("\(k) does nothing in \(known); go to edit with ui_place first", parameter: "key") }
+                    throw EditorError.invalid("no shortcut \(k); see keymap.get", parameter: "key")
+                }
                 try await Task.sleep(nanoseconds: 300_000_000)
                 return await MainActor.run { w.value.uiState() }
             },
@@ -177,9 +242,25 @@ extension MainWindowController {
         ]
     }
 
+    /// Going elsewhere is refused while the person answers a question.
+    func askable() throws {
+        guard window?.attachedSheet == nil else { throw EditorError(.conflict, "the person is answering a question over the window. Wait until they have") }
+    }
+
+    fileprivate func goAsked(_ name: PlaceName, _ tab: String?) throws {
+        if name != here || (tab != nil && tab != place.tab) { try askable() }
+        go(to: name, tab: tab)
+        guard here == name, tab == nil || place.tab == tab else { throw EditorError(.conflict, stays) }
+    }
+
+    /// Why the window did not go where it was asked to, for an agent.
+    fileprivate var stays: String {
+        let why = (NSApp.delegate as? AppDelegate)?.posting.trouble.map { ": the draft the person has open cannot be saved (\($0))" } ?? ""
+        return "the window stays in \(here.rawValue)\(place.tab.isEmpty ? "" : ", \(place.tab)")\(why)"
+    }
+
     func uiState() -> JSONValue {
         let t = timeline
-        let side = (window?.contentView?.firstSubview(of: NSTabView.self))?.selectedTabViewItem?.label
         func span(_ a: Time, _ b: Time) -> JSONValue { .object(["start": .number(a.seconds), "end": .number(b.seconds)]) }
         func detail(_ c: Clip, on track: Track) -> JSONValue {
             .object(["id": .string(c.id.raw), "track": .string(track.id.raw), "kind": .string(track.kind.rawValue),
@@ -206,8 +287,13 @@ extension MainWindowController {
             "guide": .string(playerView.guide.rawValue),
             "loop": runtime.player.loop.map { span($0.start, $0.end) } ?? .null,
             "version": project?.versions.first { $0.id == project?.version }.map { .object(["id": .string($0.id.raw), "name": .string($0.name)]) } ?? .null,
-            "panel": side.map { .string($0) } ?? .null,
-            "openCard": side == "Plan" ? planPanel.open.map { .string($0.raw) } ?? .null : .null,
+            "place": .string(here.rawValue),
+            "tab": place.tab.isEmpty ? .null : .string(place.tab),
+            "panes": here == .edit ? .object(["library": .bool(editPlace.showsLibrary), "inspector": .bool(editPlace.showsInspector)]) : .null,
+            "post": here == .share && sharePlace.showsPosts ? (NSApp.delegate as? AppDelegate)?.posting.inView.map { .string($0) } ?? .null : .null,
+            "window": window.map { .object(["width": .number(Double($0.frame.width)), "height": .number(Double($0.frame.height)), "fullScreen": .bool(fullScreen)]) } ?? .null,
+            "panel": panelName.map { .string($0) } ?? .null,
+            "openCard": here == .plan ? planPanel.open.map { .string($0.raw) } ?? .null : .null,
             "panelsActOn": .array(lastPanelTarget.map { .string($0.raw) }),
         ])
     }
@@ -240,7 +326,7 @@ extension MainWindowController {
         }
         if let image = windowServerPicture(window) { return image }
         frameView.cacheDisplay(in: frameView.bounds, to: rep)
-        if let built = runtime.player.built, project != nil, built.duration > .zero,
+        if playerView.window != nil, let built = runtime.player.built, project != nil, built.duration > .zero,
            let frame = try? await FrameCapture.timelineFrame(built, at: runtime.player.currentTime, maxWidth: 1920),
            let context = NSGraphicsContext(bitmapImageRep: rep) {
             let area = playerView.convert(playerView.bounds, to: frameView)
@@ -300,7 +386,8 @@ extension MainWindowController {
             // The app's log says how far it came, should it not come back.
             FileHandle.standardError.write(Data("\(ok ? "ok" : "FAIL") \(name)\n".utf8))
         }
-        let previous = await runtime.editor.session?.url
+        let previous = await runtime.editor.session?.url, wasAt = (here, place.tab)
+        go(to: .edit, tab: "Clip")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).bombilla")
         do {
             if previous != nil { _ = try await call("project.close", [:]) }
@@ -753,10 +840,10 @@ extension MainWindowController {
                 app.settingsWindow?.close()
 
                 app.showHistory(nil)
-                let hw = app.historyWindow
-                ok = await until(4) { (hw?.rows.count ?? 0) > 3 }
-                check("History window lists changes", ok, "\(hw?.rows.count ?? 0)")
-                if let hw, hw.rows.count > 2 {
+                let hw = historyList
+                ok = await until(4) { hw.rows.count > 3 }
+                check("History lists changes", ok && historyPopup.isShown, "\(hw.rows.count)")
+                if hw.rows.count > 2 {
                     let r1 = await rev()
                     let back = hw.rows[2].revision
                     await hw.revert(to: back)
@@ -764,7 +851,7 @@ extension MainWindowController {
                     check("History: go back to an earlier revision", ok, "to \(back)")
                     _ = try? await call("history.redo", [:]); _ = try? await call("history.redo", [:])
                 }
-                hw?.close()
+                historyPopup.close()
             }
 
             // Transport buttons under the picture.
@@ -831,12 +918,12 @@ extension MainWindowController {
                                                "from": .number(1)])
             if let app = NSApp.delegate as? AppDelegate {
                 app.showNotes(nil)
-                ok = await until(4) { (app.notesWindow?.notes.count ?? 0) >= 1 }
-                await app.notesWindow?.open("spec")
-                let shownText = app.notesWindow?.text.string ?? ""
+                ok = await until(4) { self.here == .plan && self.planPlace.notes.notes.count >= 1 }
+                await planPlace.notes.open("spec")
+                let shownText = planPlace.notes.text.string
                 check("Agent Notes lists and shows a note as text", ok && shownText.contains("The edit") && shownText.contains("cut the pauses") && !shownText.contains("**"),
                       String(shownText.prefix(60)))
-                app.notesWindow?.close()
+                go(to: .edit)
 
                 app.showShortcuts(nil)
                 let sc = app.shortcutsWindow?.rows ?? []
@@ -884,6 +971,8 @@ extension MainWindowController {
             try await testPicture { check($0, $1, $2) }
             try await testColor { check($0, $1, $2) }
             try await testPlan { check($0, $1, $2) }
+            try await testPlaces { check($0, $1, $2) }
+            try await testPosts { check($0, $1, $2) }
             try await testFootage(out) { check($0, $1, $2) }
             // Only now: the picture is on the timeline that was exported and played.
             try? FileManager.default.trashItem(at: png, resultingItemURL: nil)
@@ -916,6 +1005,7 @@ extension MainWindowController {
         _ = try? await call("project.close", [:])
         try? FileManager.default.trashItem(at: dir, resultingItemURL: nil)
         if let previous { _ = try? await call("project.open", ["path": .string(previous.path)]) }
+        go(to: wasAt.0, tab: wasAt.1.isEmpty ? nil : wasAt.1)
         let passed = results.filter { $0["ok"]?.boolValue == true }.count
         return .object(["passed": .number(Double(passed)), "failed": .number(Double(results.count - passed)), "checks": .array(results)])
     }

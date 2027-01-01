@@ -595,6 +595,13 @@ final class TimelineView: NSView {
         return true
     }
 
+    /// The timeline goes out of sight: whatever is held goes back, also what was only just taken
+    /// hold of, so that letting go changes nothing nobody sees.
+    func putBack() {
+        if !cancelDrag(), drag != nil { dropDrag() }
+        cancelDrop()
+    }
+
     private func dropDrag() {
         drag = nil
         endDrag()

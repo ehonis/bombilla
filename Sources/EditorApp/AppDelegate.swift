@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var disks: DiskWatch?
     /// The person's sign-ins. The app alone has them: no tool is given this.
     private(set) var accounts: AccountsModel!
-    /// Sends posts: from the Post window's button, and for agents where the person lets them.
+    /// Sends posts: from the button in Share › Post, and for agents where the person lets them.
     private(set) var posting: PostModel!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -36,18 +36,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         startServer(settings)
         accounts.check()
-        posting.inFront = { [weak self] in
-            guard NSApp.isActive, let w = self?.postWindow?.window, !w.isMiniaturized else { return false }
-            return w.isKeyWindow || w.attachedSheet?.isKeyWindow == true
-        }
+        posting.sight = { [weak self] in self?.window.sharePlace.sight() ?? Sight() }
         Notices.start { [weak self] id in self?.posting.open(id); self?.showPost(nil) }
-        posting.export = { [weak self] in self?.askExport("social", reveal: false) }
+        posting.goToExport = { [weak self] in _ = self?.window.go(to: .share, tab: "Export") }
         Task { await posting.poster.pickUp() }
         disks = DiskWatch { [weak self] leaving in
             guard let self else { return }
             if leaving { await runtime.player.reopen() } else { await runtime.player.rebuild() }
             window.mediaPanel.lookAgain()
-            if !leaving { footageWindow?.reload() }
+            if !leaving { window.footagePlace.card.reload() }
         }
         Task { await window.followSessions() }
         Task { await window.followLayers() }
@@ -66,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if runtime == nil { openAtLaunch = url.path } else { run("project.open", ["path": .string(url.path)]) }
     }
 
+    func applicationDidResignActive(_ notification: Notification) { window?.look(without: false) }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         // An agent may have changed the keymap meanwhile.
         if runtime != nil { refreshMenuKeys() }
@@ -78,15 +77,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for w in window.codeWindows.values {
                 guard await w.mayGo() else { return sender.reply(toApplicationShouldTerminate: false) }
             }
-            posting?.flush()
+            if let posting, !posting.leave() {
+                showPost(nil)
+                let a = NSAlert()
+                a.messageText = "Your draft is not saved"
+                a.informativeText = (posting.trouble.map { $0 + ".\n\n" } ?? "").replacingOccurrences(of: "..", with: ".") + "Quit now and what you wrote since it was last saved is lost."
+                a.addButton(withTitle: "Keep Bombilla Open")
+                a.addButton(withTitle: "Quit").hasDestructiveAction = true
+                guard a.runModal() == .alertSecondButtonReturn else { return sender.reply(toApplicationShouldTerminate: false) }
+            }
             if let posting, await posting.poster.isUploading {
                 let a = NSAlert()
                 a.messageText = "A post is still on its way"
-                a.informativeText = "Quit now and it stops. You can go on with it from File › Post."
+                a.informativeText = "Quit now and it stops. You can go on with it under Share."
                 a.addButton(withTitle: "Keep Bombilla Open")
                 a.addButton(withTitle: "Quit")
                 guard a.runModal() == .alertSecondButtonReturn else { return sender.reply(toApplicationShouldTerminate: false) }
             }
+            window.keepMemory()
             try? await runtime.editor.closeProject()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -95,14 +103,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startServer(_ settings: UserSettingsStore) {
         let port = settings.current.mcp.port
-        let handler = MCPHandler(editor: runtime.editor, tools: runtime.tools + window.uiTools)
+        let handler = MCPHandler(editor: runtime.editor, tools: runtime.tools + window.uiTools) { [window] who, busy, tool in
+            let changes = tool?.access == .write
+            Task { @MainActor in window?.agents.note(who, busy, changes: changes) }
+        }
         let s = HTTPTransport(handler: handler, port: port, token: settings.current.mcp.token)
         server = s
         Task {
             do {
                 try await s.start()
             } catch {
-                window.trouble = "Agents cannot connect: port \(port) is in use. Quit the other Bombilla or `bombilla serve`, then open this one again."
+                window.trouble = "Agents cannot connect: port \(port) is in use. Quit the other Bombilla, or the “bombilla serve” in a terminal, then open this one again."
             }
         }
     }
@@ -154,12 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await window.importAndAppend(urls) }
     }
 
-    private(set) var footageWindow: FootageWindow?
-    @objc func importFromCard(_ sender: Any?) {
-        if footageWindow == nil { footageWindow = FootageWindow(mainWindow: window) }
-        footageWindow?.showWindow(nil)
-        footageWindow?.reload()
-    }
+    @objc func importFromCard(_ sender: Any?) { window.go(to: .footage) }
 
     /// File › Footage › Other Macs: where originals can stay and exports run.
     @objc func otherMacs(_ sender: Any?) {
@@ -222,56 +228,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await window.findFootage(in: f) }
     }
 
-    /// File › Export: a preset and a file, then the same export.start an agent uses.
-    @objc func exportFile(_ sender: Any?) {
-        guard let export = askExport("reel") else { return }
-        Task { _ = await export() }
-    }
-
-    /// Asks where to and how. The export it returns gives the file once it is finished.
-    /// The panel must not open inside a task: it would hold up everything else on the main thread.
-    private func askExport(_ first: String, reveal: Bool = true) -> (@MainActor () async -> String?)? {
-        let presets = runtime.editor.settings.current.exportPresets
-        let names = presets.keys.sorted()
-        guard !names.isEmpty else { window.show("no export presets in settings"); return nil }
-        guard window.project != nil else { window.show("open or create a project first"); return nil }
-        let panel = NSSavePanel()
-        panel.title = "Export"
-        panel.nameFieldStringValue = (window.window?.title.components(separatedBy: " — ").first ?? "Export")
-        let popup = SoftPopUp(frame: .zero, pullsDown: false)
-        popup.addItems(withTitles: names)
-        popup.selectItem(withTitle: names.contains(first) ? first : names[0])
-        let summary = NSTextField(labelWithString: "")
-        summary.textColor = Theme.quiet
-        let update = { [weak panel] in
-            let p = presets[popup.titleOfSelectedItem ?? ""]
-            summary.stringValue = p?.summary ?? ""
-            panel?.allowedContentTypes = p?.container == .mov ? [.quickTimeMovie] : [.mpeg4Movie]
-        }
-        update()
-        let target = PopupTarget(update)
-        popup.target = target
-        popup.action = #selector(PopupTarget.changed)
-        // Other Macs that were set up can do it, with the originals they have.
-        let macs = runtime.editor.settings.current.macs.keys.sorted(), on = SoftPopUp(frame: .zero, pullsDown: false)
-        on.addItems(withTitles: ["This Mac"] + macs)
-        let draft = Toggle(checkboxWithTitle: "Draft from previews", target: nil, action: nil)
-        draft.toolTip = "Use the small previews where the originals are not connected"
-        let missing = window.mediaPanel.rows.contains { Previews.fits($0) && $0.original(package: window.window?.representedURL) == nil }
-        let stack = NSStackView(views: [NSTextField(labelWithString: "Preset:"), popup] + (macs.isEmpty ? [] : [NSTextField(labelWithString: "On:"), on]) + (missing ? [draft] : []) + [summary])
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        panel.accessoryView = stack
-        let ok = panel.runModal() == .OK
-        _ = target
-        guard ok, let url = panel.url, let preset = popup.titleOfSelectedItem else { return nil }
-        // The save panel already asked about replacing an existing file.
-        let mac = on.indexOfSelectedItem > 0 ? on.titleOfSelectedItem : nil
-        let small = draft.state == .on
-        return { [window] in
-            guard let window else { return nil }
-            return await window.startExport(path: url.path, preset: preset, overwrite: FileManager.default.fileExists(atPath: url.path), reveal: reveal, on: mac, draft: small) ? url.path : nil
-        }
-    }
+    /// File › Export: Share, where the film is made.
+    @objc func exportFile(_ sender: Any?) { window.go(to: .share, tab: "Export") }
 
     @objc func saveFrame(_ sender: Any?) { window.saveStill() }
     @objc func compareVersions(_ sender: Any?) { Task { await window.compareVersions() } }
@@ -350,33 +308,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// File › Project Settings: name, canvas size, frame rate, dynamic range.
-    @objc func projectSettings(_ sender: Any?) {
-        guard let p = window.project else { window.show("open or create a project first"); return }
-        let a = NSAlert()
-        a.messageText = "Project Settings"
-        a.informativeText = "Frame rate can change only while the timeline is empty."
-        let name = NSTextField(string: p.name), w = NSTextField(string: String(p.settings.width)), h = NSTextField(string: String(p.settings.height))
-        let fps = NSTextField(string: String(p.settings.frameRate.fps))
-        let hdr = SoftPopUp(frame: .zero, pullsDown: false)
-        hdr.addItems(withTitles: ["sdr", "hlg"])
-        hdr.selectItem(withTitle: p.settings.dynamicRange.rawValue)
-        let grid = NSGridView(views: [[NSTextField(labelWithString: "Name"), name], [NSTextField(labelWithString: "Canvas"), NSStackView(views: [w, h])],
-                                      [NSTextField(labelWithString: "Frame rate"), fps], [NSTextField(labelWithString: "Dynamic range"), hdr]])
-        grid.frame = NSRect(x: 0, y: 0, width: 320, height: 120)
-        name.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
-        a.accessoryView = grid
-        a.addButton(withTitle: "Apply")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        var args: [String: JSONValue] = [:]
-        if name.stringValue != p.name { args["name"] = .string(name.stringValue) }
-        if let v = Int(w.stringValue), v != p.settings.width { args["width"] = .number(Double(v)) }
-        if let v = Int(h.stringValue), v != p.settings.height { args["height"] = .number(Double(v)) }
-        if let v = Int(fps.stringValue), v != p.settings.frameRate.fps { args["frameRate"] = .number(Double(v)) }
-        if let d = hdr.titleOfSelectedItem, d != p.settings.dynamicRange.rawValue { args["dynamicRange"] = .string(d) }
-        if !args.isEmpty { run("project.setSettings", args) }
-    }
+    /// File › Project Settings: the project's own popover.
+    @objc func projectSettings(_ sender: Any?) { window.projectPopup.open(at: window.topRow.project, .minY) }
 
     private func makeAccounts(_ settings: UserSettingsStore) -> AccountsModel {
         // A settings folder of its own, as in tests, has sign-ins of its own.
@@ -402,29 +335,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return AccountsModel(Accounts(book: book, secrets: secrets)) { url in await MainActor.run { NSWorkspace.shared.open(url) } }
     }
 
-    private(set) var accountsWindow: NSWindowController?
     @objc func showAccounts(_ sender: Any?) {
-        if accountsWindow == nil { accountsWindow = sideWindow("Accounts", NSSize(width: 620, height: 520), least: NSSize(width: 520, height: 360), AccountsView(model: accounts)) }
         accounts.check()
-        accountsWindow?.showWindow(nil)
+        window.go(to: .share, tab: "Accounts")
     }
 
-    private(set) var postWindow: NSWindowController?
+    /// File › Post: the draft that is open, or a new one.
     @objc func showPost(_ sender: Any?) {
-        if postWindow == nil {
-            postWindow = sideWindow("Post", NSSize(width: 900, height: 680), least: NSSize(width: 760, height: 460), PostView(model: posting) { [weak self] in self?.showAccounts(nil) })
-        }
         accounts.reload()
-        if sender is NSMenuItem, posting.draft == nil { posting.new() }
-        postWindow?.showWindow(nil)
+        if sender is NSMenuItem, posting.page == .post, posting.draft == nil { posting.new() }
+        window.sharePlace.show(posting.page)
+        window.go(to: .share, tab: sender is NSMenuItem ? "Post" : posting.page.rawValue)
     }
 
-    private(set) var historyWindow: HistoryWindow?
-    @objc func showHistory(_ sender: Any?) {
-        if historyWindow == nil { historyWindow = HistoryWindow(mainWindow: window) }
-        historyWindow?.reload()
-        historyWindow?.showWindow(nil)
-    }
+    @objc func showHistory(_ sender: Any?) { window.historyPopup.open(at: window.rail.foot.history, .maxX) }
 
     private(set) var settingsWindow: SettingsWindow?
     @objc func showSettings(_ sender: Any?) {
@@ -471,6 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let b = bindings.first { $0.tool == e.tool && ($0.args ?? .object([:])) == (e.args ?? .object([:])) }
             item.title = b.map { "\(e.title)    \(Self.glyphs($0.key))" } ?? e.title
         }
+        window?.showKeys()
     }
 
     /// "cmd+shift+z" → "⇧⌘Z".
@@ -495,12 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcutsWindow?.showWindow(nil)
     }
 
-    private(set) var notesWindow: NotesWindow?
-    @objc func showNotes(_ sender: Any?) {
-        if notesWindow == nil { notesWindow = NotesWindow(mainWindow: window) }
-        notesWindow?.reload()
-        notesWindow?.showWindow(nil)
-    }
+    @objc func showNotes(_ sender: Any?) { window.go(to: .plan) }
 
     func showSettings(keys: Bool) {
         showSettings(nil)
@@ -680,7 +600,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Go to End", "player.jump", ["to": .string("end")]),
         ])
 
-        var view: [NSMenuItem] = [
+        var view: [NSMenuItem] = PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
+            .separator(),
+            tool("Library", "ui.place", ["place": .string("edit"), "library": .string("toggle")]),
+            tool("Inspector", "ui.place", ["place": .string("edit"), "inspector": .string("toggle")]),
+            .separator(),
             tool("Zoom In", "ui.zoom", ["to": .string("in")]),
             tool("Zoom Out", "ui.zoom", ["to": .string("out")]),
             tool("Zoom to Fit", "ui.zoom", ["to": .string("fit")]),
@@ -692,7 +616,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             view.append(m)
         }
         view += [
-            .separator(),
             .separator(),
             std("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]

@@ -12,11 +12,14 @@ public struct MCPHandler: Sendable {
     let tools: [String: Tool]
     let toolList: JSONValue
     private let clients = Clients()
+    /// Told when a client says hello (nil), and when a tool it called starts (true) and ends (false).
+    private let watch: (@Sendable (_ who: String?, _ busy: Bool?, _ tool: Tool?) -> Void)?
 
     /// `tools` defaults to the catalog; the app adds the tools that need the
     /// media engine (playback, frames).
-    public init(editor: Editor, tools list: [Tool] = ToolCatalog.all) {
+    public init(editor: Editor, tools list: [Tool] = ToolCatalog.all, watch: (@Sendable (_ who: String?, _ busy: Bool?, _ tool: Tool?) -> Void)? = nil) {
         self.editor = editor
+        self.watch = watch
         var map: [String: Tool] = [:]
         for t in list { map[Self.mcpName(t.name)] = t }
         tools = map
@@ -51,6 +54,7 @@ public struct MCPHandler: Sendable {
         switch method {
         case "initialize":
             await clients.named(client, params["clientInfo"]?["title"]?.stringValue ?? params["clientInfo"]?["name"]?.stringValue)
+            watch?(await clients.author(client).name, nil, nil)
             let asked = params["protocolVersion"]?.stringValue ?? ""
             let version = Self.supportedVersions.contains(asked) ? asked : Self.supportedVersions[1]
             return Self.result(id: id, .object([
@@ -67,6 +71,9 @@ public struct MCPHandler: Sendable {
             guard let name = params["name"]?.stringValue, let tool = tools[name] else {
                 return Self.error(id: id, code: -32602, "unknown tool \(params["name"]?.stringValue ?? "")")
             }
+            let who = await clients.author(client).name
+            watch?(who, true, tool)
+            defer { watch?(who, false, tool) }
             return Self.result(id: id, await call(tool, params["arguments"], client: client))
         default:
             return Self.error(id: id, code: -32601, "method not found: \(method)")

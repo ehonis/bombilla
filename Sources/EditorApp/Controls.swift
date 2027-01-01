@@ -14,9 +14,10 @@ extension Hovering {
 }
 
 /// A button. Its look says how much it matters: `.main` for the one thing a
-/// place is for, `.plain` for the rest, `.bare` for icons in a bar.
+/// place is for, `.plain` for the rest, `.bare` for icons in a bar, `.onLit`
+/// for one on a row that is lit.
 final class SoftButton: NSButton, Hovering {
-    enum Look { case main, plain, bare }
+    enum Look { case main, plain, bare, onLit }
     var look = Look.plain { didSet { restyle() } }
     /// 0…1 while the thing it started runs: the button fills.
     var progress: Double? { didSet { if progress != oldValue { needsDisplay = true } } }
@@ -38,7 +39,7 @@ final class SoftButton: NSButton, Hovering {
     override func mouseExited(with e: NSEvent) { hovered = false }
 
     private var color: NSColor {
-        let c: NSColor = look == .main ? Theme.onYou : contentTintColor ?? (state == .on && look == .bare ? Theme.you : look == .bare ? (hovered ? Theme.text : Theme.quiet) : Theme.text)
+        let c: NSColor = look == .main ? Theme.onMain : contentTintColor ?? (state == .on && look == .bare ? Theme.you : look == .bare ? (hovered ? Theme.text : Theme.quiet) : Theme.text)
         return isEnabled ? c : c.withAlphaComponent(0.35)
     }
 
@@ -60,16 +61,17 @@ final class SoftButton: NSButton, Hovering {
         let radius = side.map { min($0 / 2, Theme.controlRadius) } ?? Theme.controlRadius
         let shape = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         let back: NSColor = switch look {
-        case .main: isHighlighted ? Theme.you.blended(withFraction: 0.25, of: .black)! : hovered ? Theme.you.blended(withFraction: 0.18, of: .white)! : Theme.you
+        case .main: isHighlighted ? Theme.main.blended(withFraction: 0.25, of: .black)! : hovered ? .white : Theme.main
         case .plain: isHighlighted ? Theme.raised : hovered ? Theme.controlHover : Theme.control
         case .bare: isHighlighted ? Theme.controlHover : hovered ? Theme.control : .clear
+        case .onLit: isHighlighted ? Theme.controlHover : hovered ? Theme.onLitHover : Theme.onLit
         }
         (isEnabled ? back : back.withAlphaComponent(look == .bare ? 0 : 0.5)).setFill()
         shape.fill()
         if let progress {
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()
-            Theme.onYou.withAlphaComponent(0.3).setFill()
+            Theme.onMain.withAlphaComponent(0.35).setFill()
             NSRect(x: bounds.width * progress, y: 0, width: bounds.width * (1 - progress), height: bounds.height).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
@@ -176,6 +178,8 @@ final class SoftPopUp: NSPopUpButton, Hovering {
 
 /// A few choices side by side.
 final class SoftTabs: NSSegmentedControl {
+    /// What the parts lie in. On the window's own ground it is a pane's color, so it shows there too.
+    var tray = Theme.ground.withAlphaComponent(0.7) { didSet { needsDisplay = true } }
     override var wantsUpdateLayer: Bool { false }
     override var isFlipped: Bool { true }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
@@ -185,6 +189,9 @@ final class SoftTabs: NSSegmentedControl {
         NSAttributedString(string: label(forSegment: i) ?? "", attributes: [
             .font: Theme.font(12, .medium), .foregroundColor: !isEnabled ? Theme.faint : i == selectedSegment ? Theme.text : Theme.quiet])
     }
+
+    /// What tabs with these words need.
+    static func width(_ words: [String]) -> CGFloat { words.reduce(4) { $0 + ceil(NSAttributedString(string: $1, attributes: [.font: Theme.font(12, .medium)]).size().width) + 20 } }
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: (0..<segmentCount).reduce(4) { $0 + ceil(written($1).size().width) + 20 }, height: 28)
@@ -209,7 +216,7 @@ final class SoftTabs: NSSegmentedControl {
     }
 
     override func draw(_ dirty: NSRect) {
-        Theme.ground.withAlphaComponent(0.7).setFill()
+        tray.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius + 1, yRadius: Theme.controlRadius + 1).fill()
         for (i, r) in places.enumerated() {
             if i == selectedSegment {

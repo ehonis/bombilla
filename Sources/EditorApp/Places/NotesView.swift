@@ -3,93 +3,92 @@ import EditorCore
 import EditorKit
 import MediaEngine
 
-/// View › Agent Notes: the notes agents keep in the project (spec,
-/// progress, decisions, notes on clips), listed with their summary and
-/// shown as formatted Markdown. A note about clips or a time range can
-/// select those clips or move the playhead there. Search runs notes.find.
+/// The notes agents keep in the project (spec, progress, decisions, notes on
+/// clips), beside the plan: a list, and the one picked as formatted Markdown.
+/// A note about clips or a time range can select those clips or move the
+/// playhead there. Search runs notes.find.
 @MainActor
-final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    weak var mainWindow: MainWindowController?
+final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    weak var owner: MainWindowController?
     private let table = NSTableView()
     let text = NSTextView()
     private let search = NSSearchField()
     private let info = NSTextField(labelWithString: "")
     private let goButton = SoftButton(title: "Go to its time", target: nil, action: nil)
     private let clipsButton = SoftButton(title: "Select its clips", target: nil, action: nil)
+    private let empty = NSTextField(wrappingLabelWithString: "")
+    /// Everything but the sentence there is without notes.
+    private let filled = NSStackView()
+    private var tableHeight: NSLayoutConstraint!
     private(set) var notes: [JSONValue] = []
     private var shown: JSONValue?
 
-    init(mainWindow: MainWindowController) {
-        self.mainWindow = mainWindow
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                         backing: .buffered, defer: false)
-        w.title = "Agent Notes"
-        Theme.dress(w)
-        w.minSize = NSSize(width: 640, height: 400)
-        super.init(window: w)
-
-        for (id, title, width) in [("name", "Note", 140.0), ("summary", "Summary", 170.0)] {
-            let c = NSTableColumn(identifier: .init(id))
-            c.title = title
-            c.width = width
-            table.addTableColumn(c)
-        }
+    init() {
+        super.init()
+        table.addTableColumn(NSTableColumn(identifier: .init("note")))
+        table.headerView = nil
+        table.style = .plain
+        table.backgroundColor = .clear
         table.dataSource = self
         table.delegate = self
-        table.rowHeight = 22
-        let listScroll = NSScrollView()
-        listScroll.documentView = table
-        Theme.dress(table)
-        listScroll.hasVerticalScroller = true
+        table.rowHeight = 40
+        table.setAccessibilityLabel("Agent notes")
+        let list = NSScrollView()
+        list.documentView = table
+        list.drawsBackground = false
+        list.hasVerticalScroller = true
         search.placeholderString = "Search every note"
         search.delegate = self
         search.target = self
         search.action = #selector(find)
         search.sendsSearchStringImmediately = false
-        let refresh = SoftButton(title: "Refresh", target: self, action: #selector(reload))
-        let left = NSStackView(views: [search, listScroll, refresh])
-        left.orientation = .vertical
-        left.alignment = .leading
-        left.spacing = 10
-        left.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 8)
-        listScroll.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -22).isActive = true
-        search.widthAnchor.constraint(equalTo: left.widthAnchor, constant: -22).isActive = true
 
         text.isEditable = false
         text.isSelectable = true
         text.drawsBackground = false
-        text.textContainerInset = NSSize(width: 12, height: 12)
+        text.textContainerInset = NSSize(width: 0, height: 4)
+        text.textContainer?.lineFragmentPadding = 0
         text.isVerticallyResizable = true
         text.autoresizingMask = [.width]
         text.baseWritingDirection = .natural
-        let textScroll = NSScrollView()
-        textScroll.documentView = text
-        textScroll.hasVerticalScroller = true
-        textScroll.drawsBackground = false
+        let page = NSScrollView()
+        page.documentView = text
+        page.hasVerticalScroller = true
+        page.drawsBackground = false
         info.textColor = Theme.quiet
-        info.font = .systemFont(ofSize: 11)
+        info.font = Theme.small
         info.lineBreakMode = .byTruncatingTail
+        info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         goButton.target = self
         goButton.action = #selector(goToTime)
         clipsButton.target = self
         clipsButton.action = #selector(selectClips)
-        for b in [goButton, clipsButton, refresh] { b.bezelStyle = .rounded }
-        let bar = NSStackView(views: [info, NSView(), clipsButton, goButton])
-        bar.spacing = 8
-        let right = NSStackView(views: [bar, textScroll])
-        right.orientation = .vertical
-        right.spacing = 10
-        right.edgeInsets = NSEdgeInsets(top: 14, left: 8, bottom: 14, right: 14)
-        bar.widthAnchor.constraint(equalTo: right.widthAnchor, constant: -22).isActive = true
-
-        let split = NSSplitView()
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.addArrangedSubview(left)
-        split.addArrangedSubview(right)
-        left.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
-        w.contentView = split
-        w.center()
+        let title = NSTextField(labelWithString: "Agent notes")
+        (title.font, title.textColor) = (Theme.heading, Theme.text)
+        (empty.font, empty.textColor) = (Theme.body, Theme.quiet)
+        let line = NSBox()
+        line.boxType = .custom
+        line.borderWidth = 0
+        line.fillColor = Theme.line
+        line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        let go = NSStackView(views: [clipsButton, goButton])
+        filled.setViews([search, list, line, info, go, page], in: .top)
+        filled.orientation = .vertical
+        filled.alignment = .leading
+        filled.spacing = 10
+        for v in [search, list, line, info, page] as [NSView] { v.widthAnchor.constraint(equalTo: filled.widthAnchor).isActive = true }
+        tableHeight = list.heightAnchor.constraint(equalToConstant: 42)
+        tableHeight.isActive = true
+        for v in [title, empty, filled] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+            v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16).isActive = true
+            v.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 16), empty.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+            filled.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10), filled.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+        ])
         show(nil)
     }
 
@@ -97,19 +96,29 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
 
     @objc func reload() { Task { await reloadNow() } }
 
+    /// When what is in the notes' folder last changed; asked every second while they show.
+    private var stamp: [String: Date] = [:]
+    /// An agent writes notes without changing the project, so nothing else tells.
+    func followNotes() async {
+        // A search shows what it found until it is cleared.
+        guard let folder = owner?.window?.representedURL?.appendingPathComponent("notes"), search.stringValue.isEmpty else { return }
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let now = Dictionary(files.map { ($0.path, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }, uniquingKeysWith: { a, _ in a })
+        guard now != stamp else { return }
+        stamp = now
+        await reloadNow()
+    }
+
     func reloadNow() async {
-        guard let mainWindow else { return }
-        guard mainWindow.project != nil else {
-            notes = []
-            table.reloadData()
-            show(nil)
-            text.string = "Open a project to see its notes."
-            return
-        }
-        guard let r = await mainWindow.callTool("notes.list", .object([:])) else { return }
-        notes = r["notes"]?.arrayValue ?? []
+        guard let owner else { return }
+        notes = owner.project == nil ? [] : await owner.callTool("notes.list", .object([:]))?["notes"]?.arrayValue ?? []
         table.reloadData()
-        if notes.isEmpty { show(nil); text.string = "No notes yet. What your agent writes down about the plan, its progress and its decisions shows here." }
+        filled.isHidden = notes.isEmpty
+        empty.isHidden = !notes.isEmpty
+        empty.stringValue = owner.project == nil ? "Open a project to see its notes." : "No notes yet. What your agent writes down about the plan, its progress and its decisions shows here."
+        // All of a short list, and the start of a long one.
+        tableHeight.constant = min(210, CGFloat(notes.count) * 42)
+        if notes.isEmpty { show(nil); text.string = "" }
         else if let name = shown?["name"]?.stringValue, let i = notes.firstIndex(where: { $0["name"]?.stringValue == name }) {
             table.selectRowIndexes([i], byExtendingSelection: false)
         } else {
@@ -120,14 +129,20 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
     func numberOfRows(in tableView: NSTableView) -> Int { notes.count }
 
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
-        let n = notes[row]
-        let s = col?.identifier.rawValue == "name" ? (n["title"]?.stringValue ?? n["name"]?.stringValue ?? "") : (n["summary"]?.stringValue ?? "")
-        let f = NSTextField(labelWithString: s)
-        f.lineBreakMode = .byTruncatingTail
-        f.toolTip = s
-        if col?.identifier.rawValue == "name" { f.font = .systemFont(ofSize: 12, weight: .medium) }
-        return f
+        let n = notes[row], summary = n["summary"]?.stringValue ?? ""
+        let a = NSTextField(labelWithString: n["title"]?.stringValue ?? n["name"]?.stringValue ?? ""), b = NSTextField(labelWithString: summary)
+        (a.font, a.textColor, a.lineBreakMode) = (Theme.font(12, .medium), Theme.text, .byTruncatingTail)
+        (b.font, b.textColor, b.lineBreakMode, b.toolTip) = (Theme.small, Theme.quiet, .byTruncatingTail, summary)
+        for l in [a, b] { l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        let box = NSStackView(views: [a, b])
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 1
+        box.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+        return box
     }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { QuietRow() }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         let i = table.selectedRow
@@ -137,7 +152,7 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
 
     /// Shows a note as formatted Markdown with its clips, range and revision.
     func open(_ name: String) async {
-        guard let r = await mainWindow?.callTool("notes.read", .object(["name": .string(name)])) else { return }
+        guard let r = await owner?.callTool("notes.read", .object(["name": .string(name)])) else { return }
         show(r)
         text.textStorage?.setAttributedString(Self.render(r["content"]?.stringValue ?? ""))
         text.scrollToBeginningOfDocument(nil)
@@ -147,14 +162,13 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
         shown = n
         var parts: [String] = []
         if let n {
-            if let rev = n["revision"]?.doubleValue { parts.append("written at revision \(Int(rev))") }
-            if let u = n["updated"]?.stringValue { parts.append(u.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: "")) }
+            if let u = n["updated"]?.stringValue.flatMap({ ISO8601DateFormatter().date(from: $0) }) { parts.append("Written " + u.formatted(date: .abbreviated, time: .shortened)) }
             if let c = n["clips"]?.arrayValue, !c.isEmpty { parts.append("\(c.count) clip\(c.count == 1 ? "" : "s")") }
             if let gone = n["clipsNoLongerInProject"]?.arrayValue, !gone.isEmpty { parts.append("\(gone.count) no longer in the project") }
         }
         info.stringValue = parts.joined(separator: " · ")
-        goButton.isEnabled = n?["from"]?.doubleValue != nil
-        clipsButton.isEnabled = !(n?["clips"]?.arrayValue ?? []).isEmpty
+        goButton.isHidden = n?["from"]?.doubleValue == nil
+        clipsButton.isHidden = (n?["clips"]?.arrayValue ?? []).isEmpty
     }
 
     /// Markdown to styled text: headings, lists, bold, italic, code and links.
@@ -210,9 +224,9 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
 
     @objc private func find() {
         let q = search.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, let mainWindow else { reload(); return }
+        guard !q.isEmpty, let owner else { reload(); return }
         Task {
-            guard let r = await mainWindow.callTool("notes.find", .object(["query": .string(q)])) else { return }
+            guard let r = await owner.callTool("notes.find", .object(["query": .string(q)])) else { return }
             let hits = r["matches"]?.arrayValue ?? []
             show(nil)
             var lines: [String] = []
@@ -229,11 +243,22 @@ final class NotesWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
 
     @objc private func goToTime() {
         guard let f = shown?["from"]?.doubleValue else { return }
-        Task { await mainWindow?.runTool("player.seek", .object(["time": .number(f)])) }
+        owner?.go(to: .edit)
+        Task { await owner?.runTool("player.seek", .object(["time": .number(f)])) }
     }
 
     @objc private func selectClips() {
         guard let ids = shown?["clips"]?.arrayValue?.compactMap(\.stringValue) else { return }
-        mainWindow?.timeline.select(ids.map { EntityID($0) })
+        owner?.go(to: .edit)
+        owner?.timeline.select(ids.map { EntityID($0) })
+    }
+}
+
+/// A row picked in a list: a shade lighter, no system color.
+final class QuietRow: NSTableRowView {
+    override var isEmphasized: Bool { get { false } set {} }
+    override func drawSelection(in dirty: NSRect) {
+        Theme.control.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill()
     }
 }

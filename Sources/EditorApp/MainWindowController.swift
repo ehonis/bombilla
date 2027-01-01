@@ -4,11 +4,14 @@ import EditorCore
 import EditorKit
 import MediaEngine
 
-/// The editor window: player on top, transport bar, timeline below.
+/// The editor window: a rail with five places, one of them shown (see `Places/`).
+/// What every place shares is here: the project, the player, the timeline, the
+/// panels and the tools.
 @MainActor
-final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabViewDelegate {
+final class MainWindowController: NSWindowController, NSWindowDelegate {
     let runtime: EditorRuntime
-    let playerView = PlayerView()
+    let stage = Stage()
+    var playerView: PlayerView { stage.player }
     let timeline = TimelineView()
     let inspector = InspectorView()
     let effectsPanel = EffectsInspectorView()
@@ -17,12 +20,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     let clipPanel = ClipInspectorView()
     let mediaPanel = MediaPoolPanel()
     let wordsPanel = TranscriptPanel()
-    let planPanel = PlanPanel()
+    let planPanel = PlanPanel(.cards)
+    let commentsPanel = PlanPanel(.comments)
     let planStrip = PlanStrip()
-    private let timeLabel = NSTextField(labelWithString: "")
-    private let lengthLabel = NSTextField(labelWithString: "")
-    private let playButton = PlayButton()
-    private(set) lazy var topBar = TopBar(versions: versionTabs, agent: agentPill)
     let timelineBar = TimelineBar()
     /// The project in the window; what is dropped goes to the one that was open then.
     private(set) var openSession: EditorSession?
@@ -32,9 +32,37 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     /// What `ui.dragTest` holds over the timeline.
     var held: HandDrag?
     #endif
-    let rail = Rail(zip(MainWindowController.tabLabels, ["film.stack", "slider.horizontal.3", "camera.filters", "wand.and.rays", "paintpalette", "text.quote", "checklist"]).map { (title: $0, symbol: $1) })
-    private let toast = Toast()
-    private let welcome = Welcome()
+    let rail = Rail()
+    private(set) lazy var topRow = TopRow(versions: versionTabs, agent: agentPill)
+    let exportButton = SoftButton(title: "Export", target: nil, action: nil)
+    /// Where the place that is shown is.
+    let host = NSView()
+    let toast = Toast()
+    var toastPlace: [NSLayoutConstraint] = []
+    let welcome = Welcome()
+
+    private(set) lazy var planPlace = PlanPlace(self)
+    private(set) lazy var footagePlace = FootagePlace(self)
+    private(set) lazy var editPlace = EditPlace(self)
+    private(set) lazy var colorPlace = ColorPlace(self)
+    private(set) lazy var sharePlace = SharePlace(self)
+    /// The place that is shown; `go(to:)` changes it.
+    var here = PlaceName.edit
+
+    private(set) lazy var historyList = HistoryList(self)
+    private(set) lazy var historyPopup: Popup = Popup("History") { [unowned self] in historyList.open() }
+    private(set) lazy var projectPopup: Popup = Popup("Project") { [unowned self] in ProjectPanel(self) { [weak self] in self?.projectPopup.close() } }
+    private(set) lazy var agentPopup: Popup = Popup("Agent") { [unowned self] in AgentPanel(self, state: rail.foot.agent.state) { [weak self] in self?.agentPopup.close() } }
+    let agents = AgentWatch()
+
+    /// How the window was left, written a moment after it changes.
+    var memory: WindowMemory { didSet { if memory != oldValue { keepSoon() } } }
+    private var keeping: Timer?
+    var fullScreen = false
+    /// On its way to the whole screen or back.
+    var filling = false
+    var isWithoutLooks = false
+
     /// What an agent just did, with a button that takes it back.
     let agentPill = AgentPill()
     private(set) var agentRun: AgentRun?
@@ -42,8 +70,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     private var closedRun: Int?
     let versionTabs = VersionTabs()
     let allowBar = AllowBar()
-    let loopButton = SoftButton()
-    let guideButton = SoftPopUp(frame: .zero, pullsDown: true)
+    var loopButton: SoftButton { stage.loop }
     /// How far each layer's render is.
     var layerStates: [EntityID: LayerHost.State] = [:]
     /// Code of the project this Mac may not run yet.
@@ -54,30 +81,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     private var keyMonitor: Any?
     private(set) var message: (String, Date)?
     /// Something that stays wrong until it is put right, like an agent port that is taken.
-    var trouble: String? { didSet { refreshStatus() } }
+    var trouble: String? { didSet { if let trouble { show(trouble) } } }
 
     private(set) var project: Project?
     private(set) var revision = 0
 
     init(runtime: EditorRuntime) {
         self.runtime = runtime
+        memory = WindowMemory.read(runtime.editor.settings)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "Bombilla"
-        w.minSize = NSSize(width: 960, height: 640)
+        w.minSize = Self.least
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.backgroundColor = Theme.ground
         w.appearance = NSAppearance(named: .darkAqua)
-        // Opens centered on the screen, sized to it, every time.
-        if let screen = NSScreen.main?.visibleFrame {
-            let size = NSSize(width: min(1600, screen.width * 0.88), height: min(1000, screen.height * 0.9))
-            w.setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2, width: size.width, height: size.height), display: false)
+        w.collectionBehavior.insert(.fullScreenPrimary)
+        if let f = memory.frame, f.count == 4, case let r = NSRect(x: f[0], y: f[1], width: f[2], height: f[3]), Self.fits(r, on: NSScreen.screens.map(\.visibleFrame)) {
+            w.setFrame(r, display: false)
+        } else if let screen = NSScreen.main?.visibleFrame {
+            w.setFrame(Self.firstFrame(on: screen), display: false)
         }
         super.init(window: w)
         w.delegate = self
         layout()
         followOtherExports()
+        Task { await pulse() }
         playerView.player = runtime.player.player
         playerView.overlay.owner = self
         playerView.onDrop = { [weak self] urls in Task { await self?.importAndAppend(urls) } }
@@ -97,247 +127,49 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
 
     required init?(coder: NSCoder) { fatalError() }
 
-    // MARK: layout
+    // MARK: how it was left
 
-    private func layout() {
-        guard let content = window?.contentView else { return }
-        content.wantsLayer = true
-        content.layer?.backgroundColor = Theme.ground.cgColor
-
-        let pictureSide = Pane(Theme.stage)
-        playButton.isBordered = false
-        playButton.toolTip = "Play or pause (Space)"
-        playButton.target = self
-        playButton.action = #selector(togglePlay)
-        func transport(_ symbol: String, _ tip: String, _ tool: String, _ args: [String: JSONValue]) -> SoftButton {
-            let b = SoftButton(image: Theme.symbol(symbol, 14, .semibold, tip)!, target: self, action: #selector(transportPressed(_:)))
-            b.look = .bare
-            b.side = 34
-            b.toolTip = tip
-            transportActions[ObjectIdentifier(b)] = (tool, args)
-            return b
-        }
-        loopButton.look = .bare
-        loopButton.side = 34
-        loopButton.image = Theme.symbol("repeat", 14, .semibold, "Loop")
-        loopButton.setButtonType(.pushOnPushOff)
-        loopButton.toolTip = "Repeat the marked range, the selected clips or everything (⌘L)"
-        loopButton.target = self
-        loopButton.action = #selector(loopPressed)
-        versionTabs.owner = self
-        guideButton.toolTip = "Show what a crop keeps. Only on screen, never in the export"
-        guideButton.addItem(withTitle: "")
-        guideButton.item(at: 0)?.image = Theme.symbol("crop", 13, .medium, "Crop guide")
-        for g in Guide.allCases { guideButton.addItem(withTitle: g.title) }
-        guideButton.target = self
-        guideButton.action = #selector(guidePicked)
-        let controls = NSStackView(views: [
-            loopButton,
-            transport("backward.end.fill", "Go to the start (Home)", "player.jump", ["to": .string("start")]),
-            transport("chevron.backward", "Back one frame (←)", "player.step", ["frames": .number(-1)]),
-            playButton,
-            transport("chevron.forward", "Forward one frame (→)", "player.step", ["frames": .number(1)]),
-            transport("forward.end.fill", "Go to the end (End)", "player.jump", ["to": .string("end")]), guideButton])
-        controls.spacing = 6
-        controls.setCustomSpacing(12, after: playButton)
-        controls.setCustomSpacing(12, after: controls.arrangedSubviews[2])
-        for v in [playerView, timeLabel, lengthLabel, controls, toast] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            pictureSide.addSubview(v)
-        }
-        timeLabel.font = Theme.digits(17, .semibold)
-        timeLabel.textColor = Theme.text
-        lengthLabel.font = Theme.digits(12)
-        lengthLabel.textColor = Theme.faint
-
-        allowBar.isHidden = true
-        allowBar.onLook = { [weak self] in self?.askToAllow() }
-        agentPill.isHidden = true
-        agentPill.onUndo = { [weak self] in Task { await self?.runTool("history.undo", .object(["whole": .bool(true)])) } }
-        agentPill.onClose = { [weak self] in
-            guard let self else { return }
-            closedRun = agentRun?.id
-            showAgentRun(nil)
-        }
-        agentPill.onShow = { [weak self] in
-            guard let self, let clips = agentRun?.clips else { return }
-            timeline.reveal(clips)
-        }
-        topBar.export.target = self
-        topBar.export.action = #selector(exportPressed)
-        topBar.export.toolTip = "Make the finished film (⌘E)"
-
-        // The panels, one at a time; the rail at the right edge picks which.
-        let side = NSTabView()
-        side.tabViewType = .noTabsNoBorder
-        for (label, view) in zip(Self.tabLabels, [mediaPanel as NSView, clipPanel, inspector, effectsPanel, accentTab, wordsPanel, planPanel]) {
-            let item = NSTabViewItem(identifier: label)
-            item.label = label
-            item.view = view
-            side.addTabViewItem(item)
-        }
-        side.delegate = self
-        rail.onPick = { [weak side] i in side?.selectTabViewItem(at: i) }
-        let panels = Pane()
-        panels.fill(side)
-        panels.widthAnchor.constraint(greaterThanOrEqualToConstant: Theme.panel).isActive = true
-        inspector.owner = self
-        effectsPanel.owner = self
-        accentPanel.owner = self
-        accentTab.skill.owner = self
-        clipPanel.owner = self
-        mediaPanel.owner = self
-        wordsPanel.owner = self
-        planPanel.owner = self
-        planStrip.owner = self
-        planStrip.isHidden = true
-        timelineBar.owner = self
-        side.selectTabViewItem(at: 2)
-        sideTabs = side
-
-        let top = GapSplitView()
-        top.isVertical = true
-        top.addArrangedSubview(pictureSide)
-        top.addArrangedSubview(panels)
-        top.setHoldingPriority(.init(260), forSubviewAt: 1)
-        topSplit = top
-        let upper = NSView()
-        for v in [top, rail] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            upper.addSubview(v)
-        }
-
-        let scroll = NSScrollView()
-        scroll.documentView = timeline
-        scroll.hasHorizontalScroller = true
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = true
-        scroll.backgroundColor = Theme.pane
-        timeline.scrollView = scroll
-        let lower = Pane(), rows = NSStackView(views: [timelineBar, planStrip, scroll])
-        rows.orientation = .vertical
-        rows.spacing = 0
-        lower.fill(rows)
-
-        let split = GapSplitView()
-        split.isVertical = false
-        split.addArrangedSubview(upper)
-        split.addArrangedSubview(lower)
-        // The timeline keeps its height; the picture gets what a larger window adds.
-        split.setHoldingPriority(.init(251), forSubviewAt: 1)
-        mainSplit = split
-
-        let all = NSStackView(views: [topBar, allowBar, split])
-        all.orientation = .vertical
-        all.spacing = 0
-        all.distribution = .fill
-        all.setCustomSpacing(Theme.gap, after: allowBar)
-        welcome.isHidden = true
-        welcome.onNew = { (NSApp.delegate as? AppDelegate)?.newProject(nil) }
-        welcome.onOpen = { (NSApp.delegate as? AppDelegate)?.openProject(nil) }
-        welcome.onPick = { [weak self] p in Task { await self?.runTool("project.open", .object(["path": .string(p)])) } }
-        for v in [all, welcome] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(v)
-        }
-        let quiet = pictureSide.widthAnchor.constraint(greaterThanOrEqualToConstant: 440)
-        quiet.priority = .init(490)
-        NSLayoutConstraint.activate([
-            all.leadingAnchor.constraint(equalTo: content.leadingAnchor), all.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            all.topAnchor.constraint(equalTo: content.topAnchor), all.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Theme.gap),
-            welcome.leadingAnchor.constraint(equalTo: content.leadingAnchor), welcome.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            welcome.topAnchor.constraint(equalTo: content.topAnchor), welcome.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            topBar.widthAnchor.constraint(equalTo: all.widthAnchor), allowBar.widthAnchor.constraint(equalTo: all.widthAnchor, constant: -2 * Theme.gap),
-            split.widthAnchor.constraint(equalTo: all.widthAnchor, constant: -2 * Theme.gap),
-
-            top.leadingAnchor.constraint(equalTo: upper.leadingAnchor), top.topAnchor.constraint(equalTo: upper.topAnchor), top.bottomAnchor.constraint(equalTo: upper.bottomAnchor),
-            rail.leadingAnchor.constraint(equalTo: top.trailingAnchor, constant: 4), rail.trailingAnchor.constraint(equalTo: upper.trailingAnchor, constant: 4),
-            rail.topAnchor.constraint(equalTo: upper.topAnchor), rail.bottomAnchor.constraint(equalTo: upper.bottomAnchor),
-
-            playerView.leadingAnchor.constraint(equalTo: pictureSide.leadingAnchor, constant: 14), playerView.trailingAnchor.constraint(equalTo: pictureSide.trailingAnchor, constant: -14),
-            playerView.topAnchor.constraint(equalTo: pictureSide.topAnchor, constant: 14), playerView.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -10),
-            playerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
-            controls.centerXAnchor.constraint(equalTo: pictureSide.centerXAnchor), controls.bottomAnchor.constraint(equalTo: pictureSide.bottomAnchor, constant: -10),
-            controls.heightAnchor.constraint(equalToConstant: 44),
-            timeLabel.leadingAnchor.constraint(equalTo: pictureSide.leadingAnchor, constant: 18), timeLabel.centerYAnchor.constraint(equalTo: controls.centerYAnchor, constant: -7),
-            lengthLabel.leadingAnchor.constraint(equalTo: timeLabel.leadingAnchor), lengthLabel.topAnchor.constraint(equalTo: timeLabel.bottomAnchor, constant: -1),
-            toast.centerXAnchor.constraint(equalTo: playerView.centerXAnchor), toast.bottomAnchor.constraint(equalTo: playerView.bottomAnchor, constant: -12),
-            toast.widthAnchor.constraint(lessThanOrEqualTo: playerView.widthAnchor, constant: -24), toast.widthAnchor.constraint(lessThanOrEqualToConstant: 620),
-
-            timelineBar.widthAnchor.constraint(equalTo: rows.widthAnchor), planStrip.widthAnchor.constraint(equalTo: rows.widthAnchor), scroll.widthAnchor.constraint(equalTo: rows.widthAnchor),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 150), quiet,
-        ])
+    private func keepSoon() {
+        keeping?.invalidate()
+        keeping = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.keepMemory() } }
     }
 
-    // MARK: the window's own buttons
-
-    /// An empty toolbar makes the system's own title bar taller, which puts the
-    /// window's buttons on the same line as the project's name.
-    private func makeRoomForWindowButtons() {
-        guard let window else { return }
-        let bar = NSToolbar(identifier: "Top")
-        bar.allowsUserCustomization = false
-        window.toolbar = bar
-        window.toolbarStyle = .unifiedCompact
-        window.titlebarSeparatorStyle = .none
-    }
-
-    func windowWillEnterFullScreen(_ n: Notification) { window?.toolbar?.isVisible = false }
-    func windowDidEnterFullScreen(_ n: Notification) { topBar.fullScreen = true }
-    func windowDidExitFullScreen(_ n: Notification) {
-        window?.toolbar?.isVisible = true
-        topBar.fullScreen = false
-    }
-
-    @objc private func exportPressed() {
-        guard exportJob != nil else { (NSApp.delegate as? AppDelegate)?.exportFile(nil); return }
-        let m = NSMenu()
-        m.addItem(withTitle: "Stop exporting", action: #selector(stopExport), keyEquivalent: "").target = self
-        m.popUp(positioning: nil, at: NSPoint(x: 0, y: topBar.export.bounds.height + 4), in: topBar.export)
-    }
-
-    @objc private func stopExport() { cancelExport() }
-
-    /// The Export button fills while a film is made.
-    private func showExport(_ progress: Double?, _ says: String = "") {
-        topBar.export.progress = progress
-        topBar.export.title = progress.map { "Exporting \(Int($0 * 100))%" } ?? "Export"
-        topBar.export.toolTip = progress == nil ? "Make the finished film (⌘E)" : says
-        topBar.export.invalidateIntrinsicContentSize()
+    /// At once: the window closes or the app quits.
+    func keepMemory() {
+        rememberFrame()
+        keeping?.invalidate()
+        memory.write(runtime.editor.settings)
     }
 
     /// With no project there is nothing to cut: a way in instead.
-    private func showWelcome() {
-        guard project == nil else { welcome.isHidden = true; return }
+    func showWelcome() {
+        stage.hasFilm = project != nil
+        topRow.offers = project != nil || !place.needsProject
+        guard project == nil, place.needsProject else { welcome.isHidden = true; return }
         Task { [weak self] in
             // At launch the last project is on its way; do not flash.
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            guard let self, project == nil else { return }
+            if self?.settled == false { try? await Task.sleep(nanoseconds: 350_000_000) }
+            guard let self else { return }
+            settled = true
+            guard project == nil, place.needsProject else { return }
             welcome.show(runtime.editor.settings.current.recentProjects.filter { FileManager.default.fileExists(atPath: $0) })
             welcome.isHidden = false
         }
     }
 
-    private weak var topSplit: NSSplitView?
-    private weak var mainSplit: NSSplitView?
-    private var placed = false
+    private var settled = false
+    private(set) var placed = false
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
+        guard !placed else { return }
         // Only a window on screen has its real size.
-        guard !placed, let split = mainSplit else { return }
-        placed = true
-        window?.contentView?.layoutSubtreeIfNeeded()
-        split.setPosition(max(300, split.bounds.height - (split.bounds.height > 850 ? 408 : 366)), ofDividerAt: 0)
-        if let top = topSplit { top.setPosition(top.bounds.width - Theme.panel - Theme.gap, ofDividerAt: 0) }
         makeRoomForWindowButtons()
-        topBar.titleBar = (window?.frame.height ?? 0) - (window?.contentLayoutRect.height ?? 0)
-    }
-
-    @objc private func loopPressed() { runBinding(tool: "ui.loop", args: nil) }
-    @objc private func guidePicked() {
-        let i = guideButton.indexOfSelectedItem - 1
-        if Guide.allCases.indices.contains(i) { setGuide(Guide.allCases[i]) }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        place.resized()
+        placed = true
+        window?.makeFirstResponder(nil)
+        showKeys()
     }
 
     // MARK: following the project
@@ -361,7 +193,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
                 runtime.player.setLoop(nil)
                 selectionChanged()
                 window?.title = "Bombilla"
-                topBar.name.stringValue = ""
+                topRow.show(project: nil)
+                for p in places { p.update() }
                 refreshStatus()
                 showWelcome()
                 continue
@@ -372,7 +205,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
             await load(session)
             timeline.zoomToFit()
             // Nothing to work on yet: start with the footage.
-            if project?.media.isEmpty == true { showTab("Media") }
+            if project?.media.isEmpty == true, here == .edit { editPlace.tab = "Media" }
             projectWatch = Task { [weak self] in
                 for await _ in changes {
                     await self?.load(session)
@@ -391,8 +224,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         window?.representedURL = session.url
         // The icon beside the title is the title bar's; ours has none.
         window?.standardWindowButton(.documentIconButton)?.isHidden = true
-        topBar.name.stringValue = p.name
-        welcome.isHidden = true
+        topRow.show(project: p.name)
+        showWelcome()
         if codeMayDiffer { checkCode(p, session.url) }
         versionTabs.update(p)
         playerView.canvas = CGSize(width: p.settings.width, height: p.settings.height)
@@ -401,6 +234,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         timeline.setProject(p)
         showAgentRun(run?.id == closedRun ? nil : run)
         selectionChanged()
+        for p in places { p.update() }
+        if historyPopup.isShown { await historyList.reload() }
         refreshStatus()
     }
 
@@ -409,13 +244,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         planStrip.update(p, c)
         planStrip.isHidden = c.rows.isEmpty
         planPanel.update(project: p, plan: c)
-        rail.badge(Self.tabLabels.count - 1, c.missing.count)
+        commentsPanel.update(project: p, plan: c)
+        rail.badge(.plan, c.missing.count)
+    }
+
+    func closeAgentRun() {
+        closedRun = agentRun?.id
+        showAgentRun(nil)
     }
 
     private func showAgentRun(_ run: AgentRun?) {
         agentRun = run
         timeline.highlight = run?.clips ?? []
         agentPill.show(run)
+        topRow.needsLayout = true
     }
 
     /// Applies commands from the window itself as one step and shows the
@@ -474,19 +316,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     }
 
     private(set) var lastPanelTarget: [EntityID] = []
-    /// The right-hand tabs, in order.
-    nonisolated static let tabLabels = ["Media", "Clip", "Color", "Effects", "Accent", "Words", "Plan"]
-    private(set) weak var sideTabs: NSTabView?
-
-    func tabView(_ v: NSTabView, didSelect item: NSTabViewItem?) {
-        rail.selected = item.map { v.indexOfTabViewItem($0) } ?? -1
-    }
-
-    /// Brings a right-hand tab to the front by its label.
-    func showTab(_ label: String) {
-        guard let tabs = sideTabs, let i = tabs.tabViewItems.firstIndex(where: { ($0.identifier as? String) == label }) else { return }
-        tabs.selectTabViewItem(at: i)
-    }
     /// Clips copied with Cmd+C, pasted with Cmd+V.
     var copiedClips: [EntityID] = []
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
@@ -495,8 +324,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         #if DEBUG
         all.append(dragTool())
         #endif
-        return all
+        return all.map(Self.startsLooksOver)
     }()
+
+    /// Whatever an agent does to the window, a post that is in it has to be looked at again: what
+    /// the person touched before says nothing about what they see now. Around every tool of the
+    /// app, so that one that is added later cannot forget it.
+    private nonisolated static func startsLooksOver(_ t: Tool) -> Tool {
+        guard t.name.hasPrefix("ui."), t.access != .read else { return t }
+        return Tool(t.name, t.access, t.summary, t.parameters) { editor, args in
+            guard EditContext.current.author.kind != .person else { return try await t.run(editor, args) }
+            func over() async { await MainActor.run { (NSApp.delegate as? AppDelegate)?.posting?.changedByTool() } }
+            await over()
+            do {
+                let r = try await t.run(editor, args)
+                await over()
+                return r
+            } catch { await over(); throw error }
+        }
+    }
 
     /// What the color and effects panels act on: the selected clips, or with
     /// nothing selected the footage clip under the playhead on the topmost
@@ -539,19 +385,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         }
     }
 
+    /// What became of an export.
+    enum ExportEnd: Equatable { case done(String), stopped, failed(String) }
+
     /// Starts an export through the export.start tool and follows the job in
     /// the status bar.
-    /// Whether the file was finished.
     @discardableResult
-    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async -> Bool {
-        guard let tool = runtime.tool("export.start") else { return false }
+    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async -> ExportEnd {
+        guard let tool = runtime.tool("export.start") else { return .failed("There is no export") }
         ownExport = true
         defer { ownExport = false }
         do {
             var args: [String: JSONValue] = ["path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite), "draft": .bool(draft)]
             if let mac { args["on"] = .string(mac) }
             let r = try await tool.call(runtime.editor, arguments: .object(args))
-            guard let id = r["jobId"]?.stringValue else { return false }
+            guard let id = r["jobId"]?.stringValue else { return .failed("The export did not start") }
             exportJob = id
             while true {
                 let info = try await runtime.jobs.info(id)
@@ -569,20 +417,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
                     show("Exported \((path as NSString).lastPathComponent) in \(Int(secs.rounded())) s" + (reused > 0 ? ". \(Int(reused)) of \(Int(rendered + reused)) parts had not changed" : ""))
                     if let w = info.result?["warnings"]?.arrayValue?.compactMap(\.stringValue), !w.isEmpty { warnAfterExport(w, path) }
                     if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                case .cancelled: show("Export stopped. What was finished is kept for next time")
-                default: show("Export failed: \(info.error ?? "")"); NSSound.beep()
+                    return .done(path)
+                case .cancelled:
+                    show("Export stopped. What was finished is kept for next time")
+                    return .stopped
+                default:
+                    show("Export failed: \(info.error ?? "")")
+                    NSSound.beep()
+                    return .failed(info.error ?? "The export did not finish")
                 }
-                return info.state == .done
             }
         } catch {
             show("export: \(error)")
             NSSound.beep()
-            return false
+            return .failed("\(error)")
         }
     }
 
     /// The file is made; something in it wants a look before anyone sees it.
-    private func warnAfterExport(_ list: [String], _ path: String) {
+    func warnAfterExport(_ list: [String], _ path: String) {
         show("Exported with a warning: \(list[0])")
         exportWarnings = list
         guard let window, window.isVisible else { return }
@@ -603,10 +456,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     /// Runs a tool exactly as an agent would; errors show in the status bar.
     func runTool(_ name: String, _ args: JSONValue) async {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return }
+        let before = name == "history.undo" || name == "history.redo" ? await currentProject() : nil
         do {
             _ = try await tool.call(runtime.editor, arguments: args)
+            if let before, let now = await currentProject() { sayWhere(name, from: before, to: now) }
         } catch {
-            show("\(name): \(error)")
+            // A post that holds the window says why itself, where it stands.
+            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { show("\(name): \(error)") }
             NSSound.beep()
         }
     }
@@ -664,9 +520,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
             let windowNumber = event.windowNumber, escape = event.keyCode == 53
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, windowNumber == self.window?.windowNumber,
-                      !(self.window?.firstResponder is NSText) else { return false }
+                      !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
                 // Also with ⌘, ⌥ or ⌃ down, which change what a drag does.
                 if escape, self.timeline.cancelDrag() { return true }
+                if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
                 if key == "return", self.mediaPanel.isListFocused { self.mediaPanel.addAtPlayhead(); return true }
                 if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
                 return self.handleKey(key)
@@ -678,9 +535,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
     /// Runs the binding of a normalized key string; false when none.
     @discardableResult
     func handleKey(_ key: String) -> Bool {
-        guard let b = runtime.keymap.current.bindings.first(where: { Keymap.normalize($0.key) == Keymap.normalize(key) }) else { return false }
+        guard let b = runtime.keymap.current.bindings.first(where: { Keymap.normalize($0.key) == Keymap.normalize(key) }), keyCounts(b.tool) else { return false }
         runBinding(tool: b.tool, args: b.args)
         return true
+    }
+
+    /// Going to another place works while something is being typed, too.
+    private func isPlaceKey(_ key: String) -> Bool {
+        key.contains("cmd") && runtime.keymap.current.bindings.contains { $0.tool == "ui.place" && Keymap.normalize($0.key) == key }
     }
 
     nonisolated static func keyString(_ e: NSEvent) -> String {
@@ -701,24 +563,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
 
     // MARK: standard edit actions (the Edit menu, when no text field takes them)
 
-    @objc func copy(_ sender: Any?) { runBinding(tool: "ui.copy", args: nil) }
+    @objc func copy(_ sender: Any?) { edit("ui.copy", nil) }
     @objc func cut(_ sender: Any?) {
-        runBinding(tool: "ui.copy", args: nil)
-        runBinding(tool: "clip.remove", args: .object(["ids": .string("$selection")]))
+        edit("ui.copy", nil)
+        edit("clip.remove", .object(["ids": .string("$selection")]))
     }
-    @objc func paste(_ sender: Any?) { runBinding(tool: "clip.copyTo", args: .object(["ids": .string("$copied"), "start": .string("$playhead")])) }
-    override func selectAll(_ sender: Any?) { runBinding(tool: "ui.select", args: .object(["ids": .string("$all")])) }
+    @objc func paste(_ sender: Any?) { edit("clip.copyTo", .object(["ids": .string("$copied"), "start": .string("$playhead")])) }
+    override func selectAll(_ sender: Any?) { edit("ui.select", .object(["ids": .string("$all")])) }
+    private func edit(_ tool: String, _ args: JSONValue?) { if keyCounts(tool) { runBinding(tool: tool, args: args) } }
 
-    private var transportActions: [ObjectIdentifier: (String, [String: JSONValue])] = [:]
-    @objc private func transportPressed(_ b: NSButton) {
-        guard let (tool, args) = transportActions[ObjectIdentifier(b)] else { return }
-        Task { await runTool(tool, .object(args)) }
-    }
-
-    @objc private func togglePlay() { Task { await runTool("player.toggle", .object([:])) } }
-
-    func show(_ text: String) {
+    /// Says something for a few seconds, with a button when there is something to do about it.
+    func show(_ text: String, button: (String, () -> Void)? = nil) {
         message = (text, Date())
+        toast.button = button
         refreshStatus()
     }
 
@@ -726,7 +583,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         var parts: [String] = []
         if let m = message, Date().timeIntervalSince(m.1) < 6 { parts.append(m.0) }
         if let e = runtime.player.lastError { parts.append("Cannot play this: \(e)") }
-        if parts.isEmpty, let trouble { parts.append(trouble) }
         toast.text = parts.joined(separator: "\n")
     }
 
@@ -739,22 +595,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
             loopButton.state = p.loop == nil ? .off : .on
         }
         timeline.loop = p.loop
-        let time = Self.format(t), length = "of " + Self.format(p.duration)
-        if timeLabel.stringValue != time { timeLabel.stringValue = time }
-        if lengthLabel.stringValue != length { lengthLabel.stringValue = length }
+        stage.show(time: Self.format(t), of: "of " + Self.format(p.duration))
         timeline.playing = p.isPlaying
         timelineBar.show(timeline.pixelsPerSecond)
         // An agent may have changed them through settings.set, also while something is held still.
         dragSettingsChanged(updating: seenTimelineSettings != timelineSettings)
         seenTimelineSettings = timelineSettings
-        if p.isPlaying != playButtonShowsPause {
-            playButtonShowsPause = p.isPlaying
-            playButton.playing = p.isPlaying
-        }
+        stage.play.playing = p.isPlaying
         // While a seek from scrubbing is on its way the player is behind.
         if timeline.pendingSeek == nil || p.isPlaying { timeline.playhead = t }
         if !p.isPlaying { effectsPanel.playheadMoved(t); accentPanel.playheadMoved(t) }
         wordsPanel.playheadMoved(t)
+        if here == .color { colorPlace.strip.moved() }
         // With nothing selected the panels follow the clip under the playhead;
         // during a scrub only where it ends.
         if !p.isPlaying, !timeline.isScrubbing, timeline.selection.isEmpty, inspectorTarget() != lastPanelTarget { selectionChanged() }
@@ -767,7 +619,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         if let m = message, Date().timeIntervalSince(m.1) >= 6 { message = nil; refreshStatus() }
     }
 
-    private var playButtonShowsPause: Bool?
     /// The moment the outlines on the picture are for.
     private var outlined: (Time, Bool)?
     private var stillFor: Time?
@@ -822,6 +673,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
             self?.previewTask = nil
         }
     }
+
+    /// Until every picture that was asked for has been shown.
+    func previewThrough() async { await previewTask?.value }
 
     /// The clip whose edge is being trimmed, by itself and as long as its file
     /// allows, so every place its edge can go is a frame of one composition.
@@ -924,6 +778,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTabVie
         }
     }
 
+    /// A length to read, not to cut by: "42 s", "3 min 5 s", "1 h 12 min".
+    static func short(_ seconds: Double) -> String {
+        let s = Int(max(0, seconds).rounded())
+        if s < 60 { return "\(s) s" }
+        if s < 3600 { return "\(s / 60) min" + (s % 60 > 0 ? " \(s % 60) s" : "") }
+        return "\(s / 3600) h" + (s / 60 % 60 > 0 ? " \(s / 60 % 60) min" : "")
+    }
+
     /// mm:ss.cc, with hours in front from an hour on (h:mm:ss.cc).
     static func format(_ t: Time) -> String {
         let s = max(0, t.seconds)
@@ -945,6 +807,9 @@ final class PlayerView: NSView {
     let overlay = PictureOverlay()
 
     var guide = Guide.none { didSet { needsLayout = true } }
+    var showsGuide = true { didSet { if showsGuide != oldValue { needsLayout = true } } }
+    /// Told when the picture may be somewhere else in this view.
+    var onLayout: (() -> Void)?
     /// The size of the project's picture.
     var canvas = CGSize(width: 9, height: 16) { didSet { if canvas != oldValue { needsLayout = true } } }
 
@@ -956,7 +821,7 @@ final class PlayerView: NSView {
 
     private func drawGuide() {
         let r = pictureRect
-        shade.isHidden = guide.ratio == nil
+        shade.isHidden = guide.ratio == nil || !showsGuide
         guard let ratio = guide.ratio else { return }
         let keep = AVMakeRect(aspectRatio: CGSize(width: ratio, height: 1), insideRect: r)
         let path = CGMutablePath()
@@ -1029,6 +894,7 @@ final class PlayerView: NSView {
         drawGuide()
         CATransaction.commit()
         overlay.update()
+        onLayout?()
     }
 }
 

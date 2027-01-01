@@ -12,12 +12,12 @@ extension MainWindowController {
         try fm.createDirectory(at: card.appendingPathComponent("DCIM"), withIntermediateDirectories: true)
         try fm.moveItem(at: movie, to: card.appendingPathComponent("DCIM/CLIP_0001.MP4"))
         try Data("not a movie".utf8).write(to: card.appendingPathComponent("DCIM/CLIP_0002.MP4"))
-        let w = FootageWindow(mainWindow: self)
-        w.showWindow(nil)
-        defer { w.close() }
+        go(to: .footage)
+        defer { go(to: .edit) }
+        let w = footagePlace.card
         w.open(.init(title: "Card", path: card.path, symbol: "folder"))
         var ok = await until(10) { w.rows.count == 2 }
-        check("the card window lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 1, "\(w.rows)")
+        check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 1, "\(w.rows)")
         w.importButton.performClick(nil)
         ok = await until(90) { w.rows.first { $0.problem == nil }?.inProject == true }
         let id = await currentProject()?.media.first { $0.path.hasSuffix("CLIP_0001.MP4") }?.id

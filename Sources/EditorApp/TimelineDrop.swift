@@ -148,7 +148,7 @@ extension TimelineView {
     /// Escape and drags that end elsewhere; a drop has taken `drop` by then.
     override func draggingEnded(_ sender: NSDraggingInfo) { cancelDrop() }
 
-    private func cancelDrop() {
+    func cancelDrop() {
         guard let drop else { return }
         drop.reading?.cancel()
         self.drop = nil

@@ -14,7 +14,7 @@ final class AllowBar: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Theme.you.withAlphaComponent(0.16).cgColor
+        layer?.backgroundColor = Theme.raised.cgColor
         layer?.cornerRadius = Theme.paneRadius
         layer?.cornerCurve = .continuous
         text.textColor = Theme.text
@@ -42,15 +42,18 @@ final class AllowBar: NSView {
     @objc private func pressed() { onLook?() }
 }
 
-/// The versions of the edit as tabs next to the clock, and a button for
-/// another one. A right-click renames, removes or compares.
+/// The versions of the edit as tabs next to the name, and a button for
+/// another one. The "…" beside them has the versions there is no room for,
+/// and renames, removes or compares.
 @MainActor
 final class VersionTabs: NSStackView {
     weak var owner: MainWindowController?
     let tabs = SoftTabs()
-    let add = SoftButton()
+    let add = SoftButton(), more = SoftButton()
     private var versions: [(id: EntityID, name: String)] = []
     private var current: EntityID?
+    /// Those that have a tab now, by their place among all of them.
+    private var shown: [Int] = []
 
     init() {
         super.init(frame: .zero)
@@ -58,16 +61,25 @@ final class VersionTabs: NSStackView {
         tabs.trackingMode = .selectOne
         tabs.target = self
         tabs.action = #selector(picked)
-        tabs.toolTip = "Versions of the edit. Right-click to rename, remove or compare"
+        tabs.toolTip = "Versions of the edit"
         tabs.isHidden = true
+        tabs.tray = Theme.pane
+        // Its room is worked out by the row, and it never holds the window at its size.
+        tabs.setContentCompressionResistancePriority(.init(480), for: .horizontal)
         add.image = Theme.symbol("plus.square.on.square", 13, .medium, "New version")
         add.look = .bare
         add.side = 28
         add.target = self
         add.action = #selector(added)
         add.toolTip = "Try something else: a new version of this edit, keeping this one"
-        addArrangedSubview(tabs)
-        addArrangedSubview(add)
+        more.image = Theme.symbol("ellipsis", 13, .medium, "Versions")
+        more.look = .bare
+        more.side = 28
+        more.target = self
+        more.action = #selector(showMenu)
+        more.toolTip = "Rename, compare or remove a version"
+        more.isHidden = true
+        for v in [tabs, more, add] as [NSView] { addArrangedSubview(v) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -79,28 +91,66 @@ final class VersionTabs: NSStackView {
         versions = now
         current = p?.version
         tabs.isHidden = now.isEmpty
-        tabs.segmentCount = now.count
-        for (i, v) in now.enumerated() {
-            tabs.setLabel(v.name.count > 14 ? v.name.prefix(13) + "…" : v.name, forSegment: i)
-            tabs.setToolTip(v.name, forSegment: i)
+        more.isHidden = now.isEmpty
+        shown = []
+        fit(.infinity)
+        superview?.superview?.needsLayout = true
+    }
+
+    /// Names of versions often differ only at their end.
+    private func words(_ i: Int) -> String { let n = versions[i].name; return n.count > 16 ? "\(n.prefix(9).trimmingCharacters(in: .whitespaces))…\(n.suffix(5).trimmingCharacters(in: .whitespaces))" : n }
+    private var buttons: CGFloat { add.intrinsicContentSize.width + (versions.isEmpty ? 0 : more.intrinsicContentSize.width + 2 * spacing) }
+    /// With every version, and with the current one alone.
+    var width: CGFloat { buttons + (versions.isEmpty ? 0 : SoftTabs.width(versions.indices.map(words))) }
+    var leastWidth: CGFloat { buttons + (versions.isEmpty ? 0 : SoftTabs.width([words(now)])) }
+    private var now: Int { versions.firstIndex { $0.id == current } ?? 0 }
+
+    /// The current version and as many beside it as there is room for, in their order.
+    func fit(_ room: CGFloat) {
+        guard !versions.isEmpty else { return }
+        var some: Set<Int> = [now]
+        for i in versions.indices where !some.contains(i) {
+            guard buttons + SoftTabs.width((some.union([i])).sorted().map(words)) <= room else { break }
+            some.insert(i)
         }
+        guard some.sorted() != shown else { return }
+        shown = some.sorted()
+        tabs.segmentCount = shown.count
+        for (i, v) in shown.enumerated() {
+            tabs.setLabel(words(v), forSegment: i)
+            tabs.setToolTip(versions[v].name, forSegment: i)
+        }
+        tabs.selectedSegment = shown.firstIndex(of: now) ?? -1
         tabs.invalidateIntrinsicContentSize()
         tabs.needsDisplay = true
-        tabs.selectedSegment = now.firstIndex { $0.id == current } ?? -1
     }
 
     @objc private func picked() {
-        guard versions.indices.contains(tabs.selectedSegment) else { return }
-        run("version.switch", ["id": .string(versions[tabs.selectedSegment].id.raw)])
+        guard shown.indices.contains(tabs.selectedSegment) else { return }
+        go(to: versions[shown[tabs.selectedSegment]].id)
     }
+
+    private func go(to id: EntityID) { run("version.switch", ["id": .string(id.raw)]) }
+    @objc private func chosen(_ i: NSMenuItem) { if let id = i.representedObject as? EntityID { go(to: id) } }
 
     @objc private func added() { run("version.add", [:]) }
 
     private func run(_ tool: String, _ args: [String: JSONValue]) { Task { await owner?.runTool(tool, .object(args)) } }
 
-    override func menu(for e: NSEvent) -> NSMenu? {
+    @objc private func showMenu() { versionsMenu()?.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.height + 4), in: more) }
+    override func menu(for e: NSEvent) -> NSMenu? { versionsMenu() }
+
+    private func versionsMenu() -> NSMenu? {
         guard !versions.isEmpty else { return nil }
         let m = NSMenu()
+        if shown.count < versions.count {
+            for v in versions {
+                let i = NSMenuItem(title: v.name, action: #selector(chosen(_:)), keyEquivalent: "")
+                (i.representedObject, i.target, i.state) = (v.id, self, v.id == current ? .on : .off)
+                m.addItem(i)
+            }
+            m.addItem(.separator())
+        }
         for v in versions {
             let i = NSMenuItem(title: "Rename \(v.name)…", action: #selector(rename(_:)), keyEquivalent: "")
             i.representedObject = v.id
