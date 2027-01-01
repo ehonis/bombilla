@@ -178,7 +178,7 @@ extension EffectsInspectorView {
         c.showKeys(navigation, new: preferredEasing)
         let now = clips.map { $0.animated(at: navigation.moment($0)) }
         for p in KeyframeProperty.allCases {
-            let values = now.map { Self.value(p, $0) }
+            let values = zip(clips, now).map { navigation.value(p, of: $0, animated: Self.value(p, $1)) }
             show(p, values[0], mixed: values.contains { $0 != values[0] })
             let here = Set(navigation.here.filter { $0.property == p }.map(\.clip)).count == clips.count
             let animated = clips.contains { $0.keyframes[p.rawValue]?.isEmpty == false }

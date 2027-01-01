@@ -60,6 +60,11 @@ struct KeyframeNavigation {
         here.first { $0.clip == clip.id && $0.property == property }?.key
     }
 
+    /// An end key can differ from the last frame drawn. Show and edit the key itself.
+    func value(_ property: KeyframeProperty, of clip: Clip, animated: Double) -> Double {
+        key(property, of: clip)?.value ?? animated
+    }
+
     /// Keep the exact source time of a key between film frames after a speed change.
     func keyframe(_ value: Double, _ property: KeyframeProperty, of clip: Clip, easing: Keyframe.Easing) -> [String: JSONValue] {
         let key = key(property, of: clip)

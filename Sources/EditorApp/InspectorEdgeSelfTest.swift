@@ -15,6 +15,7 @@ extension MainWindowController {
         _ = try await call("clip.removeKeyframes", ["clip": .string(a.id.raw)])
         _ = await until { self.effectsPanel.clip?.keyframes.isEmpty == true }
         try await testFineRelease(a.id, b.id, check)
+        try await testEndValues(a, film.start.settings.frameRate, check)
         go(to: .edit, tab: "Clip")
     }
 
