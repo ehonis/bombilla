@@ -26,6 +26,20 @@ import Testing
                                                    settings: ProjectSettings(width: 1080, height: 1920, frameRate: .fps30, dynamicRange: .sdr))
     }
 
+    @Test func onboardingIncludesTheFilmTargetAndOpenDiscussions() async throws {
+        try await open()
+        try await call("plan_target", ["length": .number(90)])
+        #expect(try await call("agent_onboard")["project"]?["plan"]?.stringValue?.contains("1:30") == true)
+        try await call("plan_add", ["what": .string("Start"), "id": .string("c")])
+        try await call("comment_add", ["text": .string("Cut"), "time": .number(0)])
+        for id in ["a", "b"] {
+            try await call("comment_add", ["text": .string("Card"), "id": .string(id), "card": .string("c")])
+        }
+        try await call("comment_update", ["id": .string("a"), "resolved": .bool(true)])
+        let p = try await call("agent_onboard")["project"]
+        #expect(p?["openComments"] == .number(1) && p?["openCardComments"] == .number(1))
+    }
+
     @Test func onboardingWithoutAProject() async throws {
         let r = try await call("agent_onboard")
         #expect(r["project"] == .null)

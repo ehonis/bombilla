@@ -26,9 +26,9 @@ final class PlanStart: NSView {
         let title = NSTextField(labelWithString: "Start with one shot")
         title.font = Theme.heading
         title.textColor = Theme.text
-        let new = SoftButton(title: "New card", target: self, action: #selector(add))
+        let new = SoftButton(title: "Add card", target: self, action: #selector(add))
         new.look = .main
-        new.toolTip = "New card (⌘N)"
+        new.toolTip = "Add card (⌘N)"
         let prompt = SoftButton(title: "Copy prompt for an agent", target: self, action: #selector(copyPrompt))
         presets.target = self
         presets.action = #selector(make(_:))

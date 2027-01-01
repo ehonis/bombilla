@@ -270,8 +270,11 @@ the person can change it later without you.
 - `plan_update` sets `shotOnDay` independently of attached footage. Set
   `reference` to the full path of a picture for the board, or "" to clear it.
   A reference does not count as footage. `plan_move` changes story order only.
-- `plan_get` shows what each card has; `missing` are the cards still without
-  footage. `plan_checklist` writes the plan as a page with ticks for a phone.
+- In `plan_get` and `plan_compare`, `missing` lists shots without footage or a
+  filming tick. A tick without footage gives the shot the state `filmed`.
+  Each accepted card has a one-based `number` shared by the board and phone.
+  For moves, use the zero-based `index`, which includes suggestions.
+  `plan_checklist` writes the phone list. Set `open` for shots still to film.
 - `plan_attach` puts footage on a card: `clips` on the timeline, or part of a
   `media` file. Clips cut from attached footage belong to the card by
   themselves. To change just the range on an existing take, give `card`,
@@ -285,6 +288,9 @@ the person can change it later without you.
   so, or ask, rather than cutting back to the plan by yourself.
 
 ## Comments
+
+The project in `agent_onboard` reports `openComments` on the cut and
+`openCardComments` on plan cards. Read both with `comment_list`.
 
 `comment_list` gives the open comments with where each is now. "Hold this
 longer" from the person is a request: do it, answer with `comment_reply` what

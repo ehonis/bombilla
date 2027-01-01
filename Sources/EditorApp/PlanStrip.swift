@@ -75,18 +75,18 @@ final class PlanStrip: NSView {
     override func draw(_ dirty: NSRect) {
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: header, y: 0, width: bounds.width - header, height: bounds.height).clip()
-        for (i, r) in plan.rows.enumerated() { drawSpans(i, r) }
-        for (i, r) in plan.rows.enumerated() where r.state != .suggested { drawCard(i, r) }
-        for (i, r) in plan.rows.enumerated() where r.state == .suggested { drawCard(i, r) }
+        for r in plan.rows { drawSpans(r) }
+        for r in plan.rows where r.state != .suggested { drawCard(r) }
+        for r in plan.rows where r.state == .suggested { drawCard(r) }
         if let d = drag, abs(d.x - d.from) > 4 {
             let at = place(d.x, moving: d.card)
             Theme.you.setFill()
             NSBezierPath(roundedRect: NSRect(x: at.line - 1.5, y: 1, width: 3, height: cardHeight + 8), xRadius: 1.5, yRadius: 1.5).fill()
         }
         NSGraphicsContext.restoreGraphicsState()
-        let missing = plan.missing.filter { !$0.card.shotOnDay }.count
+        let missing = plan.missing.count
         NSAttributedString(string: "Plan", attributes: [.foregroundColor: Theme.text, .font: Theme.font(12, .medium)]).draw(at: NSPoint(x: 14, y: 8))
-        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "Everything shot", attributes: [
+        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "All filmed", attributes: [
             .foregroundColor: missing > 0 ? Theme.you : Theme.faint, .font: Theme.font(11, .medium)]).draw(at: NSPoint(x: 14, y: 25))
         if let target = plan.target {
             let s = "\(Int(plan.estimatedLength.seconds.rounded())) / \(Int(target.seconds.rounded())) s"
@@ -101,7 +101,7 @@ final class PlanStrip: NSView {
         }
     }
 
-    private func drawCard(_ i: Int, _ r: PlanComparison.Row) {
+    private func drawCard(_ r: PlanComparison.Row) {
         let rect = rect(of: r)
         guard rect.maxX > header, rect.minX < bounds.width else { return }
         let picked = selected == r.card.id || target == r.card.id, empty = r.state == .missing || r.state == .suggested
@@ -125,13 +125,14 @@ final class PlanStrip: NSView {
         let left = max(rect.minX, header) + 9, room = rect.maxX - left - 6
         guard room > 8 else { return }
         let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
-        let title = NSMutableAttributedString(string: "\(i + 1)", attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(11, .semibold)])
+        let title = NSMutableAttributedString(string: r.number.map(String.init) ?? "", attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(11, .semibold)])
         if room > 34 { title.append(NSAttributedString(string: "  " + (r.card.mustHave ? "★ " : "") + r.card.what, attributes: [.foregroundColor: Theme.text, .font: Theme.font(11.5, .semibold)])) }
         title.draw(with: NSRect(x: left, y: rect.minY + 6, width: room, height: 15), options: options)
         guard room > 40 else { return }
         let below: String = switch r.state {
-        case .missing: (r.card.shotOnDay ? "Shot" : "To shoot") + (r.card.takes.isEmpty ? (r.card.shot.isEmpty ? "" : " · " + r.card.shot) : " · ✦ suggestion")
-        case .footage: "Shot · not used yet"
+        case .missing: "To shoot" + (r.card.takes.isEmpty ? (r.card.shot.isEmpty ? "" : " · " + r.card.shot) : " · ✦ suggestion")
+        case .filmed: "Filmed"
+        case .footage: "Has footage"
         default: r.difference.map { Self.difference($0) } ?? r.card.shot
         }
         NSAttributedString(string: below, attributes: [.foregroundColor: r.state == .missing ? Theme.you : Theme.quiet, .font: Theme.font(10.5)])
@@ -144,7 +145,7 @@ final class PlanStrip: NSView {
     }
 
     /// Where the card's clips are, and the way there from its planned place.
-    private func drawSpans(_ i: Int, _ r: PlanComparison.Row) {
+    private func drawSpans(_ r: PlanComparison.Row) {
         guard let own = spans[r.card.id], let first = own.first else { return }
         let on = selected == r.card.id, y = Self.height - 9, from = rect(of: r)
         // A card whose clips are elsewhere is joined to them by a stronger line.

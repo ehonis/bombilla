@@ -56,7 +56,7 @@ final class PlanElement: NSAccessibilityElement {
         let check = key.check
         return ask { view, i in
             let row = view.rows[i], c = row.card
-            let title = "Shot \(i + 1), " + (c.what.isEmpty ? "Untitled shot" : c.what)
+            let title = (row.number.map { "Shot \($0), " } ?? "Suggested shot, ") + (c.what.isEmpty ? "Untitled shot" : c.what)
             if check { return "Filmed, " + title }
             let parts = [title, c.mustHave ? "Must have" : "", c.shot, c.camera, PlanBoard.state(row),
                          PlanBoard.length(row), view.day ? c.notes : ""]

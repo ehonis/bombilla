@@ -121,16 +121,16 @@ final class PlanPlace: Place {
         if let p, p.plan.isEmpty { plan = p.comparePlan() }
         let own = plan.rows.filter { $0.state != .suggested }
         let empty = plan.rows.isEmpty
-        let waiting = plan.missing.filter { !$0.card.shotOnDay }.count
-        let count = board.day ? own.count : plan.rows.count
+        let waiting = plan.missing.count
+        let count = own.count
         var parts = ["\(count) card\(count == 1 ? "" : "s")"]
         if board.day {
-            parts.append("\(own.filter(\.card.shotOnDay).count) checked off")
+            parts.append("\(waiting) to shoot")
         } else {
             let cut = own.filter { $0.state == .inCut }.count
             if cut > 0 { parts.append("\(cut) in the cut") }
             let shot = own.count - cut - waiting
-            if shot > 0 { parts.append("\(shot) shot") }
+            if shot > 0 { parts.append("\(shot) filmed") }
             if waiting > 0 { parts.append("\(waiting) to shoot") }
             if own.count < plan.rows.count { parts.append("\(plan.rows.count - own.count) suggested") }
         }

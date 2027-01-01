@@ -83,8 +83,8 @@ extension PlanBoard {
         }
         let x = r.minX + 11, y = picture.maxY + 9, w = r.width - 22
         let color = c.suggested != nil ? Theme.agent : on ? Theme.you : Theme.quiet
-        words("\(i + 1)", NSRect(x: x, y: y, width: 30, height: 18), Theme.digits(13, .semibold), color)
-        let indent: CGFloat = i > 98 ? 30 : 22
+        words(row.number.map(String.init) ?? "", NSRect(x: x, y: y, width: 30, height: 18), Theme.digits(13, .semibold), color)
+        let indent: CGFloat = row.number.map { $0 > 99 ? 30 : 22 } ?? 0
         words(c.what.isEmpty ? "Untitled shot" : c.what, NSRect(x: x + indent, y: y, width: w - indent - (c.mustHave ? 18 : 0), height: 34), Theme.font(13, .semibold), wrap: true)
         if c.mustHave { icon("star.fill", r.maxX - 17, y + 8, 11, Theme.text) }
         let comments = c.comments.filter { !$0.resolved }.count
@@ -108,8 +108,9 @@ extension PlanBoard {
 
     static func state(_ r: PlanComparison.Row) -> String {
         switch r.state {
-        case .missing: r.card.shotOnDay ? "Shot" : "To shoot"
-        case .footage: "Shot"
+        case .missing: "To shoot"
+        case .filmed: "Filmed"
+        case .footage: "Has footage"
         case .suggested: "Suggested"
         case .inCut: "In the cut"
         }
@@ -130,8 +131,8 @@ extension PlanBoard {
         }
         icon(done ? "checkmark.circle.fill" : "circle", r.minX + 27, r.midY, 27, done ? Theme.you : Theme.quiet)
         let x = r.minX + 60, w = r.width - 85
-        let about = [c.mustHave ? "Must have" : "", c.shot, Self.length(row), c.notes].filter { !$0.isEmpty }.joined(separator: " · ")
-        words("\(i + 1)   " + (c.what.isEmpty ? "Untitled shot" : c.what), NSRect(x: x, y: r.minY + 14, width: w, height: 24), Theme.font(17, .medium), done ? Theme.quiet : Theme.text)
+        let about = [Self.state(row), c.mustHave ? "Must have" : "", c.shot, Self.length(row), c.notes].filter { !$0.isEmpty }.joined(separator: " · ")
+        words((row.number.map { "\($0)   " } ?? "") + (c.what.isEmpty ? "Untitled shot" : c.what), NSRect(x: x, y: r.minY + 14, width: w, height: 24), Theme.font(17, .medium), done ? Theme.quiet : Theme.text)
         words(about, NSRect(x: x, y: r.minY + 42, width: w, height: 20), Theme.font(13), Theme.quiet)
         Theme.line.setFill()
         NSRect(x: x, y: r.maxY - 1, width: w, height: 1).fill()

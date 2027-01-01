@@ -1080,7 +1080,11 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 - A card (`PlanCard`) says what happens, the shot, the camera, a target length,
   the feel, notes and whether the film needs it. A filming tick is independent
   of attached footage. A reference is a path to a picture, never a take.
-  `Project.comparePlan` derives footage and cut status. The film target is
+  The system type of the extension is checked when preparing the command,
+  so replay never needs the file or a type lookup. The first usable take
+  picture wins, followed by the reference and then the shot symbol.
+  `Project.comparePlan` numbers accepted shots and derives footage and cut
+  status. Only unticked shots without footage are left to film. The film target is
   optional. The board hatches the three seconds allowed for each open card,
   included only in the estimate, and omits suggestions until accepted.
 - The board draws visible shots on a single canvas. It reads the first frame
@@ -1090,7 +1094,8 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 - Footage is attached as a *take*: part of a media file. A clip that shows
   mostly a take belongs to its card by itself, so splits, trims, copies and
   other versions need no bookkeeping. A clip attached by hand names its card,
-  which wins, for footage used in two places.
+  which wins, for footage used in two places. Removing a take clears this
+  link across versions for clips of that file no remaining take covers.
 - The plan belongs to the project and every version is held against it.
 - What an agent proposes is stored as a suggestion with its reason (a take on a
   card, or a whole card) and counts for nothing until `plan.accept`.

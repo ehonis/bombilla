@@ -69,8 +69,8 @@ final class PlanPanel: ControlPanel {
             return
         }
         let r = plan.rows[i], c = r.card, id = JSONValue.string(c.id.raw)
-        let status = r.state == .missing && c.shotOnDay ? "Shot · waiting for footage" : PlanBoard.state(r)
-        full(NSStackView(views: [title("Shot \(i + 1)"), NSView(), label(status)]))
+        let status = r.state == .filmed ? "Filmed · waiting for footage" : PlanBoard.state(r)
+        full(NSStackView(views: [title(r.number.map { "Shot \($0)" } ?? "Suggested shot"), NSView(), label(status)]))
         if let why = c.suggested {
             let l = wide("\(c.by ?? "An agent") suggests this shot. \(why)")
             l.textColor = Theme.agent

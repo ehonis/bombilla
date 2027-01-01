@@ -1,3 +1,5 @@
+import UniformTypeIdentifiers
+
 private let cardFields = [
     Parameter("shot", .string, "Shot type, for example wide, medium, close-up, detail, overhead; any words"),
     Parameter("camera", .string, "Angle, movement, lens, frame rate; any words"),
@@ -93,6 +95,15 @@ public struct UpdateCard: EditorCommand {
         (self.shotOnDay, self.reference) = (shotOnDay, reference)
         (self.id, self.what, self.shot, self.camera) = (id, what, shot, camera)
         (self.length, self.feel, self.notes, self.mustHave) = (length, feel, notes, mustHave)
+    }
+
+    public mutating func prepare(in p: Project) throws {
+        if let reference, !reference.isEmpty {
+            let ext = reference.split(separator: ".").last.map(String.init) ?? ""
+            guard UTType(filenameExtension: ext)?.conforms(to: .image) == true else {
+                throw EditorError.invalid("give a picture such as a JPEG, PNG or HEIC file, or an empty string to clear it", parameter: "reference")
+            }
+        }
     }
 
     public func apply(to p: inout Project) throws {
@@ -255,24 +266,37 @@ public struct DetachFromCard: EditorCommand {
     public func apply(to p: inout Project) throws {
         let i = try p.cardIndex(card)
         guard clips?.isEmpty == false || takes?.isEmpty == false else { throw EditorError.invalid("give clips or takes", parameter: "takes") }
+        var files = Set<EntityID>()
         for id in takes ?? [] {
             guard let k = p.plan[i].takes.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("take on card \(card)", id) }
-            let gone = p.plan[i].takes.remove(at: k)
-            // Its clips go with it, or the card would keep them.
-            for t in p.tracks.indices {
-                for c in p.tracks[t].clips.indices where p.tracks[t].clips[c].card == card {
-                    let clip = p.tracks[t].clips[c]
-                    if clip.asset == gone.asset, clip.sourceStart < gone.to, gone.from < clip.sourceEnd { p.tracks[t].clips[c].card = nil }
-                }
-            }
+            files.insert(p.plan[i].takes.remove(at: k).asset)
         }
         for id in clips ?? [] {
             let (t, c) = try p.locate(clip: id)
             let clip = p.tracks[t].clips[c]
             if clip.card == card { p.tracks[t].clips[c].card = nil }
             // A take of the same moment would claim the clip again.
-            p.plan[i].takes.removeAll { $0.asset == clip.asset && $0.from < clip.sourceEnd && clip.sourceStart < $0.to }
+            p.plan[i].takes.removeAll {
+                guard $0.asset == clip.asset, $0.from < clip.sourceEnd, clip.sourceStart < $0.to else { return false }
+                files.insert($0.asset)
+                return true
+            }
         }
+        guard !files.isEmpty else { return }
+        // A take may have been remarked since it was attached. Only the
+        // remaining takes can tell us which clips still belong to this card.
+        let kept = p.plan[i].takes.filter { $0.suggested == nil }
+        func clear(_ tracks: inout [Track]) {
+            for t in tracks.indices {
+                for c in tracks[t].clips.indices {
+                    let clip = tracks[t].clips[c]
+                    guard clip.card == card, files.contains(clip.asset) else { continue }
+                    if !kept.contains(where: { $0.covers(clip) }) { tracks[t].clips[c].card = nil }
+                }
+            }
+        }
+        clear(&p.tracks)
+        for v in p.versions.indices { clear(&p.versions[v].state.tracks) }
     }
 }
 

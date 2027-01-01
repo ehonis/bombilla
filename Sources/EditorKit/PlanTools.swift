@@ -5,7 +5,7 @@ import Foundation
 /// are commands (PlanCommands.swift, CommentCommands.swift).
 extension ToolCatalog {
     static let planTools: [Tool] = [
-        Tool("plan.get", .read, "The plan: its cards in order with what each has (missing: nothing attached; footage: attached but not in the cut; inCut; suggested: an agent proposed it), their clips and takes. missing lists the cards still without footage.") { editor, _ in
+        Tool("plan.get", .read, "The plan: its cards in order with what each has (missing: still to shoot; filmed: checked off, waiting for footage; footage: attached but not in the cut; inCut; suggested: an agent proposed it), their clips and takes. number is the shot number, absent on suggestions. index is the zero-based place for plan_move.") { editor, _ in
             let p = await (try await editor.requireSession()).project
             let r = p.comparePlan()
             return .object([
@@ -56,7 +56,7 @@ extension ToolCatalog {
             var said: [EntityID: Set<String>] = [:]
             for t in p.transcripts { said[t.asset, default: []].formUnion(t.words.flatMap { words($0.text) }) }
             return .object([
-                "cards": .array(p.comparePlan().rows.filter { row in only == nil ? row.state == .missing : row.card.id == only }.map { row in
+                "cards": .array(p.comparePlan().rows.filter { row in only == nil ? [.missing, .filmed].contains(row.state) : row.card.id == only }.map { row in
                     let c = row.card, wanted = words([c.what, c.shot, c.camera, c.notes].joined(separator: " "))
                     let hits = free.map { a in (a, words(a.name).union(said[a.id] ?? []).intersection(wanted)) }.filter { !$1.isEmpty }
                         .sorted { $0.1.count > $1.1.count }
@@ -70,13 +70,13 @@ extension ToolCatalog {
         },
         Tool("plan.checklist", .manage, "The plan as a plain checklist for the day of the shoot. With a path it is written as a web page (.html, opens on a phone, no connection needed) or as text (.txt or .md); without one the text is returned.", [
             Parameter("path", .string, "File to write, ending in .html, .txt or .md"),
-            Parameter("open", .boolean, "Only the cards still without footage; default every card"),
+            Parameter("open", .boolean, "Only the cards still to shoot; default every card"),
         ]) { editor, args in
             let p = await (try await editor.requireSession()).project
             let rows = p.comparePlan().rows.filter { $0.state != .suggested }
             guard !rows.isEmpty else { throw EditorError.invalid("the plan has no cards yet; plan_add makes them") }
             let onlyOpen = try args.bool("open") ?? false
-            let list = Checklist(name: p.name, id: p.id.raw, rows: Array(rows.enumerated()).filter { !onlyOpen || $1.state == .missing }.map { ($0 + 1, $1) })
+            let list = Checklist(name: p.name, id: p.id.raw, rows: rows.filter { !onlyOpen || $0.toShoot })
             guard let path = try args.string("path") else { return .object(["text": .string(list.text)]) }
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
             let page = ["html", "htm"].contains(url.pathExtension.lowercased())
@@ -115,6 +115,7 @@ extension ToolCatalog {
 
     private static func card(_ row: PlanComparison.Row, _ i: Int) -> [String: JSONValue] {
         var o: [String: JSONValue] = ["id": .string(row.card.id.raw), "index": .number(Double(i)), "what": .string(row.card.what), "state": .string(row.state.rawValue)]
+        if let n = row.number { o["number"] = .number(Double(n)) }
         o["shotOnDay"] = .bool(row.card.shotOnDay)
         if let ref = row.card.reference { o["reference"] = .string(ref) }
         if let l = row.card.length { o["target"] = .number(l.seconds) }
@@ -144,6 +145,8 @@ extension PlanComparison {
             let must = missing.filter(\.card.mustHave).count
             parts.append("\(missing.count) missing" + (must > 0 ? " (\(must) must-have)" : ""))
         }
+        let filmed = own.filter { $0.state == .filmed }.count
+        if filmed > 0 { parts.append("\(filmed) filmed") }
         let waiting = own.filter { $0.state == .footage }.count, moved = own.filter(\.moved).count
         if waiting > 0 { parts.append("\(waiting) not in the cut") }
         if moved > 0 { parts.append("\(moved) out of order") }
@@ -166,11 +169,11 @@ struct Checklist {
     var name: String
     var id: String
     /// Cards with their number in the plan.
-    var rows: [(number: Int, row: PlanComparison.Row)]
+    var rows: [PlanComparison.Row]
 
     private var count: String {
-        let open = rows.filter { $0.row.state == .missing && !$0.row.card.shotOnDay }
-        let must = open.filter(\.row.card.mustHave).count
+        let open = rows.filter(\.toShoot)
+        let must = open.filter(\.card.mustHave).count
         return "\(open.count) of \(rows.count) to film" + (must > 0 ? ", \(must) must-have" : "")
     }
 
@@ -181,9 +184,10 @@ struct Checklist {
 
     var text: String {
         var out = ["\(name): \(count)", ""]
-        for (n, r) in rows {
+        for r in rows {
+            guard let n = r.number else { continue }
             let c = r.card
-            out.append("- [\(r.state == .missing && !c.shotOnDay ? " " : "x")] \(n). \(c.what)" + (c.mustHave ? " (MUST HAVE)" : ""))
+            out.append("- [\(r.toShoot ? " " : "x")] \(n). \(c.what)" + (c.mustHave ? " (MUST HAVE)" : ""))
             for line in [how(c), c.feel.isEmpty ? "" : "Feel: \(c.feel)", c.notes] where !line.isEmpty {
                 out.append("      " + line.replacingOccurrences(of: "\n", with: "\n      "))
             }
@@ -196,9 +200,10 @@ struct Checklist {
             s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
                 .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "\n", with: "<br>")
         }
-        let items = rows.map { n, r -> String in
+        let items = rows.compactMap { r -> String? in
+            guard let n = r.number else { return nil }
             let c = r.card
-            var s = "<li><label><input type=\"checkbox\" id=\"\(e(c.id.raw))\"\(r.state == .missing && !c.shotOnDay ? "" : " checked")><div><b>\(n). \(e(c.what))</b>"
+            var s = "<li><label><input type=\"checkbox\" id=\"\(e(c.id.raw))\"\(r.toShoot ? "" : " checked")><div><b>\(n). \(e(c.what))</b>"
             if c.mustHave { s += " <em>must have</em>" }
             for (kind, line) in [("how", how(c)), ("feel", c.feel), ("notes", c.notes)] where !line.isEmpty { s += "<p class=\"\(kind)\">\(e(line))</p>" }
             return s + "</div></label></li>"

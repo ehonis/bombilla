@@ -145,7 +145,7 @@ import Testing
         try run(&p, MoveCard(id: "c1", index: 1))
         let r = p.comparePlan()
         #expect(r.target?.seconds == 6 && r.estimatedLength.seconds == 7 && r.plannedLength.seconds == 4)
-        #expect(r.missing.count == 3 && p.comments.isEmpty && p.containsID("n"))
+        #expect(r.missing.count == 2 && p.comments.isEmpty && p.containsID("n"))
         #expect(p.differsOnlyLive(from: before) && p.tracks == before.tracks)
         try run(&p, AddVersion())
         let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
@@ -155,6 +155,42 @@ import Testing
         try run(&p, SetPlanTarget(length: .zero))
         try run(&p, RemoveComments(ids: ["n"]))
         #expect(p.planTarget == nil && !p.containsID("n"))
+    }
+
+    @Test func onlyUnfilmedShotsAreMissingAndOnlyAcceptedShotsAreNumbered() throws {
+        var p = project()
+        try cards(&p, 4)
+        try run(&p, AddCard(what: "Maybe", index: 1, suggest: "A cutaway"))
+        p.tracks[0].clips = [clip("a", at: 0, from: 0, 3)]
+        try run(&p, AttachToCard(card: "c1", clips: ["a"]))
+        try run(&p, AttachToCard(card: "c2", media: "cam2"))
+        try run(&p, UpdateCard(id: "c3", shotOnDay: true))
+        let r = p.comparePlan()
+        #expect(r.rows.map(\.state) == [.inCut, .suggested, .footage, .filmed, .missing])
+        #expect(r.rows.map(\.number) == [1, nil, 2, 3, 4])
+        #expect(r.missing.map(\.card.id) == ["c4"])
+        #expect(throws: EditorError.self) { try run(&p, UpdateCard(id: "c4", reference: "/film.mov")) }
+    }
+
+    @Test func detachAfterRemarkingClearsOnlyUncoveredClipsOfThatFileInEveryVersion() throws {
+        var p = project()
+        try cards(&p, 1)
+        p.tracks[0].clips = [clip("a", at: 0, from: 0, 3)]
+        try run(&p, AttachToCard(card: "c1", clips: ["a"]))
+        let id = p.plan[0].takes[0].id
+        try run(&p, AddVersion())
+        try run(&p, AttachToCard(card: "c1", take: id, from: Time(seconds: 6), to: Time(seconds: 9)))
+        var other = p
+        try run(&p, DetachFromCard(card: "c1", takes: [id]))
+        for v in p.versions {
+            let cut = try #require(p.showing(v.id))
+            #expect(cut.tracks[0].clips[0].card == nil && cut.comparePlan().rows[0].toShoot)
+        }
+        try run(&other, AttachToCard(card: "c1", media: "cam", to: Time(seconds: 4)))
+        other.tracks[0].clips.append(clip("b", "cam2", at: 3, from: 6, 3))
+        other.tracks[0].clips[1].card = "c1"
+        try run(&other, DetachFromCard(card: "c1", takes: [id]))
+        #expect(other.tracks[0].clips.map(\.card) == ["c1", "c1"])
     }
 
     @Test func markingATakeKeepsItsIdentityAndTheCut() throws {
