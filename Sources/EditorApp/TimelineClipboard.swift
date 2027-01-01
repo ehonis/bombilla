@@ -26,15 +26,15 @@ struct Clipboard {
 /// A paste that took the playhead along. Undoing it takes the playhead back,
 /// so the next one goes where that one was; redoing it goes on again.
 struct Pasted {
-    var clips: Set<EntityID>
+    /// What its command made its ids from. Its clips do not tell it apart: another
+    /// paste may bring one of them back under the id it had.
+    var seed: String
     var from: Time, to: Time
 }
 
 extension HistoryRecord {
-    /// The clips its pastes made, by the ids they got.
-    var pasted: Set<EntityID> {
-        Set((commands ?? []).filter { $0.name == PasteClips.name }.flatMap { $0.args["clips"]?.arrayValue ?? [] }.compactMap { $0["clip"]?["id"]?.stringValue.map { EntityID($0) } })
-    }
+    /// The seeds of its pastes.
+    var pasted: [String] { (commands ?? []).filter { $0.name == PasteClips.name }.compactMap { $0.args["idSeed"]?.stringValue } }
 }
 
 extension MainWindowController {
@@ -143,7 +143,7 @@ extension MainWindowController {
             if t == nil, !runtime.player.isPlaying, let to = ends.max() {
                 timeline.go(to: to)
                 timeline.reveal(made, upTo: to)
-                pastes = pastes.suffix(99) + [Pasted(clips: made, from: from, to: to)]
+                pastes = pastes.suffix(99) + [Pasted(seed: ids.seed, from: from, to: to)]
             }
             // In the version they were copied in, a look that was changed since is no surprise.
             let differ = board.version == project?.version ? [] : project.map { Landing.changed(board.looks, in: $0) } ?? []
@@ -196,7 +196,7 @@ extension MainWindowController {
 
     /// After an undo or a redo of a paste the playhead is where it was then,
     /// unless it was moved in between. Of that very step: its clips also come and
-    /// go with other ones, as when a deletion or a change of version is undone.
+    /// go with other ones, as when a deletion, a change of version or an agent's move is undone.
     func followPastes(in session: EditorSession) async {
         let id = session.instanceID
         guard !pastes.isEmpty, let last = followed, last.session == id else { followed = (id, revision); return }
@@ -206,7 +206,7 @@ extension MainWindowController {
         guard let p = project, let since = followed, since.session == id else { return }
         for step in news where step.revision > since.revision && step.revision <= revision {
             followed = (id, step.revision)
-            guard step.op != .apply, case let made = step.pasted, let paste = pastes.last(where: { $0.clips.isSubset(of: made) }) else { continue }
+            guard step.op != .apply, case let seeds = step.pasted, let paste = pastes.last(where: { seeds.contains($0.seed) }) else { continue }
             let (was, to) = step.op == .redo ? (paste.from, paste.to) : (paste.to, paste.from)
             // A film that got shorter has pulled it back to its end already.
             guard !runtime.player.isPlaying, playhead == was || playhead == Time.min(was, p.duration) else { continue }

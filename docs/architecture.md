@@ -1025,8 +1025,9 @@ window, or when the person allowed it.
   before 0 s, or move what lies before the playhead, the next place that works is
   taken, at the latest after the end. Undoing a paste takes the playhead back to
   where that paste was made and redoing it goes on again, unless it was moved in
-  between. The history says which step it was: undoing a deletion or a change of
-  version also brings pasted clips back, and leaves the playhead alone. While the film plays it is left alone. Duplicate leaves the playhead
+  between. The history says which step it was, by the seed of its command: undoing
+  a deletion, a change of version or another paste of the same clip also brings
+  pasted clips back, and leaves the playhead alone. While the film plays it is left alone. Duplicate leaves the playhead
   and goes on from the copies, which are selected.
 - Volume and fades are shaped on the clip: a line over the sound, a handle at
   each end, both through `clip.setAudio`. They show on the clip under the mouse

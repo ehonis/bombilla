@@ -337,6 +337,42 @@ extension MainWindowController {
             _ = await back(to: start)
         }
 
+        // An agent moves the pasted clip by taking it out and pasting it, and it keeps its id.
+        timeline.select([o])
+        copy(nil)
+        try await seek(5)
+        paste(nil)
+        _ = await until { new(self.timeline.project, over).count == 1 && self.timeline.playhead == s(8) }
+        await settled()
+        if let c = new(await currentProject(), over).first {
+            let commands: [(String, JSONValue)] = [("clip.remove", .object(["ids": .array([.string(c.id.raw)])])), ("clip.paste", .object(["clips": try JSONValue(encoding: [CopiedClip(track: over, clip: c)]), "start": .number(10)]))]
+            try await EditContext.$current.withValue(EditContext(author: Author(kind: .agent, name: "Test", id: "uitest"))) {
+                _ = try await call("batch.apply", ["commands": .array(commands.map { .object(["name": .string($0.0), "args": $0.1]) })])
+            }
+            _ = await until { self.clip(self.timeline.project, c.id)?.start == s(10) }
+            await settled()
+            var heads = [timeline.playhead.seconds], starts = [clip(timeline.project, c.id)?.start.seconds ?? -1]
+            for (tool, at) in [("history.undo", 5.0), ("history.redo", 10), ("history.undo", 5)] {
+                _ = try await call(tool, [:])
+                _ = await until { self.clip(self.timeline.project, c.id)?.start == s(at) }
+                await settled()
+                heads.append(timeline.playhead.seconds)
+                starts.append(clip(timeline.project, c.id)?.start.seconds ?? -1)
+            }
+            check("undo and redo of a move that pastes the clip under its id leave the playhead", heads == [8, 8, 8, 8] && starts == [10, 5, 10, 5], "\(heads), clip at \(starts)")
+            _ = try await call("player.seek", ["time": .number(8)])
+            _ = await until { self.timeline.playhead == s(8) && self.runtime.player.currentTime == s(8) }
+            heads = []
+            for (tool, n) in [("history.undo", 0), ("history.redo", 1)] {
+                _ = try await call(tool, [:])
+                _ = await until { new(self.timeline.project, over).count == n }
+                await settled()
+                heads.append(timeline.playhead.seconds)
+            }
+            check("  and the paste itself takes it back and forward", heads == [5, 8], "\(heads)")
+        } else { check("a pasted clip to move", false, "") }
+        _ = await back(to: start)
+
         // A failed edit fails the tool.
         timeline.select([o])
         copy(nil)
