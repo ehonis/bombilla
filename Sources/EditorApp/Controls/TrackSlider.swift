@@ -53,6 +53,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     private var anchorX: CGFloat = 0
     private var anchorFraction: Double = 0
     private var modifiers: NSEvent.ModifierFlags = []
+    private var usedFine = false
     private(set) var fineDrag = false
     private var hovered = false { didSet { needsDisplay = true } }
 
@@ -210,7 +211,8 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         grab = knobGrab(e)
         lastDragX = convert(e.locationInWindow, from: nil).x
         modifiers = e.modifierFlags.intersection([.option, .shift])
-        fineDrag = modifiers.contains(.option)
+        usedFine = false
+        fineDrag = false
         anchorX = lastDragX
         anchorFraction = fraction(for: doubleValue)
         // Beside the knob: it comes to the pointer.
@@ -227,7 +229,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     override func mouseUp(with e: NSEvent) {
         guard tracking, clickWaits == nil else { return }
         if dragMoved { settle(); return }
-        guard doubleValue != dragStartValue else { tracking = false; needsDisplay = true; return }
+        guard doubleValue != dragStartValue else { tracking = false; fineDrag = false; needsDisplay = true; return }
         clickWaits = Timer.scheduledTimer(withTimeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.settle() }
         }
@@ -249,6 +251,8 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         let inset = knob.width / 2
         let travel = max(1, track.width - 2 * inset)
         let mods = e.modifierFlags.intersection([.option, .shift])
+        // Letting go of Option can move the hand slightly before mouse-up.
+        if fineDrag, !mods.contains(.option), abs(p.x - lastDragX) <= 3 { return }
         if mods != modifiers {
             anchorX = lastDragX
             anchorFraction = fraction(for: doubleValue)
@@ -257,6 +261,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         }
         if e.type == .leftMouseDragged, p.x == lastDragX { return }
         fineDrag = mods.contains(.option)
+        if fineDrag { usedFine = true }
         let position = fineDrag ? anchorFraction + Double((p.x - anchorX) / travel) * 0.1
             : Double((p.x - (grab ?? 0) - track.minX - inset) / travel)
         let f = min(1, max(0, position))
@@ -264,7 +269,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         var candidate = value(for: f)
         if mods.contains(.shift), coarseStep > 0 {
             candidate = (candidate / coarseStep).rounded() * coarseStep
-        } else if !mods.contains(.option), !e.modifierFlags.contains(.command) {
+        } else if !usedFine, !e.modifierFlags.contains(.command) {
             var allDetents = detents
             if !allDetents.contains(where: { abs($0 - neutral) < 1e-6 }) { allDetents.append(neutral) }
             let threshold = Double(Self.snap / travel)

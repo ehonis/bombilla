@@ -25,6 +25,7 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
     private var lastMouse = NSPoint.zero
     private var anchor = CGPoint.zero
     private var modifiers: NSEvent.ModifierFlags = []
+    private var usedFine = false
     private var absolute = false
     private var dragged = false
     private var lockedAxis: Axis?
@@ -174,6 +175,7 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         dragStartMouse = convert(e.locationInWindow, from: nil)
         anchor = point
         modifiers = e.modifierFlags.intersection([.option, .shift])
+        usedFine = false
         absolute = fromMixed && !modifiers.contains(.option)
         lastMouse = dragStartMouse
         lockedAxis = nil
@@ -197,6 +199,8 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         let p = convert(e.locationInWindow, from: nil)
         let mods = e.modifierFlags
         let keys = mods.intersection([.option, .shift])
+        if usedFine, modifiers.contains(.option), !keys.contains(.option),
+           hypot(p.x - lastMouse.x, p.y - lastMouse.y) <= 3 { return }
         if keys != modifiers {
             anchor = point
             dragStartMouse = lastMouse
@@ -205,6 +209,7 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
             absolute = false
         }
         guard p != lastMouse else { return }
+        if keys.contains(.option) { usedFine = true }
         let c = canvas, factor: CGFloat = mods.contains(.option) ? 0.1 : 1
         func moved(_ v: CGFloat, _ by: CGFloat, _ r: ClosedRange<Double>) -> CGFloat {
             min(max(r.upperBound, v), max(min(r.lowerBound, v), v + by * factor))
@@ -225,7 +230,7 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
             lockedAxis = nil
         }
 
-        if !mods.contains(.command), !mods.contains(.option) {
+        if !usedFine, !mods.contains(.command) {
             if next.x != anchor.x, abs(next.x - defaultPoint.x) * canvas.width < Self.snap { next.x = defaultPoint.x }
             if next.y != anchor.y, abs(next.y - defaultPoint.y) * canvas.height < Self.snap { next.y = defaultPoint.y }
         }

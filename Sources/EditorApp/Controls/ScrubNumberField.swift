@@ -39,7 +39,6 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
     private var dragStart: CGFloat = 0
     private var dragStartValue: Double = 0
     private var lastX: CGFloat = 0
-    private var reached: Double = 0
     private var anchor: Double = 0
     private var modifiers: NSEvent.ModifierFlags = []
     /// What the field showed when typing began.
@@ -208,14 +207,13 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
             // Only now: what was typed elsewhere can have changed it since the press.
             dragStartValue = value
             anchor = value
-            reached = value
             modifiers = e.modifierFlags.intersection([.option, .shift])
             NSCursor.resizeLeftRight.set()
         }
         let mods = e.modifierFlags.intersection([.option, .shift])
         if mods != modifiers {
             anchor = value
-            reached = value
+            dragStart = lastX
             modifiers = mods
         }
         guard x != lastX else { return }
@@ -230,12 +228,15 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         }
         // A value stored outside the range can stay there; it only cannot be dragged further out.
         let low = min(range.lowerBound, dragStartValue), high = max(range.upperBound, dragStartValue)
-        reached = min(high, max(low, reached + Double(x - lastX) * perPoint))
+        let reached = min(high, max(low, anchor + Double(x - dragStart) * perPoint))
         lastX = x
         // Round the distance, so half the active step counts and returning
         // to the anchor restores even a value between steps exactly.
         let steps = Self.clean((reached - anchor) / grain).rounded()
-        let next = steps == 0 ? anchor : min(high, max(low, Self.clean(anchor + steps * grain)))
+        let next: Double
+        if reached == low || reached == high { next = reached }
+        else if steps == 0 { next = anchor }
+        else { next = min(high, max(low, Self.clean(anchor + steps * grain))) }
         guard next != value else { return }
         value = next
         emit(final: false)
