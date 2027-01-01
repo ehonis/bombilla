@@ -310,7 +310,9 @@ extension MainWindowController {
             guard let v else { continue }
             /// What is under the mouse, in words.
             func now() -> String { v === view ? "\((view.drag?.command?.args ?? [:]).sorted { $0.key < $1.key }) \(view.outlines.first?.corners ?? [])" : "\((v as? NSControl)?.doubleValue ?? -1) held \((v as? any DragControl)?.isHeld == true)" }
-            // A mask is shown on a still, and that takes a moment to draw.
+            // Capture the held picture after its frame has been drawn, also
+            // when a live adjustment is being shown on an exact still.
+            await previewThrough()
             if what == "mask" { _ = await until { self.previewShown } }
             let was = now(), keyboard = window?.firstResponder, live = table(), shown = previewShown
             for gain in [-2.0, -4] {
@@ -326,14 +328,15 @@ extension MainWindowController {
             if let f = seenNumber("exposure.value"), what.hasPrefix("exposure") { mixed?.exposure = f.value }
             let both = mixed.map { LookUniforms($0) }
             await pause(0.5)
-            let still = now(), keeps = window?.firstResponder === keyboard, picture = previewShown == shown && !lost && table() == both
+            let still = now(), keeps = window?.firstResponder === keyboard, after = previewShown, combined = table() == both
+            let picture = after == shown && !lost && combined
             post(key: 53)
             _ = await until { self.heldNow == nil && view.drag == nil }
             hand(.leftMouseUp, at, in: v)
             await pause(0.3)
             let n = await steps() - before
             check("an agent's edits while \(what) is held leave its value, its picture and the keyboard alone", still == was && keeps && picture && n == 3,
-                  "\(was) then \(still), keyboard \(keeps), picture \(picture) (lost with the first \(lost), a still \(previewShown)), \(n) steps")
+                  "\(was) then \(still), keyboard \(keeps), picture \(picture) (lost with the first \(lost), a still \(shown) then \(after), mixed \(combined)), \(n) steps")
             view.exitSpecialMode()
             _ = try await call("look.update", ["id": .string(look.raw), "saturation": .number(0)])
         }
