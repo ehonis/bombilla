@@ -30,6 +30,7 @@ final class CardView: NSView {
     weak var mainWindow: MainWindowController?
     weak var heading: PageHeading?
     var projectSummary = ""
+    var onSelection: (() -> Void)?
     let browser = FootageBrowser()
     let side = NSScrollView(), sources = FootageSourceStack()
     private let state = FootageState()
@@ -303,6 +304,7 @@ final class CardView: NSView {
     }
 
     private func showSelection() {
+        onSelection?()
         guard projectShown else { return }
         let files = browser.grid.selection
         let hint = "Skim to preview · I and O mark a range"

@@ -1387,6 +1387,9 @@ The palette sends text editing shortcuts to its search field.
   of a marked take off the main thread and uses the timeline's `Glide` on
   both axes while dragging. Only a drop changes the project, via `plan.move`.
   The camera groups on the filming list do not change story order.
+- Find footage carries the shot id for the open session. Add at playhead
+  uses the take’s own source range and the current placement mode. The clip
+  and its explicit link to the shot are applied in one command batch.
 - Footage is attached as a *take*: part of a media file. A clip that shows
   mostly a take belongs to its card by itself, so splits, trims, copies and
   other versions need no bookkeeping. A clip attached by hand names its card,

@@ -77,6 +77,7 @@ extension MainWindowController {
         let failed = await planPanel.writeChecklist(to: list.appendingPathComponent("list.txt")) { messages.append($0) }
         check("A failed save suggests a writable folder", !failed && messages.last?.contains("folder you can write to") == true, "\(messages)")
 
+        try await testShotFootage(door.id, check)
         try await testBoard(door.id, check)
         planPanel.show(card: door.id)
         timeline.select([first.id])
