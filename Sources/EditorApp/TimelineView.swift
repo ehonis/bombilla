@@ -22,6 +22,16 @@ import MediaEngine
 @MainActor
 final class TimelineView: NSView {
     weak var owner: MainWindowController?
+    /// Redraw whole labels when the edge arrow moves, including when the
+    /// timeline scrolls underneath it. A marker name can reach 220 points.
+    var agentEdge: NSRect? {
+        didSet {
+            guard oldValue != agentEdge else { return }
+            for rect in [oldValue, agentEdge].compactMap({ $0 }) {
+                setNeedsDisplay(rect.insetBy(dx: -220, dy: -20))
+            }
+        }
+    }
     weak var scrollView: NSScrollView? {
         didSet {
             // The track header is pinned to the visible left edge. A scroll
