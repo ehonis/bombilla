@@ -269,6 +269,14 @@ extension MainWindowController {
                 }
                 let undone = await currentProject()
                 check("  undo takes back one at a time, and the playhead", undone?.tracks == start.tracks && heads == [row.dropFirst().first?.end.seconds, row.first?.end.seconds, t], "\(heads)")
+                if track == main, let session = openSession, let end = row.first?.end {
+                    let overlap = await session.windowState(since: revision - 1)
+                    try await seek(end.seconds)
+                    followPastes(overlap.news, in: session)
+                    check("A second window load of the same undo keeps a fresh seek",
+                          overlap.news.last?.op == .undo && (timeline.pendingSeek ?? runtime.player.currentTime) == end, "\(timeline.playhead.seconds)")
+                    try await seek(t)
+                }
                 // One and then another.
                 for k in [x, y] {
                     timeline.select([k])
