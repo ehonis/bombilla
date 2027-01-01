@@ -86,7 +86,7 @@ extension MainWindowController {
         let w = AppBox(value: self)
         return [
             Tool("ui.debugGesture", .manage, "Debug-only helper to drive overlay modes, hover and focus for visual inspection.", [
-                Parameter("inspector", .string, "Inspector gesture or test"),
+                Parameter("fineDrag", .oneOf(["rotation.value", "scale", "position"]), "Start an Option drag on a visible Effects control for a picture"),
                 Parameter("overlayMode", .string, "transform, crop, or mask"),
                 Parameter("hoverKind", .string, "View class name or identifier to hover"),
                 Parameter("focusKind", .string, "View class name or identifier to focus"),
@@ -94,8 +94,7 @@ extension MainWindowController {
                 Parameter("galleryMode", .string, "strip or grid"),
                 Parameter("openSection", .string, "FoldingSection key to open"),
             ]) { _, args in
-                let gesture = try args.string("inspector")
-                if let gesture { return try await w.value.inspectGesture(gesture) }
+                let fineDrag = try args.string("fineDrag")
                 let overlayMode = try args.string("overlayMode")
                 let hoverKind = try args.string("hoverKind")
                 let focusKind = try args.string("focusKind")
@@ -104,6 +103,9 @@ extension MainWindowController {
                 let openSection = try args.string("openSection")
                 return await MainActor.run {
                     let ctrl = w.value
+                    if let fineDrag, let v = ctrl.effectsPanel.controls[fineDrag], v.window != nil, !v.isHiddenOrHasHiddenAncestor {
+                        _ = ctrl.fineDrag(v)
+                    }
                     if let m = overlayMode {
                         switch m {
                         case "crop": ctrl.playerView.overlay.mode = .crop

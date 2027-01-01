@@ -232,7 +232,10 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         let low = min(range.lowerBound, dragStartValue), high = max(range.upperBound, dragStartValue)
         reached = min(high, max(low, reached + Double(x - lastX) * perPoint))
         lastX = x
-        let next = min(high, max(low, Self.clean(anchor + ((reached - anchor) / grain).rounded() * grain)))
+        // Round the distance, so half the active step counts and returning
+        // to the anchor restores even a value between steps exactly.
+        let steps = Self.clean((reached - anchor) / grain).rounded()
+        let next = steps == 0 ? anchor : min(high, max(low, Self.clean(anchor + steps * grain)))
         guard next != value else { return }
         value = next
         emit(final: false)

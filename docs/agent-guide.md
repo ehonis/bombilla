@@ -46,6 +46,9 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
   working in that window, so go somewhere when they asked to see it or when what you made is
   there; tools work the same whatever is in front. `ui_window` opens the history, the project's
   settings and the app's own windows. `ui_screenshot` shows you what they see.
+- In debug builds, `ui_debugGesture` with `fineDrag` set to `rotation.value`,
+  `scale` or `position` starts an Option drag in the visible Effects panel.
+  Capture it with `ui_screenshot` and switch places to cancel it.
 - **Say what you do.** Call `edit_begin` with a few words when you start on a
   request. The clips you change are marked on their timeline under that title,
   the Edit menu shows `Undo <agent>: <title>`, and one undo (⌘Z) takes back

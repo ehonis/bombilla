@@ -127,6 +127,7 @@ extension MainWindowController {
         if let plain = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first(where: { $0.keyframes.isEmpty }) {
             try await testFineDrags(plain.id, check)
             try await testKeyframeNavigation(plain, check)
+            timeline.select([main.id])
         } else { check("An unanimated clip for fine drags", false, "") }
         try await testNumbers(main, ids, check)
         try await testControlKeys(main, ids, check)
