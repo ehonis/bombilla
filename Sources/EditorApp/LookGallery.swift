@@ -355,8 +355,12 @@ private final class LookGalleryCanvas: NSView {
                 c.draw(image, in: CGRect(x: -picture.width / 2, y: -picture.height / 2, width: picture.width, height: picture.height))
                 c.restoreGState()
             }
-            if owner.cursor == i { FocusRing.draw(on: owner, in: box, radius: 7, onAccent: true) }
-            if on || hovered == i {
+            // When focus and selection coincide, mark selection in the name
+            // so the two rings don't meet at the edges of a portrait.
+            let focused = owner.cursor == i && FocusRing.isFocused(owner)
+            if focused {
+                FocusRing.draw(on: owner, in: box, radius: 7, onAccent: true)
+            } else if on || hovered == i {
                 let ring = NSBezierPath(roundedRect: picture.insetBy(dx: 1, dy: 1), xRadius: 3, yRadius: 3)
                 (on ? Theme.you : Theme.quiet).setStroke()
                 ring.lineWidth = 2
@@ -367,7 +371,7 @@ private final class LookGalleryCanvas: NSView {
             paragraph.lineBreakMode = .byTruncatingTail
             let says = NSAttributedString(string: i == 0 ? "Original" : name,
                                           attributes: [.paragraphStyle: paragraph, .font: Theme.font(11, on ? .semibold : .medium),
-                                                       .foregroundColor: on ? Theme.text : Theme.quiet])
+                                                       .foregroundColor: on ? (focused ? Theme.you : Theme.text) : Theme.quiet])
             says.draw(with: NSRect(x: r.minX + 1, y: box.maxY + 3, width: r.width, height: 15),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
@@ -410,7 +414,6 @@ private final class LookGalleryCanvas: NSView {
     @objc private func replace(_ i: NSMenuItem) { if let n = i.representedObject as? String { owner?.onReplace?(n) } }
     @objc private func remove(_ i: NSMenuItem) { if let n = i.representedObject as? String { owner?.onDelete?(n) } }
 }
-
 
 /// Paging is also available with the arrow keys on the gallery itself.
 private final class GalleryArrow: NSButton {
