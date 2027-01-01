@@ -8,7 +8,8 @@ usage: scripts/make-sample.py <bombilla> <new project.bombilla> [--check]
 
 --check then changes the headline, moves the wipe, rewrites the counter's
 code and exports; deletes every cache of the project and its export, and
-checks that opening it again and exporting gives the same picture.
+checks that opening it again and exporting gives the same picture. If they
+differ, both movies and the differing frames stay beside the project.
 """
 import base64
 import json
@@ -92,17 +93,34 @@ def check():
     report = edit("export_verify", path=out)
     first = frames(edit)
     edit.close()
-    os.remove(out)
-    for name in ("layers", "export"):
-        shutil.rmtree(os.path.expanduser(f"~/Library/Caches/Bombilla/{name}/{project}"), ignore_errors=True)
-    edit = Editor()
-    edit("project_open", path=PROJECT)
-    edit.export(out, "youtube")
-    same = [a == b for a, b in zip(first, frames(edit))]
-    edit.close()
-    print("export:", {k: report[k] for k in ("frames", "duration") if k in report}, "same picture without caches:", same)
-    if not all(same):
-        raise SystemExit("the export changed after the caches were deleted")
+    # Keep the first movie until we know whether the pictures match.
+    folder, name = os.path.split(os.path.splitext(PROJECT)[0])
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        saved = os.path.join(tmp, "first.mp4")
+        os.rename(out, saved)
+        cache = os.environ.get("BOMBILLA_CACHES") or os.path.expanduser("~/Library/Caches/Bombilla")
+        for kind in ("layers", "export"):
+            try:
+                shutil.rmtree(os.path.join(cache, kind, project))
+            except FileNotFoundError:
+                pass
+        edit = Editor()
+        edit("project_open", path=PROJECT)
+        edit.export(out, "youtube")
+        second = frames(edit)
+        edit.close()
+        same = [a == b for a, b in zip(first, second)]
+        print("export:", {k: report[k] for k in ("frames", "duration") if k in report}, "same picture without caches:", same)
+        if not all(same):
+            results = tempfile.mkdtemp(prefix=name + " mismatch-", dir=folder)
+            os.rename(saved, os.path.join(results, "first.mp4"))
+            os.rename(out, os.path.join(results, "second.mp4"))
+            for t, a, b in zip(at, first, second):
+                if a != b:
+                    for label, png in (("first", a), ("second", b)):
+                        with open(os.path.join(results, f"{label}-{t}s.png"), "wb") as f:
+                            f.write(png)
+            raise SystemExit(f"the export changed after the caches were deleted. See {results}")
 
 
 if __name__ == "__main__":
