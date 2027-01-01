@@ -1,4 +1,5 @@
 import AppKit
+import Posting
 
 extension MainWindowController {
     func testWelcomePlaces(_ check: (String, Bool, String) -> Void) async {
@@ -14,6 +15,8 @@ extension MainWindowController {
         check("Welcome has no selected place", rail.selected == nil && !welcome.isHidden, "")
         click(.color)
         check("Color waits for a film on the rail and keyboard", !handleKey("cmd+4") && rail.selected == nil, "")
+        let color = try? await call("ui.place", ["place": .string("color")])
+        check("ui.place also refuses Color on Welcome", color == nil && rail.selected == nil, here.rawValue)
         for (name, key, button) in [(PlaceName.plan, "cmd+1", welcome.plan), (.edit, "cmd+3", welcome.new)] {
             let target = button.target, action = button.action
             var count = 0
@@ -35,5 +38,47 @@ extension MainWindowController {
         check("Footage browses sources before a project is open", opened && footagePlace.view.window === window, here.rawValue)
         go(to: .edit)
         check("Welcome in Edit", await until { !self.welcome.isHidden && self.welcome.new.window === window }, "")
+    }
+
+    func testShareTab(_ url: URL, _ check: (String, Bool, String) -> Void) async throws {
+        go(to: .share, tab: "Export")
+        try await runtime.editor.closeProject()
+        _ = await until { self.project == nil && !self.welcome.isHidden }
+        go(to: .share)
+        if let tabs = sharePlace.heading?.tabs, let i = sharePlace.tabs.firstIndex(of: "Sent") {
+            let r = tabs.places[i]
+            tabs.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: r.midX, y: r.midY), in: tabs))
+        }
+        check("visiting Sent from Welcome leaves Export as the film’s tab", sharePlace.tab == "Sent" && memory.tabs["share"] == "Export", sharePlace.tab)
+        _ = try await runtime.editor.openProject(at: url.path)
+        let restored = await until { self.project != nil && self.here == .share && self.sharePlace.tab == "Export" }
+        check("opening a film with Share in front restores Export", restored && sharePlace.showsPicture, sharePlace.tab)
+        try await runtime.editor.closeProject()
+        _ = await until { self.project == nil && !self.welcome.isHidden }
+        go(to: .share, tab: "Queue")
+        go(to: .footage)
+        _ = try await runtime.editor.openProject(at: url.path)
+        _ = await until { self.project != nil }
+        go(to: .share)
+        check("Share also restores Export when opened later", sharePlace.tab == "Export", sharePlace.tab)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"] == "connected",
+           let model = (NSApp.delegate as? AppDelegate)?.posting {
+            try await runtime.editor.closeProject()
+            _ = await until { self.project == nil && !self.welcome.isHidden }
+            var queued = Post(title: "From the queue")
+            queued.queue = model.poster.book.end
+            try model.poster.book.save(draft: queued)
+            go(to: .share, tab: "Queue")
+            model.open(queued.id)
+            _ = await until { self.sharePlace.tab == "Post" }
+            _ = try await runtime.editor.openProject(at: url.path)
+            _ = await until { self.project != nil }
+            check("an open draft from Queue stays ahead of the saved tab", sharePlace.tab == "Post" && model.inView == queued.id, sharePlace.tab)
+            if model.draft?.id == queued.id { model.discard() }
+            go(to: .share, tab: "Export")
+        }
+        #endif
+        go(to: .edit)
     }
 }

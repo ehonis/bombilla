@@ -30,7 +30,7 @@ final class SharePlace: Place {
             h.sizingOptions = []
             return h
         }
-        current = owner.memory.tabs["share"].flatMap { Self.labels.contains($0) ? $0 : nil } ?? "Export"
+        current = Self.savedTab(owner)
 
         let side = Pane()
         side.fill(host(ExportForm(model: form)))
@@ -54,7 +54,12 @@ final class SharePlace: Place {
     }
 
     var tabs: [String] { owner.project == nil ? Array(Self.labels.dropFirst()) : Self.labels }
+    private static func savedTab(_ owner: MainWindowController) -> String {
+        owner.memory.tabs["share"].flatMap { labels.contains($0) ? $0 : nil } ?? "Export"
+    }
+
     private var current: String
+    private var restoreAfterWelcome = false
     var tab: String {
         get { current }
         set {
@@ -90,6 +95,7 @@ final class SharePlace: Place {
         owner.mediaPanel.lookAgain()
         form.refresh()
         app.accounts.reload()
+        if owner.project == nil { restoreAfterWelcome = true }
         if !tabs.contains(current) { current = "Post" }
         turnPage()
         arrange()
@@ -128,7 +134,7 @@ final class SharePlace: Place {
 
     private func arrange() {
         showTabs()
-        owner.memory.tabs["share"] = current
+        if owner.project != nil { owner.memory.tabs["share"] = current }
         let v = current == "Export" ? columns : current == "Accounts" ? accounts : posts
         if v.superview !== room {
             room.subviews.forEach { $0.removeFromSuperview() }
@@ -153,6 +159,12 @@ final class SharePlace: Place {
 
     func update() {
         form.refresh()
+        if restoreAfterWelcome, owner.project != nil {
+            restoreAfterWelcome = false
+            let saved = Self.savedTab(owner)
+            if view.window == nil { current = saved }
+            else if current != "Post" || app.posting.draft?.isQueued != true { tab = saved }
+        }
         if view.window != nil { showTabs() }
         count()
     }

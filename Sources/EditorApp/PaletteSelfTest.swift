@@ -171,6 +171,7 @@ extension MainWindowController {
         let id = project?.id
         await startFilm(at: url, preset: "reel", in: .edit, files: [], card: nil)
         check("Replace refuses an open film", project?.id == id && toast.text.contains("is open. Close it first."), toast.text)
+        try await testShareTab(url, check)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil }
         _ = await until { !self.welcome.isHidden }

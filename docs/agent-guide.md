@@ -43,7 +43,8 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
   `{"place": "share", "tab": "Export"}`. Its answer, like that of every `ui_*` tool, says what
   is on screen afterwards, so read it: a place can refuse to be left while a post there cannot be saved, and the window gets
   no larger than its screen. Before a project is open, Footage can browse
-  sources and Share offers Post, Queue, Sent and Accounts. Export needs
+  sources and Share offers Post, Queue, Sent and Accounts. Open or
+  create a project before asking for Color. Export needs
   an open project with a clip. The playhead and the selection stay. The person is
   working in that window, so go somewhere when they asked to see it or when what you made is
   there; tools work the same whatever is in front. `ui_window` opens the history, the project's

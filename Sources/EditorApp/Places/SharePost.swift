@@ -49,12 +49,12 @@ struct ShareStart: View {
                     if export.progress != nil { Text("Another export is running.").quiet() }
                 }
                 Button("Choose a video…") { model.choose(newDraft: true) }.soft(export.hasCut ? .plain : .main)
-                if !model.showsList { Button("New post") { model.new() }.soft(.bare) }
+                if !model.showsList { Button("Start a draft without a video") { model.new() }.soft(.bare) }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 400, alignment: .leading)
-        .padding(32)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
