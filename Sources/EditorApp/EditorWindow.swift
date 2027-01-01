@@ -173,7 +173,7 @@ extension MainWindowController {
         if key == "escape" {
             if focused !== timeline, focused !== playerView.overlay, focused !== window { return window.focusTimeline() }
         }
-        if key == "delete", focused === playerView.overlay, playerView.overlay.removePicked() { return true }
+        if key == "delete" || key == "forwarddelete", focused === playerView.overlay, playerView.overlay.removePicked() { return true }
         if (NSApp.delegate as? AppDelegate)?.menuClaimsKey(event) == true { return false }
         return handleKey(key)
     }

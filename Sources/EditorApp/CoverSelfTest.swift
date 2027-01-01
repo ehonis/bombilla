@@ -63,6 +63,24 @@ extension MainWindowController {
         let gone = await until { await self.currentProject()?.covers.isEmpty == true }
         check("Delete removes the box clicked last", ok && gone, "")
 
+        for menu in [true, false] {
+            _ = try await call("history.undo", [:])
+            _ = await until { outline() != nil }
+            if let o = outline() {
+                view.mouseDown(with: mouse(.leftMouseDown, middle(o)))
+                view.mouseUp(with: mouse(.leftMouseUp, middle(o)))
+            }
+            if menu, let app = NSApp.delegate as? AppDelegate, let item = app.menuItem(for: #selector(NSText.delete(_:))),
+               let action = item.action, app.enabled(item) {
+                NSApp.sendAction(action, to: item.target, from: item)
+            } else if !menu {
+                self.press(117, "\u{F728}", [])
+            }
+            let removed = await until { self.project?.covers.isEmpty == true }
+            check((menu ? "Edit › Delete" : "Forward Delete") + " keeps the clip under a picked box",
+                  removed && project?.containsID(main.id) == true, "\(timeline.selection)")
+        }
+
         // A clip above, chosen and moved on the picture.
         guard let track = await currentProject()?.tracks.first(where: { t in t.kind == .overlay && !t.locked && !t.overlapping(TimeRange(start: main.start, duration: Time(seconds: 1))).isEmpty == false }) else {
             return check("a free overlay track", false, "")
