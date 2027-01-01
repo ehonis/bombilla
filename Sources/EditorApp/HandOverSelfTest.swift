@@ -191,15 +191,15 @@ extension MainWindowController {
                 projectPopup.close()
                 break
             }
-            await pause(0.35)
             let field = [panel.name, panel.across, panel.down][i]
-            await Hands.click(field)
-            let typing = field.currentEditor() != nil
+            let ready = await until { popup.isVisible && !popup.ignoresMouseEvents && field.window === popup }
+            let hit = ready && Hands.clickInPopover(field)
+            let typing = await until { field.currentEditor() != nil }
             let key = NSApp.keyWindow === popup
             await Hands.press("escape")
             let closed = await until { !self.projectPopup.isShown }
-            check("Escape closes Project Settings from \(field.accessibilityLabel() ?? "field")", typing && closed,
-                  "typing \(typing), key window \(key), closed \(closed)")
+            check("Escape closes Project Settings from \(field.accessibilityLabel() ?? "field")", hit && typing && closed,
+                  "ready \(ready), hit \(hit), typing \(typing), key window \(key), closed \(closed)")
             projectPopup.close()
             _ = await until { !self.projectPopup.isShown }
             await pause(0.25)
