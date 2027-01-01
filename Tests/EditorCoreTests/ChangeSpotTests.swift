@@ -67,6 +67,59 @@ import Testing
         #expect(try spot(p, [RemoveMarkers(ids: ["m"])]) == ChangeSpot(time: s(6), clips: []))
     }
 
+    @Test func touchingReorderAndItsInverse() throws {
+        let p = try project()
+        var q = p
+        try run(&q, ReorderClips(ids: ["c"], before: "a"))
+        #expect(ChangeSpot(from: p, to: q) == ChangeSpot(time: .zero, clips: ["c"]))
+        #expect(ChangeSpot(from: q, to: p) == ChangeSpot(time: s(8), clips: ["c"]))
+        #expect(try spot(p, [ReorderClips(ids: ["b"], before: "a")]) == ChangeSpot(time: .zero, clips: ["b"]))
+        try run(&q, RemoveClips(ids: ["c"], ripple: true))
+        #expect(ChangeSpot(from: q, to: p) == ChangeSpot(time: s(8), clips: ["c"]))
+        q = p
+        try run(&q, RemoveClips(ids: ["b"], ripple: true))
+        #expect(ChangeSpot(from: p, to: q) == ChangeSpot(time: s(4), clips: []))
+        #expect(ChangeSpot(from: q, to: p) == ChangeSpot(time: s(4), clips: ["b"]))
+    }
+
+    @Test func aRemovedOutlierPointsToTheRemainingEnd() throws {
+        var p = try project()
+        try run(&p, MoveClip(id: "c", start: s(60)))
+        #expect(try spot(p, [RemoveClips(ids: ["c"])]) == ChangeSpot(time: s(8), clips: []))
+        #expect(try spot(p, [AddMarker(time: s(90))])?.time == s(90))
+    }
+
+    @Test func headlineUsesTheClipsThatShowIt() throws {
+        var p = try project()
+        var title = p.media[0]
+        title.id = "title"
+        title.kind = .layer
+        title.layer = CodeLayer(engine: .text, output: .still, params: [LayerParam("headline", .text, .text("One"))])
+        p.media.append(title)
+        let edit = SetLayerParams(id: "title", values: ["headline": .text("Two")])
+        #expect(try spot(p, [edit]) == nil)
+        p.tracks[2].clips[0].asset = title.id
+        p.tracks[2].clips[0].start = s(0.2)
+        #expect(try spot(p, [edit]) == ChangeSpot(time: s(0.2), clips: ["x"]))
+    }
+
+    @Test func inheritedAndOverriddenLooks() throws {
+        var p = try project()
+        try run(&p, CreateLook(id: "warm"))
+        try run(&p, CreateLook(id: "cool"))
+        var edit = UpdateLook(id: "warm")
+        edit.exposure = 1
+        #expect(try spot(p, [edit]) == nil)
+        let grade = AssignLook(look: "warm", tracks: ["main"])
+        #expect(try spot(p, [grade]) == ChangeSpot(time: .zero, clips: ["a", "b", "c"]))
+        try run(&p, grade)
+        try run(&p, AssignLook(look: "warm", clips: ["b"]))
+        #expect(try spot(p, [edit])?.clips == ["a", "b", "c"])
+        try run(&p, AssignLook(look: "cool", clips: ["b"]))
+        #expect(try spot(p, [edit])?.clips == ["a", "c"])
+        #expect(try spot(p, [AssignLook(look: nil, tracks: ["main"])])?.clips == ["a", "c"])
+    }
+
     @Test func nothingOnTheTimelineIsNowhere() throws {
         let p = try project()
         #expect(ChangeSpot(from: p, to: p) == nil)

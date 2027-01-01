@@ -30,15 +30,15 @@ public struct ChangeSpot: Equatable, Sendable {
         for id in d.added { if let c = after[id] { points.append(c.start) } }
         for id in d.changed { if let o = before[id], let n = after[id] { points.append(Self.point(o, n)) } }
         // What went: where it was, which is where the cut closes when the gap does.
-        for id in d.removed { if let o = before[id] { points.append(o.start) } }
+        for id in d.removed { if let o = before[id] { points.append(min(o.start, new.duration)) } }
         let oldMarkers = Dictionary(old.markers.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for m in new.markers where oldMarkers[m.id] != m { points.append(m.time) }
         let markersKept = Set(new.markers.map(\.id))
-        for m in old.markers where !markersKept.contains(m.id) { points.append(m.time) }
+        for m in old.markers where !markersKept.contains(m.id) { points.append(min(m.time, new.duration)) }
         let oldComments = Dictionary(old.comments.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for c in new.comments where oldComments[c.id] != c { points.append(new.place(of: c).range.start) }
         let commentsKept = Set(new.comments.map(\.id))
-        for c in old.comments where !commentsKept.contains(c.id) { points.append(old.place(of: c).range.start) }
+        for c in old.comments where !commentsKept.contains(c.id) { points.append(min(old.place(of: c).range.start, new.duration)) }
         guard let first = points.min() else { return nil }
         self.init(time: first, clips: d.added.union(d.changed))
     }
