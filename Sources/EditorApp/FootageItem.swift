@@ -45,7 +45,7 @@ struct FootageItem: Equatable {
         }
         if place == .missing { return "Missing file" }
         if place == .preview { return "Using preview" }
-        if asset.layer != nil { return asset.layer?.isNative == true ? "Text or shape" : "Made by code" }
+        if let layerType { return layerType }
         let kind = asset.isImage ? "Picture" : sound ? "Sound" : "Video"
         return kind + (used ? "" : " · Unused")
     }
@@ -69,6 +69,7 @@ struct FootageItem: Equatable {
         case recorded = "Recorded", name = "Name", reverseName = "Name Z–A", length = "Length"
 
         func before(_ a: FootageItem, _ b: FootageItem) -> Bool {
+            if self == .recorded, (a.asset.layer == nil) != (b.asset.layer == nil) { return a.asset.layer == nil }
             if self == .reverseName { return a.name.localizedStandardCompare(b.name) == .orderedDescending }
             if self == .recorded, a.recorded != b.recorded { return a.recorded < b.recorded }
             if self == .length, a.length != b.length { return a.length > b.length }

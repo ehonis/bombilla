@@ -132,7 +132,8 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
         let order = FootageItem.Order.allCases[max(0, sort.indexOfSelectedItem)]
         let f = filter
         var list = files.filter { f.includes($0) && (query.isEmpty || $0.name.localizedStandardContains(query)) }
-        if !grid.compact { list.sort(by: order.before) }
+        if grid.compact { list.sort { $0.asset.layer == nil && $1.asset.layer != nil } }
+        else { list.sort(by: order.before) }
         let empty = list.isEmpty
         state.isHidden = !empty
         scroll.isHidden = empty

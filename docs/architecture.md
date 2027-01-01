@@ -1258,7 +1258,10 @@ window, or when the person allowed it.
 - Looks are chosen by eye (`LookGallery.swift`): each is a small picture of the
   current frame with that look on it. Pointing at one tries it on the picture
   without an edit; a click applies it.
-- Footage and the Media pane in Edit use the same searchable browser. Only
+- Footage and the Media pane in Edit use the same searchable browser. Source
+  files precede layers in recording order and in Edit. Layer pictures and
+  sound come from existing renders or native drawings. Browsing never
+  runs layer code. Only
   visible rows request pictures and waveforms. One image generator follows
   the pointer until it leaves the file. Each finished frame shows while the
   next one is read. Moving allows a nearby key frame. At rest the exact

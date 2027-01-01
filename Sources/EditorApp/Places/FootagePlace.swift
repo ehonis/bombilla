@@ -58,10 +58,15 @@ final class FootagePlace: Place {
         let files = owner.mediaPanel.rows.filter { $0.layer == nil }
         let seconds = files.filter { !$0.isImage }.map(\.info.duration.seconds).reduce(0, +)
         var parts = ["\(files.count) file\(files.count == 1 ? "" : "s") in the project"]
+        let layers = owner.mediaPanel.rows.count - files.count
+        if layers > 0 {
+            parts = files.isEmpty ? [] : ["\(files.count) file\(files.count == 1 ? "" : "s")"]
+            parts.append("\(layers) layer\(layers == 1 ? "" : "s")")
+        }
         if seconds > 0 { parts.append(MainWindowController.short(seconds)) }
         let away = owner.mediaPanel.places.values.filter { $0 == .preview }.count
         if away > 0 { parts.append("\(away) offline, using previews") }
-        card.projectSummary = owner.project == nil ? "No project open" : files.isEmpty ? "No footage in the project yet" : parts.joined(separator: " · ")
+        card.projectSummary = owner.project == nil ? "No project open" : owner.mediaPanel.rows.isEmpty ? "No footage in the project yet" : parts.joined(separator: " · ")
         more.isHidden = files.isEmpty
         edit.isHidden = owner.project == nil || owner.mediaPanel.rows.isEmpty
         card.projectChanged()

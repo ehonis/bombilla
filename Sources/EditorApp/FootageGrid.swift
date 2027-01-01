@@ -73,7 +73,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
             items = list
             for (i, tile) in tiles {
                 let next = items[i]
-                if tile.item.local != next.local || tile.item.asset.fingerprint != next.asset.fingerprint {
+                if tile.item.local != next.local || tile.item.asset.fingerprint != next.asset.fingerprint || tile.item.asset.layer != next.asset.layer {
                     remove(i)
                 } else {
                     tile.item = next
@@ -107,6 +107,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         guard let tile = tiles.removeValue(forKey: i) else { return }
         leave(tile)
         sounds.removeValue(forKey: i)?.cancel()
+        tile.loading?.cancel()
         tile.removeFromSuperview()
     }
 
@@ -128,7 +129,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
             tile.frame = rect(i)
             tiles[i] = tile
             addSubview(tile)
-            sound(i, tile)
+            if item.asset.layer != nil { tile.showLayer() } else { sound(i, tile) }
         }
         pictures()
     }
@@ -147,12 +148,12 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         }
     }
 
-    private func pictures() {
+    func pictures() {
         films.begin()
         for i in tiles.keys.sorted() {
-            guard let tile = tiles[i], tile !== hovered, !tile.item.sound, let path = tile.item.local else { continue }
-            let t = tile.item.length / 2
-            let image = films.picture(URL(fileURLWithPath: path), at: t, level: Filmstrips.level(max(t / 8, 0.125)), still: tile.item.asset.isImage)
+            guard let tile = tiles[i], tile !== hovered, !tile.item.sound, let url = tile.render?.url ?? tile.item.local.map({ URL(fileURLWithPath: $0) }) else { continue }
+            let t = tile.render?.time ?? tile.item.length / 2
+            let image = films.picture(url, at: t, level: Filmstrips.level(max(t / 8, 0.125)), still: tile.item.asset.isImage)
             if image !== tile.image { tile.image = image; tile.needsDisplay = true }
         }
         films.end()

@@ -309,9 +309,9 @@ final class CardView: NSView {
         let files = browser.grid.selection
         let hint = "Skim to preview · I and O mark a range"
         if files.count == 1, let file = files.first {
-            let duration = file.marks?.duration ?? file.info.duration
+            let duration = file.marks?.duration ?? (file.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : file.info.duration)
             let length = (duration.seconds * 100).rounded() / 100
-            note.stringValue = "Return adds \(file.name) · \(length.formatted()) s   ·   I and O mark a range"
+            note.stringValue = "Return adds \(file.name) · \(length.formatted()) s" + (file.kind == .file ? "   ·   I and O mark a range" : "")
         } else {
             note.stringValue = files.isEmpty ? hint : "Return adds \(files.count) selected at the playhead"
         }

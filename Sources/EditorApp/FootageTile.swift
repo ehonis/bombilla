@@ -7,6 +7,8 @@ import EditorCore
 final class FootageTile: NSView {
     weak var grid: FootageGrid?
     var item: FootageItem
+    var render: (url: URL, time: Double)?
+    var loading: Task<Void, Never>?
     var image: CGImage?
     var samples: [Float]?
     var fraction: Double? { didSet { needsDisplay = true } }
@@ -107,7 +109,7 @@ final class FootageTile: NSView {
                 let h = max(1, CGFloat(pow(10, samples[i] / 40)) * box.height * 0.9)
                 NSRect(x: box.minX + CGFloat(x), y: box.midY - h / 2, width: 1, height: h).fill()
             }
-        } else if item.place != .missing, let symbol = Theme.symbol(item.asset.layer != nil ? "curlybraces" : item.sound ? "waveform" : item.asset.isImage ? "photo" : "film", 18, Theme.faint) {
+        } else if item.place != .missing, let symbol = Theme.symbol(item.symbol, 18, Theme.faint) {
             symbol.draw(in: NSRect(x: box.midX - symbol.size.width / 2, y: box.midY - symbol.size.height / 2, width: symbol.size.width, height: symbol.size.height))
         }
         if picked {
@@ -122,7 +124,7 @@ final class FootageTile: NSView {
             NSRect(x: box.minX + box.width * range.start.seconds / item.length, y: box.maxY + 3,
                    width: max(2, box.width * range.duration.seconds / item.length), height: 5).fill()
         }
-        if item.length > 0, item.asset.layer == nil, !item.missing || item.place == .preview {
+        if item.length > 0, !item.missing || item.place == .preview {
             if let fraction {
                 Theme.you.setFill()
                 NSRect(x: (box.minX + box.width * fraction).rounded(), y: box.minY, width: 1, height: box.height).fill()
