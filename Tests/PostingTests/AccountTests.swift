@@ -6,7 +6,7 @@ import Testing
 @testable import Posting
 
 /// Accounts at the fake platforms, with a settings folder of their own.
-struct Desk {
+final class Desk: Sendable {
     let folder: URL, book: AccountBook, secrets = MemorySecrets(), fake = FakePlatforms(), accounts: Accounts
 
     init() throws {
@@ -15,6 +15,8 @@ struct Desk {
         book = AccountBook(directory: folder)
         accounts = Accounts(book: book, secrets: secrets, fake: fake)
     }
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
 
     @discardableResult func connect(_ p: Platform) async throws -> Account {
         if try book.app(p) == nil { try await accounts.setApp(p, id: "app-\(p.rawValue)", secret: "SECRET-of-\(p.rawValue)") }
@@ -33,6 +35,19 @@ struct Desk {
 }
 
 @Suite struct AccountTests {
+    @Test func aFailedTestLeavesNoFilmBehind() throws {
+        var folder: URL?
+        func fail() throws {
+            let desk = try Desk()
+            folder = desk.folder
+            try Data([1]).write(to: desk.folder.appendingPathComponent("film.mp4"))
+            throw CancellationError()
+        }
+        #expect(throws: CancellationError.self) { try fail() }
+        let path = try #require(folder?.path)
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
     @Test(arguments: Platform.allCases) func signsInSeesWhoSignsOutAndBack(_ p: Platform) async throws {
         let d = try Desk(), a = try await d.connect(p)
         #expect(a.state == .connected && a.name.hasPrefix("Lantern Street"))

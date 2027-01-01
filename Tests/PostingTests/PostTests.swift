@@ -806,6 +806,7 @@ private actor Films {
         #expect(p.problems().isEmpty && p.width == 1080 && p.videoBitrateMbps! < 25)
         // It is there for someone whose settings file is older than it.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-s-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data(#"{"exportPresets":{"mine":{"videoCodec":"h264"}}}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
         let names = try UserSettingsStore(directory: dir).current.exportPresets.keys
