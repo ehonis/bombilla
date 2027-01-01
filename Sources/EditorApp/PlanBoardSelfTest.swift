@@ -45,7 +45,7 @@ extension MainWindowController {
         let b = planPlace.board, rect = b.frames[0], last = b.frames[1], before = project
         let down = NSPoint(x: rect.midX, y: rect.midY)
         for (name, point) in [("below", NSPoint(x: rect.midX, y: last.maxY + 24)),
-                              ("right", NSPoint(x: b.visibleRect.maxX - 6, y: rect.midY)),
+                              ("right of", NSPoint(x: b.visibleRect.maxX - 6, y: rect.midY)),
                               ("outside", NSPoint(x: b.visibleRect.maxX + 6, y: rect.midY))] {
             b.mouseDown(with: b.event(.leftMouseDown, at: down))
             b.mouseDragged(with: b.event(.leftMouseDragged, at: NSPoint(x: last.midX, y: last.midY)))
@@ -144,11 +144,13 @@ extension MainWindowController {
             strip.mouseDragged(with: mouse(.leftMouseDragged, b, plus: plus))
             strip.mouseUp(with: mouse(.leftMouseUp, b, plus: plus))
         }
-        let rev = revision
+        let rev = revision, mark = strip.mark
+        var sent = false
+        strip.mark = { a, b in sent = true; mark?(a, b) }
         drag(9, 9, plus: 2)
-        try await Task.sleep(for: .milliseconds(150))
+        strip.mark = mark
         let after = await session?.revision
-        check("a two-point slide makes no edit", after == rev && range(3, 6), "\(rev) to \(String(describing: after))")
+        check("a two-point slide makes no edit", !sent && after == rev && range(3, 6), "\(rev) to \(String(describing: after))")
         strip.mouseDown(with: mouse(.leftMouseDown, 5))
         strip.mouseUp(with: mouse(.leftMouseUp, 5))
         window?.sendEvent(boardKey(34, "i"))

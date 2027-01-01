@@ -16,7 +16,7 @@ final class PlanBar: NSView {
         let name = NSTextField(labelWithString: "Target")
         name.font = Theme.body
         name.textColor = Theme.quiet
-        target.setAccessibilityLabel("Film target in seconds")
+        target.setAccessibilityLabel("Film target in seconds or minutes and seconds")
         target.placeholderString = "Any"
         target.toolTip = "Enter seconds or minutes:seconds. Clear to leave it open."
         target.widthAnchor.constraint(equalToConstant: 64).isActive = true
@@ -73,6 +73,7 @@ final class PlanBar: NSView {
     }
 
     static func duration(_ value: Double) -> String {
+        let value = (value * 1000).rounded() / 1000
         guard value >= 60 else { return value == 0 ? "" : ControlPanel.number(value) }
         let minutes = Int(value / 60), seconds = value - Double(minutes * 60)
         return "\(minutes):" + (seconds < 10 ? "0" : "") + ControlPanel.number(seconds)

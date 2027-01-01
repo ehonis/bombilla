@@ -276,7 +276,8 @@ final class PlanPanel: ControlPanel {
         files.isEnabled = !media.isEmpty
         register(files, "card.file") { [weak self] b in
             guard let k = (b as? NSPopUpButton)?.indexOfSelectedItem, k > 0 else { return }
-            self?.run("plan.attach", ["card": card, "media": .string(media[k - 1].id.raw)])
+            let file = media[k - 1]
+            Task { await self?.owner?.attach(files: [], media: [file.id.raw], to: r.card.id) }
         }
         let selected = action("card.attach", "Attach selected clips") { [weak self] _ in
             guard let self, let picked = owner?.timeline.selection.sorted(), !picked.isEmpty else { self?.owner?.show("Select clips in Edit, then attach them."); return }

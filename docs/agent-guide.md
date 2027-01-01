@@ -270,8 +270,8 @@ the person can change it later without you.
 - `plan_update` sets `shotOnDay` independently of attached footage. Set
   `reference` to the full path of a picture for the board, or "" to clear it.
   A reference does not count as footage. `plan_move` changes story order only.
-- In `plan_get` and `plan_compare`, `missing` lists shots without footage or a
-  filming tick. A tick without footage gives the shot the state `filmed`.
+- In `plan_get` and `plan_compare`, `missing` lists shots with neither footage
+  nor a filming tick. A tick without footage gives the shot the state `filmed`.
   Each accepted card has a one-based `number` shared by the board and phone.
   For moves, use the zero-based `index`, which includes suggestions.
   `plan_checklist` writes the phone list. Set `open` for shots still to film.
@@ -279,6 +279,8 @@ the person can change it later without you.
   `media` file. Clips cut from attached footage belong to the card by
   themselves. To change just the range on an existing take, give `card`,
   `take` and `from` or `to` in file seconds. The cut stays as it was.
+  `plan_detach` clears links to clips of that file across versions when
+  no remaining take on the card covers them.
 - When you are not sure, give `suggest` with your reason: it waits for the
   person's yes. For a good clip nobody planned, `plan_add` with `suggest`, then
   attach the clip to that card. `plan_match` finds candidates by words; look at

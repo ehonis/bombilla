@@ -175,7 +175,7 @@ final class PlanBoard: NSView {
     }
 
     func tick(_ c: PlanCard) {
-        owner?.planPanel.run("plan.update", ["id": .string(c.id.raw), "shotOnDay": .bool(!c.shotOnDay)])
+        change(c.id) { p, i in UpdateCard(id: c.id, shotOnDay: !p.plan[i].shotOnDay) }
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -283,12 +283,12 @@ final class PlanBoard: NSView {
     /// requested order for navigation and apply each edit to the latest cut.
     private func change(_ id: EntityID, _ command: @escaping (Project, Int) -> (any EditorCommand)?) {
         guard let owner else { return }
-        let project = owner.project?.id
+        let session = owner.openSession
         queued += 1
         edit = Task { [edit] in
             await edit?.value
-            let ok = await owner.perform(in: owner.runtime.editor.session) { p in
-                guard p.id == project, let i = try? p.cardIndex(id), let change = command(p, i) else { return [] }
+            let ok = await owner.perform(in: session) { p in
+                guard let i = try? p.cardIndex(id), let change = command(p, i) else { return [] }
                 return [change]
             }
             queued -= 1
@@ -327,7 +327,7 @@ final class PlanBoard: NSView {
             owner?.planPanel.show(card: id)
             window?.makeFirstResponder(owner?.planPanel.controls["card.what"])
         case "space" where day:
-            change(id) { p, i in UpdateCard(id: id, shotOnDay: !p.plan[i].shotOnDay) }
+            if !e.isARepeat, let i = picked { tick(rows[i].card) }
         case "delete", "forwarddelete":
             guard !e.isARepeat else { return }
             ids.remove(at: at)
