@@ -1082,8 +1082,10 @@ window, or when the person allowed it.
   offers to show the range. Delete on selected clips, and the keys that cut at the
   playhead, go there first, along the film and down the tracks. Selected clips go
   even when not all of them fit in the view, since the person chose them; then it
-  says how many were out of view. Cutting a range says what was cut. Tools are not
-  limited by the view.
+  says how many were out of view. `BestView` looks for that place both ways together:
+  how many clips are in view changes only where one of them comes in or goes out, so
+  trying those places finds the most there can be. Cutting a range says what was cut.
+  Tools are not limited by the view.
 - **One press takes one thing.** Delete, Q, W, ⌘B and Escape do nothing more while
   they are held: Delete would go on from the clip to the marked range, and Q and W
   from clip to clip. In a text field Delete repeats as everywhere.

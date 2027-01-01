@@ -21,7 +21,7 @@ extension MainWindowController {
         func has(_ id: EntityID) async -> Bool { clip(await currentProject(), id) != nil }
         func back(to p: Project? = nil) async {
             let tracks = (p ?? start).tracks
-            for _ in 0..<12 {
+            for _ in 0..<20 {
                 if await currentProject()?.tracks == tracks { break }
                 _ = try? await call("history.undo", [:])
             }
@@ -127,6 +127,45 @@ extension MainWindowController {
             check("\(name) goes down to the track it cuts", hidden && did && seen(5, main), "hidden \(hidden), cut \(did), \(timeline.visibleRect)")
             await back(to: tall)
         }
+
+        // Both would fit, with the end of the one and the start of the other in view.
+        let wide = timeline.visibleRect.width - timeline.header, deep = timeline.visibleRect.height
+        func rows(_ heights: [String: Double]) async throws {
+            try runtime.editor.settings.update { $0.timeline.heights = heights }
+            dragSettingsChanged()
+            _ = await until { self.timeline.rows.allSatisfy { Double($0.height) == heights[$0.track.id.raw] } }
+        }
+        func put(_ track: EntityID, _ at: Double, _ length: Double) async throws -> EntityID {
+            let r = try await call("clip.add", ["asset": .string(asset.raw), "track": .string(track.raw), "start": .number(at), "sourceStart": .number(5), "sourceDuration": .number(length)])
+            return EntityID(r["applied"]?.arrayValue?.first?["args"]?["id"]?.stringValue ?? "")
+        }
+        let above = try await put(high, 4, 4)
+        _ = await until { self.timeline.rows.first?.track.clips.first?.id == above }
+        try await rows([main.raw: 240, over.raw: min(240, max(40, (deep / 2).rounded())), high.raw: 240])
+        timeline.select([above, b])
+        hidden = hide() && timeline.selection.count == 2
+        show("-")
+        press(51, "\u{7f}", [])
+        _ = await until { await !has(b) }
+        await pause(100)
+        let v = timeline.visibleRect
+        let tracks = timeline.rows.filter { [high, main].contains($0.track.id) }.map { min($0.y + $0.height, v.maxY) - max($0.y, v.minY) }
+        check("Delete shows both of two clips on tall tracks when they fit", hidden && tracks.count == 2 && tracks.allSatisfy { $0 >= 24 } && message?.0 == "-", "hidden \(hidden), \(tracks) points of them in \(v), \(message?.0 ?? "")")
+        await back(to: tall)
+
+        // Three far apart on the top track, two side by side on the lowest, and never both tracks.
+        let top = EntityID(try await call("track.add", ["kind": .string("overlay"), "name": .string("Top")])["applied"]?.arrayValue?.first?["args"]?["id"]?.stringValue ?? "")
+        var five = [b, c]
+        for at in [0, 5.5, 11] { five.append(try await put(top, at, 1)) }
+        _ = await until { self.timeline.rows.count == 4 && self.timeline.rows[0].track.clips.count == 3 }
+        try await rows([main.raw: 240, over.raw: 240, high.raw: 240, top.raw: 240])
+        timeline.pixelsPerSecond = wide / 4.4
+        timeline.select(five)
+        hidden = hide() && timeline.selection.count == 5
+        show("-")
+        press(51, "\u{7f}", [])
+        let two = await until { self.message?.0 == "Removed 5 clips, 3 of them out of view" }
+        check("Delete goes to the track where the most are seen at once, not to the one with the most", hidden && two && seen(7.9, main) && seen(8.1, main), "hidden \(hidden), \(timeline.visibleRect), \(message?.0 ?? "")")
         await back()
         try runtime.editor.settings.update { $0.timeline.heights = [:] }
         dragSettingsChanged()
@@ -146,11 +185,24 @@ extension MainWindowController {
         check("Delete shows also the one of two clips that was out of view", hidden && seen(8.5, main) && seen(4.5, over) && message?.0 == "-", "hidden \(hidden), \(timeline.visibleTimes.start.seconds) to \(timeline.visibleTimes.end.seconds), \(message?.0 ?? "")")
         await back()
 
+        // The first and the last, and both fit only from the middle.
+        timeline.pixelsPerSecond = room / 6
+        timeline.select([a, c])
+        look(0, 0)
+        hidden = timeline.visibleTimes.end < s(8)
+        show("-")
+        press(51, "\u{7f}", [])
+        _ = await until { await !has(c) }
+        await pause(100)
+        check("Delete shows the first and the last clip when both fit from between", hidden && seen(3.95, main) && seen(8.05, main) && message?.0 == "-", "hidden \(hidden), \(timeline.visibleTimes.start.seconds) to \(timeline.visibleTimes.end.seconds), \(message?.0 ?? "")")
+        await back()
+
         // Not all of them fit: they all go, and it says how many went unseen.
         timeline.pixelsPerSecond = room / 3
         look(0, 0)
         timeline.select([a, c])
         r = await steps()
+        show("-")
         press(51, "\u{7f}", [])
         var said = await until { self.message?.0 == "Removed 2 clips, 1 of them out of view" }
         n = await steps() - r
@@ -160,6 +212,7 @@ extension MainWindowController {
         timeline.pixelsPerSecond = room / 3
         look(8 * room / 3, 0)
         r = await steps()
+        show("-")
         press(0, "a", .command)
         _ = await until { self.timeline.selection.count == 4 }
         press(51, "\u{7f}", [])
