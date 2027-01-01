@@ -2,7 +2,6 @@ import AppKit
 import EditorCore
 import EditorKit
 
-/// Where footage comes in: what the project has, and what is on a card.
 @MainActor
 final class FootagePlace: Place {
     let name = PlaceName.footage
@@ -10,7 +9,8 @@ final class FootagePlace: Place {
     let card: CardView
     let heading: PageHeading? = PageHeading("Footage")
     private unowned let owner: MainWindowController
-    private let find = SoftButton(title: "Find missing files…", target: nil, action: nil), previews = SoftButton(title: "Make previews", target: nil, action: nil)
+    private let more = SoftPopUp(frame: .zero, pullsDown: true)
+    private let edit = SoftButton(title: "Go to Edit", target: nil, action: nil)
 
     init(_ owner: MainWindowController) {
         self.owner = owner
@@ -23,31 +23,40 @@ final class FootagePlace: Place {
         }
         NSLayoutConstraint.activate([heading!.topAnchor.constraint(equalTo: view.topAnchor), card.topAnchor.constraint(equalTo: heading!.bottomAnchor),
                                      card.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
-        (find.target, find.action) = (NSApp.delegate, #selector(AppDelegate.findFootage(_:)))
-        (previews.target, previews.action) = (NSApp.delegate, #selector(AppDelegate.makePreviews(_:)))
-        find.toolTip = "Look in a folder for files that moved"
-        previews.toolTip = "Small copies to edit with while the originals are away"
+        more.addItem(withTitle: "Manage")
+        for (name, action) in [("Make previews", #selector(AppDelegate.makePreviews(_:))), ("Copy used footage…", #selector(AppDelegate.copyFootage(_:))),
+                               ("Find missing files…", #selector(AppDelegate.findFootage(_:)))] {
+            more.menu?.addItem(withTitle: name, action: action, keyEquivalent: "").target = NSApp.delegate
+        }
+        more.menu?.addItem(.separator())
+        more.menu?.addItem(withTitle: "Remove unused…", action: #selector(MediaPoolPanel.removeUnused), keyEquivalent: "").target = owner.mediaPanel
+        edit.target = owner.mediaPanel
+        edit.action = #selector(MediaPoolPanel.edit)
+        edit.image = Theme.symbol("arrow.right", 12)
+        edit.imagePosition = .imageTrailing
+        edit.look = .main
+        card.heading = heading
     }
 
-    var actions: [NSView] { [find, previews] }
+    var actions: [NSView] { [more, edit] }
     var needsProject: Bool { false }
 
     func willShow() {
         owner.mediaPanel.lookAgain()
         card.reload()
+        update()
     }
 
     func update() {
-        let files = owner.mediaPanel.rows.filter { $0.layer == nil }, places = owner.mediaPanel.places
-        let missing = files.filter { places[$0.id] == .missing }.count, away = files.filter { places[$0.id] == .preview }.count
+        let files = owner.mediaPanel.rows.filter { $0.layer == nil }
         let seconds = files.filter { !$0.isImage }.map(\.info.duration.seconds).reduce(0, +)
         var parts = ["\(files.count) file\(files.count == 1 ? "" : "s") in the project"]
         if seconds > 0 { parts.append(MainWindowController.short(seconds)) }
-        if away > 0 { parts.append("\(away) edited from previews") }
-        if missing > 0 { parts.append("\(missing) missing") }
-        heading!.numbers = owner.project == nil ? "No project open" : files.isEmpty ? "No footage in the project yet" : parts.joined(separator: " · ")
-        find.isHidden = missing == 0
-        previews.isEnabled = !files.isEmpty
+        let away = owner.mediaPanel.places.values.filter { $0 == .preview }.count
+        if away > 0 { parts.append("\(away) offline, using previews") }
+        card.projectSummary = owner.project == nil ? "No project open" : files.isEmpty ? "No footage in the project yet" : parts.joined(separator: " · ")
+        more.isHidden = files.isEmpty
+        edit.isHidden = owner.project == nil || owner.mediaPanel.rows.isEmpty
         card.projectChanged()
     }
 }

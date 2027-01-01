@@ -52,24 +52,31 @@ final class Filmstrips {
         return nil
     }
 
+    func stop() {
+        wanted.removeAll()
+        work?.cancel()
+    }
+
     /// Reads what the pass asked for.
     func end() {
         guard work == nil, !wanted.isEmpty else { return }
         work = Task { [weak self] in
-            while let self, let first = wanted.first {
+            while let self, !Task.isCancelled, let first = wanted.first {
                 if playing { try? await Task.sleep(nanoseconds: 250_000_000) }
                 let some = Array(wanted.filter { $0.url == first.url && $0.level == first.level }.prefix(playing ? 1 : 6))
                 wanted.removeAll { some.contains($0) }
                 await read(some)
-                onNew?()
+                if !Task.isCancelled { onNew?() }
             }
             self?.work = nil
+            self?.end()
         }
     }
 
     private func read(_ keys: [Key]) async {
         guard let url = keys.first?.url else { return }
         guard let frames = try? await MediaReads.pictures.run({ await Self.frames(keys, url) }) else { return }
+        guard !Task.isCancelled else { return }
         if frames.isEmpty { blank.insert(url) }
         for (key, image) in frames { keep(image, key) }
     }
@@ -84,10 +91,11 @@ final class Filmstrips {
         var frames: [Key: CGImage] = [:]
         let step = Self.seconds(keys[0].level)
         // Anywhere near is good enough, and a key frame is many times faster to read.
-        let slack = CMTime(seconds: max(0.25, step / 2), preferredTimescale: 600)
+        let slack = CMTime(seconds: keys[0].level < -3 ? 0 : max(0.25, step / 2), preferredTimescale: 600)
         reader.requestedTimeToleranceBefore = slack
         reader.requestedTimeToleranceAfter = slack
         for k in keys {
+            if Task.isCancelled { break }
             let t = CMTime(seconds: (Double(k.index) + 0.5) * step, preferredTimescale: 600)
             if let r = try? await reader.image(at: t) { frames[k] = r.image; continue }
             // Past the last frame: the last one there is.

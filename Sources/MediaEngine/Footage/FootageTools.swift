@@ -15,6 +15,7 @@ public enum FootageTools {
     /// A file as the lists show it.
     static func row(_ f: Footage.File, in p: Project?) -> JSONValue {
         var o: [String: JSONValue] = ["path": .string(f.path), "name": .string(f.name), "kind": .string(f.kind.rawValue), "megabytes": megabytes(f.bytes),
+                                      "bytes": .number(Double(f.bytes)), "fingerprint": .string(f.fingerprint), "hasAudio": .bool(f.info?.audio != nil),
                                       "recorded": .string(ISO8601DateFormatter().string(from: f.recorded))]
         if let i = f.info {
             if f.kind != .picture { o["seconds"] = .number((i.duration.seconds * 100).rounded() / 100) }

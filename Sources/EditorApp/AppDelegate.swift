@@ -165,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await window.importAndAppend(urls) }
     }
 
-    @objc func importFromCard(_ sender: Any?) { window.go(to: .footage) }
+    @objc func importFromCard(_ sender: Any?) { window.mediaPanel.fromCard() }
 
     /// File › Footage › Other Macs: where originals can stay and exports run.
     @objc func otherMacs(_ sender: Any?) {

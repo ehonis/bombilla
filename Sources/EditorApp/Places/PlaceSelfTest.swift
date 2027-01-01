@@ -139,7 +139,8 @@ extension MainWindowController {
 
         // Return in the list of files, as a real key.
         go(to: .edit, tab: "Media")
-        if let film, let list = mediaPanel.allSubviews.compactMap({ $0 as? NSTableView }).first {
+        if let film {
+            let list = mediaPanel.browser.grid
             mediaPanel.select([film.id])
             window?.makeFirstResponder(list)
             press(36, "\r", [])
