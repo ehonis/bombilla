@@ -147,10 +147,10 @@ final class Palette: NSView, NSTextFieldDelegate {
             changed = true
             if row === current { announce = true }
         }
-        if changed { filter(keeping: current, announce: announce) }
+        if changed { filter(keeping: current, announce: announce, refresh: true) }
     }
 
-    private func filter(keeping choice: Choice? = nil, announce: Bool = true) {
+    private func filter(keeping choice: Choice? = nil, announce: Bool = true, refresh: Bool = false) {
         let words = field.stringValue.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         if words.isEmpty {
             let recent = owner?.paletteHistory ?? []
@@ -168,7 +168,8 @@ final class Palette: NSView, NSTextFieldDelegate {
             selected = index
         } else {
             first = 0
-            selected = 0
+            // After a background edit Return must never run a replacement.
+            selected = refresh ? -1 : 0
         }
         let current = matches.indices.contains(selected) ? matches[selected] : nil
         displayRows(announce: announce || current !== choice)
@@ -183,7 +184,7 @@ final class Palette: NSView, NSTextFieldDelegate {
             row.isHidden = !matches.indices.contains(index)
             if !row.isHidden { row.show(matches[index], index == selected) }
         }
-        let count = matches.count > 1 ? "\(selected + 1) of \(matches.count)     ↑↓ Choose     " : ""
+        let count = selected < 0 ? "↑↓ Choose     " : matches.count > 1 ? "\(selected + 1) of \(matches.count)     ↑↓ Choose     " : ""
         let run = matches.indices.contains(selected) && matches[selected].why == nil ? "↩ Run     " : ""
         tip.stringValue = count + run + "Esc Close"
         guard announce else { return }
@@ -191,7 +192,7 @@ final class Palette: NSView, NSTextFieldDelegate {
             let match = matches[selected]
             Accessibility.announce([match.title, match.why ?? match.group, match.key].joined(separator: " "), in: window)
         } else {
-            Accessibility.announce(empty.stringValue, in: window)
+            Accessibility.announce(matches.isEmpty ? empty.stringValue : "Choose a command", in: window)
         }
     }
 
@@ -215,8 +216,9 @@ final class Palette: NSView, NSTextFieldDelegate {
         if e.scrollingDeltaY != 0 { move(e.scrollingDeltaY < 0 ? 1 : -1) }
     }
 
-    @objc private func clicked(_ row: NSButton) {
-        selected = first + row.tag
+    @objc private func clicked(_ row: PaletteRow) {
+        guard let choice = row.clickedChoice, let i = matches.firstIndex(where: { $0 === choice }) else { return }
+        selected = i
         run()
     }
 

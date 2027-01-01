@@ -116,7 +116,7 @@ private final class FoldingHeaderView: NSView, Hovering, TakesKeys {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
-    override var canBecomeKeyView: Bool { true }
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 26) }
     override var focusRingType: NSFocusRingType { get { .none } set {} }
 

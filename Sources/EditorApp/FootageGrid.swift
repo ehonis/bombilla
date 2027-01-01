@@ -46,7 +46,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         return super.resignFirstResponder()
     }
 
-    override var canBecomeKeyView: Bool { true }
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
 
     init(compact: Bool) {
         self.compact = compact

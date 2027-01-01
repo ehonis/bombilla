@@ -3,6 +3,52 @@ import EditorCore
 import EditorKit
 
 extension MainWindowController {
+    func testPaletteHandover(_ check: (String, Bool, String) -> Void) async {
+        guard let window else { return }
+        for key in ["return", "space"] {
+            window.makeFirstResponder(topRow.search)
+            await Hands.press(key, repeats: 3)
+            check("Holding \(key) on Search leaves the palette open and empty", palette?.field.stringValue == "" && !runtime.player.isPlaying, "")
+            palette?.dismiss()
+        }
+        let b = topRow.search, old = b.target, action = b.action
+        let counter = PopupTarget { window.makeFirstResponder(self.timeline) }
+        b.target = counter
+        b.action = #selector(PopupTarget.changed)
+        window.makeFirstResponder(b)
+        await Hands.press("space", repeats: 1)
+        check("Space held through a button handing on focus does not play", window.firstResponder === timeline && !runtime.player.isPlaying, "")
+        b.target = old
+        b.action = action
+        withExtendedLifetime(counter) {}
+
+        togglePalette()
+        guard let palette else { return check("A palette to refresh", false, "") }
+        defer { palette.dismiss() }
+        var ran = ""
+        let pressed = Palette.Choice("One", "Test") { ran = "one" }
+        let replacement = Palette.Choice("Two", "Test") { ran = "two" }
+        let gone = Palette.Choice("Two edits", "Test", tool: "history.undo") { ran = "old" }
+        palette.field.stringValue = "two"
+        palette.show([replacement, gone])
+        _ = palette.control(palette.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
+        palette.refreshHistory()
+        _ = palette.control(palette.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        check("Return waits for a fresh choice after a palette result disappears", ran.isEmpty && palette.matches.count == 1 && palette.selected == -1, "")
+        palette.field.stringValue = ""
+        palette.show([pressed, replacement])
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard let row = palette.allSubviews.compactMap({ $0 as? PaletteRow }).first(where: { $0.tag == 0 }) else { return check("A row to hold", false, "") }
+        var during = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            during = row.isHighlighted
+            palette.show([replacement, pressed])
+        }
+        await Hands.click(row, held: .milliseconds(220))
+        _ = await until { !ran.isEmpty }
+        check("A pressed palette row follows its command through a refresh", during && ran == "one", ran)
+    }
+
     func testButtonKeys(_ button: NSButton, _ name: String, _ check: (String, Bool, String) -> Void) async {
         let target = button.target, action = button.action, state = button.state
         defer {
