@@ -75,8 +75,6 @@ final class LayerInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         var asset: EntityID? = nil
         /// The clip, when covers of its file show on it.
         var covered: Clip? = nil
-        /// How long one frame of its file lasts on the timeline, in seconds.
-        var frameLength: Double? = nil
 
         /// The layer at timeline time `t`.
         func layer(at t: Time, live: LiveTable) -> RenderLayer {
@@ -178,10 +176,10 @@ final class LayerCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         for e in instruction.entries where e.draw {
             if let pb = e.still ?? request.sourceFrame(byTrackID: e.trackID) {
                 layers.append((pb, e.layer(at: now, live: instruction.live)))
-                if e.still == nil, LateFrames.isLate(pb, at: now, length: e.frameLength) { late = true }
+                if e.still == nil, instruction.late.isLate(pb, of: e.trackID, at: request.compositionTime) { late = true }
                 if let m = e.matteTrackID, let mp = request.sourceFrame(byTrackID: m) {
                     mattes[layers.count - 1] = mp
-                    if LateFrames.isLate(mp, at: now, length: e.frameLength) { late = true }
+                    if instruction.late.isLate(mp, of: m, at: request.compositionTime) { late = true }
                 }
             } else {
                 MissedFrames.record(request.compositionTime)
@@ -192,7 +190,7 @@ final class LayerCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         }
         let out = Unchecked(output)
         let seed = Float(request.compositionTime.seconds.truncatingRemainder(dividingBy: 1000))
-        let wrong = late
+        let wrong = late && instruction.late.isOpen(now)
         RenderGraph.shared.render(layers, mattes: mattes, into: output, hdr: instruction.hdr, sdrPreview: instruction.sdrPreview, seed: seed) { error in
             if let error { return request.finish(with: error) }
             LateFrames.mark(out.value, late: wrong)

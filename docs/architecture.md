@@ -299,18 +299,24 @@ and the design that follows from it:
   one, frame capture and the paused player read those first frames from
   it, and the sound comes from the timeline as it is. Plain playback from
   0 s can still show other frames for those first few frames.
-- A jump can also leave any other frame wrong, when open-GOP video is on more
-  than one track (an overlay, or a spare track beside the main one):
-  AVFoundation asks the compositor once, with one track still on the frame it
-  showed before. Measured on macOS 27 with an overlay: one jump in three, a step
-  back by one frame two times in five, steps forward not in 1130 (but seen in a
-  clip at double speed). On macOS 26 only when landing just after a leading frame
-  that was stepped to: 3 in 100 on a busy machine. Never with closed-GOP files.
-  Every decoded frame carries its own time, so the compositor tells the player
-  when one does not fit (`LateFrames`), and while paused the player draws again
-  until it does: 1 to 7 drawings, a few milliseconds, at most 24. Waiting for
-  the picture before a seek returns (`seekingWaitsForVideoCompositionRendering`)
-  does not help.
+- A jump can also leave any other frame wrong when the timeline holds open-GOP
+  video: AVFoundation asks the compositor once, with a track still on the frame
+  it showed before. Measured on macOS 27 with an overlay: one jump in three, a
+  step back by one frame two times in five, steps forward not in 1130 (but seen
+  in a clip at double speed). With a single track, and on macOS 26, only on the
+  jump after a leading frame: there 3 in 100 on a busy machine. Not seen with
+  the closed-GOP HEVC, H.264 and ProRes files tried.
+  The frames we looked at all carried their own time, so the compositor compares
+  it with the start of the frame the file has for that moment (`FrameTimes`, a
+  sample cursor, about 20 µs). No frame rate can stand in for that: a file can
+  hold one frame for a second and the next for a thirtieth, and the picture left
+  from before can be one frame old. When they differ it tells the player
+  (`LateFrames`), and while paused the player draws again: 1 to 7 drawings until
+  the right frame came, a few milliseconds. After 24 late drawings of one
+  landing the picture is taken as it is. That is a leading frame in the middle
+  of a clip (below), or the keyframe after leading frames that were stepped
+  through, which is right but dated one frame early. Waiting for the picture
+  before a seek returns (`seekingWaitsForVideoCompositionRendering`) does not help.
 - Not solved: a jump to a leading frame in the middle of a clip, on either
   macOS, leaves the picture from before. Only those at a clip's start have a
   still over them.

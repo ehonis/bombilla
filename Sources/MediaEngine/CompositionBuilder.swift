@@ -126,7 +126,7 @@ public actor CompositionBuilder {
     private var hfSlices: [EntityID: [(start: Double, end: Double, track: AVAssetTrack?)]] = [:]
     /// Slice files by path. The asset is kept with its track: a track whose
     /// asset is released cannot be inserted (error -12780, measured).
-    private var sliceTracks: [String: (asset: AVURLAsset, track: AVAssetTrack)] = [:]
+    private var sliceTracks: [String: (asset: AVURLAsset, track: AVAssetTrack, segments: [AVAssetTrackSegment])] = [:]
     /// The ones the build going on asked for; the others are let go.
     private var slicesUsed: Set<String> = []
     /// Depth compositions in use and when their outline is lit.
@@ -226,8 +226,10 @@ public actor CompositionBuilder {
             ft.scaleTimeRange(CMTimeRange(start: .zero, duration: one.duration), toDuration: cm(duration))
         }
         FrameSpace.stripDolbyVision(comp)
-        let table = LiveTable(p, package: package), late = LateFrames()
-        let rates = Dictionary(p.media.compactMap { a in a.info.video.map { (a.id, $0.frameRate) } }) { $1 }
+        let table = LiveTable(p, package: package)
+        let files = sources.values.compactMap { s in s.video.map { FrameTimes.File(asset: s.asset, track: $0, segments: s.segments) } }
+            + sliceTracks.values.map { FrameTimes.File(asset: $0.asset, track: $0.track, segments: $0.segments) }
+        let late = LateFrames(FrameTimes(comp, files: files))
         var videoComposition: AVMutableVideoComposition?
         if !visual.isEmpty, duration.ticks > 0 {
             let vc = AVMutableVideoComposition()
@@ -237,7 +239,7 @@ public actor CompositionBuilder {
             vc.colorPrimaries = hdrOut ? AVVideoColorPrimaries_ITU_R_2020 : AVVideoColorPrimaries_ITU_R_709_2
             vc.colorTransferFunction = hdrOut ? AVVideoTransferFunction_ITU_R_2100_HLG : AVVideoTransferFunction_ITU_R_709_2
             vc.colorYCbCrMatrix = hdrOut ? AVVideoYCbCrMatrix_ITU_R_2020 : AVVideoYCbCrMatrix_ITU_R_709_2
-            vc.instructions = instructions(visual, duration: duration, hdr: hdr, sdrPreview: sdrPreview, live: table, late: late, rates: rates, matte: matteSettings,
+            vc.instructions = instructions(visual, duration: duration, hdr: hdr, sdrPreview: sdrPreview, live: table, late: late, matte: matteSettings,
                                            halfFrame: Time(ticks: fps.frameDuration.ticks / 2))
             videoComposition = vc
         }
@@ -511,14 +513,14 @@ public actor CompositionBuilder {
         if let t = sliceTracks[url.path] { return t.track }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
-        sliceTracks[url.path] = (asset, track)
+        sliceTracks[url.path] = (asset, track, try await track.load(.segments))
         return track
     }
 
     /// One instruction per stretch of time in which the set of visible clips
     /// does not change.
     private func instructions(_ visual: [VisualTrack], duration: Time, hdr: Bool, sdrPreview: Bool, live: LiveTable,
-                              late: LateFrames, rates: [EntityID: Double], matte: UserSettings.MatteSettings, halfFrame: Time) -> [LayerInstruction] {
+                              late: LateFrames, matte: UserSettings.MatteSettings, halfFrame: Time) -> [LayerInstruction] {
         var cuts = Set<Int64>([0, duration.ticks])
         for v in visual {
             for c in v.track.clips { cuts.insert(c.start.ticks); cuts.insert(c.end.ticks) }
@@ -547,9 +549,6 @@ public actor CompositionBuilder {
                                                animated: c.keyframes.isEmpty && c.effects.isEmpty ? nil : c)
                 e.lookID = lookID
                 e.asset = c.asset
-                if let rate = rates[c.asset], rate > 0, c.sourceDuration.ticks > 0 {
-                    e.frameLength = c.duration.seconds / c.sourceDuration.seconds / rate
-                }
                 if !c.uncovered, hfDepth[c.asset] == nil { e.covered = c }
                 e.layer.mask = c.mask
                 // HyperFrames renders are Rec.709; a still's buffer carries its own tags.

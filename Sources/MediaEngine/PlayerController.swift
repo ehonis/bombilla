@@ -155,7 +155,8 @@ public final class PlayerController {
             player.replaceCurrentItem(with: item)
             let end = cm(built.duration)
             self.built = built
-            built.late.onLate { [weak self] t in Task { @MainActor in self?.drewLate(at: t) } }
+            late = nil
+            built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
             watchLoop()
             let target = time(CMTimeMinimum(keep, end))
             // A time asked for meanwhile is not reached yet.
@@ -181,24 +182,27 @@ public final class PlayerController {
         player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    /// The last picture drawn from another moment's frame (see `LateFrames`)
-    /// and how often that frame has been drawn late in a row.
-    private var late: (time: Time, drawings: Int)?
+    /// The frame whose last picture was drawn from another moment's frame
+    /// (see `LateFrames`), until it is drawn again.
+    private var late: Time?
 
-    private func drewLate(at t: Time) {
-        // Frame captures draw with the same composition, anywhere.
-        guard isFrame(t, at: currentTime) else { return }
-        late = (t, late?.time == t ? late!.drawings + 1 : 1)
+    private func drewLate(at t: Time, by composition: LateFrames?) {
+        // A notice can come after its composition was replaced, and frame
+        // captures draw with this one, anywhere.
+        guard composition === built?.late, isFrame(t, at: currentTime) else { return }
+        late = t
         redrawLate()
     }
 
     /// Draws the paused frame again when its picture shows another moment's
-    /// frame. If the new picture is late too it comes back here, so this goes
-    /// on until the picture is right. A seek on its way is left alone: it asks
-    /// here once it has landed. Where the app lays a still over there is no need.
+    /// frame. If the new picture is late too it comes back here, until it is
+    /// right or `LateFrames` takes it as it is. A seek on its way is left
+    /// alone: it asks here once it has landed. Where the app lays an exact
+    /// still over there is no need.
     private func redrawLate() {
-        guard player.rate == 0, wanted == nil, let late, late.drawings <= LateFrames.limit,
-              isFrame(late.time, at: rawTime), built?.inOrderStart(at: late.time) == nil else { return }
+        guard player.rate == 0, wanted == nil, let t = late, isFrame(t, at: rawTime),
+              let built, built.inOrderStart(at: t) == nil, built.prerolled(at: t) == nil else { return }
+        late = nil
         redrawFrame()
     }
 
@@ -341,7 +345,8 @@ public final class PlayerController {
         seeks += 1
         let this = seeks
         let askAtStart = asks
-        if late?.time != target { late = nil }
+        built?.late.landing()
+        if late != target { late = nil }
         guard let built, let from = built.inOrderStart(at: target), from < target else {
             return await player.seek(to: cm(target), toleranceBefore: .zero, toleranceAfter: .zero)
         }

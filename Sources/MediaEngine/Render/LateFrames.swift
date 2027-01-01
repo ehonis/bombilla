@@ -1,4 +1,4 @@
-import CoreVideo
+import AVFoundation
 import EditorCore
 import Foundation
 
@@ -7,28 +7,47 @@ import Foundation
 /// After a jump on a timeline with open-GOP video on more than one track,
 /// AVFoundation can ask the compositor for the new time while one track still
 /// has the frame it showed before, and it does not ask again: the wrong
-/// picture stays. Measured on macOS 27 with an overlay: one jump in three. On
-/// macOS 26 only when landing just after a leading frame that was stepped to,
-/// 3 in 100 on a busy machine. Never with closed-GOP files. Asked again, it has
-/// the right frame after 1 to 7 drawings, a few milliseconds. So the compositor
-/// compares each frame's own time with the time it draws and tells the player,
-/// which draws again while it is paused there (`PlayerController.redrawLate`).
+/// picture stays (how often: docs/architecture.md). Asked again, it got the
+/// right frame after 1 to 7 drawings. So the compositor compares the date
+/// each frame carries with the start of the frame its file has for that moment
+/// (`FrameTimes`) and tells the player, which draws again while it is paused
+/// there (`PlayerController.redrawLate`).
+///
+/// A picture that stays the same through `limit` drawings is taken as it is.
+/// Two kinds do: a leading frame in the middle of a clip, which does not come
+/// out of a jump, and the keyframe after leading frames that were stepped
+/// through, which is the right picture with the date of the frame before it.
 final class LateFrames: @unchecked Sendable {
-    /// Drawings after which a frame counts as one that will not come: a
-    /// leading frame of open-GOP video (see `DecodeStart`), or a file whose
-    /// frames last longer than its frame rate says.
+    /// How often a landing is drawn with a late frame before it is accepted.
     static let limit = 24
 
+    let times: FrameTimes
     private let lock = NSLock()
     private var tell: (@Sendable (Time) -> Void)?
+    /// The moment last drawn late, and how often since the player landed.
+    private var open: (time: Time, drawings: Int)?
 
-    /// Called with the time of every late picture once it was handed over.
+    init(_ times: FrameTimes) { self.times = times }
+
+    /// Called with the time of every late picture that is worth drawing again, once it was handed over.
     func onLate(_ f: @escaping @Sendable (Time) -> Void) { lock.withLock { tell = f } }
 
     func drew(_ t: Time) { lock.withLock { tell }?(t) }
 
-    /// Marks a picture drawn from another moment's frame, so whoever reads
-    /// it can know. Pictures are reused, so the mark is also taken off.
+    /// A new landing: what was drawn before it does not count.
+    func landing() { lock.withLock { open = nil } }
+
+    /// Counts a picture with a late frame; false once it is to be taken as it is.
+    func isOpen(_ t: Time) -> Bool {
+        lock.withLock {
+            let n = open?.time == t ? open!.drawings + 1 : 1
+            open = (t, n)
+            return n <= Self.limit
+        }
+    }
+
+    /// Marks a picture that is to be drawn again, so whoever reads it can
+    /// know. Pictures are reused, so the mark is also taken off.
     static func mark(_ picture: CVPixelBuffer, late: Bool) {
         if late { CVBufferSetAttachment(picture, key, kCFBooleanTrue, .shouldPropagate) } else { CVBufferRemoveAttachment(picture, key) }
     }
@@ -36,15 +55,14 @@ final class LateFrames: @unchecked Sendable {
     private static var key: CFString { "bombilla.late" as CFString }
 
     /// Whether `frame` belongs to another moment than `t`: it starts after
-    /// `t`, or it was over by then. `length` is how long one frame lasts on
-    /// the timeline; without it only the first can be told. Half a frame is
-    /// allowed: the right frame after leading frames that did not come out is
-    /// dated one frame early (measured).
-    static func isLate(_ frame: CVPixelBuffer, at t: Time, length: Double?) -> Bool {
+    /// `t`, or its file has a newer one by then. A frame without a date, or
+    /// an older one from a file that cannot be asked, passes.
+    func isLate(_ frame: CVPixelBuffer, of track: CMPersistentTrackID, at t: CMTime) -> Bool {
         guard let d = CVBufferCopyAttachment(frame, kCVBufferMovieTimeKey, nil) as? [String: Any],
               let value = d[kCVBufferTimeValueKey as String] as? Double,
               let scale = d[kCVBufferTimeScaleKey as String] as? Double, scale > 0 else { return false }
-        let ahead = value / scale - t.seconds
-        return ahead > 0.001 || length.map { -ahead > $0 * 1.5 } ?? false
+        let date = value / scale, slack = 0.001   // times are rounded to several scales on the way
+        if date > t.seconds - slack { return date > t.seconds + slack }
+        return times.start(track, at: t).map { date < $0 - slack } ?? false
     }
 }
