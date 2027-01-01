@@ -147,7 +147,7 @@ extension MainWindowController {
             return true
         }
         if welcome.take(key) { return true }
-        if mediaPanel.takeFootageKey(key, held: held) { return true }
+        if mediaPanel.takeFootageKey(key, code: down ? event.keyCode : nil, held: held) { return true }
         if escape, cancelHeld() || timeline.dragStarted && timeline.drag != nil && timeline.cancelDrag() { return true }
         if escape, projectPopup.cancelField() { return true }
         guard !key.isEmpty else { return false }

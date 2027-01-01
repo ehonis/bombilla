@@ -305,6 +305,13 @@ extension MainWindowController {
                 let marked = await until { tile.item.asset.marks != nil }
                 let first = tile.item.asset.marks
                 skim(tile, 0.6, flags)
+                if flags.contains(.option) {
+                    timeline.markedRange = nil
+                    press(code, key, [], again: true)
+                    try await Task.sleep(for: .milliseconds(100))
+                    check("Releasing Option during \(name) leaves the timeline unmarked", timeline.markedRange == nil, "")
+                    timeline.markedRange = range
+                }
                 try await repeats(code, key, flags)
                 let n = await steps() - r
                 check("\(name) held keeps the frame where it was pressed", marked && n == 1 && tile.item.asset.marks == first, "\(n) steps")
