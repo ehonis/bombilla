@@ -159,6 +159,14 @@ public actor LevelCache {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
+    private var reading: [UUID: (path: String, task: Task<LevelEnvelope, Error>)] = [:]
+
+    /// A cancelled read still in the queue will never open its file.
+    /// Only actual file closes need to hold up an eject.
+    public func letGo() {
+        for read in reading.values where Disks.isLeaving(read.path) { read.task.cancel() }
+    }
+
     public func envelope(for a: MediaAsset, reading path: String? = nil) async throws -> LevelEnvelope {
         // Reuse the original waveform on a card's preview, but never
         // cache a compressed preview as the original for sound analysis.
@@ -170,7 +178,14 @@ public actor LevelCache {
             return try await envelope(for: preview)
         }
         let file = folder.appendingPathComponent(key + ".levels")
-        let e = try await MediaReads.sound.run { try await Self.read(a, file) }
+        guard !Disks.isLeaving(a.path) else { throw CancellationError() }
+        let id = UUID()
+        let task = Task { try await MediaReads.sound.run { try await Self.read(a, file) } }
+        reading[id] = (a.path, task)
+        defer { reading[id] = nil }
+        let e = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: { task.cancel() }
         memory[key] = e
         return e
     }
@@ -183,6 +198,7 @@ public actor LevelCache {
             return e
         }
         guard a.info.audio != nil else { throw EditorError.invalid("media \(a.id) has no sound") }
+        guard !Disks.isLeaving(a.path) else { throw CancellationError() }
         let e = try await LevelEnvelope.compute(AVURLAsset(url: URL(fileURLWithPath: a.path)))
         var raw = e.rmsDB + e.peakDB
         try? Data(bytes: &raw, count: raw.count * 4).write(to: file, options: .atomic)

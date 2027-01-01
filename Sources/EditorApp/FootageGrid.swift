@@ -132,8 +132,12 @@ final class FootageGrid: NSView, NSDraggingSource {
         films.end()
     }
 
+    func letGo() {
+        if let hovered, let path = hovered.item.local, Disks.isLeaving(path) { leave(hovered) }
+    }
+
     func skim(_ tile: FootageTile, fraction: Double, listen: Bool) {
-        guard let path = tile.item.local, tile.item.length > 0 else { return }
+        guard let path = tile.item.local, tile.item.length > 0, !Disks.isLeaving(path) else { return }
         if hovered !== tile {
             if let hovered { leave(hovered) }
             hovered = tile

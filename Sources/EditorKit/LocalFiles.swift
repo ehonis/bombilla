@@ -36,14 +36,25 @@ public enum Previews {
 /// Disks that are being ejected: their files count as gone already, so
 /// nothing opens them again.
 public enum Disks {
-    private static let going = Mutex<Set<String>>([])
+    private static let going = Mutex<[String: UUID]>([:])
 
-    public static func leaving(_ volume: String) { _ = going.withLock { $0.insert(volume) } }
+    /// A card put back and ejected again has the same path. The first
+    /// eject's fallback must not undo the second.
+    @discardableResult public static func leaving(_ volume: String) -> UUID {
+        let id = UUID()
+        going.withLock { $0[volume] = id }
+        return id
+    }
 
     /// It is out, or it was not ejected after all; whether it was leaving.
-    @discardableResult public static func stayed(_ volume: String) -> Bool { going.withLock { $0.remove(volume) != nil } }
+    @discardableResult public static func stayed(_ volume: String, attempt: UUID? = nil) -> Bool {
+        going.withLock {
+            if let attempt, $0[volume] != attempt { return false }
+            return $0.removeValue(forKey: volume) != nil
+        }
+    }
 
-    public static func isLeaving(_ path: String) -> Bool { going.withLock { $0.contains { path == $0 || path.hasPrefix($0 + "/") } } }
+    public static func isLeaving(_ path: String) -> Bool { going.withLock { $0.keys.contains { path == $0 || path.hasPrefix($0 + "/") } } }
 }
 
 extension MediaAsset {

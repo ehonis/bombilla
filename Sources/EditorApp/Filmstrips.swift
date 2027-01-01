@@ -44,7 +44,7 @@ final class Filmstrips {
         guard !blank.contains(url) else { return nil }
         let key = still ? Key(url: url, level: 0, index: 0) : Key(url: url, level: level, index: max(0, Int(t / Self.seconds(level))))
         if let p = pictures[key] { pictures[key]!.used = pass; return p.image }
-        if !wanted.contains(key) { wanted.append(key) }
+        if !wanted.contains(key), !Disks.isLeaving(url.path) { wanted.append(key) }
         guard !still else { return nil }
         for l in [level + 1, level + 2, level - 1, level + 3, level + 4, level - 2, level + 5] {
             if let p = pictures[Key(url: url, level: l, index: max(0, Int(t / Self.seconds(l))))] { return p.image }
@@ -76,12 +76,14 @@ final class Filmstrips {
     private func read(_ keys: [Key]) async {
         guard let url = keys.first?.url else { return }
         guard let frames = try? await MediaReads.pictures.run({ await Self.frames(keys, url) }) else { return }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !Disks.isLeaving(url.path) else { return }
         if frames.isEmpty { blank.insert(url) }
         for (key, image) in frames { keep(image, key) }
     }
 
     nonisolated private static func frames(_ keys: [Key], _ url: URL) async -> [Key: CGImage] {
+        // The card may have left while this batch waited for a reader.
+        guard !Disks.isLeaving(url.path) else { return [:] }
         if ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "webp", "gif"].contains(url.pathExtension.lowercased()) {
             return still(url).map { [keys[0]: $0] } ?? [:]
         }
@@ -95,9 +97,10 @@ final class Filmstrips {
         reader.requestedTimeToleranceBefore = slack
         reader.requestedTimeToleranceAfter = slack
         for k in keys {
-            if Task.isCancelled { break }
+            if Task.isCancelled || Disks.isLeaving(url.path) { break }
             let t = CMTime(seconds: (Double(k.index) + 0.5) * step, preferredTimescale: 600)
             if let r = try? await reader.image(at: t) { frames[k] = r.image; continue }
+            if Task.isCancelled || Disks.isLeaving(url.path) { break }
             // Past the last frame: the last one there is.
             reader.requestedTimeToleranceBefore = .positiveInfinity
             if let r = try? await reader.image(at: t) { frames[k] = r.image }
