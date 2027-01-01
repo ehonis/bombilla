@@ -1439,6 +1439,12 @@ showed the correct frame in all 32 pauses each at −1× and −2×.
 
 ### Scrubbing
 
+The player takes seeks, frame steps and jumps to cuts in the order they
+arrive, before waiting for an edit to rebuild. A step counts from the
+preceding target, even if the decoder has yet to show it. Requests can
+prepare together and return when the latest target lands. A cancelled
+scrub leaves the queue immediately. A project change drops its old requests.
+
 When the player reopens its files, the old item is gone before the new
 one exists. Keep the frame rate and the latest requested time through
 that gap. The replacement item lands the seek using its own duration.

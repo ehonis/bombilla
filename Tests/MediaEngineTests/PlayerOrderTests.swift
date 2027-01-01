@@ -1,0 +1,143 @@
+#if DEBUG
+import EditorCore
+import EditorKit
+import Foundation
+@testable import MediaEngine
+import Testing
+
+extension PlayerTests {
+    /// The first tool is still in follow(), but its revision is installed.
+    /// The second tool can go straight to the player.
+    @MainActor private final class Gate {
+        private var open = false
+        private var waiting: CheckedContinuation<Void, Never>?
+
+        func wait() async {
+            if !open { await withCheckedContinuation { waiting = $0 } }
+        }
+
+        func signal() {
+            open = true
+            waiting?.resume()
+            waiting = nil
+        }
+    }
+
+    enum Move: Sendable {
+        case seek(Int), step, next, directStep
+
+        @MainActor func run(_ r: Rig) async throws -> Time {
+            let name: String, args: JSONValue
+            switch self {
+            case .seek(let n): (name, args) = ("player.seek", .object(["time": .number(Double(n) / 30)]))
+            case .step: (name, args) = ("player.step", .object(["frames": .number(1)]))
+            case .next: (name, args) = ("player.jump", .object(["to": .string("nextEdge")]))
+            case .directStep:
+                await r.player.step(frames: 1)
+                return r.player.currentTime
+            }
+            let tool = try #require(MediaTools.playerTools(r.player).first { $0.name == name })
+            let state = try await tool.call(r.editor, arguments: args)
+            return Time(seconds: try #require(state["time"]?.doubleValue))
+        }
+    }
+
+    private func holdRebuild(_ r: Rig, _ move: Move, until release: Gate) async throws -> Task<Time, Error> {
+        try await r.session.apply([SlipClip(id: "d", by: f(3))])
+        let entered = Gate()
+        r.player.afterRebuild = {
+            entered.signal()
+            await release.wait()
+        }
+        let first = Task { try await move.run(r) }
+        await entered.wait()
+        r.player.afterRebuild = nil
+        return first
+    }
+
+    @Test(arguments: [
+        (Move.seek(20), Move.seek(10), 10),
+        (.step, .step, 2),
+        (.seek(20), .step, 21),
+        (.step, .seek(10), 10),
+        (.next, .next, 30),
+        (.seek(20), .directStep, 21),
+    ])
+    func movesDuringRebuild(first: Move, second: Move, frame: Int) async throws {
+        let r = try await rig(follow: false)
+        let release = Gate(), ready = Gate()
+        let older = try await holdRebuild(r, first, until: release)
+        r.player.readyToSeek = { ready.signal() }
+        let newer = Task { try await second.run(r) }
+        await ready.wait()
+        release.signal()
+        let a = try await older.value, b = try await newer.value
+        #expect(a == f(frame))
+        #expect(b == f(frame))
+        #expect(r.player.currentTime == f(frame))
+        try await r.editor.closeProject()
+    }
+
+    @Test func cancelledScrubDoesNotHoldTheNextSeek() async throws {
+        let r = try await rig(follow: false)
+        await r.player.seek(f(5))
+        let release = Gate()
+        let scrub = try await holdRebuild(r, .seek(20), until: release)
+        scrub.cancel()
+        let last = try await Move.seek(10).run(r)
+        #expect(last == f(10))
+        release.signal()
+        _ = try await scrub.value
+        #expect(r.player.currentTime == f(10))
+        try await r.editor.closeProject()
+    }
+
+    @Test func aCancelledTargetDoesNotCountForAStep() async throws {
+        let r = try await rig(follow: false)
+        let release = Gate(), ready = Gate()
+        let first = try await holdRebuild(r, .seek(20), until: release)
+        r.player.readyToSeek = { ready.signal() }
+        let scrub = Task { await r.player.seek(f(5)) }
+        await ready.wait()
+        scrub.cancel()
+        await scrub.value
+        let step = Task.immediate { @MainActor in await r.player.step(frames: 1) }
+        release.signal()
+        _ = try await first.value
+        await step.value
+        #expect(r.player.currentTime == f(21))
+        try await r.editor.closeProject()
+    }
+
+    @Test func aReadySeekCannotOutliveItsProject() async throws {
+        let r = try await rig(follow: false)
+        let release = Gate(), ready = Gate()
+        let first = try await holdRebuild(r, .seek(20), until: release)
+        r.player.readyToSeek = { ready.signal() }
+        let next = Task { await r.player.seek(f(10)) }
+        await ready.wait()
+        try await r.editor.closeProject()
+        // The player has not yet been told to follow the replacement session.
+        _ = try await r.editor.openProject(at: r.session.url.path)
+        release.signal()
+        _ = try await first.value
+        await next.value
+        #expect(r.player.currentTime == .zero)
+        try await r.editor.closeProject()
+    }
+
+    @Test(arguments: [false, true]) func closingDuringRebuildDropsTheOldSeek(reopen: Bool) async throws {
+        let r = try await rig(follow: false)
+        let release = Gate()
+        let old = try await holdRebuild(r, .seek(20), until: release)
+        try await r.editor.closeProject()
+        await r.player.follow()
+        if reopen { _ = try await r.editor.openProject(at: r.session.url.path) }
+        release.signal()
+        _ = try await old.value
+        if reopen { await r.player.follow() }
+        #expect(r.player.currentTime == .zero)
+        try await r.editor.closeProject()
+    }
+}
+#endif
