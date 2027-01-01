@@ -15,6 +15,8 @@ public final class PlayerController {
     public private(set) var lastError: String?
     /// Called on the main actor after each rebuild.
     public var onRebuild: (() -> Void)?
+    /// A new run of playback, even if no window tick saw the pause.
+    public var onStart: (() -> Void)?
 
     /// Whether the display showing the picture has HDR; nil without a window.
     /// The app keeps it current (see `refreshPreviewRange`).
@@ -337,7 +339,10 @@ public final class PlayerController {
         if rate < 0 ? t <= range.start || t > end : t < range.start || t >= end {
             restart(range, at: rate)
         }
-        if !isPlaying { ahead.removeAll() }
+        if !isPlaying {
+            ahead.removeAll()
+            onStart?()
+        }
         playRequest += 1
         loopRate = rate
         // A rebuild resumes with AVPlayer.play(), which uses defaultRate.

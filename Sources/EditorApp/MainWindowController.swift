@@ -12,7 +12,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let runtime: EditorRuntime
     let stage = Stage()
     lazy var shuttle = ShuttleKeys(runtime.player)
-    private var follow = ShuttleFollow()
     var fullPicture: FullPicture?
     var playerView: PlayerView { stage.player }
     let timeline = TimelineView()
@@ -693,7 +692,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             playerView.overlay.update()
         }
         timelineBar.showFollow(timelineSettings.followPlayhead)
-        follow.update(timeline, enabled: timelineSettings.followPlayhead)
+        (timeline.scrollView as? TimelineScroll)?.follow(timeline, enabled: timelineSettings.followPlayhead)
         if let m = message, Date().timeIntervalSince(m.1) >= 6 { message = nil; refreshStatus() }
     }
 

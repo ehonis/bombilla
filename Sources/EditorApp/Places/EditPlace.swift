@@ -24,6 +24,7 @@ final class EditPlace: Place {
         columns = Columns(library, slot, inspector)
 
         let scroll = TimelineScroll(), timeline = owner.timeline
+        owner.runtime.player.onStart = { [weak scroll] in scroll?.byHand = false }
         scroll.documentView = timeline
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = true

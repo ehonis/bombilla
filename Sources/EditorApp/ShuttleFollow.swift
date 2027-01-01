@@ -19,30 +19,22 @@ final class TimelineScroll: NSScrollView {
         if let scroller = horizontalScroller, scroller.hitPart != .noPart,
            let kind = NSApp.currentEvent?.type, kind == .leftMouseDown || kind == .leftMouseDragged { byHand = true }
     }
-}
 
-/// Page at either edge, leaving a manual scroll alone until playback reaches it.
-@MainActor
-struct ShuttleFollow {
-    private var waiting = false
-
-    mutating func update(_ timeline: TimelineView, enabled: Bool) {
-        guard let scroll = timeline.scrollView as? TimelineScroll else { return }
-        defer { scroll.byHand = false }
+    /// Page at either edge, leaving a manual scroll alone until playback reaches it.
+    func follow(_ timeline: TimelineView, enabled: Bool) {
         guard enabled, timeline.playing, timeline.window != nil else {
-            waiting = false
+            byHand = false
             return
         }
-        let clip = scroll.contentView, visible = clip.bounds
+        let clip = contentView, visible = clip.bounds
         let x = timeline.x(timeline.playhead)
-        if scroll.byHand { waiting = true }
         let left = visible.minX + timeline.header
         if x >= left && x < visible.maxX {
-            waiting = false
-        } else if !waiting {
+            byHand = false
+        } else if !byHand {
             let start = x < left ? x - visible.width + 40 : x - timeline.header - 40
             clip.scroll(to: NSPoint(x: max(0, start), y: visible.minY))
-            scroll.reflectScrolledClipView(clip)
+            reflectScrolledClipView(clip)
         }
     }
 }

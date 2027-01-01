@@ -90,17 +90,26 @@ extension MainWindowController {
             check("Space starts at 1× and pages to the playhead", await until { p.player.rate == 1 && clip.bounds.minX > 0 }, "")
             timeline.zoom(by: 3, anchorX: timeline.header + 20)
             check("zoom keeps following", await until { clip.bounds.maxX > self.timeline.x(p.currentTime) }, "")
-            let followed = clip.bounds.minX
-            if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 2400, wheel3: 0),
-               let wheel = NSEvent(cgEvent: event) {
-                timeline.scrollView?.scrollWheel(with: wheel)
-                // An event made here has no window. Apply its horizontal
-                // displacement if AppKit did not move the clip view.
-                if clip.bounds.minX == followed { clip.scroll(to: .zero) }
+            func scrollAway() {
+                let followed = clip.bounds.minX
+                if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 2400, wheel3: 0),
+                   let wheel = NSEvent(cgEvent: event) {
+                    timeline.scrollView?.scrollWheel(with: wheel)
+                    // An event made here has no window. Apply its horizontal
+                    // displacement if AppKit did not move the clip view.
+                    if clip.bounds.minX == followed { clip.scroll(to: .zero) }
+                }
             }
+            let followed = clip.bounds.minX
+            scrollAway()
             let scrolled = clip.bounds.minX
             try await Task.sleep(for: .milliseconds(200))
             check("a scroll by hand holds the page", p.isPlaying && clip.bounds.maxX < timeline.x(p.currentTime), "\(followed) → \(scrolled) → \(clip.bounds.minX)")
+            // No window tick sees the stopped player.
+            p.pause()
+            p.play()
+            check("a restart between ticks follows again", await until { p.isPlaying && clip.bounds.maxX > self.timeline.x(p.currentTime) }, "")
+            scrollAway()
             key(49, " ")
             check("Space stops", await rate(0), "")
             key(49, " ")
