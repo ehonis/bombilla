@@ -299,6 +299,29 @@ and the design that follows from it:
   one, frame capture and the paused player read those first frames from
   it, and the sound comes from the timeline as it is. Plain playback from
   0 s can still show other frames for those first few frames.
+- A jump can also leave any other frame wrong when the timeline holds open-GOP
+  video: AVFoundation asks the compositor once, with a track still on the frame
+  it showed before. Measured on macOS 27 with an overlay: one jump in three, a
+  step back by one frame two times in five, steps forward not in 1130 (but seen
+  in a clip at double speed). With a single track, and on macOS 26, only on the
+  jump after a leading frame: there 3 in 100 on a busy machine. Not seen with
+  the closed-GOP HEVC, H.264 and ProRes files tried.
+  On the files tried every decoded frame carried its own time, so the compositor
+  compares it with the start of the frame the file has for that moment
+  (`FrameTimes`, a sample cursor through the clip's speed and the file's edit
+  list; 10 to 30 µs on the Mac used). No frame rate can stand in for that: a file can
+  hold one frame for a second and the next for a thirtieth, and the picture left
+  from before can be one frame old. When they differ it tells the player
+  (`LateFrames`), and while paused the player draws again: 1 to 7 drawings until
+  the right frame came, a few milliseconds. After 24 late drawings of one
+  landing the picture is taken as it is. On the files tried that was a leading frame
+  in the middle of a clip (below), or a right picture with an odd date: the keyframe after
+  leading frames that were stepped through (one frame early), or a frame stepped to just after
+  the file's own edit list changes the speed. Waiting for the picture
+  before a seek returns (`seekingWaitsForVideoCompositionRendering`) does not help.
+- Not solved: a jump to a leading frame in the middle of a clip, on either
+  macOS, leaves the picture from before. Only those at a clip's start have a
+  still over them.
 
 ### Memory and disk
 

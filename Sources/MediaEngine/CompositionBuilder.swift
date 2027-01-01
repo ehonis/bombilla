@@ -21,6 +21,8 @@ public struct BuiltComposition: @unchecked Sendable {
     public let buildSeconds: Double
     /// The looks, covers and input colors the compositor reads at every frame (see `LiveTable`).
     public let live: LiveTable
+    /// Tells the player about pictures drawn from another moment's frame.
+    let late: LateFrames
     /// Stretches whose frames come out right only when decoded in order from
     /// `from` (the first frames of clips with a lead-in; see `DecodeStart`).
     /// Jumping straight into them can give another frame of the file.
@@ -124,7 +126,7 @@ public actor CompositionBuilder {
     private var hfSlices: [EntityID: [(start: Double, end: Double, track: AVAssetTrack?)]] = [:]
     /// Slice files by path. The asset is kept with its track: a track whose
     /// asset is released cannot be inserted (error -12780, measured).
-    private var sliceTracks: [String: (asset: AVURLAsset, track: AVAssetTrack)] = [:]
+    private var sliceTracks: [String: (asset: AVURLAsset, track: AVAssetTrack, segments: [AVAssetTrackSegment])] = [:]
     /// The ones the build going on asked for; the others are let go.
     private var slicesUsed: Set<String> = []
     /// Depth compositions in use and when their outline is lit.
@@ -225,6 +227,9 @@ public actor CompositionBuilder {
         }
         FrameSpace.stripDolbyVision(comp)
         let table = LiveTable(p, package: package)
+        let files = sources.values.compactMap { s in s.video.map { FrameTimes.File(asset: s.asset, track: $0, segments: s.segments) } }
+            + sliceTracks.values.map { FrameTimes.File(asset: $0.asset, track: $0.track, segments: $0.segments) }
+        let late = LateFrames(FrameTimes(comp, files: files))
         var videoComposition: AVMutableVideoComposition?
         if !visual.isEmpty, duration.ticks > 0 {
             let vc = AVMutableVideoComposition()
@@ -234,7 +239,7 @@ public actor CompositionBuilder {
             vc.colorPrimaries = hdrOut ? AVVideoColorPrimaries_ITU_R_2020 : AVVideoColorPrimaries_ITU_R_709_2
             vc.colorTransferFunction = hdrOut ? AVVideoTransferFunction_ITU_R_2100_HLG : AVVideoTransferFunction_ITU_R_709_2
             vc.colorYCbCrMatrix = hdrOut ? AVVideoYCbCrMatrix_ITU_R_2020 : AVVideoYCbCrMatrix_ITU_R_709_2
-            vc.instructions = instructions(visual, duration: duration, hdr: hdr, sdrPreview: sdrPreview, live: table, matte: matteSettings,
+            vc.instructions = instructions(visual, duration: duration, hdr: hdr, sdrPreview: sdrPreview, live: table, late: late, matte: matteSettings,
                                            halfFrame: Time(ticks: fps.frameDuration.ticks / 2))
             videoComposition = vc
         }
@@ -245,7 +250,7 @@ public actor CompositionBuilder {
         }
         var built = BuiltComposition(composition: comp.copy() as! AVComposition, videoComposition: videoComposition,
                                      audioMix: audioMix, duration: duration, frameRate: fps, hdr: hdr, sdrPreview: sdrPreview,
-                                     buildSeconds: Date().timeIntervalSince(t0), live: table)
+                                     buildSeconds: Date().timeIntervalSince(t0), live: table, late: late)
         built.inOrderOnly = visual.flatMap(\.inOrderOnly).sorted { $0.start < $1.start }
         for v in visual { if let m = v.matte { built.matteTracks[v.track.id] = m } }
         let unreachable = visual.flatMap(\.unreachable)
@@ -508,14 +513,14 @@ public actor CompositionBuilder {
         if let t = sliceTracks[url.path] { return t.track }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
-        sliceTracks[url.path] = (asset, track)
+        sliceTracks[url.path] = (asset, track, try await track.load(.segments))
         return track
     }
 
     /// One instruction per stretch of time in which the set of visible clips
     /// does not change.
     private func instructions(_ visual: [VisualTrack], duration: Time, hdr: Bool, sdrPreview: Bool, live: LiveTable,
-                              matte: UserSettings.MatteSettings, halfFrame: Time) -> [LayerInstruction] {
+                              late: LateFrames, matte: UserSettings.MatteSettings, halfFrame: Time) -> [LayerInstruction] {
         var cuts = Set<Int64>([0, duration.ticks])
         for v in visual {
             for c in v.track.clips { cuts.insert(c.start.ticks); cuts.insert(c.end.ticks) }
@@ -556,7 +561,7 @@ public actor CompositionBuilder {
                 entries.append(e)
             }
             out.append(LayerInstruction(timeRange: CMTimeRange(start: cm(Time(ticks: a)), duration: cm(Time(ticks: b - a))),
-                                        entries: entries, hdr: hdr, sdrPreview: sdrPreview, live: live))
+                                        entries: entries, hdr: hdr, sdrPreview: sdrPreview, live: live, late: late))
         }
         return out
     }

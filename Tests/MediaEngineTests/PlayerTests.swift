@@ -13,7 +13,7 @@ import Testing
 @Suite("Player", .serialized)
 @MainActor
 struct PlayerTests {
-    static let fixture = OpenGOPTests.fixture
+    nonisolated static let fixture = OpenGOPTests.fixture
     func f(_ n: Int) -> Time { Time(ticks: Int64(n) * 8000) }
 
     struct Rig {
@@ -68,8 +68,10 @@ struct PlayerTests {
         for _ in 0..<200 {
             var shownAt = CMTime.invalid
             // Only a picture made for this very frame counts, not one left from before.
+            // One that is to be drawn again (`LateFrames`) is replaced within
+            // milliseconds; the one the player settles on is never marked.
             if let pb = r.output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: &shownAt),
-               shownAt.isNumeric, abs(shownAt.seconds - want.seconds) < 0.5 / 30 {
+               shownAt.isNumeric, abs(shownAt.seconds - want.seconds) < 0.5 / 30, !LateFrames.isMarked(pb) {
                 CVPixelBufferLockBaseAddress(pb, .readOnly)
                 defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
                 let row = CVPixelBufferGetBytesPerRow(pb)
@@ -116,6 +118,233 @@ struct PlayerTests {
         }
         #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
         #expect(stills > 0 && stills < frames.count / 2, "most frames come straight from the player")
+        try await r.editor.closeProject()
+    }
+
+    /// An overlay over the main track: on macOS 27 one jump in three drew a
+    /// track from the frame it showed before, and left it (#29).
+    @Test(.timeLimit(.minutes(2))) func seeksWithAnOverlayLandOnTheirFrame() async throws {
+        let r = try await rig()
+        try await r.session.apply([AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "src", start: f(0), sourceStart: f(100), sourceDuration: f(53), id: "o")])
+        await r.player.rebuild()
+        // Leading frames inside a clip (29 to 31 of every 32) never come out of a jump, on any macOS.
+        let frames = (0..<53).filter { (100 + $0) % 32 < 29 && r.player.built?.inOrderStart(at: f($0)) == nil }
+        var g = SplitMix64Player(29)
+        var wrong: [String] = []
+        for _ in 0..<120 {
+            let n = frames.randomElement(using: &g)!
+            await r.player.seek(f(n))
+            let got = try await shown(r, at: f(n))
+            if got != n { wrong.append("frame \(n): shows source \(got.map(String.init) ?? "nothing"), should be \(n)") }
+        }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        try await r.editor.closeProject()
+    }
+
+    /// Jumps `before` → `leading` → the frame looked at. A jump onto a leading
+    /// frame inside a clip leaves the picture from before (#44), so that one is
+    /// not asserted; the jump after it must not keep that picture.
+    func wrongAfterLeadingFrames(_ r: Rig, _ jumps: [(before: Int, leading: Int, n: Int)], resting: Int = 0, source: (Int) -> Int) async throws -> [String] {
+        var wrong: [String] = []
+        for i in 0..<jumps.count * 4 {
+            let (before, leading, n) = jumps[i % jumps.count]
+            await r.player.seek(f(before))
+            _ = try await shown(r, at: f(before))
+            await r.player.seek(f(leading))
+            if resting > 0 { try await Task.sleep(for: .milliseconds(resting)) }
+            await r.player.seek(f(n))
+            let got = try await shown(r, at: f(n))
+            if got != source(n) { wrong.append("\(before) → \(leading) → \(n): shows source \(got.map(String.init) ?? "nothing"), should be \(source(n))") }
+        }
+        return wrong
+    }
+
+    /// Here the picture from before is only one frame old.
+    @Test(.timeLimit(.minutes(1))) func theJumpAfterALeadingFrameLandsOnItsFrame() async throws {
+        let r = try await rig()
+        try await r.session.apply([AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "src", start: f(0), sourceStart: f(100), sourceDuration: f(53), id: "o")])
+        await r.player.rebuild()
+        let wrong = try await wrongAfterLeadingFrames(r, [(18, 25, 19), (22, 26, 23), (20, 27, 21)], resting: 150) { $0 }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        try await r.editor.closeProject()
+    }
+
+    /// A single track does it too, going on at once into another clip.
+    @Test(.timeLimit(.minutes(1))) func theJumpAfterALeadingFrameLandsInAnotherClip() async throws {
+        let r = try await rig()
+        let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
+        let clips: [(at: Int, source: Int, frames: Int)] = [(0, 5, 20), (20, 100, 24), (44, 34, 30), (74, 70, 20)]
+        var cmds: [any EditorCommand] = [RemoveClips(ids: Self.layout.map { EntityID($0.id) })]
+        for (i, c) in clips.enumerated() {
+            cmds.append(AddClip(track: main, asset: "src", start: f(c.at), sourceStart: f(c.source), sourceDuration: f(c.frames), id: EntityID("x\(i)")))
+        }
+        try await r.session.apply(cmds)
+        await r.player.rebuild()
+        #expect(r.player.built?.composition.tracks(withMediaType: .video).count == 1)
+        let wrong = try await wrongAfterLeadingFrames(r, [(35, 73, 45), (16, 71, 32), (67, 71, 20), (41, 72, 30)]) { n in
+            let c = clips.last { $0.at <= n }!
+            return (c.source + n - c.at) % 100
+        }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        try await r.editor.closeProject()
+    }
+
+    /// The numbered fixture with one second per frame from frame 100 on, so its
+    /// average rate says nothing about the part in use. Made from it with ffmpeg
+    /// -c copy -bsf:v "setts=pts=PTS+max(0\,PTS-51200)*29:dts=DTS+max(0\,DTS-51200)*29:duration=if(gte(DTS\,51200)\,15360\,512)"
+    nonisolated static let slowTail = fixture.deletingLastPathComponent().appendingPathComponent("opengop_slow_tail.mov")
+
+    @Test(.timeLimit(.minutes(1))) func aSlowPartElsewhereInTheFileHidesNoOldFrame() async throws {
+        let r = try await rig()
+        let info = try await AVMediaProber().probe(Self.slowTail)
+        let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
+        try await r.session.apply([RemoveClips(ids: Self.layout.map { EntityID($0.id) }),
+                                   AddMedia(assets: [MediaAsset(id: "slow", path: Self.slowTail.path, name: "slow", fingerprint: "slow", info: info)]),
+                                   AddClip(track: main, asset: "slow", start: f(0), sourceStart: f(0), sourceDuration: f(60), id: "m"),
+                                   AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "slow", start: f(0), sourceStart: f(36), sourceDuration: f(60), id: "o")])
+        await r.player.rebuild()
+        var wrong: [String] = []
+        let jumps: [Int] = [21, 33, 3, 33, 23, 34, 3, 34]
+        for i in 0..<jumps.count * 3 {
+            let n = jumps[i % jumps.count]
+            await r.player.seek(f(n))
+            let got = try await shown(r, at: f(n))
+            if got != 36 + n { wrong.append("frame \(n): shows source \(got.map(String.init) ?? "nothing"), should be \(36 + n)") }
+        }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        try await r.editor.closeProject()
+    }
+
+    /// The numbered fixture with another edit list, as QuickTime writes it for a
+    /// movie cut or slowed down without encoding: same samples. Each edit lasts
+    /// `ms` (in units of 1/`scale` s) and plays from `frame` on (nil: nothing) at `speed`.
+    nonisolated static func fixture(edits: [(ms: Int, frame: Double?, speed: Double)], scale: Int = 1000) throws -> URL {
+        var d = try Data(contentsOf: fixture)
+        func at(_ box: String) throws -> Int { try #require(d.range(of: Data(box.utf8))).lowerBound }
+        func bytes(_ v: Int) -> Data { withUnsafeBytes(of: UInt32(truncatingIfNeeded: v).bigEndian) { Data($0) } }
+        func put(_ v: Int, _ i: Int) { d.replaceSubrange(i..<i + 4, with: bytes(v)) }
+        for box in ["moov", "trak", "edts", "elst"] {
+            let i = try at(box) - 4
+            put(d[i..<i + 4].reduce(0) { $0 << 8 | Int($1) } + 12 * (edits.count - 1), i)
+        }
+        let ms: Int = edits.reduce(0) { $0 + $1.ms }
+        put(scale, try at("mvhd") + 16)
+        put(ms, try at("mvhd") + 20)
+        put(ms, try at("tkhd") + 24)
+        let list = try at("elst") + 8
+        // A frame is 512 long, and the first one is at 1024.
+        let entries: [Data] = edits.map { e in
+            bytes(e.ms) + bytes(e.frame.map { 1024 + Int($0 * 512) } ?? -1) + bytes(Int(e.speed * 65536))
+        }
+        d.replaceSubrange(list..<list + 16, with: bytes(edits.count) + entries.joined())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-edits-\(UUID().uuidString).mov")
+        try d.write(to: url)
+        return url
+    }
+
+    nonisolated static func fixture(playing rate: Double) throws -> URL {
+        try fixture(edits: [(ms: rate < 1 ? 8000 : Int(8000 / rate), frame: 0, speed: rate)])
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [0.5, 2]) func aFileWithASpeedOfItsOwnHidesNoOldFrame(rate: Double) async throws {
+        let file = try Self.fixture(playing: rate)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let r = try await rig()
+        let info = try await AVMediaProber().probe(file)
+        let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
+        try await r.session.apply([RemoveClips(ids: Self.layout.map { EntityID($0.id) }),
+                                   AddMedia(assets: [MediaAsset(id: "own", path: file.path, name: "own", fingerprint: "own", info: info)]),
+                                   AddClip(track: main, asset: "own", start: f(0), sourceStart: f(0), sourceDuration: f(60), id: "m"),
+                                   AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "own", start: f(0), sourceStart: f(36), sourceDuration: f(60), id: "o")])
+        await r.player.rebuild()
+        var wrong: [String] = []
+        let jumps: [Int] = [21, 33, 40, 33, 21, 33, 3, 33]
+        for i in 0..<jumps.count * 3 {
+            let n = jumps[i % jumps.count]
+            await r.player.seek(f(n))
+            let got = try await shown(r, at: f(n))
+            let want = Int(Double(36 + n) * rate) % 100
+            if got != want { wrong.append("frame \(n): shows source \(got.map(String.init) ?? "nothing"), should be \(want)") }
+        }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        try await r.editor.closeProject()
+    }
+
+    /// Source 58.75 starts an edit of the file at half speed on frame 19. The
+    /// picture left from 18, the edit before, is one frame old there.
+    @Test(.timeLimit(.minutes(1))) func anEditOfTheFileThatBeginsInsideAFrameHidesNoOldFrame() async throws {
+        let file = try Self.fixture(edits: [(1833, 0, 1), (5000, 58.75, 0.5)])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let r = try await rig()
+        let info = try await AVMediaProber().probe(file)
+        let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
+        try await r.session.apply([RemoveClips(ids: Self.layout.map { EntityID($0.id) }),
+                                   AddMedia(assets: [MediaAsset(id: "own", path: file.path, name: "own", fingerprint: "own", info: info)]),
+                                   AddClip(track: main, asset: "own", start: f(0), sourceStart: f(0), sourceDuration: f(60), id: "m"),
+                                   AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "own", start: f(0), sourceStart: f(36), sourceDuration: f(60), id: "o")])
+        await r.player.rebuild()
+        let wrong = try await wrongAfterLeadingFrames(r, [(18, 25, 19)], resting: 150) { _ in 58 }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        try await r.editor.closeProject()
+    }
+
+    /// A notice still on its way when its composition is replaced draws nothing.
+    @Test(.timeLimit(.minutes(1))) func aNoticeFromAReplacedCompositionIsIgnored() async throws {
+        let r = try await rig()
+        await r.player.seek(f(20))
+        let old = try #require(r.player.built)
+        try await r.session.apply([SlipClip(id: "b", by: f(1))])
+        await r.player.rebuild()
+        let now = try #require(r.player.built)
+        #expect(now.late !== old.late)
+        _ = try await shown(r, at: f(20))
+        func drawsAgain(after notice: LateFrames) async throws -> Bool {
+            let t = try #require(r.player.player.currentItem).currentTime()
+            _ = r.output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil)
+            notice.drew(f(20))
+            for _ in 0..<30 {
+                try await Task.sleep(for: .milliseconds(10))
+                if r.output.hasNewPixelBuffer(forItemTime: t) { return true }
+            }
+            return false
+        }
+        let fromOld = try await drawsAgain(after: old.late), fromNow = try await drawsAgain(after: now.late)
+        #expect(!fromOld)
+        #expect(fromNow, "the same notice from the composition on screen does")
+        try await r.editor.closeProject()
+    }
+
+    /// Frame 35 is drawn until the player gives up on it, then a slip edit puts
+    /// an ordinary frame there. Every later return to it starts afresh.
+    @Test(.timeLimit(.minutes(1))) func aFrameGivenUpOnIsRepairedAfterAnEdit() async throws {
+        let r = try await rig()
+        try await r.session.apply([AddTrack(kind: .overlay, id: "over"),
+                                   AddClip(track: "over", asset: "src", start: f(0), sourceStart: f(26), sourceDuration: f(53), id: "o")])
+        await r.player.rebuild()
+        await r.player.seek(f(18))
+        _ = try await shown(r, at: f(18))
+        await r.player.seek(f(35))   // source 61, a leading frame
+        try await Task.sleep(for: .milliseconds(400))
+        try await r.session.apply([SlipClip(id: "o", by: f(74))])
+        await r.player.rebuild()
+        var wrong: [String] = []
+        for i in 0..<12 {
+            r.player.setLoop(TimeRange(start: f(20), duration: f(8)))
+            r.player.play()
+            try await Task.sleep(for: .milliseconds(65))
+            r.player.pause()
+            r.player.setLoop(nil)
+            try await Task.sleep(for: .milliseconds(70))
+            await r.player.seek(f(35))
+            let got = try await shown(r, at: f(35))
+            if got != 35 { wrong.append("return \(i): shows source \(got.map(String.init) ?? "nothing")") }
+        }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
         try await r.editor.closeProject()
     }
 
