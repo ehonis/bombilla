@@ -28,8 +28,13 @@ struct Clipboard {
 struct Pasted {
     var clips: Set<EntityID>
     var from: Time, to: Time
-    /// The clips are in the project.
-    var there = true
+}
+
+extension HistoryRecord {
+    /// The clips its pastes made, by the ids they got.
+    var pasted: Set<EntityID> {
+        Set((commands ?? []).filter { $0.name == PasteClips.name }.flatMap { $0.args["clips"]?.arrayValue ?? [] }.compactMap { $0["clip"]?["id"]?.stringValue.map { EntityID($0) } })
+    }
 }
 
 extension MainWindowController {
@@ -190,17 +195,21 @@ extension MainWindowController {
     }
 
     /// After an undo or a redo of a paste the playhead is where it was then,
-    /// unless it was moved in between.
+    /// unless it was moved in between. Of that very step: its clips also come and
+    /// go with other ones, as when a deletion or a change of version is undone.
     func followPastes(in session: EditorSession) async {
-        guard !pastes.isEmpty else { return }
-        let op = await session.history(limit: 1).last?.op
-        guard let p = project else { return }
-        let clips = Set(p.tracks.flatMap { $0.clips.map(\.id) })
-        for i in pastes.indices.reversed() where pastes[i].there != pastes[i].clips.isSubset(of: clips) {
-            pastes[i].there.toggle()
-            let (was, to) = pastes[i].there ? (pastes[i].from, pastes[i].to) : (pastes[i].to, pastes[i].from)
+        let id = session.instanceID
+        guard !pastes.isEmpty, let last = followed, last.session == id else { followed = (id, revision); return }
+        // All since the last look: two quick undos can arrive as one change.
+        let news = await session.history(since: last.revision, limit: .max)
+        // Another look may have come first, and what is newer than the project here waits for the next.
+        guard let p = project, let since = followed, since.session == id else { return }
+        for step in news where step.revision > since.revision && step.revision <= revision {
+            followed = (id, step.revision)
+            guard step.op != .apply, case let made = step.pasted, let paste = pastes.last(where: { $0.clips.isSubset(of: made) }) else { continue }
+            let (was, to) = step.op == .redo ? (paste.from, paste.to) : (paste.to, paste.from)
             // A film that got shorter has pulled it back to its end already.
-            guard op == .undo || op == .redo, !runtime.player.isPlaying, playhead == was || playhead == Time.min(was, p.duration) else { continue }
+            guard !runtime.player.isPlaying, playhead == was || playhead == Time.min(was, p.duration) else { continue }
             timeline.go(to: to)
         }
     }

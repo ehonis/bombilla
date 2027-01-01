@@ -150,20 +150,75 @@ extension MainWindowController {
         _ = await back(to: start)
 
         // No steps that change nothing, and no clips that are gone.
-        if let p = timeline.soundPoint(b, nil) {
+        for gain in [0, -0.4, 0.24] {
+            if gain != 0 { _ = try await call("clip.setAudio", ["ids": .array([.string(b.raw)]), "gainDB": .number(gain)]) }
+            _ = await until { self.clip(self.timeline.project, b)?.gainDB == gain }
+            guard let p = timeline.soundPoint(b, nil) else { check("a volume line to take", false, ""); continue }
             let r = await steps(), d = HandDrag(self, at: p)
             d.go(by: 0, 20)
             d.go(by: 0, -20)
             d.letGo()
             try? await Task.sleep(nanoseconds: 250_000_000)
-            check("a volume line put back makes no step", await steps() == r, "")
+            let now = clip(await currentProject(), b)?.gainDB
+            check("a volume line at \(gain) dB put back makes no step", await steps() == r && now == gain, "\(now ?? -99)")
         }
+        _ = await back(to: start, 2)
         let d = HandDrag(self, at: NSPoint(x: timeline.xPosition(s(3)), y: point(0, main).y + 60))
         d.go(point(5, main))
         _ = try await call("clip.remove", ["ids": .array([.string(b.raw)])])
         _ = await until { self.clip(self.timeline.project, b) == nil }
         d.letGo()
         check("a box picks only clips that are still there", !timeline.selection.contains(b), "\(timeline.selection.count)")
+        _ = await back(to: start)
+        try await testLostFile(asset: asset, start, main, over, hover: { hover(point($0, $1)) }, check)
+    }
+
+    /// The blade over clips whose file is gone: the film as the player has it
+    /// without them, and past the end of that no picture, never one of another clip.
+    private func testLostFile(asset: EntityID, _ start: Project, _ main: EntityID, _ over: EntityID, hover: (Double, EntityID) -> Void, _ check: (String, Bool, String) -> Void) async throws {
+        let fm = FileManager.default, file = fm.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).mov"), away = file.appendingPathExtension("away")
+        defer { for u in [file, away] { try? fm.removeItem(at: u) } }
+        try fm.copyItem(atPath: try start.asset(asset).path, toPath: file.path)
+        try fm.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        let from = await steps()
+        guard let own = try await call("media.import", ["paths": .array([.string(file.path)])])["added"]?.arrayValue?.first?["id"]?.stringValue.map({ EntityID($0) }) else { return check("a file to lose", false, "") }
+        // Over the film, in the middle of it, and at its end.
+        for (a, track, at, length) in [(own, over, 8.0, 2.0), (own, main, 12, 3), (asset, main, 15, 2), (own, main, 17, 3)] {
+            _ = try await call("clip.add", ["asset": .string(a.raw), "track": .string(track.raw), "start": .number(at), "sourceStart": .number(8), "sourceDuration": .number(length)])
+        }
+        guard let whole = await currentProject() else { return }
+        var rest = whole
+        for i in rest.tracks.indices { rest.tracks[i].clips.removeAll { $0.asset == own } }
+        func film(_ p: Project, _ t: Double) async -> CGImage? {
+            guard let built = try? await runtime.media.composition(for: p, preview: runtime.player.previewMode) else { return nil }
+            return try? await FrameCapture.timelineFrame(built, at: s(t), maxWidth: 320)
+        }
+        func settled() async -> Bool { await until { self.timeline.project?.tracks == whole.tracks && self.timeline.playhead == .zero } }
+        _ = try await call("player.seek", ["time": .number(0)])
+        _ = await settled()
+        timeline.tool = .blade
+        // What it has open it goes on reading.
+        try fm.moveItem(at: file, to: away)
+        await runtime.player.reopen()
+        check("the film goes on without a lost file", runtime.player.duration == s(17) && runtime.player.lastError != nil, "\(runtime.player.duration.seconds)")
+        // From the dark title, and from a picture to the empty place.
+        for (name, track, t, last) in [("over the film", over, 9.0, 3.0), ("in the middle of it", main, 13.5, 5)] {
+            let other = await film(rest, last), want = await film(rest, t)
+            hover(last, main)
+            _ = await until { Self.difference(self.playerView.stillImage, other) < 2 }
+            hover(t, track)
+            let shown = await until { Self.difference(self.playerView.stillImage, want) < 2 }
+            check("the blade over a lost clip \(name) shows the film without it", shown && want != nil && Self.difference(want, other) > 4, "off by \(Self.difference(playerView.stillImage, want))")
+        }
+        hover(18.5, main)
+        let clear = await until(1.5) { self.playerView.stillImage == nil }
+        check("the blade over a lost clip at the end: the player's picture, and the line stays", clear && !previewShown && timeline.aim?.time == s(18.5) && runtime.player.currentTime == .zero, "covered \(playerView.stillImage != nil), line at \(timeline.aim?.time.seconds ?? -1)")
+        try fm.moveItem(at: away, to: file)
+        await runtime.player.reopen()
+        let want = await film(whole, 18.5)
+        check("  and its frame once the file is back", await until { want != nil && Self.difference(self.playerView.stillImage, want) < 2 }, "off by \(Self.difference(playerView.stillImage, want))")
+        timeline.mouseExited(with: mouse(.mouseMoved, .zero))
+        while await steps() > from, await currentProject()?.media.contains(where: { $0.id == own }) == true { _ = try await call("history.undo", [:]) }
         _ = await back(to: start)
     }
 
@@ -184,7 +239,7 @@ extension MainWindowController {
         _ = await until { self.timeline.project?.tracks == start.tracks }
         func seek(_ t: Double) async throws {
             // An undo before it takes the playhead along, and that must be over: the last seek wins.
-            _ = await until(1) { self.timeline.pendingSeek == nil && self.pastes.allSatisfy { !$0.there } }
+            _ = await until(1) { await self.steps() == self.followed?.revision && self.timeline.pendingSeek == nil }
             _ = try await call("player.seek", ["time": .number(t)])
             _ = await until { self.runtime.player.currentTime == s(t) && self.timeline.playhead == s(t) }
         }
@@ -237,6 +292,44 @@ extension MainWindowController {
         let p = await currentProject(), row = new(p, over)
         check("⌘D goes on from its copies, and the playhead stays", row.count == 3 && isRow(row) && row.first?.start == s(5) && timeline.playhead == s(1), told(p))
         _ = await back(to: start, 3)
+
+        // Other steps that bring its clips back or take them away are no undo of a paste.
+        func settled() async { _ = await until { await self.steps() == self.followed?.revision && self.timeline.pendingSeek == nil } }
+        for (name, t) in [("an agent's deletion", 4.0), ("a change of version", 4), ("a deletion at the end", 12)] {
+            let other = name.contains("version")
+            if other { _ = try await call("version.add", ["name": .string("Other")]) }
+            timeline.select([b])
+            copy(nil)
+            try await seek(t)
+            paste(nil)
+            _ = await until { new(self.timeline.project, main).count == 1 && self.timeline.playhead == new(self.timeline.project, main).last?.end }
+            await settled()
+            let to = timeline.playhead
+            if other, let first = project?.versions.first(where: { $0.id != project?.version }) { _ = try await call("version.switch", ["id": .string(first.id.raw)]) } else {
+                try await EditContext.$current.withValue(EditContext(author: Author(kind: .agent, name: "Test", id: "uitest"))) {
+                    _ = try await call("clip.remove", ["ids": .array(new(await currentProject(), main).map { .string($0.id.raw) })])
+                }
+            }
+            _ = await until { new(self.timeline.project, main).isEmpty }
+            await settled()
+            // At the end the film itself has taken it back there.
+            if t < 12 { try await seek(t) }
+            var heads = [timeline.playhead.seconds]
+            for (tool, n) in [("history.undo", 1), ("history.redo", 0), ("history.undo", 1)] {
+                _ = try await call(tool, [:])
+                _ = await until { new(self.timeline.project, main).count == n }
+                await settled()
+                heads.append(timeline.playhead.seconds)
+            }
+            check("undo and redo of \(name) leave the playhead", heads == [t, t, t, t] && to > s(t), "\(heads)")
+            _ = try await call("player.seek", ["time": .number(to.seconds)])
+            _ = await until { self.timeline.playhead == to && self.runtime.player.currentTime == to }
+            _ = handleKey("cmd+z")
+            check("  and undoing the paste itself takes it back", await until { new(self.timeline.project, main).isEmpty && self.timeline.playhead == s(t) }, "\(timeline.playhead.seconds)")
+            await settled()
+            if other { _ = handleKey("cmd+z") }
+            _ = await back(to: start)
+        }
 
         // A failed edit fails the tool.
         timeline.select([o])

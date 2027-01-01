@@ -25,9 +25,13 @@ final class FilmStill {
                 self.wanted = nil
                 let image = await self.frame(t)
                 if Task.isCancelled { return }
-                // One that cannot be made leaves the player's own picture, not the last one.
-                self.owner.playerView.showStill(image)
-                self.owner.previewShown = true
+                if let image {
+                    self.owner.playerView.showStill(image)
+                    self.owner.previewShown = true
+                } else {
+                    // None to be had: the player's own picture, not the last one.
+                    self.owner.uncover()
+                }
             }
             if !Task.isCancelled { self?.task = nil }
         }
@@ -35,8 +39,10 @@ final class FilmStill {
 
     private func frame(_ t: Time) async -> CGImage? {
         guard let built = owner.runtime.player.built else { return nil }
-        let last = built.duration - built.frameRate.frameDuration, width = owner.playerView.bounds.width * (owner.window?.backingScaleFactor ?? 2)
-        return try? await FrameCapture.timelineFrame(built, at: Time.max(.zero, Time.min(t, last)), maxWidth: max(320, min(Int(width), 1280)))
+        let width = owner.playerView.bounds.width * (owner.window?.backingScaleFactor ?? 2)
+        // Past its end there is none: the film ends early while the file of its
+        // last clip is missing, and its last frame is one of another clip.
+        return try? await FrameCapture.timelineFrame(built, at: t, maxWidth: max(320, min(Int(width), 1280)))
     }
 
     /// The film was built again: the same place in the new one.

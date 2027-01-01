@@ -997,8 +997,10 @@ window, or when the person allowed it.
   The keys of the blade, of ⌘B and of cut, paste and duplicate count only in Edit.
 - **Under the blade the picture is the film at that frame** (`FilmStill`), titles,
   pictures and grade included, read from the composition the player already has.
-  Trimming shows the clip alone, because there the frame sought is the clip's
-  own. Nothing lies over the picture while the film runs: whatever was shown or
+  Clips whose file is missing are not in it: over one the blade shows the film
+  without it, and past the end of what is left the player's picture stays, never
+  a frame of another clip. Trimming shows the clip alone, because there the frame
+  sought is the clip's own. Nothing lies over the picture while the film runs: whatever was shown or
   on its way when it started is dropped.
 - ⌘B cuts the selected clips under the playhead, else the clip under it on the
   main track, and says why when it cuts nothing (`Blade.atPlayhead`).
@@ -1023,7 +1025,8 @@ window, or when the person allowed it.
   before 0 s, or move what lies before the playhead, the next place that works is
   taken, at the latest after the end. Undoing a paste takes the playhead back to
   where that paste was made and redoing it goes on again, unless it was moved in
-  between. While the film plays it is left alone. Duplicate leaves the playhead
+  between. The history says which step it was: undoing a deletion or a change of
+  version also brings pasted clips back, and leaves the playhead alone. While the film plays it is left alone. Duplicate leaves the playhead
   and goes on from the copies, which are selected.
 - Volume and fades are shaped on the clip: a line over the sound, a handle at
   each end, both through `clip.setAudio`. They show on the clip under the mouse

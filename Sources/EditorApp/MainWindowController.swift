@@ -338,6 +338,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var clipboard: Clipboard?
     /// Pastes that moved the playhead, and the edit by key that runs now: the next one waits for it.
     var pastes: [Pasted] = [], turn: Task<Void, Never>?
+    /// Up to where `followPastes` has looked through the history.
+    var followed: (session: UUID, revision: Int)?
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = {
         var all = appTools() + timelineTools() + editTools() + [perfTool()]
@@ -763,17 +765,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         previewEnds = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard let self, !Task.isCancelled, self.previewShown, self.previewTask == nil, self.edgeTask == nil, self.filmStill.time == nil else { return }
-            self.previewShown = false
-            self.stillFor = nil
-            // On a frame the player cannot show, the preview still stays
-            // until the exact still is made again; elsewhere the player shows it.
-            let t = self.runtime.player.currentTime
-            if let b = self.runtime.player.built, b.inOrderStart(at: t) != nil || b.prerolled(at: t) != nil {
-                self.stillShownAt = t
-            } else {
-                self.stillShownAt = nil
-                self.playerView.showStill(nil)
-            }
+            self.uncover()
+        }
+    }
+
+    /// Takes a preview away from over the player.
+    func uncover() {
+        guard previewShown else { return }
+        previewShown = false
+        stillFor = nil
+        // On a frame the player cannot show, the preview still stays
+        // until the exact still is made again; elsewhere the player shows it.
+        let t = runtime.player.currentTime
+        if let b = runtime.player.built, b.inOrderStart(at: t) != nil || b.prerolled(at: t) != nil {
+            stillShownAt = t
+        } else {
+            stillShownAt = nil
+            playerView.showStill(nil)
         }
     }
 

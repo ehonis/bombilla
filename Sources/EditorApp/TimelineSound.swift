@@ -75,8 +75,8 @@ extension TimelineView {
         guard let c = clip(id) else { return nil }
         let fader = VolumeFader.standard.covering(c.gainDB), up = Double(downPoint.y - dragPoint.y) / Self.travel
         var gain = fader.gain(at: max(0, fader.position(of: c.gainDB) + up))
-        // As recorded is easy to find again.
-        if snaps, abs(gain) < 0.6 { gain = 0 }
+        // As recorded is easy to find again; where it was taken it is what it was.
+        if up == 0 { gain = c.gainDB } else if snaps, abs(gain) < 0.6 { gain = 0 }
         var out = Plan(project: p, clips: [id])
         let all = voices(id, p)
         // Back where it was, or not a tenth further: no step.
