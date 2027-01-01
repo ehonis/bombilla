@@ -66,11 +66,13 @@ extension MainWindowController {
         }
         /// Whether the drag was seen, and the player then went back to the project.
         func over(_ what: String, _ seen: Bool, _ before: Int) async {
-            let back = await until { table() == stored && !self.previewShown }
+            let back = await until { table() == stored }
             await pause(0.5)
-            let same = await playerPicture() == picture, n = await steps() - before
-            check("\(what): the player shows the project again", seen && back && same && n == 0 && table() == stored && !previewShown,
-                  "seen \(seen), values back \(back), picture the same \(same), \(n) steps")
+            // A still of the stored picture may lie over the player until it has drawn its own; on a slow Mac that takes longer.
+            let ended = await until { !self.previewShown }
+            let same = await playerPicture() == picture, n = await steps() - before, stays = table() == stored
+            check("\(what): the player shows the project again", seen && back && stays && ended && same && n == 0,
+                  "seen \(seen), values back \(back) and stay \(stays), preview over \(ended), picture the same \(same), \(n) steps")
         }
 
         var before = await steps()
@@ -146,9 +148,10 @@ extension MainWindowController {
             if table() == stored { flashes += 1 }
             try? await Task.sleep(nanoseconds: 500_000)
         }
+        let ended = await until { !self.previewShown }
         let n = await steps() - before, changed = await playerPicture() != picture
-        check("a color that is set does not flash the old picture", seen && flashes == 0 && n == 1 && changed && table() != stored && !previewShown,
-              "seen \(seen), old values seen \(flashes) times, \(n) steps, picture changed \(changed), as dragged \(table() == dragged)")
+        check("a color that is set does not flash the old picture", seen && flashes == 0 && n == 1 && changed && table() != stored && ended,
+              "seen \(seen), preview over \(ended), old values seen \(flashes) times, \(n) steps, picture changed \(changed), as dragged \(table() == dragged)")
         _ = try await call("look.remove", ["id": .string(id.raw)])
     }
 
