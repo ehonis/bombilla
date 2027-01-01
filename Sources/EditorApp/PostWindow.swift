@@ -106,7 +106,7 @@ final class PostModel {
         while !Task.isCancelled {
             if book.stamp != stamp { reload(); accounts.reload() }
             if showsQueue { await readQueue() }
-            look()
+            await look()
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
     }
@@ -125,7 +125,7 @@ final class PostModel {
     }
 
     /// What is in full before the person: the sheet, or the open draft as it is on disk.
-    private func look() {
+    private func look() async {
         let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
         let any = CGEventType(rawValue: ~0)!, sight = self.sight(), page = confirming?.id ?? draft?.id ?? ""
         // Sample the marked content and its clip together with the outer window.
@@ -139,11 +139,23 @@ final class PostModel {
         lastInSight = inSight
         let whole = read.isSuperset(of: [Edge(page: page, end: false), Edge(page: page, end: true)])
         onlooker.look(at: there.filter(accounts.letsAgents), inFront: front, inFull: whole, changed: changed, input: Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)))
-        let say: String? = draft.flatMap { d in
-            guard accounts.letsAgents(d), !d.parts.contains(where: posts.sent) else { return nil }
-            if d == saved, onlooker.has(d) { return "Reviewed. An agent may post this when you ask." }
-            if sight.hindrance == .offScreen, !accounts.letsUnseen(d) { return "Move the whole window onto the screen to let your agent post this on request." }
-            return whole || accounts.letsUnseen(d) ? nil : "Read to the end to let your agent post this on request."
+        var say: String?
+        if let d = draft, accounts.letsAgents(d), !d.parts.contains(where: posts.sent) {
+            if d == saved, onlooker.has(d) {
+                say = try? await MediaReads.files.run {
+                    for part in d.parts where !part.file.isEmpty {
+                        guard let mark = try? VideoFile.mark(URL(fileURLWithPath: part.file)) else {
+                            return "Video unavailable. Reconnect its drive and reopen the draft."
+                        }
+                        if mark != part.fingerprint { return "Reopen this draft to review the current video." }
+                    }
+                    return "Reviewed. An agent may post this when you ask."
+                }
+                guard d == draft, !Task.isCancelled else { return }
+            } else if !accounts.letsUnseen(d) {
+                if sight.hindrance == .offScreen { say = "Move the whole window onto the screen to let your agent post this on request." }
+                else if !whole { say = "Read to the end to let your agent post this on request." }
+            }
         }
         if say != forAgents { forAgents = say }
     }
@@ -263,7 +275,8 @@ final class PostModel {
                 include(f)
             } catch {
                 guard draft?.id == id else { return }
-                problem = ShareProblem("Can’t read the video. Choose another file or reconnect its drive.", error)
+                let remedy = choose ? "Choose another file or reconnect its drive." : "Reconnect its drive and reopen the draft."
+                problem = ShareProblem("Can’t read the video. \(remedy)", error)
             }
         }
         if draft?.id == id {
@@ -1002,7 +1015,7 @@ private struct ConfirmView: View {
                 ForEach(sight.rows, id: \.part.id) { row in
                     HStack(spacing: 8) {
                         Text(row.file.kind(row.part.platform)).fontWeight(.medium).fixedSize()
-                        Text(row.account).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(row.account).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                         Text(row.part.audience).foregroundStyle(row.part.audienceColor).fixedSize()
                     }
                     .lineLimit(1)
