@@ -376,10 +376,21 @@ extension MainWindowController {
         }
 
         go(to: .footage)
-        defer { go(to: .edit); timeline.markedRange = range }
-        let grid = footagePlace.card.browser.grid
-        window?.contentView?.layoutSubtreeIfNeeded()
-        guard let file = grid.tiles.values.first(where: { $0.item.id == id }) else { return check("A file to mark before Return", false, "") }
+        let browser = footagePlace.card.browser, grid = browser.grid
+        defer { browser.showAll(); go(to: .edit); timeline.markedRange = range }
+        // Only the visible rows have tiles. Bring this file to the first row
+        // even on a small screen, then wait for its picture to have a size.
+        browser.search.stringValue = tile.item.name
+        browser.changed()
+        func visibleFile() -> FootageTile? {
+            grid.tiles.values.first { $0.item.id == id && $0.window != nil && !$0.bounds.isEmpty && !$0.picture.isEmpty }
+        }
+        _ = await front(window)
+        let ready = await until {
+            self.window?.contentView?.layoutSubtreeIfNeeded()
+            return visibleFile() != nil
+        }
+        guard ready, let file = visibleFile() else { return check("A file to mark before Return", false, "\(grid.items.count) files, \(grid.tiles.count) tiles") }
         mediaPanel.select([id])
         window?.makeFirstResponder(grid)
         timeline.markedRange = nil
