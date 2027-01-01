@@ -18,6 +18,9 @@ extension Hovering {
 /// for one on a row that is lit.
 final class SoftButton: NSButton, Hovering {
     enum Look { case main, plain, bare, onLit }
+    var allowsTab = false
+    override var acceptsFirstResponder: Bool { allowsTab ? isEnabled : super.acceptsFirstResponder }
+    override var canBecomeKeyView: Bool { allowsTab ? isEnabled && !isHiddenOrHasHiddenAncestor : super.canBecomeKeyView }
     var look = Look.plain { didSet { restyle() } }
     /// 0…1 while the thing it started runs: the button fills.
     var progress: Double? { didSet { if progress != oldValue { needsDisplay = true } } }

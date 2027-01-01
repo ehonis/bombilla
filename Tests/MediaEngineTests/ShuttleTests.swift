@@ -34,19 +34,22 @@ extension PlayerTests {
                                    AddClip(track: "over", asset: "src", start: .zero, sourceStart: f(100), sourceDuration: f(53), id: "o")])
         await r.player.follow()
         r.player.player.currentItem?.add(r.output)
-        for _ in 0..<6 {
-            await r.player.seek(f(35))
-            r.player.setLoop(TimeRange(start: f(20), duration: f(8)))
-            r.player.play()
-            try await Task.sleep(for: .milliseconds(65))
-            r.player.pause()
-            r.player.setLoop(nil)
-            try await Task.sleep(for: .milliseconds(70))
-            let n = Int(r.player.currentTime.ticks / f(1).ticks)
-            // The display timestamp is either the frame start or the
-            // fractional time of the pause. Accept only this frame.
-            let frame = try await shown(r, at: f(n), duringFrame: true)
-            try #require(frame == n)
+        for rate: Float in [1, -1, -2] {
+            let loop = rate < 0 ? TimeRange(start: f(10), duration: f(12)) : TimeRange(start: f(20), duration: f(8))
+            for _ in 0..<6 {
+                await r.player.seek(f(35))
+                r.player.setLoop(loop)
+                r.player.play(rate: rate)
+                try await Task.sleep(for: .milliseconds(rate == -2 ? 55 : 65))
+                r.player.pause()
+                r.player.setLoop(nil)
+                try await Task.sleep(for: .milliseconds(70))
+                let n = Int(r.player.currentTime.ticks / f(1).ticks)
+                // The display timestamp is either the frame start or the
+                // fractional time of the pause. Accept only this frame.
+                let frame = try await shown(r, at: f(n), duringFrame: true)
+                try #require(frame == n)
+            }
         }
         try await r.editor.closeProject()
     }

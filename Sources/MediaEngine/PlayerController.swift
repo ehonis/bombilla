@@ -299,6 +299,8 @@ public final class PlayerController {
         }
     }
 
+    /// A held key may stop only the play request it started.
+    public private(set) var playRequest = 0
     private var loopRate: Float = 0
 
     @objc private func playedToEnd(_ n: Notification) {
@@ -334,6 +336,7 @@ public final class PlayerController {
             restart(range, at: rate)
         }
         if !isPlaying { ahead.removeAll() }
+        playRequest += 1
         loopRate = rate
         // A rebuild resumes with AVPlayer.play(), which uses defaultRate.
         player.defaultRate = rate
@@ -342,9 +345,14 @@ public final class PlayerController {
     }
 
     public func pause() {
+        let reverse = player.rate < 0
         loopRate = 0
         player.pause()
-        if drawing === built?.late, let frame = ahead.last(where: { isFrame($0, at: currentTime) }) {
+        // In reverse AVFoundation timestamps a picture at its upper
+        // boundary. Recompose at the paused clock, as for an exact seek.
+        if reverse {
+            if wanted == nil { redrawFrame() }
+        } else if drawing === built?.late, let frame = ahead.last(where: { isFrame($0, at: currentTime) }) {
             late = frame
         }
         ahead.removeAll()

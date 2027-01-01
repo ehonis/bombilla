@@ -12,7 +12,7 @@ final class SharePlace: Place {
     let form: ExportModel
     static let labels = ["Export", "Post", "Queue", "Sent", "Accounts"]
     let heading: PageHeading? = PageHeading("Share", tabs: SharePlace.labels)
-    private let room = NSView(), slot = NSView(), nothing = NSView()
+    private let room = NSView(), slot = NSView()
     /// The film as large as there is room for, and the form in a pane beside it, as in Color.
     private let columns: Columns
     private(set) var posts = NSView()
@@ -24,7 +24,6 @@ final class SharePlace: Place {
         self.owner = owner
         app = NSApp.delegate as! AppDelegate
         form = ExportModel(owner)
-        nothing.wantsLayer = true
         func host(_ v: some View) -> NSView {
             let h = NSHostingView(rootView: v.tint(Color(Theme.you)))
             h.sizingOptions = []
@@ -40,13 +39,6 @@ final class SharePlace: Place {
             self?.owner.memory.export = self?.columns.asked.right.map { Double($0) }
             self?.resized()
         }
-        let say = NSTextField(labelWithString: "Open a project to export its film."), open = SoftButton(title: "Open…", target: app, action: #selector(AppDelegate.openProject(_:)))
-        (say.font, say.textColor) = (Theme.body, Theme.quiet)
-        let row = NSStackView(views: [say, open])
-        row.spacing = 12
-        row.translatesAutoresizingMaskIntoConstraints = false
-        nothing.addSubview(row)
-        NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: nothing.leadingAnchor, constant: 24), row.topAnchor.constraint(equalTo: nothing.topAnchor, constant: 8)])
         for v in [heading!, room] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
@@ -135,7 +127,7 @@ final class SharePlace: Place {
     private func arrange() {
         heading!.select(current)
         owner.memory.tabs["share"] = current
-        let v = current == "Export" ? (owner.project == nil ? nothing : columns) : current == "Accounts" ? accounts : posts
+        let v = current == "Export" ? columns : current == "Accounts" ? accounts : posts
         if v.superview !== room {
             room.subviews.forEach { $0.removeFromSuperview() }
             room.cover(v)

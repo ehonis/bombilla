@@ -8,9 +8,25 @@ import MediaEngine
 @MainActor
 final class WelcomeFilm: NSButton, Hovering {
     private struct Snapshot: Decodable { let project: Project }
+    private var aspect: CGFloat = 1
+    nonisolated static func snapshot(_ url: URL) throws -> Project {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(Snapshot.self, from: Data(contentsOf: url.appendingPathComponent("project.json"))).project
+    }
+
+    // Compaction writes the snapshot before clearing the journal. Any
+    // uncommitted line, even a partial one, might hide a face.
+    nonisolated static func compacted(_ url: URL) -> Bool {
+        do {
+            let journal = try FileHandle(forReadingFrom: url.appendingPathComponent("journal.jsonl"))
+            defer { try? journal.close() }
+            return try journal.read(upToCount: 1) == nil
+        } catch { return false }
+    }
     let path: String
     private var length = ""
-    private var picture: NSImage?
+    private(set) var picture: NSImage?
     var hovered = false { didSet { needsDisplay = true } }
 
     init(_ path: String) {
@@ -19,9 +35,14 @@ final class WelcomeFilm: NSButton, Hovering {
         title = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
         toolTip = path
         isBordered = false
+        focusRingType = .none
     }
 
     required init?(coder: NSCoder) { fatalError() }
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { false }
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
@@ -30,15 +51,17 @@ final class WelcomeFilm: NSButton, Hovering {
 
     func load() async {
         let url = URL(fileURLWithPath: path)
-        guard let project = try? await MediaReads.files.run({
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            return try decoder.decode(Snapshot.self, from: Data(contentsOf: url.appendingPathComponent("project.json"))).project
+        picture = nil
+        guard let (safe, project) = try? await MediaReads.files.run({
+            let safe = Self.compacted(url)
+            return (safe, try Self.snapshot(url))
         }), !Task.isCancelled else { return }
+        aspect = CGFloat(project.settings.width) / CGFloat(max(1, project.settings.height))
         title = project.name
         length = MainWindowController.short(project.duration.seconds)
         setAccessibilityLabel(title + ", " + length)
         needsDisplay = true
+        guard safe else { return }
         let clips = project.tracks.filter { !$0.hidden && $0.kind != .audio }.flatMap(\.clips)
         for clip in clips {
             guard let asset = try? project.asset(clip.asset), asset.layer == nil, asset.info.video != nil,
@@ -56,7 +79,8 @@ final class WelcomeFilm: NSButton, Hovering {
     }
 
     override func draw(_ dirty: NSRect) {
-        let rect = NSRect(x: 1, y: 1, width: bounds.width - 2, height: bounds.height - 52)
+        let w = min(bounds.width - 4, (bounds.height - 54) * aspect), h = w / max(0.01, aspect)
+        let rect = NSRect(x: bounds.midX - w / 2, y: (bounds.height - 50 - h) / 2, width: w, height: h)
         let shape = NSBezierPath(roundedRect: rect, xRadius: Theme.cardRadius, yRadius: Theme.cardRadius)
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
@@ -67,9 +91,14 @@ final class WelcomeFilm: NSButton, Hovering {
             icon.draw(in: NSRect(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height))
         }
         NSGraphicsContext.restoreGraphicsState()
-        if hovered || isHighlighted { Theme.you.setStroke(); shape.lineWidth = 2; shape.stroke() }
-        let label = NSAttributedString(string: title, attributes: [.font: Theme.font(14, .medium), .foregroundColor: Theme.text])
-        label.draw(with: NSRect(x: 0, y: rect.maxY + 8, width: bounds.width, height: 18), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        (length as NSString).draw(at: NSPoint(x: 0, y: rect.maxY + 28), withAttributes: [.font: Theme.digits(12), .foregroundColor: Theme.quiet])
+        if window?.firstResponder === self { ControlDraw.focusRing(in: rect.insetBy(dx: -2, dy: -2), radius: Theme.cardRadius) }
+        else if hovered || isHighlighted { Theme.you.setStroke(); shape.lineWidth = 2; shape.stroke() }
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        style.alignment = .center
+        (title as NSString).draw(in: NSRect(x: 0, y: bounds.height - 42, width: bounds.width, height: 18),
+                                 withAttributes: [.font: Theme.font(14, .medium), .foregroundColor: Theme.text, .paragraphStyle: style])
+        (length as NSString).draw(in: NSRect(x: 0, y: bounds.height - 22, width: bounds.width, height: 18),
+                                  withAttributes: [.font: Theme.digits(12), .foregroundColor: Theme.quiet, .paragraphStyle: style])
     }
 }

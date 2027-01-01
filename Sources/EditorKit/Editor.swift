@@ -53,12 +53,17 @@ public actor Editor {
     public func createProject(at path: String, name: String?, settings ps: ProjectSettings) async throws -> EditorSession {
         let url = Self.packageURL(path)
         await closeBeforeSwitching()
-        var p = Project(id: .random("project"), name: name ?? url.deletingPathExtension().lastPathComponent, settings: ps)
-        p.tracks = [Track(id: .random("track"), kind: .main, name: "Main")]
-        let s = try EditorSession.create(at: url, project: p, undoDepth: self.settings.current.undoDepth)
+        let s = try Self.newPackage(at: url, name: name, settings: ps, undoDepth: settings.current.undoDepth)
         session = s
         try remember(url)
         return s
+    }
+
+    /// Create the same empty film for a new project or a staged replacement.
+    public static func newPackage(at url: URL, name: String?, settings ps: ProjectSettings, undoDepth: Int = 500) throws -> EditorSession {
+        var p = Project(id: .random("project"), name: name ?? url.deletingPathExtension().lastPathComponent, settings: ps)
+        p.tracks = [Track(id: .random("track"), kind: .main, name: "Main")]
+        return try EditorSession.create(at: url, project: p, undoDepth: undoDepth)
     }
 
     public func openProject(at path: String) async throws -> EditorSession {

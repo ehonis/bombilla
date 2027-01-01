@@ -23,7 +23,7 @@ final class EditPlace: Place {
         inspector = TabbedPane([("Clip", owner.clipPanel), ("Effects", owner.effectsPanel)])
         columns = Columns(library, slot, inspector)
 
-        let scroll = NSScrollView(), timeline = owner.timeline
+        let scroll = TimelineScroll(), timeline = owner.timeline
         scroll.documentView = timeline
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = true

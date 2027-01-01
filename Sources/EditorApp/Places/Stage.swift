@@ -13,7 +13,8 @@ final class Stage: Pane {
     let speed = NSTextField(labelWithString: "")
     private let now = NSTextField(labelWithString: "")
     private let length = NSTextField(labelWithString: "")
-    private let bar = NSStackView()
+    private let bar = NSView()
+    private var start, back, forward, end, full: SoftButton!
     private var tools: [ObjectIdentifier: (String, [String: JSONValue])] = [:]
     weak var owner: MainWindowController?
 
@@ -25,6 +26,8 @@ final class Stage: Pane {
     init() {
         super.init(Theme.stage)
         play.isBordered = false
+        play.setAccessibilityLabel("Play")
+        now.setAccessibilityLabel("Playhead time")
         play.toolTip = "Play or pause (Space)"
         play.target = self
         play.action = #selector(toggle)
@@ -50,23 +53,15 @@ final class Stage: Pane {
         speed.font = Theme.digits(14, .semibold)
         speed.textColor = Theme.you
         speed.isHidden = true
-        bar.setViews([
-            now, speed,
-            b("backward.end.fill", "Go to the start (Home)", "player.jump", ["to": .string("start")]),
-            b("chevron.backward", "Back one frame (←)", "player.step", ["frames": .number(-1)]),
-            play,
-            b("chevron.forward", "Forward one frame (→)", "player.step", ["frames": .number(1)]),
-            b("forward.end.fill", "Go to the end (End)", "player.jump", ["to": .string("end")]),
-            loop, length,
-            b("arrow.up.left.and.arrow.down.right", "Full-screen picture", "ui.fullPicture", [:])], in: .leading)
-        bar.spacing = 4
-        bar.setCustomSpacing(8, after: now)
-        for i in [2, 6] { bar.setVisibilityPriority(.init(400), for: bar.arrangedSubviews[i]) }
-        bar.setCustomSpacing(10, after: bar.arrangedSubviews[3])
-        bar.setCustomSpacing(10, after: play)
-        bar.setCustomSpacing(10, after: loop)
-        bar.setVisibilityPriority(.init(300), for: length)
-        bar.setClippingResistancePriority(.init(250), for: .horizontal)
+        start = b("backward.end.fill", "Go to the start (Home)", "player.jump", ["to": .string("start")])
+        back = b("chevron.backward", "Back one frame (←)", "player.step", ["frames": .number(-1)])
+        forward = b("chevron.forward", "Forward one frame (→)", "player.step", ["frames": .number(1)])
+        end = b("forward.end.fill", "Go to the end (End)", "player.jump", ["to": .string("end")])
+        full = b("arrow.up.left.and.arrow.down.right", "Full-screen picture", "ui.fullPicture", [:])
+        for v in [now, speed, start!, back!, play, forward!, end!, loop, length, full!] as [NSView] { bar.addSubview(v) }
+        now.alignment = .right
+        now.cell?.lineBreakMode = .byClipping
+        length.alignment = .center
 
         guide.toolTip = "Show what a crop keeps. Only on screen, never in the export"
         guide.addItem(withTitle: "")
@@ -86,11 +81,40 @@ final class Stage: Pane {
             player.topAnchor.constraint(equalTo: topAnchor, constant: 12), player.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.transport),
             bar.centerXAnchor.constraint(equalTo: centerXAnchor), bar.heightAnchor.constraint(equalToConstant: 44),
             bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            bar.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 6), bar.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            bar.widthAnchor.constraint(equalTo: widthAnchor),
         ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Reserve the speed slot even at 1×. Neither the time nor the
+    /// previous size of the window decides which buttons are present.
+    override func layout() {
+        super.layout()
+        let width = bar.bounds.width, mid = bar.bounds.midX
+        let wide = width >= 540, compact = width < 446
+        let outer: CGFloat = wide ? 94 : 58
+        func button(_ view: NSView, _ offset: CGFloat, _ side: CGFloat = 34) {
+            view.frame = NSRect(x: mid + offset - side / 2, y: (44 - side) / 2, width: side, height: side)
+        }
+        button(play, 0, 42)
+        button(back, -44)
+        button(forward, 44)
+        start.isHidden = !wide
+        end.isHidden = !wide
+        button(start, -80)
+        button(end, 80)
+        button(loop, outer + 24)
+        button(full, wide ? 234 : compact ? 128 : 192)
+        length.isHidden = compact
+        length.frame = NSRect(x: mid + outer + 42, y: 13, width: 94, height: 18)
+        let room = min(mid - outer - 12, 194)
+        let timeWidth = compact ? room : room - 49
+        let size: CGFloat = compact ? 14 : wide ? 21 : 17
+        if now.font?.pointSize != size { now.font = Theme.digits(size, .semibold) }
+        now.frame = NSRect(x: mid - outer - room - 6, y: compact ? 21 : 9, width: timeWidth, height: compact ? 20 : 26)
+        speed.frame = NSRect(x: mid - outer - 51, y: compact ? 1 : 12, width: 48, height: 20)
+    }
 
     private func placeGuide() {
         // Beside a tall picture, on a wide one: always at its top right corner.
@@ -116,10 +140,8 @@ final class Stage: Pane {
     }
 
     func showKeys(_ bindings: [Keymap.Binding]) {
-        for case let b as SoftButton in bar.arrangedSubviews where tools[ObjectIdentifier(b)]?.0 == "ui.fullPicture" {
-            let key = bindings.first { $0.tool == "ui.fullPicture" }
-            b.toolTip = "Full-screen picture" + (key.map { " (\(AppDelegate.glyphs($0.key)))" } ?? "")
-        }
+        let key = bindings.first { $0.tool == "ui.fullPicture" }
+        full.toolTip = "Full-screen picture" + (key.map { " (\(AppDelegate.glyphs($0.key)))" } ?? "")
     }
 
     static func speedText(_ rate: Float) -> String {

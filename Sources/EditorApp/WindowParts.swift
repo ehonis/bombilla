@@ -89,6 +89,7 @@ final class TimelineBar: NSView, HoldsControls {
     let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
     /// Snapping as the button shows it.
+    let follow = SoftButton()
     private var caught: Bool?
 
     init() {
@@ -109,7 +110,10 @@ final class TimelineBar: NSView, HoldsControls {
         let head = JSONValue.string("$playhead"), picked = JSONValue.string("$selection")
         zoom.target = self
         zoom.action = #selector(zoomed)
-        zoom.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        let zoomWidth = zoom.widthAnchor.constraint(equalToConstant: 110)
+        zoomWidth.priority = .defaultHigh
+        zoomWidth.isActive = true
+        zoom.widthAnchor.constraint(greaterThanOrEqualToConstant: 62).isActive = true
         zoom.toolTip = "How close the timeline is"
         let stretch = NSView()
         stretch.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -120,6 +124,12 @@ final class TimelineBar: NSView, HoldsControls {
         magnet.setButtonType(.pushOnPushOff)
         magnet.target = self
         magnet.action = #selector(magnetPressed)
+        follow.image = Theme.symbol("scope", 15, .medium, "Follow playhead")
+        follow.side = 30
+        follow.setButtonType(.pushOnPushOff)
+        follow.target = self
+        follow.action = #selector(followPressed)
+        follow.toolTip = "Follow the playhead during playback. Scroll away to pause following."
         let row = NSStackView(views: [
             b("arrow.uturn.backward", "Undo (⌘Z)", "history.undo", ["whole": .bool(true)]), b("arrow.uturn.forward", "Redo (⇧⌘Z)", "history.redo", ["whole": .bool(true)]), space(8),
             hands, space(8),
@@ -129,7 +139,7 @@ final class TimelineBar: NSView, HoldsControls {
             b("trash", "Delete the selected clips, or the marked range (⌫)", "clip.remove", ["ids": picked]), space(10),
             b("bookmark", "Marker at the playhead (M)", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead (⇧M)", "ui.comment"),
             b("mic", "Record your voice at the playhead (R)", "audio.record", ["action": .string("toggle")]),
-            stretch, landing, space(4), magnet, space(10),
+            stretch, landing, space(4), magnet, follow, space(10),
             b("minus.magnifyingglass", "Zoom out (⌘−)", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in (⌘=)", "ui.zoom", ["to": .string("in")]),
             b("arrow.left.and.right", "Show the whole film (⇧Z)", "ui.zoom", ["to": .string("fit")])])
         row.spacing = 2
@@ -144,6 +154,16 @@ final class TimelineBar: NSView, HoldsControls {
     @objc private func pressed(_ b: NSButton) {
         guard let (tool, args) = tools[ObjectIdentifier(b)] else { return }
         owner?.runBinding(tool: tool, args: args)
+    }
+
+    @objc private func followPressed() { owner?.runBinding(tool: "ui.followPlayhead", args: .object(["on": .bool(follow.state == .on)])) }
+
+    func showFollow(_ on: Bool) {
+        let state: NSControl.StateValue = on ? .on : .off
+        guard follow.state != state || (follow.contentTintColor != nil) != on else { return }
+        follow.state = state
+        follow.look = on ? .plain : .bare
+        follow.contentTintColor = on ? Theme.you : nil
     }
 
     @objc private func magnetPressed() { owner?.runBinding(tool: "ui.snap", args: .object(["on": .bool(magnet.state == .on)])) }

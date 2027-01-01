@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class TopRow: NSView {
     let project = ProjectButton()
+    let search = SoftButton()
     private let versions: VersionTabs, agent: AgentPill
     private let places = NSStackView()
     private var nameWidth: NSLayoutConstraint!, agentWidth: NSLayoutConstraint!
@@ -15,7 +16,13 @@ final class TopRow: NSView {
         let space = NSView()
         space.setContentHuggingPriority(.init(1), for: .horizontal)
         places.spacing = 8
-        let row = NSStackView(views: [project, versions, space, agent, places])
+        search.image = Theme.symbol("magnifyingglass", 15, .medium, "Command palette")
+        search.side = 28
+        search.look = .bare
+        search.toolTip = "Command palette (⌘K)"
+        search.target = NSApp.delegate
+        search.action = #selector(AppDelegate.showPalette(_:))
+        let row = NSStackView(views: [project, versions, space, agent, search, places])
         row.spacing = 12
         row.setHuggingPriority(.defaultLow, for: .horizontal)
         // The name is over the headings under it: 24 less the button's own room.
@@ -42,7 +49,7 @@ final class TopRow: NSView {
 
     override func layout() {
         let own = project.intrinsicContentSize.width
-        var room = bounds.width - 28 - 12
+        var room = bounds.width - 28 - 12 - search.intrinsicContentSize.width - 12
         for v in [agent, places] as [NSView] where !v.isHidden {
             // The agent's words are cut before the name is.
             let w = v === agent ? min(agent.width, max(240, bounds.width * 0.32)) : v.fittingSize.width

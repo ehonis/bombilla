@@ -1,4 +1,5 @@
 import AppKit
+import EditorCore
 import EditorKit
 import MediaEngine
 import UniformTypeIdentifiers
@@ -7,8 +8,26 @@ extension MainWindowController {
     /// Wait for this particular project to reach the window before adding
     /// the files. Another project may have been opened in the meantime.
     func startFilm(at url: URL, preset: String, in place: PlaceName?, files: [URL], card: Footage.Card?) async {
-        guard let made = await callTool("project.create", .object(["path": .string(url.path), "preset": .string(preset)])),
-              let place, let session = await runtime.editor.session, session.url.path == Editor.packageURL(url.path).path,
+        let made: JSONValue?
+        if url.pathExtension == "bombilla", FileManager.default.fileExists(atPath: url.path) {
+            guard let settings = runtime.editor.settings.current.projectPresets[preset] else {
+                show("Choose an available preset.")
+                return
+            }
+            do {
+                try await WelcomeReplace.prepare(at: url, settings: settings)
+            } catch let error as EditorError {
+                show(error.message)
+                return
+            } catch {
+                show("Could not replace the film. Check the folder and free space, or choose another name.")
+                return
+            }
+            made = await callTool("project.open", .object(["path": .string(url.path)]))
+        } else {
+            made = await callTool("project.create", .object(["path": .string(url.path), "preset": .string(preset)]))
+        }
+        guard let made, let place, let session = await runtime.editor.session, session.url.path == Editor.packageURL(url.path).path,
               let id = made["id"]?.stringValue else { return }
         guard await until(3, { self.openSession === session && self.project?.id.raw == id }), go(to: place) else {
             show("The project changed. Open the new film to bring in footage.")

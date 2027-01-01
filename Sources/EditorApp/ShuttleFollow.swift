@@ -2,23 +2,38 @@ import AppKit
 import EditorCore
 import EditorKit
 
-/// Page at either edge. A horizontal move since our last page belongs to
-/// the person. Leave that page alone until playback reaches it.
+/// Only a wheel, a trackpad or the horizontal scroller can take over
+/// paging. Zoom and layout also move the clip view, without user scrolling.
+final class TimelineScroll: NSScrollView {
+    var byHand = false
+
+    override func scrollWheel(with event: NSEvent) {
+        let before = contentView.bounds.minX
+        super.scrollWheel(with: event)
+        if before != contentView.bounds.minX { byHand = true }
+    }
+
+    override func reflectScrolledClipView(_ clip: NSClipView) {
+        super.reflectScrolledClipView(clip)
+        if let scroller = horizontalScroller, scroller.hitPart != .noPart { byHand = true }
+    }
+}
+
+/// Page at either edge, leaving a manual scroll alone until playback reaches it.
 @MainActor
 struct ShuttleFollow {
-    private var origin: CGFloat?
     private var waiting = false
 
     mutating func update(_ timeline: TimelineView, enabled: Bool) {
-        guard enabled, timeline.playing, timeline.window != nil, let scroll = timeline.scrollView else {
-            origin = nil
+        guard let scroll = timeline.scrollView as? TimelineScroll else { return }
+        defer { scroll.byHand = false }
+        guard enabled, timeline.playing, timeline.window != nil else {
+            waiting = false
             return
         }
         let clip = scroll.contentView, visible = clip.bounds
         let x = timeline.x(timeline.playhead)
-        if origin == nil { waiting = false }
-        else if origin != visible.minX { waiting = true }
-        defer { origin = clip.bounds.minX }
+        if scroll.byHand { waiting = true }
         let left = visible.minX + timeline.header
         if x >= left && x < visible.maxX {
             waiting = false

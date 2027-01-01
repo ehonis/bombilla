@@ -14,10 +14,24 @@ extension MainWindowController {
         }
         func find(_ word: String) async -> Bool {
             press(40, "k", .command)
-            guard await until(3, { self.palette?.field.currentEditor() != nil }) else { return false }
             for c in word { press(c == " " ? 49 : 0, String(c), []) }
-            return await until { self.palette?.field.stringValue == word }
+            return await until { self.palette?.field.stringValue == word && self.palette?.ready == true }
         }
+        var keys = runtime.keymap.current
+        let excluded = ["Post.send", "post_send", "UI_key", "ui.perfTest", "ui.dragTest", "ui.footageTest"]
+        for (i, tool) in excluded.enumerated() { keys.bindings.append(.init("ctrl+alt+\(i)", tool)) }
+        let commands = paletteChoices(undo: false, redo: false, keymap: keys).filter {
+            !$0.group.hasPrefix("Clip · ") && $0.group != "Marker" && $0.group != "Recent film"
+        }
+        let names = commands.map { $0.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…")) }
+        check("each palette command appears once", Set(names).count == names.count, "")
+        check("no post, test or key forwarding in the palette", commands.allSatisfy { !excluded.contains($0.title) }, "")
+        let all = await find("select all")
+        press(36, "\r", [])
+        let count = project?.tracks.flatMap(\.clips).count ?? 0
+        let selected = await until { self.palette == nil && self.timeline.selection.count == count }
+        check("Select All picks the clips from the palette", all && count > 0 && selected, "")
+        timeline.select([])
         let found = await find("zoom in")
         check("⌘K finds a menu command with its key", found && palette?.matches.first?.key == "⌘=", palette?.field.stringValue ?? "closed")
         press(36, "\r", [])
@@ -39,6 +53,10 @@ extension MainWindowController {
             go(to: place)
             check("Welcome in " + place.title, !welcome.isHidden && welcome.new.window === window, "")
         }
+        let commands = paletteChoices(undo: false, redo: false)
+        for name in ["Accounts…", "Agent Notes", "Save Frame…"] {
+            check(name + " needs a project", commands.first { $0.title == name }?.why == "Open a project first", "")
+        }
         let file = URL(fileURLWithPath: path)
         let drag = FakeDrag([file], in: window)
         check("Welcome takes a Finder drop", draggingEntered(drag) == .copy && welcome.receiving, "")
@@ -47,6 +65,24 @@ extension MainWindowController {
         defer { try? FileManager.default.trashItem(at: url, resultingItemURL: nil) }
         await startFilm(at: url, preset: "reel", in: .edit, files: [file], card: nil)
         check("starting from footage puts it on Main", project?.tracks.first?.clips.count == 1 && welcome.isHidden && here == .edit, "clips \(project?.tracks.first?.clips.count ?? -1), visible \(!welcome.isHidden), place \(here), \(toast.text)")
+        let id = project?.id
+        await startFilm(at: url, preset: "reel", in: .edit, files: [], card: nil)
+        check("Replace refuses an open film", project?.id == id && toast.text.contains("is open. Close it first."), toast.text)
+        try await runtime.editor.closeProject()
+        _ = await until { self.project == nil }
+        let cover = WelcomeFilm(url.path)
+        await cover.load()
+        check("a compacted film shows a picture", cover.picture != nil, "")
+        let journal = url.appendingPathComponent("journal.jsonl")
+        try Data("{".utf8).write(to: journal)
+        await cover.load()
+        check("even a partial journal hides the source picture", cover.picture == nil, "")
+        try FileManager.default.moveItem(at: journal, to: url.appendingPathComponent("missing"))
+        await cover.load()
+        check("an unreadable journal hides the picture", cover.picture == nil, "")
+        try Data().write(to: journal)
+        await startFilm(at: url, preset: "reel", in: .edit, files: [], card: nil)
+        check("Replace opens a new film under the old name", project != nil && project?.id != id && project?.tracks.first?.clips.isEmpty == true, toast.text)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil }
     }

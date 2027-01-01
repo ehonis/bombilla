@@ -9,6 +9,8 @@ import MediaEngine
 final class ShuttleKeys {
     private var brake: UInt16?
     private var direction: UInt16?
+    private var step: Task<Void, Never>?
+    private var slowRequest: Int?
     private var slow: Task<Void, Never>?
     private let player: PlayerController
 
@@ -28,10 +30,18 @@ final class ShuttleKeys {
         direction = code
         let forward = action == .forward
         // A tap moves immediately. Holding continues in the same direction.
-        Task { await player.step(frames: forward ? 1 : -1) }
+        step = Task { [step, player] in
+            await step?.value
+            guard !Task.isCancelled else { return }
+            await player.step(frames: forward ? 1 : -1)
+        }
         slow = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
-            if !Task.isCancelled { self?.player.shuttle(forward ? .slowForward : .slowReverse) }
+            guard let self, !Task.isCancelled else { return }
+            await step?.value
+            guard !Task.isCancelled else { return }
+            player.shuttle(forward ? .slowForward : .slowReverse)
+            slowRequest = player.playRequest
         }
         return true
     }
@@ -47,7 +57,8 @@ final class ShuttleKeys {
     }
 
     private func stopChord() {
-        if direction != nil, abs(player.player.rate) == 0.5 { player.pause() }
+        if slowRequest == player.playRequest, abs(player.player.rate) == 0.5 { player.pause() }
+        slowRequest = nil
         slow?.cancel()
         slow = nil
         direction = nil

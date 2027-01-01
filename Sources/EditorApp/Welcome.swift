@@ -32,7 +32,7 @@ final class Welcome: NSView {
         wantsLayer = true
         layer?.backgroundColor = Theme.ground.cgColor
         title.font = Theme.page
-        recent.font = Theme.title
+        recent.font = Theme.page
         title.textColor = Theme.text
         recent.textColor = Theme.text
         drop.font = Theme.font(14, .medium)
@@ -47,6 +47,7 @@ final class Welcome: NSView {
             (footage, "Bring in footage…", "folder", #selector(bring)),
             (open, "Open project…", "folder", #selector(choose)),
         ] {
+            b.allowsTab = true
             b.title = name
             b.image = Theme.symbol(symbol, 15)
             b.imagePosition = .imageLeading
@@ -73,6 +74,7 @@ final class Welcome: NSView {
             addSubview(film)
             return film
         }
+        window?.recalculateKeyViewLoop()
         loading = Task { [covers] in
             for cover in covers {
                 if Task.isCancelled { return }
@@ -114,17 +116,17 @@ final class Welcome: NSView {
         let x = bounds.midX - width / 2, gap: CGFloat = width < 900 ? 36 : 64
         let buttonWidth = min(292, max(248, width * 0.33)), right = x + width - buttonWidth
         let span = right - x - gap
-        let y = bounds.midY - 145
+        let rows: CGFloat = covers.count > 4 ? 2 : 1
+        let columns = max(1, min(4, covers.count))
+        let w = floor((span + 16) / CGFloat(columns)) - 16
+        let h = min(258, floor((bounds.height - 164) / rows) - 12)
+        let top = (bounds.midY - (rows * (h + 12) + 110) / 2).rounded()
+        let y = covers.isEmpty ? bounds.midY - 145 : top
         title.frame = NSRect(x: right, y: y, width: buttonWidth, height: 34)
         for (i, b) in [new, plan, footage, open].enumerated() {
             b.frame = NSRect(x: right, y: y + 58 + CGFloat(i) * 56, width: buttonWidth, height: 44)
         }
-        let rows: CGFloat = covers.count > 4 ? 2 : 1
-        let columns = max(1, min(4, covers.count))
-        let w = floor((span + 16) / CGFloat(columns)) - 16
-        let h = min(covers.count <= 1 ? 404 : 246, floor((bounds.height - 164) / rows) - 12)
-        let top = bounds.midY - (rows * (h + 12) + 80) / 2
-        recent.frame = NSRect(x: x, y: top, width: span, height: 32)
+        recent.frame = NSRect(x: x, y: top, width: span, height: 34)
         for (i, film) in covers.enumerated() {
             film.frame = NSRect(x: x + CGFloat(i % columns) * (w + 16), y: top + 48 + CGFloat(i / columns) * (h + 12), width: w, height: h)
         }

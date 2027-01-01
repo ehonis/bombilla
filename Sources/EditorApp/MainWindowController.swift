@@ -569,7 +569,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let held = down && event.isARepeat, code = down ? event.keyCode : 0
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self else { return false }
-                if let picture = self.fullPicture, windowNumber == picture.windowNumber {
+                if let picture = self.fullPicture, picture.isKeyWindow || windowNumber == picture.windowNumber {
                     return down && picture.take(key, code: code, held: held)
                 }
                 guard windowNumber == self.window?.windowNumber else { return false }
@@ -691,6 +691,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             outlined = (timeline.playhead, p.isPlaying)
             playerView.overlay.update()
         }
+        timelineBar.showFollow(timelineSettings.followPlayhead)
         follow.update(timeline, enabled: timelineSettings.followPlayhead)
         if let m = message, Date().timeIntervalSince(m.1) >= 6 { message = nil; refreshStatus() }
     }

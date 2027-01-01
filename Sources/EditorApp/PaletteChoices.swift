@@ -6,7 +6,7 @@ extension Palette {
     struct Choice {
         let title: String
         let group: String
-        let key: String
+        var key: String
         let why: String?
         let run: @MainActor () -> Void
 
@@ -31,10 +31,24 @@ extension Palette {
 extension MainWindowController {
     /// The actual menu items, including submenus and responder actions.
     /// Entry carries the clean title and arguments on both menu layouts.
-    func paletteChoices(undo: Bool, redo: Bool) -> [Palette.Choice] {
+    func paletteChoices(undo: Bool, redo: Bool, keymap: Keymap? = nil) -> [Palette.Choice] {
         guard let app = NSApp.delegate as? AppDelegate else { return [] }
         var choices: [Palette.Choice] = []
-        let bindings = runtime.keymap.current.bindings
+        let bindings = (keymap ?? runtime.keymap.current).bindings
+        var offered: [(String, JSONValue)] = []
+        var titles: [String: Int] = [:]
+        func command(_ choice: Palette.Choice) {
+            let title = choice.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+            if let i = titles[title] {
+                let key = choice.key
+                if !key.isEmpty, key != choices[i].key {
+                    choices[i].key = [choices[i].key, key].filter { !$0.isEmpty }.joined(separator: "  ")
+                }
+                return
+            }
+            titles[title] = choices.count
+            choices.append(choice)
+        }
         var used = Set<String>()
         let needProject = project == nil ? "Open a project first" : nil
         let hasClips = project?.tracks.contains { !$0.clips.isEmpty } == true
@@ -48,6 +62,7 @@ extension MainWindowController {
             if tool.hasPrefix("player.") || ["ui.loop", "ui.fullPicture"].contains(tool) { return hasClips ? nil : "Add a clip first" }
             if tool == "history.undo", !undo { return "Nothing to undo" }
             if tool == "history.redo", !redo { return "Nothing to redo" }
+            if tool == "ui.select", args?["ids"] == .string("$all"), !hasClips { return "Add a clip first" }
             if tool == "ui.paste" { return paste }
             if ["timeline.deleteToEdge", "clip.freezeFrame", "timeline.closeGaps", "audio.applySilenceCuts", "audio.normalize"].contains(tool), !hasClips { return "Add a clip first" }
             if tool == "ui.split", let project {
@@ -65,18 +80,22 @@ extension MainWindowController {
         func add(_ name: String, _ group: String, _ tool: String, _ args: JSONValue?, item: NSMenuItem? = nil) {
             // A binding is data, possibly supplied by an agent. Never offer
             // the send tool or any way to change posting permissions.
-            let nameForTool = tool.replacingOccurrences(of: "_", with: ".")
-            guard !nameForTool.hasPrefix("post."), !["ui.key", "ui.selfTest", "ui.handTest"].contains(nameForTool) else { return }
+            let nameForTool = tool.lowercased().replacingOccurrences(of: "_", with: ".")
+            guard !nameForTool.hasPrefix("post."), nameForTool != "ui.key",
+                  !(nameForTool.hasPrefix("ui.") && nameForTool.hasSuffix("test")) else { return }
+            let arguments = args ?? .object([:])
+            guard !offered.contains(where: { $0 == nameForTool && $1 == arguments }) else { return }
+            offered.append((nameForTool, arguments))
             let matches = bindings.filter { $0.tool == tool && ($0.args ?? .object([:])) == (args ?? .object([:])) }
             used.formUnion(matches.map(\.key))
             let keys = matches.map { AppDelegate.glyphs($0.key) }.joined(separator: "  ")
             var why = reason(tool, args)
             if why == nil, let item, (item.target as? NSMenuItemValidation)?.validateMenuItem(item) == false { why = "Unavailable in this view" }
-            choices.append(.init(name, group, keys, why: why) { [weak self] in self?.runBinding(tool: tool, args: args) })
+            command(.init(name, group, keys, why: why) { [weak self] in self?.runBinding(tool: tool, args: args) })
         }
 
         func visit(_ menu: NSMenu, _ group: String) {
-            for item in menu.items where !item.isSeparatorItem && !item.isHidden {
+            for item in menu.items where app.menuItems.contains(item) && !item.isSeparatorItem && !item.isHidden {
                 if let sub = item.submenu {
                     if sub.title != "Open Recent" { visit(sub, sub.title) }
                     continue
@@ -89,11 +108,13 @@ extension MainWindowController {
                 let key = Palette.shortcut(item)
                 var why: String?
                 switch action {
-                case #selector(NSText.cut(_:)), #selector(NSText.copy(_:)):
-                    why = needProject ?? pick ?? (keyCounts(action == #selector(NSText.cut(_:)) ? "clip.remove" : "ui.copy") ? nil : "Go to Edit first")
-                case #selector(NSText.paste(_:)): why = needProject ?? paste ?? (keyCounts("ui.paste") ? nil : "Go to Edit first")
+                case #selector(NSText.copy(_:)): add(item.title, group, "ui.copy", nil); continue
+                case #selector(NSText.paste(_:)): add(item.title, group, "ui.paste", nil); continue
+                case #selector(NSText.selectAll(_:)): add(item.title, group, "ui.select", .object(["ids": .string("$all")])); continue
+                case #selector(NSText.cut(_:)): why = needProject ?? pick ?? (keyCounts("clip.remove") ? nil : "Go to Edit first")
+                case #selector(AppDelegate.showAccounts(_:)), #selector(AppDelegate.showNotes(_:)): why = needProject
                 case #selector(AppDelegate.cancelExport(_:)): why = exportButton.progress == nil ? "No export running" : nil
-                case #selector(AppDelegate.saveFrame(_:)): why = hasClips ? nil : "Add a clip first"
+                case #selector(AppDelegate.saveFrame(_:)): why = needProject ?? (hasClips ? nil : "Add a clip first")
                 case #selector(AppDelegate.compareVersions(_:)): why = (project?.versions.count ?? 0) < 2 ? "Make a second version first" : nil
                 case #selector(AppDelegate.newProject(_:)), #selector(AppDelegate.openProject(_:)), #selector(AppDelegate.otherMacs(_:)): break
                 default:
@@ -101,7 +122,7 @@ extension MainWindowController {
                 }
                 let target = item.target ?? NSApp.target(forAction: action, to: nil, from: item) as AnyObject?
                 if why == nil, target == nil || (target as? NSMenuItemValidation)?.validateMenuItem(item) == false { why = "Unavailable in this view" }
-                choices.append(.init(item.title, group, key, why: why) { NSApp.sendAction(action, to: item.target, from: item) })
+                command(.init(item.title, group, key, why: why) { NSApp.sendAction(action, to: item.target, from: item) })
             }
         }
 
@@ -115,8 +136,7 @@ extension MainWindowController {
         }
         for place in places {
             for tab in place.tabs {
-                if choices.contains(where: { $0.title == tab && $0.group == "View" }) { continue }
-                choices.append(.init(tab, place.name.title, why: needProject) { [weak self] in self?.go(to: place.name, tab: tab) })
+                command(.init(tab, place.name.title, why: needProject) { [weak self] in self?.go(to: place.name, tab: tab) })
             }
         }
         for path in runtime.editor.settings.current.recentProjects where FileManager.default.fileExists(atPath: path) {

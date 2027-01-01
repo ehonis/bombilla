@@ -25,11 +25,13 @@ final class FullPicture: NSWindow {
     private let controls = NSStackView()
     private let play = PlayButton()
     private let time = NSTextField(labelWithString: "")
+    private let display: NSScreen
     private var hiding: Task<Void, Never>?
     override var canBecomeKey: Bool { true }
 
     init(_ owner: MainWindowController, _ screen: NSScreen) {
         self.owner = owner
+        display = screen
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         title = "Full-screen picture"
         isReleasedWhenClosed = false
@@ -46,6 +48,9 @@ final class FullPicture: NSWindow {
         play.target = self
         play.action = #selector(toggle)
         play.toolTip = "Play or pause"
+        play.setAccessibilityLabel("Play")
+        time.setAccessibilityLabel("Playhead time")
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         time.font = Theme.digits(17)
         time.textColor = Theme.text
         func button(_ symbol: String, _ label: String, _ action: Selector) -> SoftButton {
@@ -87,24 +92,28 @@ final class FullPicture: NSWindow {
     }
 
     func reveal() {
+        NSCursor.setHiddenUntilMouseMoves(false)
         controls.isHidden = false
         updatePicture()
         hiding?.cancel()
         hiding = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { self?.controls.isHidden = true }
+            guard let self, !Task.isCancelled else { return }
+            controls.isHidden = true
+            if isKeyWindow, frame.contains(NSEvent.mouseLocation) { NSCursor.setHiddenUntilMouseMoves(true) }
         }
     }
 
     func take(_ key: String, code: UInt16, held: Bool) -> Bool {
         guard let owner else { return false }
+        if ["cmd+q", "cmd+h", "alt+cmd+h", "cmd+m"].contains(key) { return false }
         let b = owner.binding(key)
         if code == 53 || b?.tool == "ui.fullPicture" {
             if !held { leave() }
             return true
         }
         if owner.shuttle.take(b, code: code, held: held) { return true }
-        guard let b, b.tool.hasPrefix("player.") else { return !key.contains("cmd") }
+        guard let b, b.tool.hasPrefix("player.") else { return true }
         if !held || b.tool != "player.toggle" { owner.runBinding(tool: b.tool, args: b.args) }
         return true
     }
@@ -118,8 +127,29 @@ final class FullPicture: NSWindow {
         Task { await p.step(frames: frames) }
     }
 
-    @objc func leave() {
+    @objc private func screensChanged() {
+        guard let screen = NSScreen.screens.first(where: { $0.deviceDescription[.init("NSScreenNumber")] as? NSNumber == display.deviceDescription[.init("NSScreenNumber")] as? NSNumber }) else { leave(); return }
+        setFrame(screen.frame, display: true)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        restorePointer()
+    }
+
+    override func close() {
+        leave()
+        super.close()
+    }
+
+    private func restorePointer() {
         hiding?.cancel()
+        NSCursor.setHiddenUntilMouseMoves(false)
+    }
+
+    @objc func leave() {
+        restorePointer()
+        NotificationCenter.default.removeObserver(self)
         owner?.shuttle.cancel()
         film.player = nil
         orderOut(nil)

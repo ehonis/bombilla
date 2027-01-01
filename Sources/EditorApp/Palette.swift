@@ -13,7 +13,7 @@ extension MainWindowController {
         let view = Palette(self)
         palette = view
         content.cover(view)
-        window?.makeFirstResponder(nil)
+        window?.makeFirstResponder(view.field)
         Task { [weak self, weak view] in
             guard let self, let view else { return }
             let undo = await openSession?.canUndo ?? false, redo = await openSession?.canRedo ?? false
@@ -35,6 +35,7 @@ final class Palette: NSView, NSTextFieldDelegate {
     private let empty = NSTextField(labelWithString: "No matches. Try a command, clip or marker name.")
     private let rows = (0..<7).map { _ in PaletteRow() }
     private var choices: [Choice] = []
+    var ready: Bool { !choices.isEmpty }
     private(set) var matches: [Choice] = []
     private var selected = 0, first = 0
     override var isFlipped: Bool { true }
@@ -80,7 +81,6 @@ final class Palette: NSView, NSTextFieldDelegate {
     func show(_ choices: [Choice]) {
         self.choices = choices
         filter()
-        window?.makeFirstResponder(field)
     }
 
     override func layout() {

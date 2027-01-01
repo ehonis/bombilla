@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = NSSavePanel()
         panel.title = "New Project"
         panel.nameFieldStringValue = "Untitled.bombilla"
+        if let type = UTType(filenameExtension: "bombilla") { panel.allowedContentTypes = [type] }
         let presets = runtime.editor.settings.current.projectPresets.keys.sorted()
         let popup = SoftPopUp(frame: .zero, pullsDown: false)
         popup.addItems(withTitles: presets)
@@ -405,6 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let title: String, tool: String, args: JSONValue?
         init(_ title: String, _ tool: String, _ args: JSONValue?) { self.title = title; self.tool = tool; self.args = args }
     }
+    /// AppKit adds its own rows to Edit and Window after installation.
+    private(set) var menuItems = Set<NSMenuItem>()
     private(set) var entries: [NSMenuItem] = []
 
     @objc func runEntry(_ sender: NSMenuItem) {
@@ -469,9 +472,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func buildMenu() -> NSMenu {
         let main = NSMenu()
         entries = []
+        menuItems.removeAll()
         @discardableResult
         func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
             let m = NSMenu(title: title)
+            menuItems.formUnion(items)
             items.forEach(m.addItem)
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.submenu = m
@@ -481,6 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         func sub(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             let m = NSMenu(title: title)
+            menuItems.formUnion(items)
             items.forEach(m.addItem)
             i.submenu = m
             return i

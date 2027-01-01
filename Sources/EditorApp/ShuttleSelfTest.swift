@@ -43,11 +43,28 @@ extension MainWindowController {
         key(37, "l", up: true)
         let next = Time(seconds: 3) + (p.built?.frameRate ?? .fps30).frameDuration
         check("K and a tap step one frame", await until { p.currentTime == next && !p.isPlaying }, "\(p.currentTime)")
+        for _ in 0..<10 {
+            key(37, "l")
+            key(37, "l", up: true)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let ten = next + Time(ticks: 10 * (p.built?.frameRate ?? .fps30).frameDuration.ticks)
+        check("ten quick taps advance ten frames", await until { p.currentTime == ten }, "\(p.currentTime)")
         key(38, "j")
         check("K and held J go slowly", await rate(-0.5), "")
         key(38, "j", up: true)
         key(40, "k", up: true)
         check("letting go stops slow playback", await rate(0), "")
+
+        key(40, "k")
+        key(37, "l")
+        check("held L goes slowly", await rate(0.5), "")
+        p.play(rate: 0.5)
+        key(37, "l", up: true)
+        key(40, "k", up: true)
+        try await Task.sleep(for: .milliseconds(100))
+        check("letting go keeps another play request", p.player.rate == 0.5, "")
+        p.pause()
 
         if let clip = timeline.scrollView?.contentView {
             timeline.pixelsPerSecond = 600
@@ -55,7 +72,10 @@ extension MainWindowController {
             await p.seek(Time(seconds: 5))
             key(49, " ")
             check("Space starts at 1× and pages to the playhead", await until { p.player.rate == 1 && clip.bounds.minX > 0 }, "")
-            clip.scroll(to: .zero)
+            timeline.zoom(by: 3, anchorX: timeline.header + 20)
+            check("zoom keeps following", await until { clip.bounds.maxX > self.timeline.x(p.currentTime) }, "")
+            if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 30000, wheel3: 0),
+               let wheel = NSEvent(cgEvent: event) { timeline.scrollView?.scrollWheel(with: wheel) }
             try await Task.sleep(for: .milliseconds(200))
             check("a scroll by hand holds the page", p.isPlaying && clip.bounds.minX == 0, "")
             key(49, " ")
@@ -67,6 +87,11 @@ extension MainWindowController {
         await p.seek(Time(seconds: 4))
         key(3, "f", [.shift, .command])
         check("full picture by key", await until { self.fullPicture?.isVisible == true }, "")
+        let before = revision
+        key(17, "t", .command)
+        key(26, "7", [.command, .option])
+        try await Task.sleep(for: .milliseconds(200))
+        check("full picture shields edit and place shortcuts", revision == before && fullPicture != nil && here == .edit, "")
         key(38, "j")
         check("J in full picture", await rate(-1), "")
         key(49, " ")
