@@ -119,6 +119,8 @@ final class PictureOverlay: NSView, TakesKeys {
         var clip: Clip
         var place: PicturePlace
         var time: Time
+        var keys: KeyframeNavigation
+        var easing: Keyframe.Easing
         var id = UUID()
         var moved = false
         /// Let go, and on its way to the project.
@@ -327,7 +329,7 @@ final class PictureOverlay: NSView, TakesKeys {
                 return (.rotateHandle, nil)
             }
             for o in outlines.reversed() {
-                if let k = o.corners.firstIndex(where: { hypot($0.x - v.x, $0.y - v.y) <= 9 }) { return (o.part, k) }
+                if let k = o.corners.map(handleCenter).firstIndex(where: { hypot($0.x - v.x, $0.y - v.y) <= 9 }) { return (o.part, k) }
             }
             for o in outlines.reversed() {
                 let path = CGMutablePath()
@@ -405,7 +407,9 @@ final class PictureOverlay: NSView, TakesKeys {
             return
         }
         if case .cover(let id) = part { picked = id } else { picked = nil }
-        drag = Drag(part: part, corner: corner, from: v, clip: clip, place: place, time: owner.timeline.playhead)
+        let time = owner.timeline.playhead
+        drag = Drag(part: part, corner: corner, from: v, clip: clip, place: place, time: time,
+                    keys: KeyframeNavigation([clip], at: time, rate: p.settings.frameRate), easing: owner.effectsPanel.easing)
         needsDisplay = true
     }
 
@@ -460,13 +464,14 @@ final class PictureOverlay: NSView, TakesKeys {
             d.angle = angle(v)
             d.turned += keys.contains(.option) ? step * 0.1 : step
             // Counted on from the angle it has: a clip that turned twice around stays so.
-            var turn = tr.rotation + d.turned
+            let start = d.keys.value(.rotation, of: d.clip, animated: tr.rotation)
+            var turn = start + d.turned
             if keys.contains(.shift) {
                 turn = (turn / 15).rounded() * 15
             } else if keys.isDisjoint(with: [.command, .option]), abs(turn - (turn / 90).rounded() * 90) < 1 {
                 turn = (turn / 90).rounded() * 90
             }
-            turn = (turn * 10).rounded() / 10
+            turn = abs(d.turned) < 1e-9 ? start : (turn * 10).rounded() / 10
             var shown = turn - (turn / 360).rounded() * 360
             if shown == -180 { shown = 180 }
             return place([(.rotation, turn)], d, "\(ControlDraw.format(shown, decimals: 1))°")
@@ -476,17 +481,22 @@ final class PictureOverlay: NSView, TakesKeys {
             if d.corner != nil {
                 let w = d.place.canvas.width, h = d.place.canvas.height
                 func far(_ q: (x: Double, y: Double)) -> Double { hypot((q.x - tr.x) * w, (q.y - tr.y) * h) }
-                let scale = min(50, max(0.02, tr.scale * far(b) / max(1, far(a))))
-                return place([(.scale, short(scale))], d, percent(short(scale)))
+                let start = d.keys.value(.scale, of: d.clip, animated: tr.scale)
+                let scale = v == d.from ? start : short(min(50, max(0.02, start * far(b) / max(1, far(a)))))
+                return place([(.scale, scale)], d, percent(scale))
             }
             // Footage filling the picture is not moved by a click that slips.
             if tr.scale == 1, tr.x == 0.5, tr.y == 0.5, let (ti, _) = try? p.locate(clip: d.clip.id), p.tracks[ti].kind == .main { return nil }
-            var x = tr.x + b.x - a.x, y = tr.y + b.y - a.y
-            if !keys.contains(.command) {
-                if abs(x - 0.5) * canvasRect.width < 6 { x = 0.5 }
-                if abs(y - 0.5) * canvasRect.height < 6 { y = 0.5 }
+            func moved(_ axis: KeyframeProperty, _ animated: Double, by delta: Double, across length: CGFloat) -> Double {
+                let start = d.keys.value(axis, of: d.clip, animated: animated)
+                guard delta != 0 else { return start }
+                let value = start + delta
+                if !keys.contains(.command), abs(value - 0.5) * length < 6 { return 0.5 }
+                return short(value)
             }
-            return place([(.x, short(x)), (.y, short(y))], d, nil)
+            let x = moved(.x, tr.x, by: b.x - a.x, across: canvasRect.width)
+            let y = moved(.y, tr.y, by: b.y - a.y, across: canvasRect.height)
+            return place([(.x, x), (.y, y)], d, nil)
 
         case .cropEdge, .cropCorner:
             let from = d.place.onPicture(a.x, a.y), to = d.place.onPicture(b.x, b.y)
@@ -568,24 +578,15 @@ final class PictureOverlay: NSView, TakesKeys {
         let id: JSONValue = .string(d.clip.id.raw)
         var commands: [JSONValue] = [], fixed: [String: JSONValue] = [:]
         for (k, value) in set {
-            guard let ks = d.clip.keyframes[k.rawValue] else { fixed[k.rawValue] = .number(value); continue }
-            commands.append(.object(["name": .string("clip.setKeyframes"),
-                                     "args": .object(Self.keyframe(value, k, of: d.clip.id, at: d.clip.sourceTime(at: d.time), in: ks,
-                                                                  easing: owner?.effectsPanel.easing ?? .ease))]))
+            guard d.clip.keyframes[k.rawValue] != nil else { fixed[k.rawValue] = .number(value); continue }
+            let args = d.keys.keyframe(value, k, of: d.clip, easing: d.easing)
+            commands.append(.object(["name": .string("clip.setKeyframes"), "args": .object(args)]))
         }
         if !fixed.isEmpty {
             fixed["ids"] = .array([id])
             commands.append(.object(["name": .string("clip.setTransform"), "args": .object(fixed)]))
         }
         return ("batch.apply", ["commands": .array(commands)], says)
-    }
-
-    /// The arguments that set one keyframe and leave the others: the one on this frame if there is one.
-    static func keyframe(_ v: Double, _ k: KeyframeProperty, of clip: EntityID, at t: Time, in ks: [Keyframe],
-                         easing: Keyframe.Easing = .ease) -> [String: JSONValue] {
-        let near = ks.first { abs(($0.time - t).seconds) < SetKeyframes.sameFrame }
-        return ["clip": .string(clip.raw), "property": .string(k.rawValue), "timeBase": .string("source"), "merge": .bool(true),
-                "keyframes": .array([.object(["time": .number((near?.time ?? t).seconds), "value": .number(v), "easing": .string((near?.easing ?? easing).rawValue)])])]
     }
 
     override func mouseUp(with e: NSEvent) {

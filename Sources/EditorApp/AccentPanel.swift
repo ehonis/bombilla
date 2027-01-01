@@ -40,7 +40,8 @@ final class AccentPanel: NSView, HoldsControls {
     private let hiColorField = ColorSwatchField(hex: "#FFFFFF", showsAlpha: false)
     private var hiManualRow: NSView!
     private let blank = Toggle(checkboxWithTitle: "Blank frame", target: nil, action: nil)
-    private let metrics = NSTextField(labelWithString: "")
+    private let examples = Toggle(checkboxWithTitle: "Show examples", target: nil, action: nil)
+    private let metrics = NSTextField(wrappingLabelWithString: "")
     private let status = NSTextField(labelWithString: "")
     private let preview = AccentPreview()
     private var previewHeight: NSLayoutConstraint!
@@ -152,22 +153,29 @@ final class AccentPanel: NSView, HoldsControls {
 
         let hiTitle = NSTextField(labelWithString: "Lighter version")
         hiTitle.font = Theme.heading
-        let readTitle = NSTextField(labelWithString: "Can it be read?")
-        readTitle.font = Theme.heading
-        let frameRow = NSStackView(views: [blank, button("Image…", #selector(otherImage)), button("Playhead", #selector(playheadFrame))])
-        frameRow.spacing = 6
+        examples.target = self
+        examples.action = #selector(examplesChanged)
+        let frameButtons = NSStackView(views: [button("Image…", #selector(otherImage)), button("Playhead", #selector(playheadFrame))])
+        frameButtons.spacing = 6
+        let frameTools = NSStackView(views: [blank, examples, frameButtons])
+        frameTools.orientation = .vertical
+        frameTools.alignment = .leading
+        frameTools.spacing = 10
+        let frameRow = NSStackView(views: [preview, frameTools])
+        frameRow.spacing = 14
+        frameRow.alignment = .top
         let keep = button("Save pick", #selector(save))
         keep.look = .main
         let buttons = NSStackView(views: [keep, button("Copy CSS", #selector(copyCSS)), button("Clear", #selector(clear))])
         buttons.spacing = 6
 
         let stack = NSStackView(views: [title, hint, mode] + rows + [angleRow, hiTitle, hiMode, hiAutoRow, hiManualRow,
-                                        frameRow, preview, readTitle, metrics, buttons, status])
+                                        metrics, buttons, status, frameRow])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
-        for v in [mode as NSView, hiManualRow!, preview] { stack.setCustomSpacing(18, after: v) }
-        stack.setCustomSpacing(18, after: hiAutoRow)
+        stack.spacing = 8
+        stack.setCustomSpacing(14, after: status)
+        stack.setCustomSpacing(4, after: buttons)
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 16, right: 14)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -180,7 +188,7 @@ final class AccentPanel: NSView, HoldsControls {
         scroll.documentView = doc
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
-        previewHeight = preview.heightAnchor.constraint(equalToConstant: 600)
+        previewHeight = preview.heightConstraint()
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -193,17 +201,13 @@ final class AccentPanel: NSView, HoldsControls {
             hiMode.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             angleRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             hiAutoRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
-            preview.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+            frameRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+            preview.widthAnchor.constraint(equalTo: frameRow.widthAnchor, constant: -164),
+            metrics.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             hint.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             previewHeight,
         ])
         show()
-    }
-
-    override func layout() {
-        super.layout()
-        let h = AccentPreview.height(forWidth: preview.bounds.width)
-        if preview.bounds.width > 0, abs(previewHeight.constant - h) > 0.5 { previewHeight.constant = h }
     }
 
     // MARK: state
@@ -275,7 +279,8 @@ final class AccentPanel: NSView, HoldsControls {
         hiAutoRow.isModified = abs(accent.hiPercent - 72) > 0.5
         hiSlider.style = .gradient([Self.color(accent.stops[0]), .white])
         let ok = accent.inkContrast >= 4.5, glassOK = accent.glassContrast >= 4.5
-        var lines = [String(format: "%@ text on it: %@ (%.1f to 1)", accent.ink == Accent.dark ? "Dark" : "White", ok ? "easy to read" : "hard to read", accent.inkContrast),
+        let background = accent.mode == .solid ? accent.acc : accent.mode == .gradient ? "the gradient" : "all three colors"
+        var lines = [String(format: "%@ text on %@: %@ (%.1f to 1)", accent.ink == Accent.dark ? "Dark" : "White", background, ok ? "easy to read" : "hard to read", accent.inkContrast),
                      String(format: "As text on a dark panel: %@ (%.1f to 1)", glassOK ? "easy to read" : "hard to read", accent.glassContrast)]
         if !ok { lines.append("Neither dark nor white text reads well on every part of it") }
         metrics.stringValue = lines.joined(separator: "\n")
@@ -323,7 +328,23 @@ final class AccentPanel: NSView, HoldsControls {
         show()
     }
 
-    @objc private func blankChanged() { preview.hideKit = blank.state == .on }
+    @objc private func blankChanged() {
+        if blank.state == .on { examples.state = .off }
+        updatePreview()
+    }
+
+    @objc private func examplesChanged() {
+        if examples.state == .on { blank.state = .off }
+        updatePreview()
+    }
+
+    private func updatePreview() {
+        preview.hideKit = blank.state == .on
+        preview.showExamples = examples.state == .on
+        previewHeight.isActive = false
+        previewHeight = preview.heightConstraint()
+        previewHeight.isActive = true
+    }
 
     private func set(_ target: Int, _ hex: String) {
         if target == 3 {
@@ -393,27 +414,22 @@ private final class PassScrollWebView: WKWebView {
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 }
 
-/// The kit in the accent, as the skill's picker shows it: on the video's
-/// frame (filled pill, liquid-glass card, solid and glass orbs, glass pill,
-/// a key word in a big white line, soft dashes), a cinematic scene in the
-/// three colors, and a full-screen cutaway in the color. Drawn by WebKit
-/// with the kit's own CSS, so glass, glow and gradient text look as in the
-/// render.
+/// One lower third over the picture. The examples use separate scenes so
+/// titles in the picture stay clear. WebKit draws the same CSS as the render.
 @MainActor
 final class AccentPreview: NSView, WKNavigationDelegate {
     var accent = Accent(mode: .solid, stops: ["#FF2D55"]) { didSet { push() } }
+    var showExamples = false { didSet { run("examples(\(showExamples))") } }
     var hideKit = false { didSet { run("hideKit(\(hideKit))") } }
     private let web: PassScrollWebView
     private var loaded = false
     private var pending: [String] = []
     private var frameURL: String?
 
-    /// The main stage at most this wide; the other two share a row below it.
-    static let mainWidth: CGFloat = 340, gap: CGFloat = 10
-
-    static func height(forWidth w: CGFloat) -> CGFloat {
-        let main = min(w, mainWidth), small = (w - gap) / 2
-        return (main * 16 / 9 + gap + small * 16 / 9).rounded(.up)
+    /// Match the page's 9:16 frame and, when open, the two examples
+    /// below it (10 pt between the rows and between the two pictures).
+    func heightConstraint() -> NSLayoutConstraint {
+        heightAnchor.constraint(equalTo: widthAnchor, multiplier: showExamples ? 24 / 9 : 16 / 9, constant: showExamples ? 2 : 1)
     }
 
     override init(frame: NSRect) {
@@ -484,10 +500,9 @@ final class AccentPreview: NSView, WKNavigationDelegate {
     .wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
     .row2 { display: flex; gap: 10px; width: 100%; }
     .vp { position: relative; border-radius: 12px; overflow: hidden; background: #000; flex: 0 0 auto; }
-    .cap { position: absolute; top: 6px; left: 6px; z-index: 5; font: 700 10px -apple-system, sans-serif; background: rgba(0,0,0,.55); padding: 1px 7px; border-radius: 5px; color: #ddd; }
+    .cap { display: none; }
     .stage { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; transform-origin: 0 0; overflow: hidden; }
     .stage img.bg { position: absolute; inset: 0; width: 1080px; height: 1920px; object-fit: cover; }
-    #stMain { background: #15161c; }
     #stCine { background: #05060D; color: #fff; }
     #stCine .au { position: absolute; border-radius: 50%; filter: blur(120px); opacity: .55; }
     #stCine .w { position: absolute; left: 60px; width: 960px; text-align: center; font-weight: 900; white-space: nowrap; line-height: 1.25; }
@@ -519,15 +534,20 @@ final class AccentPreview: NSView, WKNavigationDelegate {
     .k-dash { fill: none; stroke: var(--acc-hi); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 1 20; filter: blur(1.6px) drop-shadow(0 0 7px var(--glow)); }
     .k-cutsolid { position: absolute; inset: 0; background: var(--acc-grad); }
     .k-cutsolid .k-big { color: var(--acc-ink); text-shadow: none; }
-    .hide-k .k, .hide-k svg.lines { display: none; }
+    #sample { position: absolute; bottom: 230px; left: 80px; color: white; font-weight: 750; font-size: 94px; text-shadow: 0 3px 12px #000; }
+    #sample::after { content: ""; display: block; height: 15px; margin-top: 18px; background: var(--acc-grad); }
+    body:not(.examples) #kit, body:not(.examples) .row2, .examples #sample, .hide-k #sample, .hide-k #bgMain { display: none; }
+    #stMain { background: #242424; }
     </style></head><body>
     <div class="wrap">
-      <div class="vp" id="vpMain"><span class="cap">On the frame</span>
+      <div class="vp" id="vpMain">
         <div class="stage" id="stMain">
           <img class="bg" id="bgMain" alt="" hidden>
+          <div id="sample">Lower third</div>
+          <div id="kit">
           <svg class="lines" width="1080" height="1920" style="position:absolute;left:0;top:0;overflow:visible"><path class="k-dash" d="M 750 1230 C 780 1290 780 1330 720 1370"/></svg>
-          <div class="k k-vio" style="left:50%;top:250px;transform:translateX(-50%)"><svg width="40" height="40" viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>Key word 123</div>
-          <div class="k k-glass" style="left:50px;top:700px;width:380px">
+          <div class="k k-vio" style="left:60px;top:1080px"><svg width="40" height="40" viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>Key word 123</div>
+          <div class="k k-glass" style="left:60px;top:700px;width:420px">
             <div class="k-t gv" style="font-size:74px;line-height:96px">24%</div>
             <div class="k-t" style="font-size:40px;line-height:58px">Text on glass</div>
             <div class="k-s" style="font-size:30px;line-height:46px">Light subtitle</div>
@@ -536,6 +556,7 @@ final class AccentPreview: NSView, WKNavigationDelegate {
           <div class="k k-orb g" style="left:900px;top:930px;width:140px;height:140px"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg></div>
           <div class="k k-gl" style="left:60px;top:1260px"><svg width="34" height="34" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Glass pill</div>
           <div class="k k-big" style="top:1460px">This <span class="gv">word</span> matters</div>
+          </div>
         </div>
       </div>
       <div class="row2">
@@ -570,9 +591,10 @@ final class AccentPreview: NSView, WKNavigationDelegate {
     <script>
     function setVars(v) { for (const k in v) document.documentElement.style.setProperty(k, v[k]); }
     function setFrame(url) { const i = document.getElementById("bgMain"); i.src = url; i.hidden = false; }
+    function examples(on) { document.body.classList.toggle("examples", on); }
     function hideKit(on) { document.getElementById("stMain").classList.toggle("hide-k", on); }
     function fit() {
-      const W = document.documentElement.clientWidth, main = Math.min(W, 340), small = (W - 10) / 2;
+      const W = document.documentElement.clientWidth, main = W, small = (W - 10) / 2;
       const size = (id, w) => { const vp = document.getElementById(id); vp.style.width = w + "px"; vp.style.height = w * 16 / 9 + "px"; vp.querySelector(".stage").style.transform = "scale(" + (w / 1080) + ")"; };
       size("vpMain", main); size("vpCine", small); size("vpCut", small);
     }

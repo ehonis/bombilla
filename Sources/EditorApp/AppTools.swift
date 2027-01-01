@@ -1061,6 +1061,7 @@ extension MainWindowController {
             refreshStatus()
             check("A missing file gives a name and a way to find it", toast.text.contains("Can’t find \(png.lastPathComponent).")
                   && toast.text.contains("Find Missing Files") && !toast.text.contains(png.path) && !toast.text.contains("media.relink"), toast.text)
+            try await testInspectorEdges(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testDrags(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testAgentPresence { check($0, $1, $2) }
             try await testHands(asset: EntityID(asset)) { check($0, $1, $2) }

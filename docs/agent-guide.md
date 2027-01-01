@@ -188,6 +188,9 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   Curves values, and may have a LUT. Create it with
   `look_create`, use it with `look_assign` on the camera clips or the main
   track, never on graphics. `look_update` changes every clip that uses it.
+  `look_reset` with its `id` clears the grade in one undo step, including picked
+  colors, curves and the LUT. Give `tab` (Adjust, White, HSL, Style, Film or
+  Curves) to clear just that group. Camera input and assignments stay as they are.
 - To match a reference (a film still, another clip): `color_compare` gives the
   frame's and the reference's statistics and their difference; change the
   look, check again, repeat. `frame_capture` shows the result.

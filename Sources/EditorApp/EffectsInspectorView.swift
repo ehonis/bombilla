@@ -11,8 +11,11 @@ import MediaEngine
 final class EffectsInspectorView: ControlPanel {
     var selection: [EntityID] = []
     var playhead = Time.zero
-    /// Easing for new keyframes, and set on keyframes at the playhead.
-    var easing: Keyframe.Easing = .ease
+    /// New keys follow the row. Between keys or with mixed easings, use the last choice.
+    var preferredEasing: Keyframe.Easing = .ease
+    var easing: Keyframe.Easing { easing(for: navigation) }
+    func easing(for keys: KeyframeNavigation) -> Keyframe.Easing { keys.commonEasing ?? preferredEasing }
+
     /// The transform's controls, which follow the playhead without being built again.
     var place: PlaceControls?
 

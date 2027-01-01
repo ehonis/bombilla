@@ -6,6 +6,8 @@ import MediaEngine
 /// The self-test's part on curves, LUTs, glow and how footage is read.
 extension MainWindowController {
     func testColor(_ check: (String, Bool, String) -> Void) async throws {
+        testAccentExamples(check)
+        testInspectorVisuals(check)
         guard let main = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first else { return check("a clip to color", false, "") }
         showTab("Color")
         timeline.select([main.id])
@@ -49,6 +51,7 @@ extension MainWindowController {
         await inspector.setLUT(cube.path)
         ok = await until { self.inspector.shownLook?.lut != nil }
         check("a LUT is brought into the look", ok, "")
+        try await testGrade(check)
         await inspector.setLUT(nil)
         ok = await until { self.inspector.shownLook != nil && self.inspector.shownLook?.lut == nil }
         check("and taken out", ok, "")
@@ -74,6 +77,7 @@ extension MainWindowController {
         check("log2 TrackSlider centers 1.0 at 50% of the track", abs(logTest.fraction(for: 1) - 0.5) < 0.001 && abs(logTest.value(for: 0.5) - 1) < 0.001, "\(logTest.fraction(for: 1))")
 
         _ = try await call("look.remove", ["id": .string("look_selftest")])
+        try await testColorPictures(check)
         inspector.showTab("Adjust")
     }
 
@@ -82,6 +86,7 @@ extension MainWindowController {
         let w = AppBox(value: self)
         return [
             Tool("ui.debugGesture", .manage, "Debug-only helper to drive overlay modes, hover and focus for visual inspection.", [
+                Parameter("fineDrag", .oneOf(["rotation.value", "scale", "position"]), "Start an Option drag on a visible Effects control for a picture"),
                 Parameter("overlayMode", .string, "transform, crop, or mask"),
                 Parameter("hoverKind", .string, "View class name or identifier to hover"),
                 Parameter("focusKind", .string, "View class name or identifier to focus"),
@@ -89,6 +94,7 @@ extension MainWindowController {
                 Parameter("galleryMode", .string, "strip or grid"),
                 Parameter("openSection", .string, "FoldingSection key to open"),
             ]) { _, args in
+                let fineDrag = try args.string("fineDrag")
                 let overlayMode = try args.string("overlayMode")
                 let hoverKind = try args.string("hoverKind")
                 let focusKind = try args.string("focusKind")
@@ -97,6 +103,9 @@ extension MainWindowController {
                 let openSection = try args.string("openSection")
                 return await MainActor.run {
                     let ctrl = w.value
+                    if let fineDrag, let v = ctrl.effectsPanel.controls[fineDrag], v.window != nil, !v.isHiddenOrHasHiddenAncestor {
+                        _ = ctrl.fineDrag(v)
+                    }
                     if let m = overlayMode {
                         switch m {
                         case "crop": ctrl.playerView.overlay.mode = .crop

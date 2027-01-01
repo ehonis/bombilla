@@ -44,7 +44,7 @@ final class ParameterRow: NSView, Hovering {
         didSet { resetDot.onReset = onReset }
     }
 
-    init(label: String, labelWidth: CGFloat = 88,
+    init(label: String, labelWidth: CGFloat = 88, symbol: String? = nil,
          control: NSView, number: ScrubNumberField? = nil, keyframe: KeyframeButton? = nil,
          onReset: (() -> Void)? = nil) {
         self.primaryControl = control
@@ -69,6 +69,12 @@ final class ParameterRow: NSView, Hovering {
         let leftContainer = NSView()
         leftContainer.translatesAutoresizingMaskIntoConstraints = false
         let leftStack = NSStackView(views: [labelField, resetDot])
+        if let symbol, let image = Theme.symbol(symbol, 12, Theme.quiet, .medium) {
+            let icon = NSImageView(image: image)
+            icon.setAccessibilityElement(false)
+            icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+            leftStack.insertArrangedSubview(icon, at: 0)
+        }
         leftStack.spacing = 4
         leftStack.alignment = .centerY
         leftStack.translatesAutoresizingMaskIntoConstraints = false

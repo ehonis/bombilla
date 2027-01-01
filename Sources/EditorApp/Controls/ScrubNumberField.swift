@@ -39,7 +39,8 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
     private var dragStart: CGFloat = 0
     private var dragStartValue: Double = 0
     private var lastX: CGFloat = 0
-    private var reached: Double = 0
+    private var anchor: Double = 0
+    private var modifiers: NSEvent.ModifierFlags = []
     /// What the field showed when typing began.
     private(set) var editBefore = ""
 
@@ -193,22 +194,30 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         pressed = true
         // What is typed elsewhere is done with, as with a press on any other control.
         if window?.firstResponder is NSText { window?.makeFirstResponder(nil) }
-        dragStart = convert(e.locationInWindow, from: nil).x
+        dragStart = e.locationInWindow.x
         lastX = dragStart
     }
 
     override func mouseDragged(with e: NSEvent) {
         guard pressed, isEnabled else { if isEditingText { super.mouseDragged(with: e) }; return }
-        let x = convert(e.locationInWindow, from: nil).x
+        let x = e.locationInWindow.x
         if !scrubbing {
             guard abs(x - dragStart) > 3 else { return }
             scrubbing = true
             // Only now: what was typed elsewhere can have changed it since the press.
             dragStartValue = value
-            reached = value
+            anchor = value
+            modifiers = e.modifierFlags.intersection([.option, .shift])
             NSCursor.resizeLeftRight.set()
         }
-        let mods = e.modifierFlags, span = range.upperBound - range.lowerBound
+        let mods = e.modifierFlags.intersection([.option, .shift])
+        if mods != modifiers {
+            anchor = value
+            dragStart = lastX
+            modifiers = mods
+        }
+        guard x != lastX else { return }
+        let span = range.upperBound - range.lowerBound
         let perPoint: Double, grain: Double
         if mods.contains(.option) {
             (perPoint, grain) = (fineStep * 0.25, fineStep)
@@ -219,9 +228,15 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         }
         // A value stored outside the range can stay there; it only cannot be dragged further out.
         let low = min(range.lowerBound, dragStartValue), high = max(range.upperBound, dragStartValue)
-        reached = min(high, max(low, reached + Double(x - lastX) * perPoint))
+        let reached = min(high, max(low, anchor + Double(x - dragStart) * perPoint))
         lastX = x
-        let next = min(high, max(low, Self.clean((reached / grain).rounded() * grain)))
+        // Round the distance, so half the active step counts and returning
+        // to the anchor restores even a value between steps exactly.
+        let steps = Self.clean((reached - anchor) / grain).rounded()
+        let next: Double
+        if reached == low || reached == high { next = reached }
+        else if steps == 0 { next = anchor }
+        else { next = min(high, max(low, Self.clean(anchor + steps * grain))) }
         guard next != value else { return }
         value = next
         emit(final: false)
@@ -233,8 +248,6 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         guard scrubbing else { type(); return }
         scrubbing = false
         NSCursor.arrow.set()
-        // Back where it began: the stored value, not the nearest step to it.
-        if abs(value - dragStartValue) < step / 2, abs(reached - dragStartValue) < step / 2 { value = dragStartValue }
         emit(final: true)
     }
 
