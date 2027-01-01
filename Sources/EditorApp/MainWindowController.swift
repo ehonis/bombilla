@@ -216,6 +216,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             showAgentRun(nil)
             closedRun = nil
             timeline.forgetVersion()
+            playerView.overlay.putBack()
+            clearStills()
             openSession = ref?.session
             revision = -1
             await runtime.player.follow()

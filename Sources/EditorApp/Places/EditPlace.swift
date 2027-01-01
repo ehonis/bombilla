@@ -51,7 +51,12 @@ final class EditPlace: Place {
         inspector.tab = m.tabs["inspector"] ?? "Clip"
         columns.asked = (m.library.map { CGFloat($0) }, m.inspector.map { CGFloat($0) })
         front = m.tabs["edit"].flatMap { [library.tab, inspector.tab].contains($0) ? $0 : nil } ?? inspector.tab
-        for p in [library, inspector] { p.onPick = { [weak self] in self?.front = $0; self?.keep() } }
+        library.onPick = { [weak self] in self?.front = $0; self?.keep() }
+        inspector.onPick = { [weak self] in
+            self?.owner.playerView.overlay.putBack()
+            self?.front = $0
+            self?.keep()
+        }
         columns.onDrag = { [weak self] in self?.keep() }
         split.onMove = { [weak owner] in
             owner?.memory.timeline = Double(lower.frame.height)
@@ -81,7 +86,11 @@ final class EditPlace: Place {
         get { library.names.contains(front) ? showsLibrary || !showsInspector ? front : inspector.tab : showsInspector || !showsLibrary ? front : library.tab }
         set {
             if library.names.contains(newValue) { library.tab = newValue; show(library: true) }
-            else if inspector.names.contains(newValue) { inspector.tab = newValue; show(inspector: true) }
+            else if inspector.names.contains(newValue) {
+                if newValue != inspector.tab { owner.playerView.overlay.putBack() }
+                inspector.tab = newValue
+                show(inspector: true)
+            }
             else { return }
             front = newValue
             keep()

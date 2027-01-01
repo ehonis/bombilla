@@ -104,6 +104,20 @@ extension MainWindowController {
         ok = await until { (self.clip(await self.currentProject(), above)?.transform.scale ?? 0) > 0.42 }
         check("its corner resizes it", ok, "\(String(describing: clip(await currentProject(), above)?.transform))")
 
+        _ = await until { view.drag == nil && view.rotateHandlePoint != nil }
+        let prior = revision
+        var held = false
+        if let rh = view.rotateHandlePoint {
+            await drag(rh, by: 45, 25) {
+                held = view.drag?.command != nil
+                self.showTab("Effects")
+            }
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        check("Switching inspector tabs cancels a rotation before release", held && view.drag == nil && revision == prior, "")
+        showTab("Clip")
+        window?.contentView?.layoutSubtreeIfNeeded()
+
         // On-picture rotation handle rotates the clip in one undo step.
         if let rh = view.rotateHandlePoint { await drag(rh, by: 45, 25) }
         ok = await until { abs(self.clip(await self.currentProject(), above)?.transform.rotation ?? 0) > 2 }

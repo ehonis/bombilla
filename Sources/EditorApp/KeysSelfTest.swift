@@ -382,8 +382,22 @@ extension MainWindowController {
         _ = try? await call("project.open", ["path": .string(url.path)])
         _ = await until { self.project != nil }
         _ = await front(window)
+        showTab("Clip")
+        let overlay = playerView.overlay
+        if let clip = project?.tracks.first(where: { $0.kind == .main })?.clips.first {
+            await runtime.player.seek(clip.start)
+            timeline.select([clip.id])
+        }
+        _ = await until { overlay.rotateHandlePoint != nil }
+        if let handle = overlay.rotateHandlePoint {
+            hand(.leftMouseDown, handle, in: overlay)
+            hand(.leftMouseDragged, NSPoint(x: handle.x + 30, y: handle.y + 15), in: overlay)
+        }
+        let held = overlay.drag?.command != nil
         await Hands.press("cmd+w")
         let gone = await until { self.project == nil }
+        check("Closing the film gives up a held rotation and its preview", held && gone && overlay.drag == nil && !previewShown, "held \(held)")
+        hand(.leftMouseUp, .zero, in: overlay)
         check("⌘W on the editor closes the project and keeps the window", gone && window?.isVisible == true, "project closed \(gone), window there \(window?.isVisible == true)")
         try? await runtime.jobs.cancel(job)
     }
