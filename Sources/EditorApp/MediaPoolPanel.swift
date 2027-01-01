@@ -29,10 +29,6 @@ final class MediaPoolPanel: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         browser.grid.pool = self
-        add.image = Theme.symbol("plus", 11, .semibold)
-        add.imagePosition = .imageLeading
-        camera.image = Theme.symbol("sdcard", 13)
-        camera.imagePosition = .imageLeading
         let bar = NSStackView(views: [add, camera])
         let stack = NSStackView(views: [bar, browser])
         stack.orientation = .vertical
