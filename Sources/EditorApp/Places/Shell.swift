@@ -198,9 +198,10 @@ extension MainWindowController {
         guard without != isWithoutLooks, let p = project else { return }
         isWithoutLooks = without
         guard without else {
+            // Also after a quick tap, with the picture without them still on its way:
+            // the end waits for it, and leaves alone a drag that has begun by then.
             preview(p)
-            // After a quick tap the picture without them can still be on its way, and would stay.
-            Task { await previewThrough(); if !isWithoutLooks { endPreview() } }
+            endPreview()
             return
         }
         var plain = p

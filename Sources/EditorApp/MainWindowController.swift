@@ -747,7 +747,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Until every picture that was asked for has been shown.
     func previewThrough() async { await previewTask?.value }
 
     /// The clip whose edge is being trimmed, by itself and as long as its file

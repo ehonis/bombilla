@@ -91,7 +91,10 @@ final class EditPlace: Place {
         measure()
     }
 
-    func didHide() { owner.timeline.putBack() }
+    func didHide() {
+        owner.timeline.putBack()
+        owner.playerView.overlay.putBack()
+    }
 
     func update() {
         if let s = owner.project?.settings, s.height > 0 { columns.shape = CGFloat(s.width) / CGFloat(s.height) }

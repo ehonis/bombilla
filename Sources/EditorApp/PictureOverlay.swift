@@ -20,13 +20,16 @@ final class PictureOverlay: NSView, TakesKeys {
         didSet {
             if mode != .transform, problem(mode) != nil { mode = .transform }
             guard mode != oldValue else { return }
+            let held = drag.map { !$0.isSet } ?? false
             dropDrag()
+            // Where the picture is bare, the handles show for as long as the mode is on.
+            owner?.stage.handles = mode != .transform
             modeClip = mode == .transform ? nil : owner?.timeline.selection.first
             if oldValue == .crop {
                 stage = nil
                 stagedFor = nil
-                InspectorEdits.cancelPreview(in: owner)
             }
+            if oldValue == .crop || held { InspectorEdits.cancelPreview(in: owner) }
             needsDisplay = true
             update()
             window?.invalidateCursorRects(for: self)
@@ -115,6 +118,8 @@ final class PictureOverlay: NSView, TakesKeys {
         var time: Time
         var id = UUID()
         var moved = false
+        /// Let go, and on its way to the project.
+        var isSet = false
         /// How far the clip was turned, and the pointer's last angle.
         var turned = 0.0
         var angle: Double?
@@ -367,6 +372,13 @@ final class PictureOverlay: NSView, TakesKeys {
         }
     }
 
+    /// The picture goes elsewhere: what is held goes back, and nothing is set.
+    func putBack() {
+        guard let drag, !drag.isSet else { return }
+        dropDrag()
+        InspectorEdits.cancelPreview(in: owner)
+    }
+
     private func dropDrag() {
         drag = nil
         badge = nil
@@ -576,6 +588,7 @@ final class PictureOverlay: NSView, TakesKeys {
             if d.part == .clip, d.corner == nil, let id = clip(under: d.from), id != d.clip.id { select(id) }
             return
         }
+        drag?.isSet = true
         // The handles stay where they were let go until the project has the change.
         Task {
             _ = await InspectorEdits.commit(tool, args, in: owner).value

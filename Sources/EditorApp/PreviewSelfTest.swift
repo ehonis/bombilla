@@ -287,4 +287,84 @@ extension MainWindowController {
         window?.makeFirstResponder(timeline)
         _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
     }
+
+    // MARK: from place to place
+
+    /// The handles where the picture is bare, what is held when the window goes
+    /// elsewhere, and the key that shows the film without its looks.
+    func testPicturePlaces(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        let view = playerView.overlay, id = EntityID("look_places")
+        _ = try await call("look.create", ["id": .string(id.raw), "name": .string("places"), "exposure": .number(30)])
+        _ = try await call("look.assign", ["look": .string(id.raw), "clips": ids])
+        _ = try await call("clip.setMask", ["ids": ids, "shape": .string("rectangle"), "width": .number(0.5), "height": .number(0.5)])
+        timeline.select([main.id])
+        func table() -> LookUniforms? { runtime.player.built?.live.current(id) }
+
+        go(to: .color, tab: "Grade")
+        _ = await until { self.inspector.shownLook?.id == id && self.clip(self.project, main.id)?.mask != nil && table() != nil && !self.previewShown }
+        await pause(0.5)
+        let bare = view.isHidden
+        var wrong: [String] = []
+        for mode in [PictureOverlay.Mode.crop, .mask] {
+            view.mode = mode
+            if view.mode != mode || view.isHidden { wrong.append("\(mode) does not show") }
+            if mode == .crop, !(await until { self.previewShown }) { wrong.append("no whole picture to crop") }
+            view.exitSpecialMode()
+            if !view.isHidden { wrong.append("\(mode) stays") }
+        }
+        check("in Color the handles show only while a mode on the picture is on", bare && wrong.isEmpty, "bare \(bare) \(wrong)")
+        _ = await until { !self.previewShown }
+
+        // The looks come back, and a drag that begins at once is not taken back with them.
+        let stored = table(), before = await steps()
+        look(without: true)
+        let plain = await until { table() != stored }
+        look(without: false)
+        let back = await until { table() == stored }
+        await pause(0.5)
+        let still = await until { !self.previewShown }
+        look(without: true)
+        look(without: false)
+        InspectorEdits.preview("look.update", ["id": .string(id.raw), "exposure": .number(-40)], in: self)
+        let dragged = table()
+        await pause(0.8)
+        let held = table() == dragged && dragged != stored
+        InspectorEdits.cancelPreview(in: self)
+        let given = await until { table() == stored && !self.previewShown }
+        check("the looks are back once the key is let go, and a drag right after it stays on the picture", plain && back && still && held && given,
+              "without \(plain), back \(back), still gone \(still), drag held \(held), given up \(given)")
+
+        // Another place while something on the picture is held, and while cropping.
+        wrong = []
+        for mode in [PictureOverlay.Mode.transform, .mask, .crop] {
+            go(to: .edit, tab: "Clip")
+            window?.contentView?.layoutSubtreeIfNeeded()
+            _ = try await call("clip.setTransform", ["ids": ids, "scale": .number(0.6)])
+            _ = await until { view.clip?.transform.scale == 0.6 }
+            view.mode = mode
+            if stage.guide.isHidden != (mode != .transform) { wrong.append("\(mode): the button for the guide is in the way, or gone") }
+            if mode == .crop { _ = await until { self.previewShown } }
+            let n = await steps()
+            guard let c = view.outlines.first(where: { $0.part == .clip })?.corners ?? view.clip?.mask.map({ view.maskGeometry($0).corners }), c.count == 4 else { wrong.append("\(mode): nothing to hold"); continue }
+            let p = mode == .crop ? NSPoint(x: c[0].x, y: (c[0].y + c[3].y) / 2) : NSPoint(x: (c[0].x + c[2].x) / 2, y: (c[0].y + c[2].y) / 2)
+            view.mouseDown(with: mouse(.leftMouseDown, p, in: view))
+            for d in [10, 20, 30] { view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: p.x + CGFloat(d), y: p.y + CGFloat(d)), in: view)) }
+            if view.drag?.moved != true { wrong.append("\(mode): not held") }
+            let up = mouse(.leftMouseUp, NSPoint(x: p.x + 30, y: p.y + 30), in: view)
+            go(to: .color)
+            if view.mode != .transform || view.drag != nil || !view.isHidden || stage.handles { wrong.append("\(mode): still on") }
+            view.mouseUp(with: up)
+            await pause(0.5)
+            if !(await until { !self.previewShown }) { wrong.append("\(mode): its picture stays") }
+            if await steps() != n { wrong.append("\(mode): \(await steps() - n) steps") }
+            go(to: .edit)
+            if view.isHidden || stage.guide.isHidden { wrong.append("\(mode): no handles back in Edit") }
+        }
+        check("what is held on the picture goes back when the window goes elsewhere, and crop and mask mode end", wrong.isEmpty, wrong.joined(separator: "; "))
+        check("none of it is a step of the film's look", clip(await currentProject(), main.id)?.look == id && table() == stored, "\(await steps() - before) steps")
+        _ = try await call("clip.setTransform", ["ids": ids, "scale": .number(main.transform.scale)])
+        _ = try await call("look.remove", ["id": .string(id.raw)])
+        _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
+        showTab("Clip")
+    }
 }
