@@ -779,7 +779,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Shows the frame at a clip's edge while it is trimmed: the first or last
     /// one the clip would show. The newest place wins; one frame at a time.
-    func previewEdge(of c: Clip, _ edge: TrimClip.Edge, by: Time) {
+    func previewEdge(of c: Clip, _ edge: TrimClip.Edge, by: Time,
+                     capture: @escaping @MainActor (BuiltComposition, Time, Int?) async throws -> CGImage = FrameCapture.timelineFrame) {
         guard !runtime.player.isPlaying else { return }
         guard let p = project, let a = try? p.asset(c.asset), a.info.video != nil, !a.isImage else {
             // Nothing of its own to show, so neither what the same drag showed before.
@@ -791,7 +792,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         previewCount += 1
         guard edgeTask == nil else { return }
         edgeTask = Task { [weak self] in
-            while let self, let next = self.edgeWanted {
+            while !Task.isCancelled, let self, let next = self.edgeWanted {
                 self.edgeWanted = nil
                 if self.edgeClip?.id != next.clip.id || self.edgeClip?.source != next.clip.sourceStart {
                     let solo = await self.soloClip(next.clip)
@@ -802,8 +803,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 let frame = e.built.frameRate.frameDuration
                 let t = next.edge == .start ? e.lead + next.by : e.lead + next.clip.duration + next.by - frame
                 let width = Int(self.playerView.bounds.width * (self.window?.backingScaleFactor ?? 2))
-                if let image = try? await FrameCapture.timelineFrame(e.built, at: Time.min(Time.max(.zero, t), e.built.duration - frame), maxWidth: max(320, min(width, 1280))),
-                   !Task.isCancelled {
+                let image = try? await capture(e.built, Time.min(Time.max(.zero, t), e.built.duration - frame), max(320, min(width, 1280)))
+                // The next request now belongs to the new drag.
+                if Task.isCancelled { return }
+                if let image {
                     self.playerView.showStill(image)
                     self.previewShown = true
                 }

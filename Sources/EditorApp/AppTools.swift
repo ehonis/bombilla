@@ -460,6 +460,22 @@ extension MainWindowController {
                 let still = await rev() == r0
                 check("Escape cancels a drag", cancelled && still && timeline.shown == project)
             }
+            if let c = clip(project, c1), let p = timeline.point(at: c.end, track: main) {
+                clearStills()
+                var next: HandDrag?
+                // Hold the first capture until the next drag has asked for its frame.
+                previewEdge(of: c, .end, by: Time(seconds: -1)) { built, time, width in
+                    let image = try await FrameCapture.timelineFrame(built, at: time, maxWidth: width)
+                    self.endPreview()
+                    next = HandDrag(self, at: NSPoint(x: p.x - 2, y: p.y))
+                    next?.go(by: pps, 0)
+                    return image
+                }
+                let picture = await until(4) { self.previewShown && self.playerView.stillImage != nil }
+                check("a second edge drag gets its frame when the first capture finishes late", next != nil && picture)
+                next?.cancel()
+                clearStills()
+            }
             edgeDrag(4, -2, by: 1)
             ok = await until { let m = await mainClips(); return m.count == 2 && m[0].end == Time(seconds: 5) && m[1].start == Time(seconds: 5) && m[1].end == Time(seconds: 9) }
             check("pulling a clip's end past the cut shows more of it and pushes the rest", ok, layout(await mainClips()))
