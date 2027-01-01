@@ -98,13 +98,15 @@ final class TimelineView: NSView {
 
     /// The self-test must catch even a move reversed by the next player tick.
     private(set) var playheadChanges = 0
+    var rulerLabels: [NSRect] = []
     var playhead: Time = .zero {
         didSet {
             guard oldValue != playhead else { return }
             playheadChanges += 1
-            // A whole time label may appear or disappear beside the cap.
-            for t in [oldValue, playhead] {
-                setNeedsDisplay(NSRect(x: x(t) - 96, y: rulerTop, width: 192, height: Self.timesHeight))
+            // Only a label the cap has just entered or left needs a full redraw.
+            let before = x(oldValue).rounded(), now = x(playhead).rounded()
+            for room in rulerLabels where Self.coversLabel(before, room) != Self.coversLabel(now, room) {
+                setNeedsDisplay(room)
             }
             setNeedsDisplay(stripRect(for: oldValue))
             setNeedsDisplay(stripRect(for: playhead))
@@ -1045,9 +1047,10 @@ final class TimelineView: NSView {
         if rect.width > 26 {
             let ink = picked || agent ? Theme.onYou : light
             let file = asset?.name ?? c.asset.raw, name = asset?.layer == nil && !hf ? (file as NSString).deletingPathExtension : file
-            let speed = abs(c.speed - 1) > 0.001 ? "\(EffectsInspectorView.format(c.speed))×  " : ""
-            let text = NSMutableAttributedString(string: speed, attributes: [.foregroundColor: ink, .font: Theme.digits(10, .bold)])
-            text.append(NSAttributedString(string: (trouble.map { "\($0) · " } ?? "") + name, attributes: [.foregroundColor: ink, .font: Theme.font(10.5, .medium)]))
+            let text = NSMutableAttributedString(string: (trouble.map { "\($0) · " } ?? "") + name, attributes: [.foregroundColor: ink, .font: Theme.font(10.5, .medium)])
+            if abs(c.speed - 1) > 0.001 {
+                text.insert(NSAttributedString(string: "\(EffectsInspectorView.format(c.speed))×  ", attributes: [.foregroundColor: ink, .font: Theme.digits(10, .bold)]), at: 0)
+            }
             // The name stays in sight while a long clip scrolls past the edge.
             var left = max(rect.minX, min(visibleRect.minX + header, rect.maxX - 60)) + 7
             if silent { left += drawMute(at: NSPoint(x: left, y: rect.minY + nameHeight / 2), ink) }

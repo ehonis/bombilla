@@ -230,6 +230,12 @@ extension TimelineView {
 
     func fitsBesideArrow(_ label: NSRect) -> Bool { agentEdge?.intersects(label) != true }
 
+    static func coversLabel(_ cap: CGFloat, _ room: NSRect) -> Bool {
+        room.minX <= cap + 6 && room.maxX >= cap - 6
+    }
+
+    private static let timeText: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.faint, .font: Theme.digits(10)]
+
     func drawRuler(_ dirty: NSRect) {
         let foot = timesBottom
         Theme.pane.setFill()
@@ -238,7 +244,8 @@ extension TimelineView {
         let steps: [Double] = [1.0 / 60, 1.0 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400]
         let step = steps.first { $0 * Double(pps) >= 80 } ?? 14400
         var t = (Double((dirty.minX - header) / pps) / step).rounded(.down) * step
-        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.faint, .font: Theme.digits(10)]
+        let seen = visibleRect, whole = dirty.minX <= seen.minX && dirty.maxX >= seen.maxX
+        if whole { rulerLabels.removeAll(keepingCapacity: true) }
         let cap = x(playhead).rounded()
         let grips = markedRange.map(tabs)
         while header + CGFloat(t) * pps < dirty.maxX {
@@ -247,10 +254,11 @@ extension TimelineView {
                 Theme.controlHover.setFill()
                 NSRect(x: px, y: foot - 6, width: 1, height: 6).fill()
                 for k in 1..<4 { NSRect(x: px + CGFloat(step) * pps * CGFloat(k) / 4, y: foot - 3, width: 1, height: 3).fill() }
-                let label = NSAttributedString(string: Self.short(t, step), attributes: attrs)
-                let origin = NSPoint(x: px + 4, y: rulerTop + 4)
+                let label = NSAttributedString(string: Self.short(t, step), attributes: Self.timeText)
+                let origin = NSPoint(x: px + 4, y: foot - Self.timesHeight + 4)
                 let room = NSRect(origin: origin, size: label.size()).insetBy(dx: -4, dy: 0)
-                if (room.minX > cap + 6 || room.maxX < cap - 6),
+                if whole { rulerLabels.append(room) }
+                if room.minX >= seen.minX + header, room.maxX <= seen.maxX, !Self.coversLabel(cap, room),
                    grips.map({ !room.intersects($0.start) && !room.intersects($0.end) }) ?? true,
                    fitsBesideArrow(NSRect(origin: origin, size: label.size())) {
                     label.draw(at: origin)
