@@ -137,7 +137,7 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
         state.isHidden = !empty
         scroll.isHidden = empty
         grid.display(list, reset: reset)
-        if isSource { onFilter?() }
+        onFilter?()
         if empty {
             if files.isEmpty {
                 state.show("film", "No footage yet", "Import files or choose a camera card.", "Import files…") { [weak self] in self?.grid.pool?.importFiles() }

@@ -1,0 +1,63 @@
+import AppKit
+import EditorCore
+import EditorKit
+
+extension MainWindowController {
+    private func footageEvent(_ view: NSView, _ type: NSEvent.EventType, _ at: NSPoint, shift: Bool = false) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: view.convert(at, to: nil), modifierFlags: shift ? .shift : [],
+                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window!.windowNumber,
+                          context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    func testCheckedFiles(_ check: (String, Bool, String) -> Void) {
+        let card = footagePlace.card, grid = card.browser.grid
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let before = card.ticked
+        guard let first = grid.tiles[0], let last = grid.tiles[2] else { return check("three card files for Space", false, "") }
+        for tile in [first, last] {
+            let point = NSPoint(x: tile.picture.midX, y: tile.picture.midY)
+            tile.mouseDown(with: footageEvent(tile, .leftMouseDown, point, shift: tile === last))
+            tile.mouseUp(with: footageEvent(tile, .leftMouseUp, point, shift: tile === last))
+        }
+        check("highlighting files leaves the checked count alone", grid.picked.count == 3 && card.ticked == before && card.note.stringValue.hasPrefix("2 checked for import"), card.note.stringValue)
+        press(49, " ", [])
+        let cleared = card.ticked.isEmpty
+        press(49, " ", [])
+        check("Space toggles the highlighted group and skips unreadable files", cleared && card.ticked == before, "\(card.ticked)")
+    }
+
+    func testMarkedFile(_ check: (String, Bool, String) -> Void) async throws {
+        let card = footagePlace.card, grid = card.browser.grid
+        card.browser.filters.selectedSegment = 1
+        card.browser.changed()
+        defer { card.browser.showAll() }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let videos = grid.tiles.values.filter { $0.item.canMark && $0.item.local != nil && $0.item.length > 5 }
+        guard let first = videos.first, let next = videos.dropFirst().first, let before = project else {
+            return check("two files to mark", false, "")
+        }
+        let initial = revision
+        let point = NSPoint(x: first.picture.midX, y: first.picture.midY)
+        first.mouseDown(with: footageEvent(first, .leftMouseDown, point))
+        first.mouseUp(with: footageEvent(first, .leftMouseUp, point))
+        func skim(_ seconds: Double) {
+            let box = next.picture
+            next.mouseMoved(with: footageEvent(next, .mouseMoved, NSPoint(x: box.minX + box.width * seconds / next.item.length, y: box.midY)))
+        }
+        skim(2)
+        press(34, "i", [])
+        let id = next.item.id
+        check("the first mark selects the skimmed tile", grid.picked == [id], "\(grid.picked)")
+        skim(5)
+        press(31, "o", [])
+        let named = await until { card.note.stringValue.contains("Return adds \(next.item.name) · 3 s") }
+        check("Footage names the marked file and range", named, card.note.stringValue)
+        press(36, "\r", [])
+        let added = await until { self.here == .edit }
+        let result = timeline.selection.first.flatMap { clip(project, $0) }
+        check("Return adds the file marked under the pointer", added && result?.asset == id && result?.sourceStart == Time(seconds: 2) && result?.sourceEnd == Time(seconds: 5), "\(String(describing: result))")
+        for _ in initial..<revision { _ = try await call("history.undo", [:]) }
+        _ = await until { self.project == before }
+        go(to: .footage)
+    }
+}

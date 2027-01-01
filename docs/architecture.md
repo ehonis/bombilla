@@ -1268,7 +1268,9 @@ window, or when the person allowed it.
   or a click elsewhere returns those keys to the keyboard focus. Moving
   alone leaves the field editor in place. Return and Down in the search
   field focus the grid and pick its first result. Return adds the selection
-  only when the grid has focus.
+  only when the grid has focus. In that grid a mark selects its file, so
+  Return adds what was marked. On a card, Space toggles the highlighted
+  files that can be imported.
 - A file’s optional marks live on its media asset. A library drag carries
   the asset id alongside the URL. The timeline, picture and plan use the
   marked range. Finder drops use whole files. Selection, drag and import

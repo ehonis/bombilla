@@ -116,7 +116,8 @@ final class MediaPoolPanel: NSView {
             if held { return taken.contains(code) }
             taken.remove(code)
         }
-        guard activeGrid.take(key), let code else { return false }
+        let grid = owner?.here == .footage ? full?.grid : browser.grid
+        guard grid?.take(key) == true, let code else { return false }
         taken.insert(code)
         return true
     }
@@ -130,14 +131,23 @@ final class MediaPoolPanel: NSView {
 
     @objc func edit() { owner?.go(to: .edit, tab: "Media") }
 
+    private var marking: Task<Void, Never>?
+
+    /// A fast Return can arrive before the project has caught up with O.
+    func marked(_ files: [MediaAsset]) async -> [MediaAsset] {
+        await marking?.value
+        return files.compactMap { try? owner?.project?.asset($0.id) }
+    }
+
     @objc func addAtPlayhead() {
         guard let owner else { return }
         guard !selected.isEmpty else { return }
         let files = selected, session = owner.openSession
         let show = owner.here == .footage
         Task {
-            guard owner.openSession === session else { return }
-            await owner.addAtPlayhead(files)
+            let latest = await marked(files)
+            guard owner.openSession === session, !latest.isEmpty else { return }
+            await owner.addAtPlayhead(latest)
             if show, owner.here == .footage, owner.openSession === session { edit() }
         }
     }
@@ -147,8 +157,9 @@ final class MediaPoolPanel: NSView {
         let rate = p.settings.frameRate, frame = rate.frameDuration, end = file.info.duration
         guard end >= frame else { owner.show("This file is shorter than one frame."); return }
         let at = Time(seconds: end.seconds * fraction).snapped(to: rate)
-        let session = owner.openSession
-        Task {
+        let session = owner.openSession, last = marking
+        marking = Task {
+            await last?.value
             _ = await owner.perform(in: session) { p in
                 guard let a = try? p.asset(file.id) else { return [] }
                 var lo = a.marks?.start ?? .zero, hi = a.marks?.end ?? end

@@ -12,7 +12,14 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
     weak var pool: MediaPoolPanel?
     var toggle: ((FootageItem, Bool) -> Void)?
     var ticked = Set<String>() { didSet { for tile in tiles.values { tile.refresh() } } }
-    var picked = Set<EntityID>() { didSet { for tile in tiles.values { tile.needsDisplay = true } } }
+    var onSelection: (() -> Void)?
+    var picked = Set<EntityID>() {
+        didSet {
+            guard picked != oldValue else { return }
+            for tile in tiles.values { tile.needsDisplay = true }
+            onSelection?()
+        }
+    }
     let compact: Bool
     var size: CGFloat = 180
     private(set) var items: [FootageItem] = []
@@ -219,11 +226,18 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         if marking, ["i", "o", "alt+i", "alt+o"].contains(key),
            let tile = hovered, tile.item.canMark, let f = tile.fraction, let pool {
+            if window?.firstResponder === self { pick(tile.item, flags: []) }
             pool.mark(tile.item.asset, fraction: f, start: key.hasSuffix("i"))
             return true
         }
         marking = false
-        guard key == "return", window?.firstResponder === self, items.first?.source == nil else { return false }
+        guard window?.firstResponder === self else { return false }
+        if key == "space", items.first?.source != nil {
+            let group = items.filter { picked.contains($0.id) && $0.source?.inProject == false && $0.source?.problem == nil }
+            if let first = group.first { toggle?(first, group.contains { !ticked.contains($0.asset.path) }) }
+            return true
+        }
+        guard key == "return", items.first?.source == nil else { return false }
         add()
         return true
     }

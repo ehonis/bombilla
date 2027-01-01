@@ -35,7 +35,7 @@ final class CardView: NSView {
     private let state = FootageState()
     let importButton = SoftButton(title: "Import", target: nil, action: nil)
     let withPreviews = Toggle(checkboxWithTitle: "Keep previews to edit offline", target: nil, action: nil)
-    private let note = NSTextField(labelWithString: "")
+    let note = NSTextField(labelWithString: "")
     private let outcome = NSTextField(wrappingLabelWithString: "")
     private let select = SoftButton(title: "Select new", target: nil, action: nil)
     private let none = SoftButton(title: "Deselect", target: nil, action: nil)
@@ -63,6 +63,7 @@ final class CardView: NSView {
         browser.grid.pool = owner.mediaPanel
         browser.grid.toggle = { [weak self] item, on in self?.tick(item, on) }
         browser.onFilter = { [weak self] in self?.refresh() }
+        browser.grid.onSelection = { [weak self] in self?.showSelection() }
         for v in [side, browser, state, note, outcome, importButton, withPreviews, select, none, add] as [NSView] { addSubview(v) }
         side.drawsBackground = false
         side.hasVerticalScroller = true
@@ -130,7 +131,6 @@ final class CardView: NSView {
                 browser.isHidden = false
                 browser.show(owner.mediaPanel.items, reset: changed)
                 browser.grid.picked = owner.mediaPanel.browser.grid.picked
-                note.stringValue = "Skim to preview · I and O mark a range · Return adds it at the playhead"
                 refresh()
             }
         } else if !busy, let place, !rows.isEmpty {
@@ -297,7 +297,22 @@ final class CardView: NSView {
         ByteCountFormatter.string(fromByteCount: Int64(mb * 1e6), countStyle: .file)
     }
 
+    private func showSelection() {
+        guard projectShown else { return }
+        let files = browser.grid.selection
+        let hint = "Skim to preview · I and O mark a range"
+        if files.count == 1, let file = files.first {
+            let duration = file.marks?.duration ?? file.info.duration
+            let length = (duration.seconds * 100).rounded() / 100
+            note.stringValue = "Return adds \(file.name) · \(length.formatted()) s   ·   I and O mark a range"
+        } else {
+            note.stringValue = files.isEmpty ? hint : "Return adds \(files.count) selected at the playhead"
+        }
+        note.toolTip = note.stringValue
+    }
+
     private func refresh() {
+        showSelection()
         let from = !projectShown && state.isHidden
         for v in [select, none, withPreviews, importButton] as [NSView] { v.isHidden = !from }
         add.isHidden = !projectShown || !state.isHidden
@@ -316,9 +331,11 @@ final class CardView: NSView {
         importButton.isEnabled = busy ? job != nil : noProject || !chosen.isEmpty
         if from, !busy {
             let bad = browser.grid.items.filter { $0.source?.problem != nil }.count
-            let count = available.isEmpty ? "No new files shown" : "\(chosen.count) of \(available.count) selected"
-            note.stringValue = count + (hidden > 0 ? " · \(hidden) selected but hidden, excluded from import" : "")
+            let count = available.isEmpty ? "No new files shown" : "\(chosen.count) checked for import"
+            note.stringValue = count + (hidden > 0 ? " · \(hidden) hidden, excluded from import" : "")
                 + (bad > 0 ? " · \(bad) unreadable" : "")
+                + (available.isEmpty ? "" : " · Space toggles highlighted files")
+            note.toolTip = note.stringValue
         }
         needsLayout = true
     }

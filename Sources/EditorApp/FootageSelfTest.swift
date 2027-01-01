@@ -64,6 +64,7 @@ extension MainWindowController {
         w.reload()
         var ok = await until(10) { w.rows.count == 3 }
         check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 2, "\(w.rows)")
+        testCheckedFiles(check)
         w.browser.search.stringValue = "0001"
         w.browser.changed()
         w.tickNone()
@@ -78,6 +79,8 @@ extension MainWindowController {
         ok = await until { self.mediaPanel.selected.map(\.id) == [id] }
         check("Import puts it in the media list and selects it", ok, "Wanted \(id), picked \(mediaPanel.browser.grid.picked), shown \(mediaPanel.browser.grid.items.map(\.name))")
 
+        w.showProject()
+        try await testMarkedFile(check)
         try await testBrowser(id, track: track, check)
         try fm.moveItem(at: card, to: away)
         mediaPanel.lookAgain()
