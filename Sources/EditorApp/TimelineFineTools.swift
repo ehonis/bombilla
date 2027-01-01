@@ -86,13 +86,38 @@ extension MainWindowController {
         return .object(["start": .number(from.seconds), "end": .number(to.seconds)])
     }
 
-    /// Keys that cut at the playhead or take clips away: what they do is in view when they do it.
+    /// Keys that cut at the playhead: where they cut is in view when they do.
     func showWhatIsCut(_ tool: String, _ args: JSONValue?) {
+        guard let p = project else { return }
+        let t = timeline.playhead
         switch tool {
-        case "clip.remove": if !timeline.selection.isEmpty { timeline.reveal(timeline.selection) }
-        case "ui.split", "timeline.split", "timeline.deleteToEdge": timeline.reveal([], upTo: timeline.playhead)
+        case "ui.split", "timeline.split": timeline.bringCut(at: t, on: Blade.atPlayhead(t, selection: timeline.selection, in: p).tracks)
+        case "timeline.deleteToEdge":
+            let track = args?["track"]?.stringValue.map { EntityID($0) } ?? p.tracks.first { $0.kind == .main }?.id
+            timeline.bringCut(at: t, on: track.map { [$0] } ?? [], taking: args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init))
         default: break
         }
+    }
+
+    /// Takes clips away by key or button. They are the person's to take, also where not all
+    /// of them fit in the view; then it says how many went unseen.
+    func removeClips(_ args: JSONValue, _ ids: Set<EntityID>) {
+        let hidden = timeline.bringClips(ids), n = ids.count
+        Task {
+            guard await callTool("clip.remove", args) != nil, hidden > 0 else { return }
+            show(n == 1 ? "Removed a clip that is out of view" : "Removed \(n) clips, \(hidden) of them out of view")
+        }
+    }
+
+    /// Keys that take one thing away with each press. Held down they would go on with the next:
+    /// Delete with the marked range once its clip is gone, Q and W with clip after clip,
+    /// Escape with the marks once nothing is selected.
+    func takesOnce(_ key: String) -> Bool {
+        // Its boxes go before what the key is bound to.
+        if key == "delete", window?.firstResponder === playerView.overlay { return true }
+        guard let b = binding(key) else { return false }
+        return ["clip.remove", "timeline.deleteToEdge", "timeline.deleteRange", "ui.deleteRange", "ui.split", "timeline.split"].contains(b.tool)
+            || b.tool == "ui.select" && b.args?["ids"] == .array([])
     }
 
     /// "5.00", "1:05.00"

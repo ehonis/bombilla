@@ -1079,9 +1079,16 @@ window, or when the person allowed it.
   after I. Marks belong to one version of one project and are never saved.
 - **A key never cuts what the person cannot see.** Delete takes the marked range only
   with nothing selected and both ends in view; else it cuts nothing, says so and
-  offers to show the range. Delete on a selected clip, and the keys that cut at the
-  playhead, scroll there first. Cutting a range says what was cut. Tools are not
+  offers to show the range. Delete on selected clips, and the keys that cut at the
+  playhead, go there first, along the film and down the tracks. Selected clips go
+  even when not all of them fit in the view, since the person chose them; then it
+  says how many were out of view. Cutting a range says what was cut. Tools are not
   limited by the view.
+- **One press takes one thing.** Delete, Q, W, ⌘B and Escape do nothing more while
+  they are held: Delete would go on from the clip to the marked range, and Q and W
+  from clip to clip. In a text field Delete repeats as everywhere.
+- A clip or an edge that is held goes back when another version opens. Its clips
+  have the same ids there, so the drop would land in the wrong one.
 - The ruler has two rows: times, which scrub, and a lane for markers and comments,
   so a name never covers a time. A name ends before the next thing in the lane.
 - On a paused picture the covers of the clip in the Clip panel and the selected

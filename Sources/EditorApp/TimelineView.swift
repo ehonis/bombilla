@@ -117,12 +117,15 @@ final class TimelineView: NSView {
     }
     private var marked: (start: Time, end: Time)?
 
-    /// They were places in a film that is not shown any more.
-    func forgetMarks() {
+    /// The marks were places in a film that is not shown any more. What is held goes back too:
+    /// another version has clips with the same ids, and the drop would land in it.
+    func forgetVersion() {
         (markedRange, markedBefore) = (nil, nil)
         switch drag {
-        case .mark, .markEdge: dropDrag()
-        default: break
+        case nil, .scrub: break
+        default:
+            if dragStarted { _ = cancelDrag() } else { dropDrag() }
+            owner?.dropPair()
         }
     }
 
@@ -308,7 +311,7 @@ final class TimelineView: NSView {
     func setProject(_ p: Project?) {
         // Another project: what was let go over the last one is not shown here.
         if p?.id != project?.id, !isCarrying { plan = nil }
-        if p == nil { forgetMarks() }
+        if p == nil { forgetVersion() }
         project = p
         if let p {
             let ids = Set(p.tracks.flatMap { $0.clips.map(\.id) })

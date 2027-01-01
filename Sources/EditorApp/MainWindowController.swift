@@ -185,7 +185,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             presence.reset()
             showAgentRun(nil)
             closedRun = nil
-            timeline.forgetMarks()
+            timeline.forgetVersion()
             openSession = ref?.session
             revision = -1
             await runtime.player.follow()
@@ -225,8 +225,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard openSession === session, !Task.isCancelled, state.revision >= revision else { return }
         let p = state.project, prior = revision
         let run = state.run?.id == closedRun ? nil : state.run
-        // Marks are places in one version of one film.
-        if prior < 0 || p.version != project?.version { timeline.forgetMarks() }
+        // Marks are places in one version of one film, and so is what is held.
+        if prior < 0 || p.version != project?.version { timeline.forgetVersion() }
         let codeMayDiffer = p.media != project?.media || p.versions != project?.versions || !foreignCode.isEmpty
         project = p
         revision = state.revision
@@ -532,6 +532,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             show("select clips first")
             return
         }
+        if tool == "clip.remove" { return removeClips(filled, Set((filled["ids"]?.arrayValue ?? []).compactMap { $0.stringValue.map { EntityID($0) } })) }
         Task { await runTool(tool, filled) }
     }
 
@@ -542,10 +543,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Local monitors run on the main thread; only plain values cross into the actor.
             let key = Keymap.normalize(MainWindowController.keyString(event))
-            let windowNumber = event.windowNumber, escape = event.keyCode == 53
+            let windowNumber = event.windowNumber, escape = event.keyCode == 53, held = event.isARepeat
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, windowNumber == self.window?.windowNumber,
                       !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
+                if held, self.takesOnce(key) { return true }
                 // Also with ⌘, ⌥ or ⌃ down, which change what a drag does.
                 if escape, self.timeline.cancelDrag() { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
@@ -560,11 +562,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Runs the binding of a normalized key string; false when none.
     @discardableResult
     func handleKey(_ key: String) -> Bool {
-        guard let b = runtime.keymap.current.bindings.first(where: { Keymap.normalize($0.key) == Keymap.normalize(key) }), keyCounts(b.tool) else { return false }
+        guard let b = binding(key), keyCounts(b.tool) else { return false }
         // Escape: the selection first, then the marks, where they can be seen.
         if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty { timeline.markedRange = nil }
         runBinding(tool: b.tool, args: b.args)
         return true
+    }
+
+    func binding(_ key: String) -> Keymap.Binding? {
+        runtime.keymap.current.bindings.first { Keymap.normalize($0.key) == Keymap.normalize(key) }
     }
 
     /// Going to another place works while something is being typed, too.
@@ -591,8 +597,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: standard edit actions (the Edit menu, when no text field takes them)
 
     @objc func copy(_ sender: Any?) { edit("ui.copy", nil) }
-    /// Cutting takes the clips out, so it counts only where taking out does.
-    @objc func cut(_ sender: Any?) { if keyCounts("clip.remove") { cutClips() } }
+    /// Cutting takes the clips out, so it counts only where taking out does. Held down it cuts once.
+    @objc func cut(_ sender: Any?) {
+        if let e = NSApp.currentEvent, e.type == .keyDown, e.isARepeat { return }
+        if keyCounts("clip.remove") { cutClips() }
+    }
     @objc func paste(_ sender: Any?) { edit("ui.paste", nil) }
     override func selectAll(_ sender: Any?) { edit("ui.select", .object(["ids": .string("$all")])) }
     private func edit(_ tool: String, _ args: JSONValue?) { if keyCounts(tool) { runBinding(tool: tool, args: args) } }

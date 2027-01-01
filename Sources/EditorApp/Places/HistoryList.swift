@@ -106,7 +106,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     /// Keep the command's own description for History and the spoken label.
     /// The pill has room for a verb or a short name.
     private static let actions = [
-        "clip.add": "Place", "clip.move": "Move", "clip.trim": "Trim", "clip.slip": "Slip", "clip.remove": "Remove",
+        "clip.add": "Place", "clip.move": "Move", "clip.trim": "Trim", "clip.slip": "Slip", "clip.slide": "Slide", "clip.remove": "Remove",
         "clip.replaceMedia": "Replace", "clip.duplicate": "Duplicate", "clip.copyTo": "Copy", "clip.paste": "Paste", "clip.nudge": "Nudge",
         "clip.reorder": "Reorder", "clip.detachAudio": "Detach audio", "clip.freezeFrame": "Freeze",
         "clip.setSpeed": "Speed", "clip.setAudio": "Audio", "clip.setTransform": "Transform", "clip.setMask": "Mask",

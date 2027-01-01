@@ -974,6 +974,7 @@ extension MainWindowController {
             try await testFine(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testLeaving(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testHeld(asset: EntityID(asset)) { check($0, $1, $2) }
+            try await testKeys(asset: EntityID(asset)) { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a color
             // set in the page and its save button (by id) set the accent, and
