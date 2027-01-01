@@ -105,16 +105,16 @@ extension MainWindowController {
         check("its corner resizes it", ok, "\(String(describing: clip(await currentProject(), above)?.transform))")
 
         _ = await until { view.drag == nil && view.rotateHandlePoint != nil }
-        let prior = revision
+        let prior = revision, handle = view.rotateHandlePoint
         var held = false
-        if let rh = view.rotateHandlePoint {
+        if let rh = handle {
             await drag(rh, by: 45, 25) {
                 held = view.drag?.command != nil
                 self.showTab("Effects")
             }
         }
         try await Task.sleep(for: .milliseconds(100))
-        check("Switching inspector tabs cancels a rotation before release", held && view.drag == nil && revision == prior, "")
+        check("Switching inspector tabs cancels a rotation before release", held && view.drag == nil && view.rotateHandlePoint == handle && revision == prior, "")
         showTab("Clip")
         window?.contentView?.layoutSubtreeIfNeeded()
 
