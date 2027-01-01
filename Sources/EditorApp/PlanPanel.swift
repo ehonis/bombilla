@@ -41,13 +41,13 @@ final class PlanPanel: ControlPanel {
 
     func show(card: EntityID?, reveal: Bool = true) {
         if let card, plan.rows.contains(where: { $0.card.id == card }), open != card {
-            window?.makeFirstResponder(nil)
+            if window?.firstResponder is NSText { window?.makeFirstResponder(nil) }
             open = card
             owner?.planStrip.selected = open
             refresh()
             content.scrollToVisible(NSRect(x: 0, y: content.isFlipped ? 0 : content.bounds.height - 1, width: 1, height: 1))
         }
-        owner?.planPlace.picked(open, reveal: reveal)
+        owner?.planPlace.picked(reveal: reveal)
     }
 
     func show(comment id: EntityID?) {
@@ -144,7 +144,11 @@ final class PlanPanel: ControlPanel {
         let length = c.length.map { Self.number($0.seconds) } ?? ""
         let seconds = field("card.length", length, width: 60) { [weak self] s in
             guard s != length else { return }
-            guard let n = s.isEmpty ? 0 : Self.number(s), n >= 0 else { self?.refresh(); return }
+            guard let n = s.isEmpty ? 0 : Self.number(s), (0...PlanCard.maxLength.seconds).contains(n) else {
+                self?.owner?.show("Enter up to 86,400 seconds or clear the length.")
+                self?.refresh()
+                return
+            }
             self?.run("plan.update", ["id": id, "length": .number(n)])
         }
         seconds.placeholderString = "Any"

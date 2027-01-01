@@ -7,13 +7,13 @@ extension MainWindowController {
     func testPlan(_ check: (String, Bool, String) -> Void) async throws {
         guard let clips = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips, let first = clips.first else { return check("a clip for the plan", false, "") }
         func plan() async -> [PlanCard] { await currentProject()?.plan ?? [] }
-        func press(_ key: String) { ((planPanel.controls[key] ?? commentsPanel.controls[key]) as? NSButton)?.performClick(nil) }
+        func press(_ key: String) { ((commentsPanel.controls[key] ?? planPanel.controls[key]) as? NSButton)?.performClick(nil) }
         func type(_ key: String, _ value: String) {
-            guard let c = planPanel.controls[key] ?? commentsPanel.controls[key] else { return }
+            guard let c = commentsPanel.controls[key] ?? planPanel.controls[key] else { return }
             c.stringValue = value
             c.sendAction(c.action, to: c.target)
         }
-        showTab("Plan")
+        go(to: .plan, tab: "Board")
         planPanel.addCard()
         var ok = await until { self.planPanel.plan.rows.count == 1 && self.planPanel.controls["card.what"] != nil }
         check("Add card opens an empty card", ok, "\(planPanel.controls.keys.sorted())")
@@ -28,6 +28,8 @@ extension MainWindowController {
         check("cards without footage are missing in the window and for an agent", ok && !planStrip.isHidden, "\(planStrip.plan.summary)")
         guard let door = await plan().first else { return }
 
+        try await testBoard(door.id, check)
+        planPanel.show(card: door.id)
         timeline.select([first.id])
         _ = await until { self.planPanel.controls["card.attach"] != nil }
         press("card.attach")

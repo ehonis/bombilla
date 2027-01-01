@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// A single scrolling canvas. Only cards in sight ask for pictures.
 final class PlanBoard: NSView {
     weak var owner: MainWindowController?
+    private var package: URL?
     var rows: [PlanComparison.Row] = []
     var shape: CGFloat = 1
     var day = false { didSet { if day != oldValue { cancel(); fit() } } }
@@ -42,7 +43,12 @@ final class PlanBoard: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func update(_ new: [PlanComparison.Row], _ ratio: CGFloat) {
-        if rows.map(\.card.id) != new.map(\.card.id) || ratio != shape {
+        if package != owner?.window?.representedURL {
+            package = owner?.window?.representedURL
+            images.reset()
+        }
+        let reordered = rows.map(\.card.id) != new.map(\.card.id)
+        if reordered || ratio != shape {
             cancel()
             horizontal = Glide()
             vertical = Glide()
@@ -50,19 +56,20 @@ final class PlanBoard: NSView {
         rows = new
         shape = ratio
         fit()
+        if reordered { revealSelection() }
     }
 
     override func setFrameSize(_ size: NSSize) {
         let old = frame.width
         super.setFrameSize(size)
-        if old != size.width { fit() }
+        if old != size.width { cancel(); fit() }
     }
 
     func fit() {
         guard let clip = enclosingScrollView?.contentView, clip.bounds.width > 1 else { return }
         let w = clip.bounds.width, gap: CGFloat = 14
-        columns = max(1, Int((w - 32 + gap) / ((shape < 0.9 ? 160 : 211) + gap)))
-        let width = floor((w - 32 + gap) / CGFloat(columns) - gap)
+        columns = max(1, Int((w - 32 + gap) / ((shape < 0.9 ? (w < 540 ? 144 : 160) : 211) + gap)))
+        let width = max(1, floor((w - 32 + gap) / CGFloat(columns) - gap))
         tile = NSSize(width: width, height: min(390, round(width / max(shape, 0.01))) + 100)
         frames = Array(repeating: .zero, count: rows.count)
         order = []
@@ -113,7 +120,7 @@ final class PlanBoard: NSView {
         if day {
             if p.x < frames[i].minX + 60 { tick(c) }
         } else {
-            drag = Drag(source: i, down: p, mouse: e.locationInWindow)
+            drag = Drag(source: i, down: p, mouse: e.locationInWindow, gap: nil)
         }
     }
 

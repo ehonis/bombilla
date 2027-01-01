@@ -117,12 +117,16 @@ final class PlanPlace: Place {
         let own = plan.rows.filter { $0.state != .suggested }
         let empty = plan.rows.isEmpty
         let waiting = plan.missing.filter { !$0.card.shotOnDay }.count
-        var parts = ["\(own.count) card\(own.count == 1 ? "" : "s")"]
+        let count = board.day ? own.count : plan.rows.count
+        var parts = ["\(count) card\(count == 1 ? "" : "s")"]
         if board.day {
             parts.append("\(own.filter(\.card.shotOnDay).count) checked off")
         } else {
             let cut = own.filter { $0.state == .inCut }.count
-            parts += ["\(cut) in the cut", "\(own.count - cut - waiting) shot", "\(waiting) to shoot"]
+            if cut > 0 { parts.append("\(cut) in the cut") }
+            let shot = own.count - cut - waiting
+            if shot > 0 { parts.append("\(shot) shot") }
+            if waiting > 0 { parts.append("\(waiting) to shoot") }
             if own.count < plan.rows.count { parts.append("\(plan.rows.count - own.count) suggested") }
         }
         heading!.numbers = empty ? (p == nil ? "No project open" : "Plan the shots before you film.") : parts.joined(separator: " · ")
@@ -138,7 +142,7 @@ final class PlanPlace: Place {
         if empty, board.day { tab = "Board" }
     }
 
-    func picked(_ id: EntityID?, reveal: Bool) {
+    func picked(reveal: Bool) {
         inspector.tab = "Card"
         board.needsDisplay = true
         bar.needsDisplay = true
