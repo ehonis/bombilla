@@ -160,7 +160,8 @@ public final class PlayerController {
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
         // asked for that time last.
-        let kept = wanted ?? rawTime
+        let kept = wanted ?? restartTime ?? rawTime
+        restartTime = nil
         wanted = kept
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
@@ -238,7 +239,7 @@ public final class PlayerController {
     /// The playhead: where a seek or a rebuild still on its way is going,
     /// else where the player stands. While an item is being replaced the
     /// player itself reads 0 for a moment; the playhead never jumps there.
-    public var currentTime: Time { player.rate == 0 ? wanted ?? rawTime : rawTime }
+    public var currentTime: Time { player.rate == 0 ? wanted ?? restartTime ?? rawTime : rawTime }
 
     /// Where the player's current item actually stands.
     private var rawTime: Time { time(player.currentTime()) }
@@ -285,19 +286,29 @@ public final class PlayerController {
     private func again() {
         guard let loop else { return }
         let rate = player.rate == 0 ? 1 : player.rate
-        forgetSeek()
-        player.seek(to: cm(Time.min(loop.start, duration)), toleranceBefore: .zero, toleranceAfter: .zero)
+        restartPlayback(at: Time.min(loop.start, duration))
         player.rate = rate
+    }
+
+    /// Replacing the item can cancel a jump before the player reports its new time.
+    private var restartTime: Time?
+
+    private func restartPlayback(at t: Time) {
+        forgetSeek()
+        restartTime = t
+        player.seek(to: cm(t), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, asks] _ in
+            Task { @MainActor in
+                if self?.asks == asks { self?.restartTime = nil }
+            }
+        }
     }
 
     public func play(rate: Float = 1) {
         let t = currentTime
         if let loop, !(loop.start <= t && t < loop.end - Time(seconds: 0.02)) {
-            forgetSeek()
-            player.seek(to: cm(loop.start), toleranceBefore: .zero, toleranceAfter: .zero)
+            restartPlayback(at: loop.start)
         } else if t >= duration - Time(seconds: 0.05) {
-            forgetSeek()
-            player.seek(to: .zero)
+            restartPlayback(at: .zero)
         }
         player.rate = rate
     }
@@ -313,6 +324,7 @@ public final class PlayerController {
     /// A new session or a playback jump supersedes even a seek still stepping.
     private func forgetSeek() {
         wanted = nil
+        restartTime = nil
         asks += 1
     }
 
@@ -340,6 +352,7 @@ public final class PlayerController {
         let behind = await media.editor.session?.revision != revision
         // A scrub that has moved on waited for a rebuild here; the newer time may be in already.
         if Task.isCancelled { return }
+        restartTime = nil
         wanted = behind ? asked : Time.min(asked, duration)
         asks += 1
         if let chase { return await chase.value }

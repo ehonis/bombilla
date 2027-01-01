@@ -439,12 +439,16 @@ struct PlayerTests {
 
     @Test(arguments: [false, true]) func restartingPlaybackReplacesTheSeek(loop: Bool) async throws {
         let r = try await seekAfterFiveAppends()
+        let next = try await r.media.composition(preview: r.player.previewMode)
+        let revision = await r.session.revision
         if loop { r.player.setLoop(TimeRange(start: f(5), duration: f(15))) }
         r.player.play()
-        try await Task.sleep(for: .milliseconds(200))
-        if loop { await r.player.rebuild() }
+        // Replacing the item can cancel the jump before the loop starts.
+        if loop { await r.player.install(next, from: revision) }
+        try await Task.sleep(for: .milliseconds(100))
         r.player.pause()
-        #expect(r.player.currentTime < f(40))
+        #expect(r.player.currentTime >= f(loop ? 5 : 0))
+        #expect(r.player.currentTime < f(20))
         try await r.editor.closeProject()
     }
 
