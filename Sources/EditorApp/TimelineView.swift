@@ -132,6 +132,7 @@ final class TimelineView: NSView {
     /// The marks were places in a film that is not shown any more. What is held goes back too:
     /// another version has clips with the same ids, and the drop would land in it.
     func forgetVersion() {
+        cancelOverwrite()
         (markedRange, markedBefore) = (nil, nil)
         switch drag {
         case nil, .scrub: break
@@ -243,6 +244,7 @@ final class TimelineView: NSView {
     var plan: Plan?
     /// What is being dragged in from outside.
     var drop: Incoming?
+    var pendingOverwrite: PendingOverwrite?
     /// The ids of what this drag makes.
     private(set) var ids = Landing.IDs()
     /// The new tracks this drag has shown.
@@ -324,6 +326,7 @@ final class TimelineView: NSView {
         // Another project: what was let go over the last one is not shown here.
         if p?.id != project?.id, !isCarrying { plan = nil }
         if p == nil { forgetVersion() }
+        if pendingOverwrite != nil, project != p { cancelOverwrite() }
         project = p
         if let p {
             let ids = Set(p.tracks.flatMap { $0.clips.map(\.id) })
@@ -350,7 +353,7 @@ final class TimelineView: NSView {
     func findFilms() {
         guard let p = project, let owner else { filmFiles = [:]; return }
         if films.onNew == nil { films.onNew = { [weak self] in self?.needsDisplay = true } }
-        let incoming = drop?.items.map(\.asset) ?? []
+        let incoming = (drop ?? pendingOverwrite?.files)?.items.map(\.asset) ?? []
         let used = Set(p.tracks.filter { $0.kind != .audio }.flatMap { $0.clips.map(\.asset) } + incoming.map(\.id))
         let media = (p.media + incoming.filter { a in !p.media.contains { $0.id == a.id } }).filter { used.contains($0.id) && $0.info.video != nil && !$0.isHyperFrames }
         let package = owner.window?.representedURL, engine = owner.runtime.media
@@ -661,6 +664,7 @@ final class TimelineView: NSView {
 
     /// A drag of its own: a new count, and new ids for what it makes.
     func beginDrag() {
+        cancelOverwrite()
         dragCount += 1
         (copying, optionCopies) = (false, false)
         ids = Landing.IDs()
@@ -740,6 +744,7 @@ final class TimelineView: NSView {
     /// hold of, so that letting go changes nothing nobody sees.
     /// The blade shows nothing in the picture any more; one that was chosen is still there later.
     func putBack() {
+        cancelOverwrite()
         if drag != nil {
             if dragStarted { _ = cancelDrag() } else { dropDrag() }
         }

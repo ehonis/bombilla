@@ -645,6 +645,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Runs the binding of a normalized key string; false when none.
     @discardableResult
     func handleKey(_ key: String) -> Bool {
+        if here == .edit, timeline.takeOverwriteKey(key) { return true }
         guard let b = binding(key), keyCounts(b.tool) else { return false }
         // Escape: the selection first, then the marks, where they can be seen.
         if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty { timeline.markedRange = nil }

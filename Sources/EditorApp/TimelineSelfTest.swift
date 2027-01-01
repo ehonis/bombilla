@@ -350,6 +350,8 @@ extension MainWindowController {
         check("on another track the clip in the way moves", at(timeline.shown, o) > 2 && at(timeline.shown, b) == 4, told(timeline.shown))
         await result("a new file is added and placed in one step", d) { $0.media.count == start.media.count + 1 && at($0, o) > 2 && at($0, b) == 4 }
 
+        try await testEarlyOverwrite(video, main, start, check)
+
         // Overwrite, by the switch and by ⌘.
         _ = try await call("ui.landing", ["mode": .string("overwrite")])
         check("the switch shows it", timelineBar.landing.mode == .overwrite, "")

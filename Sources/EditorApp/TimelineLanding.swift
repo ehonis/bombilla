@@ -98,7 +98,8 @@ extension TimelineView {
 
     /// The label: where the clip under the mouse lands, `words` about it, and
     /// what that does to the clips already there.
-    func tell(_ out: inout Plan, _ p: Project, _ lead: EntityID, _ words: [String]) {
+    func tell(_ out: inout Plan, _ p: Project, _ lead: EntityID, _ words: [String], using placement: Landing.Way? = nil) {
+        let way = placement ?? self.way
         guard let (t, k) = try? out.project.locate(clip: lead) else { return }
         let track = out.project.tracks[t], landed = track.clips[k], over = place(atY: dragPoint.y)
         var words = words
@@ -256,7 +257,7 @@ extension TimelineView {
     /// Over everything: a track that takes nothing, the edge a drag caught on,
     /// the way to a landing place out of sight, and the label.
     func drawPlan() {
-        guard let plan, isCarrying else { return }
+        guard let plan, isCarrying || pendingOverwrite != nil else { return }
         if let id = plan.refused, let r = rows.first(where: { $0.track.id == id }) {
             let lane = NSRect(x: visibleRect.minX + header + 1, y: r.y + 1, width: visibleRect.width - header - 3, height: r.height - 2)
             let shape = NSBezierPath(roundedRect: lane, xRadius: 6, yRadius: 6)

@@ -146,6 +146,7 @@ extension MainWindowController {
             if !held { togglePalette() }
             return true
         }
+        if down, here == .edit, !window.typing, timeline.takeOverwriteKey(key) { return true }
         if welcome.take(key) { return true }
         if mediaPanel.takeFootageKey(key, code: down ? event.keyCode : nil, held: held) { return true }
         if escape, cancelHeld() || timeline.dragStarted && timeline.drag != nil && timeline.cancelDrag() { return true }

@@ -1007,12 +1007,14 @@ window, or when the person allowed it.
   track, never on it nor on the ruler.
 - What makes way glides there in 0.14 s (`Glide`, off with Reduce Motion); the
   project itself is never in between. A drag from outside has the same preview:
-  the file is read while it is held and is a clip of 3 s until then, and the
+  the file says “Reading length…” while a temporary three-second outline stands in. The
   drag's own picture is hidden, since the clip is already drawn where it goes.
   Its end catches on edges only once its length is known. A drop is worked out
   again when it is applied, for the project it was let go over: a file that got
   into the library meanwhile is used from there, and when another project was
-  opened nothing is placed.
+  opened nothing is placed. If an early Finder overwrite would cut a different
+  range, the corrected hatching stays until Return applies it or Escape cancels.
+  A known length or a Make room drop needs no confirmation.
 - Over the top picture track or under the last sound track a new track opens. It
   stays open for the rest of the drag, so the tracks do not jump; a file on its
   way in from the library crosses the ruler, so there it opens only after 0.3 s.
