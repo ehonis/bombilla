@@ -84,7 +84,19 @@ final class ShotFootage: NSStackView {
 }
 
 extension MainWindowController {
-    /// Use the take, independent of the marks set on the file in Footage.
+    /// The strip and Add at playhead use the take's range, independent of marks in Footage.
+    func takeItem(_ take: PlanCard.Take, clip: EntityID = .random("clip"), in p: Project) throws -> Landing.Item {
+        let asset = try p.asset(take.asset)
+        guard !asset.isHyperFrames else { throw EditorError.invalid("Choose a rendered file for this take.") }
+        guard mediaPanel.places[asset.id] != .missing else { throw EditorError.invalid("Locate the file before adding this take.") }
+        // The full range of a still is a day long. Place it like a library still.
+        let wholeStill = asset.isImage && take.from == .zero && take.to == asset.info.duration
+        let range = TimeRange(start: take.from, duration: take.to - take.from)
+        let item = Landing.Item(asset, clip: clip, range: wholeStill ? nil : range)
+        guard item.length(in: p) > .zero else { throw EditorError.invalid("Mark at least one frame of this take.") }
+        return item
+    }
+
     /// Naming the card resolves two overlapping takes of the same file.
     func addTake(_ take: EntityID, of card: EntityID) async {
         guard let session = openSession else { return }
@@ -92,14 +104,8 @@ extension MainWindowController {
         let id = EntityID.random("clip"), ids = Landing.IDs()
         guard await perform(in: session, { p in
             guard let shot = p.plan.first(where: { $0.id == card && $0.suggested == nil }),
-                  let t = shot.takes.first(where: { $0.id == take && $0.suggested == nil }),
-                  let asset = try? p.asset(t.asset), !asset.isHyperFrames else { return [] }
-            guard mediaPanel.places[asset.id] != .missing else { throw EditorError.invalid("Locate the file before adding this take.") }
-            // The full range of a still is a day long. Place it like a library still.
-            let wholeStill = asset.isImage && t.from == .zero && t.to == asset.info.duration
-            let range = TimeRange(start: t.from, duration: t.to - t.from)
-            let item = Landing.Item(asset, clip: id, range: wholeStill ? nil : range)
-            guard item.length(in: p) > .zero else { throw EditorError.invalid("Mark at least one frame of this take.") }
+                  let t = shot.takes.first(where: { $0.id == take && $0.suggested == nil }) else { return [] }
+            let item = try takeItem(t, clip: id, in: p)
             return Landing.addAtPlayhead([item], at, mode, ids: ids, in: p) + [AttachToCard(card: card, clips: [id])]
         }), session === openSession, let clip = clip(project, id), here == .plan, go(to: .edit) else { return }
         mediaPanel.select([clip.asset])

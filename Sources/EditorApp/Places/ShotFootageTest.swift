@@ -51,6 +51,7 @@ extension MainWindowController {
             _ = try await call("history.undo", [:])
             check("one undo restores the cut for \(shot.what)", await until { self.project == before }, "")
         }
+        try await testTakeAtPlayhead(check)
         // Undo the attachment and the setup. Undo itself also advances the revision.
         if attached { _ = try await call("history.undo", [:]) }
         if revision > initial { _ = try await call("history.undo", [:]) }
