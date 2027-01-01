@@ -122,7 +122,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         "cover.put": "Cover", "cover.add": "Cover", "cover.pin": "Cover", "cover.unpin": "Cover",
         "cover.update": "Cover", "cover.remove": "Cover", "cover.show": "Cover",
         "plan.add": "Plan", "plan.update": "Plan", "plan.move": "Plan", "plan.remove": "Plan",
-        "plan.attach": "Plan", "plan.detach": "Plan", "plan.accept": "Plan",
+        "plan.attach": "Plan", "plan.detach": "Plan", "plan.accept": "Plan", "plan.target": "Plan",
         "comment.add": "Comment", "comment.reply": "Reply", "comment.update": "Comment", "comment.remove": "Comment",
         "version.add": "Version", "version.switch": "Version", "version.rename": "Version", "version.remove": "Version",
         "transcript.add": "Transcript", "transcript.remove": "Transcript",
