@@ -15,6 +15,7 @@ struct SoftStyle: ButtonStyle {
         case .main: Color(Theme.main).opacity(c.isPressed ? 0.75 : 1)
         case .plain: Color(c.isPressed ? Theme.raised : hovered ? Theme.controlHover : Theme.control)
         case .bare: hovered ? Color(Theme.control) : .clear
+        case .onLit: Color(c.isPressed ? Theme.controlHover : hovered ? Theme.onLitHover : Theme.onLit)
         }
         c.label
             .font(.system(size: 12, weight: look == .main ? .semibold : .medium))

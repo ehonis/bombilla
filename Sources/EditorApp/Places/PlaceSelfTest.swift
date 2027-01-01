@@ -31,6 +31,27 @@ extension MainWindowController {
         check("⌘1 to ⌘5 go through every place and back, and the playhead, the selection and the marked range stay", wrong.isEmpty, wrong.joined(separator: "; "))
         timeline.markedRange = nil
 
+        // A lit row of History, at the popover's width: its button takes only the room of its words.
+        var amiss: [String] = []
+        for (title, fits) in [("Change the project name", true), ("Tighten the opening and take the long pause out before the second answer: Trim a clip (4)", false)] {
+            let row = HistoryRow(.init(revision: 1, op: "apply", at: "10:00", agent: nil, what: title), isNow: false) { _ in }
+            row.frame = NSRect(x: 0, y: 0, width: HistoryList.size.width - 16, height: 46)
+            row.layoutSubtreeIfNeeded()
+            let still = row.what.frame.origin
+            for by in ["mouse", "keys"] {
+                (row.hovered, row.picked) = (by == "mouse", by == "keys")
+                row.layoutSubtreeIfNeeded()
+                let whole = row.what.frame.width >= row.what.intrinsicContentSize.width
+                if row.back.isHidden || row.back.frame.width != row.back.intrinsicContentSize.width || row.what.frame.maxX > row.back.frame.minX || whole != fits || row.what.frame.origin != still {
+                    amiss.append("\(by): \(row.what.frame) beside \(row.back.frame)")
+                }
+            }
+            (row.hovered, row.picked) = (false, false)
+            row.layoutSubtreeIfNeeded()
+            if !row.back.isHidden || row.what.frame.origin != still { amiss.append("the button stays") }
+        }
+        check("a short title in History is whole beside Go back to here, and nothing moves", amiss.isEmpty, amiss.joined(separator: "; "))
+
         // A real click on the rail.
         func click(_ v: NSView, _ p: NSPoint? = nil) {
             let at = v.convert(p ?? NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)

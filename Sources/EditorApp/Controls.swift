@@ -14,9 +14,10 @@ extension Hovering {
 }
 
 /// A button. Its look says how much it matters: `.main` for the one thing a
-/// place is for, `.plain` for the rest, `.bare` for icons in a bar.
+/// place is for, `.plain` for the rest, `.bare` for icons in a bar, `.onLit`
+/// for one on a row that is lit.
 final class SoftButton: NSButton, Hovering {
-    enum Look { case main, plain, bare }
+    enum Look { case main, plain, bare, onLit }
     var look = Look.plain { didSet { restyle() } }
     /// 0…1 while the thing it started runs: the button fills.
     var progress: Double? { didSet { if progress != oldValue { needsDisplay = true } } }
@@ -63,6 +64,7 @@ final class SoftButton: NSButton, Hovering {
         case .main: isHighlighted ? Theme.main.blended(withFraction: 0.25, of: .black)! : hovered ? .white : Theme.main
         case .plain: isHighlighted ? Theme.raised : hovered ? Theme.controlHover : Theme.control
         case .bare: isHighlighted ? Theme.controlHover : hovered ? Theme.control : .clear
+        case .onLit: isHighlighted ? Theme.controlHover : hovered ? Theme.onLitHover : Theme.onLit
         }
         (isEnabled ? back : back.withAlphaComponent(look == .bare ? 0 : 0.5)).setFill()
         shape.fill()

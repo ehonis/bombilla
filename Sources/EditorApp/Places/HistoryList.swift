@@ -139,16 +139,18 @@ private final class KeyTable: NSTableView {
 
 /// One change: what, who and when, and the way back to it. An arrow says there is one; the words
 /// come with the mouse or the keys.
-private final class HistoryRow: NSView, Hovering {
+final class HistoryRow: NSView, Hovering {
     var hovered = false { didSet { restyle() } }
     var picked = false { didSet { restyle() } }
-    private let back = SoftButton(title: "Go back to here", target: nil, action: nil)
+    let back = SoftButton(title: "Go back to here", target: nil, action: nil)
+    let what: NSTextField
     private let arrow = NSImageView()
     private var wide: NSLayoutConstraint!, narrow: NSLayoutConstraint!
     private let now: Bool, revision: Int, go: (Int) -> Void
 
     init(_ r: HistoryList.Row, isNow: Bool, _ go: @escaping (Int) -> Void) {
         (now, revision, self.go) = (isNow, r.revision, go)
+        what = NSTextField(labelWithString: r.what)
         super.init(frame: .zero)
         let mark = NSImageView()
         mark.image = Theme.symbol(r.agent == nil ? "person.fill" : "sparkle", 11, .medium)
@@ -156,10 +158,14 @@ private final class HistoryRow: NSView, Hovering {
         arrow.image = Theme.symbol("arrow.uturn.backward", 11, .medium)
         arrow.contentTintColor = Theme.quiet
         arrow.toolTip = "Go back to here"
-        let what = NSTextField(labelWithString: r.what), who = NSTextField(labelWithString: (r.agent ?? "You") + " · " + r.at + (isNow ? " · now" : ""))
+        let who = NSTextField(labelWithString: (r.agent ?? "You") + " · " + r.at + (isNow ? " · now" : ""))
         (what.font, what.textColor, what.lineBreakMode, what.toolTip) = (Theme.body, Theme.text, .byTruncatingTail, r.what)
         (who.font, who.textColor, who.lineBreakMode) = (Theme.small, Theme.quiet, .byTruncatingTail)
         for l in [what, who] { l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        // The button is as wide as its words, and the title gets the rest.
+        back.look = .onLit
+        back.setContentHuggingPriority(.required, for: .horizontal)
+        back.setContentCompressionResistancePriority(.required, for: .horizontal)
         back.target = self
         back.action = #selector(pressed)
         for v in [mark, what, who, arrow, back] as [NSView] {

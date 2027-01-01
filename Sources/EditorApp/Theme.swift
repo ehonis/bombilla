@@ -20,6 +20,8 @@ enum Theme {
     static let raised = rgb(0x262626)
     static let control = rgb(0x313131)
     static let controlHover = rgb(0x3D3D3D)
+    /// A button on a row that is lit itself, which has `control` behind it.
+    static let onLit = rgb(0x4C4C4C), onLitHover = rgb(0x5A5A5A)
     static let line = rgb(0x2C2C2C)
     /// A track's empty lane.
     static let lane = rgb(0x181818)
