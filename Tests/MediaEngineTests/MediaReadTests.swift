@@ -34,6 +34,25 @@ struct MediaReadTests {
             #expect(answer["media"]?.arrayValue?.count == 20)
             for try await frames in group { #expect(frames == 50) }
         }
+        let track = try await b.call("track.add", ["kind": .string("audio"), "name": .string("Sound")])
+        let id = try #require(track["applied"]?.arrayValue?.first?["args"]?["id"])
+        try await b.call("clip.add", ["asset": .string(media[0].id.raw), "track": id, "start": .number(0)])
+        try await withThrowingTaskGroup(of: JSONValue.self) { group in
+            for a in media {
+                group.addTask { try await b.call("audio.loudness", ["asset": .string(a.id.raw)]) }
+                group.addTask { try await b.call("audio.normalize", ["track": id, "dryRun": .bool(true)]) }
+            }
+            let start = ContinuousClock.now
+            try await Task.sleep(for: .milliseconds(10))
+            _ = try await b.call("app.info")
+            #expect(start.duration(to: .now) < .seconds(1))
+            var count = 0
+            for try await result in group {
+                #expect((result["measured"] ?? result)["seconds"]?.doubleValue == 0.5)
+                count += 1
+            }
+            #expect(count == 40)
+        }
         await b.clean()
     }
 }

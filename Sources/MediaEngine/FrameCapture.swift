@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreImage
 import CoreText
 import EditorCore
+import EditorKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -45,6 +46,10 @@ public enum FrameCapture {
 
     /// The timeline frame at `time`, decoded in order from `from`.
     static func decodedThrough(_ built: BuiltComposition, at time: Time, from: Time, maxWidth: Int?) async throws -> CGImage? {
+        try await MediaReads.pictures.run { try await decode(built, at: time, from: from, maxWidth: maxWidth) }
+    }
+
+    private static func decode(_ built: BuiltComposition, at time: Time, from: Time, maxWidth: Int?) async throws -> CGImage? {
         let tracks = try await built.composition.loadTracks(withMediaType: .video)
         guard !tracks.isEmpty else { return nil }
         let reader = try AVAssetReader(asset: built.composition)
@@ -89,7 +94,10 @@ public enum FrameCapture {
         } catch {
             // A leading frame of open-GOP video cannot be decoded on its own;
             // decode in order from the keyframe before it.
-            if let image = try await sourceFrameInOrder(asset, at: time, maxWidth: maxWidth) { return image }
+            let frame = try await MediaReads.pictures.run {
+                try await sourceFrameInOrder(AVURLAsset(url: URL(fileURLWithPath: path)), at: time, maxWidth: maxWidth)
+            }
+            if let frame { return frame }
             throw error
         }
     }

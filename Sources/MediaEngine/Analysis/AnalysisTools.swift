@@ -90,13 +90,16 @@ public enum AnalysisTools {
                 if let id = try args.string("asset") {
                     let a = try p.asset(EntityID(id))
                     let end = try args.time("end") ?? a.info.duration
-                    let l = try await Loudness.measure(AVURLAsset(url: URL(fileURLWithPath: a.path)),
-                                                       range: CMTimeRange(start: cm(start), end: cm(end)))
+                    let l = try await MediaReads.sound.run {
+                        try await Loudness.measure(AVURLAsset(url: URL(fileURLWithPath: a.path)), range: CMTimeRange(start: cm(start), end: cm(end)))
+                    }
                     return try JSONValue(encoding: l)
                 }
                 let built = try await media.composition()
                 let end = try args.time("end") ?? built.duration
-                let l = try await Loudness.measure(built.composition, range: CMTimeRange(start: cm(start), end: cm(end)), audioMix: built.audioMix)
+                let l = try await MediaReads.sound.run {
+                    try await Loudness.measure(built.composition, range: CMTimeRange(start: cm(start), end: cm(end)), audioMix: built.audioMix)
+                }
                 return try JSONValue(encoding: l)
             },
             Tool("audio.findSilence", .read, "Pauses a track's clips would lose under the cut rules, without changing anything. Cut edges fall in silence on whole frames; the silence after the last word and pauses at clip edges are kept.", finderParams) { _, args in
@@ -147,7 +150,7 @@ public enum AnalysisTools {
                 for i in t.clips.indices { t.clips[i].gainDB = 0; t.clips[i].muted = false }
                 solo.tracks = [t]
                 let built = try await media.composition(for: solo)
-                let l = try await Loudness.measure(built.composition, audioMix: built.audioMix)
+                let l = try await MediaReads.sound.run { try await Loudness.measure(built.composition, audioMix: built.audioMix) }
                 let rules = editor.settings.current.cutRules
                 let target = try args.double("targetLUFS") ?? rules.voiceLoudnessLUFS
                 let ceiling = try args.double("peakCeilingDB") ?? rules.voicePeakCeilingDB
