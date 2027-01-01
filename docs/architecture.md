@@ -1023,7 +1023,9 @@ window, or when the person allowed it.
 - Over the timeline a plan card previews its first accepted take with that
   take’s source marks, using the same landing and undo path as a library
   drop. The label identifies the take when several are accepted. Returning
-  to the strip resumes reordering. Suggestions stay in the plan.
+  to the strip resumes reordering. While the insertion line is visible,
+  releasing the card moves it there, even above the strip. Escape cancels
+  either gesture. Suggestions stay in the plan.
 - Over the top picture track or under the last sound track a new track opens. It
   stays open for the rest of the drag, so the tracks do not jump; a file on its
   way in from the library crosses the ruler, so there it opens only after 0.3 s.

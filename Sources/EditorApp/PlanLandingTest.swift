@@ -19,19 +19,32 @@ extension MainWindowController {
             planStrip.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: box.midX, y: box.midY), in: planStrip))
             planStrip.mouseDragged(with: mouse(.leftMouseDragged, point))
         }
-        // An excursion above or below the strip can still end in a reorder.
-        for y in [CGFloat(-30), planStrip.bounds.maxY + 30] {
-            let from = planStrip.rect(of: planStrip.plan.rows[1]), first = planStrip.rect(of: planStrip.plan.rows[0])
-            let back = NSPoint(x: first.minX + 2, y: first.midY)
-            planStrip.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: from.midX, y: from.midY), in: planStrip))
-            planStrip.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: from.midX, y: y), in: planStrip))
-            planStrip.mouseDragged(with: mouse(.leftMouseDragged, back, in: planStrip))
+        let first = planStrip.rect(of: planStrip.plan.rows[0])
+        func stripPoint(_ y: CGFloat) -> NSPoint {
+            timeline.convert(NSPoint(x: first.minX + 2, y: y), from: planStrip)
+        }
+        let back = stripPoint(first.midY)
+        for (name, out, end) in [("returning from above", stripPoint(-30), back),
+                                 ("returning from below", stripPoint(planStrip.bounds.maxY + 30), back),
+                                 ("letting go 3 pt above", stripPoint(-3), stripPoint(-3)),
+                                 ("letting go 30 pt above", stripPoint(-30), stripPoint(-30))] {
+            down(1, to: out)
+            if out != end { planStrip.mouseDragged(with: mouse(.leftMouseDragged, end)) }
             let cleared = timeline.drop == nil && timeline.plan == nil && planStrip.drag?.placing == false
-            planStrip.mouseUp(with: mouse(.leftMouseUp, back, in: planStrip))
+            planStrip.mouseUp(with: mouse(.leftMouseUp, end))
             let reordered = await until(1) { self.timeline.project?.plan.first?.id == start.plan.last?.id }
-            check("returning from \(y < 0 ? "above" : "below") the strip reorders the card", cleared && reordered, "")
+            check("\(name) the strip reorders the card", cleared && reordered, "")
             if reordered { _ = try await call("history.undo", [:]) }
             _ = await until { self.planStrip.plan.rows.map(\.card.id) == start.plan.map(\.id) }
+        }
+        for (name, point, placing) in [("above the strip", stripPoint(-3), false), ("over the timeline", to, true)] {
+            down(1, to: point)
+            let held = planStrip.drag?.placing == placing && (timeline.drop != nil) == placing
+            press(53, "\u{1b}", [])
+            let cancelled = await until { self.planStrip.drag == nil && self.timeline.drop == nil && self.timeline.plan == nil }
+            planStrip.mouseUp(with: mouse(.leftMouseUp, point))
+            let after = await currentProject()
+            check("Escape \(name) cancels the card drag", held && cancelled && after?.plan == start.plan && after?.tracks == start.tracks, "")
         }
         down(1, to: to)
         let preview = timeline.plan

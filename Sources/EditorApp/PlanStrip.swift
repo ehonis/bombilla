@@ -236,7 +236,6 @@ final class PlanStrip: NSView, TakesKeys {
             if owner?.timeline.drop != nil { _ = owner?.timeline.releaseDrop() }
             return
         }
-        guard bounds.contains(convert(e.locationInWindow, from: nil)) else { return }
         let at = place(d.x, moving: d.card).index
         guard abs(d.x - d.from) > 4, at != plan.rows.firstIndex(where: { $0.card.id == d.card }) else { return }
         Task { await owner?.runTool("plan.move", .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
