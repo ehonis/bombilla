@@ -42,14 +42,19 @@ extension PlayerTests {
         }
     }
 
-    private func holdRebuild(_ r: Rig, _ move: Move, until release: Gate) async throws -> Task<Time, Error> {
+    private func holdRebuild(_ r: Rig, _ move: Move, until release: Gate,
+                             onReturn: @escaping @MainActor () -> Void = {}) async throws -> Task<Time, Error> {
         try await r.session.apply([SlipClip(id: "d", by: f(3))])
         let entered = Gate()
         r.player.afterRebuild = {
             entered.signal()
             await release.wait()
         }
-        let first = Task { try await move.run(r) }
+        let first = Task {
+            let time = try await move.run(r)
+            onReturn()
+            return time
+        }
         await entered.wait()
         r.player.afterRebuild = nil
         return first
@@ -78,19 +83,68 @@ extension PlayerTests {
         try await r.editor.closeProject()
     }
 
-    @Test func aQueuedSeekClampsToTheNewerBuild() async throws {
+    @Test(arguments: [false, true]) func aReadySeekPassesAnOlderRebuild(step: Bool) async throws {
         let r = try await rig(follow: false)
-        let release = Gate(), ready = Gate()
+        let release = Gate(), ready = Gate(), resumed = Gate()
+        defer { release.signal() }
+        let older = try await holdRebuild(r, step ? .step : .seek(20), until: release) {
+            #expect(r.player.seeksLanded == 1)
+        }
+        if step {
+            r.player.play()
+            #expect(r.player.isPlaying)
+        }
+        r.player.readyToSeek = { ready.signal() }
+        let newer = Task { try await Move.seek(10).run(r) }
+        await ready.wait()
+        #expect(!r.player.isPlaying)
+        try #require(r.player.currentTime == f(10))
+        let last = try await newer.value
+        #expect(r.player.seeksLanded == 1)
+        let first = try await older.value
+        #expect(first == f(10) && last == f(10))
+        r.player.readyToSeek = { resumed.signal() }
+        release.signal()
+        await resumed.wait()
+        #expect(r.player.currentTime == f(10))
+        try await r.editor.closeProject()
+    }
+
+    @Test func stepsCountOnlyFromTheSeekTheyFollow() async throws {
+        let r = try await rig(follow: false)
+        let release = Gate(), ready = Gate(), next = Gate()
+        defer { release.signal() }
         let first = try await holdRebuild(r, .seek(20), until: release)
         r.player.readyToSeek = { ready.signal() }
+        let step = Task { try await Move.step.run(r) }
+        await ready.wait()
+        r.player.readyToSeek = { next.signal() }
+        let second = Task { try await Move.seek(10).run(r) }
+        await next.wait()
+        try #require(r.player.currentTime == f(10))
+        let last = try await Move.step.run(r)
+        #expect(last == f(11))
+        release.signal()
+        _ = try await (first.value, step.value, second.value)
+        #expect(r.player.currentTime == f(11))
+        try await r.editor.closeProject()
+    }
+
+    @Test func aQueuedSeekClampsToTheNewerBuild() async throws {
+        let r = try await rig(follow: false)
+        let release = Gate(), ready = Gate(), resumeSeek = Gate()
+        let first = try await holdRebuild(r, .seek(20), until: release)
+        r.player.beforeSeek = { ready.signal(); await resumeSeek.wait() }
         let pastEnd = Task { try await Move.seek(90).run(r) }
         await ready.wait()
+        r.player.beforeSeek = nil
         // The second seek was prepared against the previous revision.
         try await r.session.undo()
         await r.player.rebuild()
+        resumeSeek.signal()
+        let landed = try await pastEnd.value
         release.signal()
         _ = try await first.value
-        let landed = try await pastEnd.value
         #expect(landed == f(53))
         #expect(r.player.currentTime == f(53))
         await r.player.step(frames: -1)
@@ -116,11 +170,14 @@ extension PlayerTests {
         let r = try await rig(follow: false)
         let release = Gate(), ready = Gate()
         let first = try await holdRebuild(r, .seek(20), until: release)
-        r.player.readyToSeek = { ready.signal() }
+        let resumeScrub = Gate()
+        r.player.beforeSeek = { ready.signal(); await resumeScrub.wait() }
         let scrub = Task { await r.player.seek(f(5)) }
         await ready.wait()
+        r.player.beforeSeek = nil
         scrub.cancel()
         await scrub.value
+        resumeScrub.signal()
         let step = Task.immediate { @MainActor in await r.player.step(frames: 1) }
         release.signal()
         _ = try await first.value
@@ -129,12 +186,12 @@ extension PlayerTests {
         try await r.editor.closeProject()
     }
 
-    @Test func aReadySeekCannotOutliveItsProject() async throws {
+    @Test func aReadyStepCannotOutliveItsProject() async throws {
         let r = try await rig(follow: false)
         let release = Gate(), ready = Gate()
         let first = try await holdRebuild(r, .seek(20), until: release)
         r.player.readyToSeek = { ready.signal() }
-        let next = Task { await r.player.seek(f(10)) }
+        let next = Task { await r.player.step(frames: 1) }
         await ready.wait()
         try await r.editor.closeProject()
         // The player has not yet been told to follow the replacement session.

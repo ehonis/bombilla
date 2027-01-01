@@ -21,6 +21,7 @@ public final class PlayerController {
     #if DEBUG
     // A test can hold a rebuild after its revision is visible to a second request.
     var afterRebuild: (@MainActor () async -> Void)?
+    var beforeSeek: (@MainActor () async -> Void)?
     var readyToSeek: (@MainActor () -> Void)?
     #endif
     /// A new run of playback, even if no window tick saw the pause.
@@ -433,6 +434,9 @@ public final class PlayerController {
     fileprivate func move(_ move: Move, following: Bool = false, reveal: Bool = false) async -> Bool {
         defer { if reveal, !isPlaying { onNavigate?(currentTime) } }
         return await moves.run { [self] request in
+            if case .step = move {
+                request.pause = { [self] in if isPlaying { pause() } }
+            }
             guard let session = await media.editor.session else {
                 if following { await follow() }
                 return nil
@@ -441,18 +445,20 @@ public final class PlayerController {
             if following { await follow() }
             let target: () -> Time?
             switch move {
-            case .seek(let t): target = { t }
+            case .seek(let t):
+                request.absolute = true
+                target = { t }
             case .step(let frames):
-                target = { [self] in
-                    if isPlaying { pause() }
-                    return currentTime + Time(ticks: frameRate.frameDuration.ticks * Int64(frames))
-                }
+                target = { [self] in currentTime + Time(ticks: frameRate.frameDuration.ticks * Int64(frames)) }
             case .jump(let j, let tracks, let supplied):
                 let project: Project
                 if let supplied { project = supplied } else { project = await session.project }
                 target = { self.destination(j, in: project, tracks: tracks) }
             }
             let from = await session.revision
+            #if DEBUG
+            await beforeSeek?()
+            #endif
             let current = await media.editor.session
             guard current === session else {
                 // Other moves for that project may already be ready behind this one.

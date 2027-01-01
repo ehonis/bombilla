@@ -6,6 +6,8 @@ import Foundation
 final class PlayerMoves {
     @MainActor final class Request {
         var session: UUID?
+        var absolute = false
+        var pause: (() -> Void)?
         var apply: (() -> Void)?
         var done: CheckedContinuation<Void, Never>?
 
@@ -13,6 +15,7 @@ final class PlayerMoves {
             done?.resume()
             done = nil
             apply = nil
+            pause = nil
         }
     }
 
@@ -31,8 +34,19 @@ final class PlayerMoves {
                 Task.immediate { @MainActor in
                     guard request.done != nil else { return }
                     let apply = await prepare(request)
-                    guard request.done != nil else { return }
+                    // A newer seek may already have taken this one's place.
+                    guard let i = pending.firstIndex(where: { $0 === request }) else { return }
                     guard let apply else { return cancel(request) }
+                    if request.absolute {
+                        // The seek supplies its own position. Earlier steps still
+                        // pause playback, and all callers wait for the landing.
+                        for earlier in pending.prefix(i) {
+                            earlier.pause?()
+                            earlier.apply = nil
+                            landing.append(earlier)
+                        }
+                        pending.removeFirst(i)
+                    }
                     request.apply = apply
                     drain()
                 }
@@ -67,6 +81,7 @@ final class PlayerMoves {
             pending.removeFirst()
             first.apply = nil
             landing.append(first)
+            first.pause?()
             apply()
         }
         // A tool returning tells the timeline it can release pendingSeek.
