@@ -563,6 +563,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Runs a tool exactly as an agent would; errors show in the status bar.
     func runTool(_ name: String, _ args: JSONValue) async {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return }
+        if name == "project.open" || name == "project.create" {
+            guard await maySwitchFilms() else { return }
+        }
         let before = name == "history.undo" || name == "history.redo" ? await currentProject() : nil
         do {
             _ = try await tool.call(runtime.editor, arguments: args)

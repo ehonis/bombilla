@@ -8,6 +8,7 @@ extension MainWindowController {
     /// Wait for this particular project to reach the window before adding
     /// the files. Another project may have been opened in the meantime.
     func startFilm(at url: URL, preset: String, in place: PlaceName?, files: [URL], card: Footage.Card?) async {
+        guard await maySwitchFilms() else { return }
         let made: JSONValue?
         var entry = stat()
         if url.pathExtension == "bombilla", lstat(url.path, &entry) == 0 {

@@ -74,7 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openAtLaunch: String?
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.last(where: \.isFileURL) else { return }
-        if runtime == nil { openAtLaunch = url.path } else { run("project.open", ["path": .string(url.path)]) }
+        if runtime == nil { openAtLaunch = url.path; return }
+        window.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        run("project.open", ["path": .string(url.path)])
     }
 
     func applicationDidResignActive(_ notification: Notification) { window?.fullPicture?.leave(); window?.look(without: false) }

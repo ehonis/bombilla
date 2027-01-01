@@ -125,6 +125,24 @@ extension MainWindowController {
         editCode(wipe)
         if let w = codeWindows[wipe] {
             w.type(html.replacingOccurrences(of: "inset:0", with: "inset:20px"), into: "index.html")
+            if let app = NSApp.delegate as? AppDelegate, let session = openSession {
+                let cursor = NSRange(location: 8, length: 0)
+                w.text.setSelectedRange(cursor)
+                let recent = NSMenuItem()
+                recent.representedObject = session.url.path
+                let routes: [(String, () -> Void)] = [
+                    ("Finder", { app.application(NSApp, open: [session.url]) }),
+                    ("Open Recent", { app.openRecent(recent) }),
+                    ("the palette", { self.paletteChoices().first { $0.group == "Recent film" }?.run() }),
+                ]
+                for (route, open) in routes {
+                    open()
+                    let asked = await until { w.window?.attachedSheet != nil }
+                    if let sheet = w.window?.attachedSheet { w.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+                    _ = await until { w.window?.attachedSheet == nil }
+                    check("Cancel from \(route) keeps unsaved code and its caret", asked && openSession === session && w.text.selectedRange() == cursor, "")
+                }
+            }
             let before = await layer(wipe)?.layer?.files["index.html"]
             w.save.performClick(nil)
             ok = await until { let f = await layer(wipe)?.layer?.files["index.html"]; return f != nil && f != before }
