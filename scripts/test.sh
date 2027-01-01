@@ -25,6 +25,8 @@ bin="$(swift build --show-bin-path)"
 # test or a helper stopped by the time limit. Never sweep other runs' folders.
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/bombilla-run.XXXXXXXX")" || exit 1
 trap 'rm -rf "$scratch"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 export TMPDIR="$scratch/"
 if [[ ! -x "$helper" || -z "$platform" ]]; then
     scripts/swift.sh test --skip-build ${1:+--filter "$1"}
