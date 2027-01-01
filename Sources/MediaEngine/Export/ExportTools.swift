@@ -101,6 +101,14 @@ public enum ExportTools {
             return made
         } catch {
             try? fm.removeItem(at: tmp)
+            // Job failures cross the tool boundary as text. Keep the cause
+            // while the file system still gives us a typed error.
+            if (error as? CocoaError)?.code == .fileWriteOutOfSpace || (error as? POSIXError)?.code == .ENOSPC {
+                throw EditorError(.io, "No space left on device")
+            }
+            if (error as? CocoaError)?.code == .fileWriteNoPermission {
+                throw EditorError(.io, "No permission to write the export")
+            }
             throw error
         }
     }
@@ -178,7 +186,9 @@ public enum ExportTools {
                             await ctx.progress($0, $1)
                         }
                     }
-                    return try JSONValue(encoding: report)
+                    var result = try JSONValue(encoding: report).objectValue ?? [:]
+                    result["projectId"] = .string(project.id.raw)
+                    return .object(result)
                 }
                 return .object(["jobId": .string(id), "path": .string(url.path), "preset": try JSONValue(encoding: p)])
             },

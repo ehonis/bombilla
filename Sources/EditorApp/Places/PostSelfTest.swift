@@ -120,6 +120,65 @@ extension MainWindowController {
         let privateVideo = Part(platform: .youtube, file: film)
         check("a private video names its audience", privateVideo.shortAudience == "Only you", privateVideo.shortAudience)
 
+        // Each send needs a distinct film. The fake platforms see copies of the
+        // sample with a different length of padding in a QuickTime free box.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (index, event) in ["a background export", "a replacement film", "the picture appearing", "a notice going away"].enumerated() {
+            let url = folder.appendingPathComponent("Film-\(index).mov")
+            try FileManager.default.copyItem(atPath: film, toPath: url.path)
+            func pad() throws {
+                let file = try FileHandle(forWritingTo: url)
+                defer { try? file.close() }
+                try file.seekToEnd()
+                try file.write(contentsOf: Data([0, 0, 0, UInt8(8 + index)] + Array("free".utf8) + Array(repeating: 0, count: index)))
+            }
+            try pad()
+            posting.onlooker.pretendedInput = .distantPast
+            resize(width: index == 0 ? 1000 : 1440, height: 900)
+            if index == 0 { posting.open(older); posting.waitForExport() }
+            posting.delayPicture = index == 2
+            let id = try await ask("post.prepare", ["title": .string(event), "platforms": .array([.object(["platform": .string("youtube"), "file": .string(url.path)])])])["id"]?.stringValue ?? ""
+            drafts.append(id)
+            _ = try await ask("ui.post", ["id": .string(id)])
+            _ = await until { posting.files.first?.path == url.path && posting.draftWords?.page == id }
+            let end = PostModel.Edge(page: id, end: true)
+            if index == 0 {
+                await posting.add([folder.appendingPathComponent("missing.mov").path])
+                try await Task.sleep(for: .milliseconds(400))
+                // Leave the last line behind the failure row, regardless of font metrics.
+                if let words = posting.draftWords, let scroll = words.enclosingScrollView {
+                    resize(width: nil, height: window.frame.height + words.bounds.height - scroll.contentSize.height)
+                }
+            }
+            if index == 1 { posting.waitForExport(); try pad() }
+            if index == 3 { posting.testNotice("An agent changed this draft. Look at it again.") }
+            try await Task.sleep(for: .seconds(1))
+            let problem = posting.problem
+            posting.onlooker.pretendedInput = Date()
+            try await Task.sleep(for: .milliseconds(150))
+            switch index {
+            case 0:
+                let cut = !posting.inSight.contains(end)
+                let delivered = await posting.exported(film, to: older)
+                check("the other draft keeps its failure and its last line stays out of sight", cut && delivered && problem != nil && posting.problem == problem, "\(cut) \(delivered) \(String(describing: posting.problem))")
+            case 1:
+                let delivered = await posting.exported(url.path, to: id)
+                posting.flush()
+                check("the replacement film landed in the open draft", delivered, "")
+            case 2: posting.delayPicture = false
+            default: posting.testNotice(nil)
+            }
+            await look(touch: false)
+            let unread = !seen(id), denied = await refused(id)
+            check("\(event) cannot count as a look", unread && denied, "unread \(unread), refused \(denied)")
+            if index == 0 { resize(width: nil, height: 900); try await Task.sleep(for: .milliseconds(600)) }
+            await look()
+            let read = seen(id), accepted = await !refused(id)
+            check("new input and a full look after \(event) allow the fake send", read && accepted, "read \(read), sent \(accepted), \(posting.inSight)")
+        }
+
         sharePlace.pretend = nil
         posting.onlooker.pretendedInput = nil
         for id in drafts { _ = try? await ask("post.discard", ["id": .string(id)]) }

@@ -37,39 +37,39 @@ When a sign-in ends or a permission is missing, the account says so and has a
 
 ## Posting
 
-1. **Choose a video**, or **Export the open project…** with the `social` preset.
+1. **Choose a video…** or **Export and start draft**. To add an export to an open draft, choose **Export this film…**.
    Add a vertical and a horizontal version and each platform gets the one of its
    shape: vertical for Instagram, TikTok and Shorts, horizontal for a regular
    YouTube video. You can change that on each platform's card.
 2. **Write the caption once.** *Its own caption* gives one platform a different one.
 3. **Read what each card says.** A triangle stops the post and says what to change.
-4. **Look over and post…** shows account, file, caption and who can see it. Only
+4. **Review and post…** shows account, file, caption and who can see it. Only
    **Post** on that sheet sends it.
 
 You can go on editing while it goes up. The Mac stays awake for it.
 
 ### A Short and a long video together
 
-Add both files to one post. Below the YouTube card a button offers the second one,
+Add both files to one post. Below the YouTube card, **Add destination** offers the second one,
 such as **YouTube Short**. Each card has its own video, who can see it, and if you like
 its own title and caption. YouTube decides by the file: vertical or square and up to
 3 minutes is a Short.
 
 ### Several at once: the queue
 
-**Queue**, at the top left, takes any number of videos. **Add videos…** (or dropping files there)
+**Share › Queue**, takes any number of videos. **Add videos…** (or dropping files there)
 makes a post of each with the file's name as its title; **Edit** opens one to write its
-title and caption. **Add to the queue** puts a draft there too. **Look over and post all…**
+title and caption. **Queue** puts a draft there too. **Review and post…**
 shows every upload with its account, file, caption and who can see it, and one click on
 that sheet sends them.
 
 They go up one after the other, in the order of the queue, so keep Bombilla open. When it
-closes, or the connection is gone for long, **Go on with all** takes it from there. A post that cannot go
+closes, or the connection is gone for long, **Resume all** takes it from there. A post that cannot go
 yet says why and stays in the queue; the others go.
 
 ### Going public later
 
-For YouTube, **Everyone, at a set time** uploads the video as private, and YouTube makes it
+For YouTube, **Public at a set time** uploads the video as private, and YouTube makes it
 public at that time, even if this Mac is off. To change the time afterwards use YouTube Studio.
 Instagram and TikTok have no such thing for an app like this one.
 
@@ -82,9 +82,9 @@ Instagram and TikTok have no such thing for an app like this one.
   posted yet. The card says *Posted* once you have. TikTok gives no link to it.
 
 **If something goes wrong**, only that platform stops, and its card says why. *Try
-again* goes on where it stopped. When the last answer was lost, the card says *Not
-known*, and *Check again* asks the platform without sending anything. If the platform
-cannot say either, look there before you choose *It is not there, send it again…*.
+again* goes on where it stopped. When the last answer was lost, the card says *Status
+unknown*, and *Check again* asks the platform without sending anything. If the platform
+cannot say either, look there before you choose *Not on YouTube? Send again…* (or the same for your platform).
 
 Everything you sent stays in the list on the left, with its links.
 
@@ -97,9 +97,9 @@ Whether it can also post is up to you, for each account, under **Bombilla › Ac
 
 | Agents | What happens |
 |---|---|
-| **Only prepare posts** | You send every post. This is how it starts |
-| **Post what I have looked at** | The agent stages it, you open it under Share and scroll to its end, and then you can say "post it". If the draft changes after that, you look again |
-| **Post when I say so, also unseen** | The same, and "stage and post" sends it in one go |
+| **Draft only** | You send every post. This is how it starts |
+| **Post after my review** | The agent stages it, you open it under Share and scroll to its end, and then you can say "post it". If the draft changes after that, you look again |
+| **Post when I ask, even unseen** | The same, and "stage and post" sends it in one go |
 
 Beside it you choose who may see what an agent posts on YouTube (private only at first; a time to
 go public counts as public) and how many it may post in 24 hours. Instagram has no private posts:

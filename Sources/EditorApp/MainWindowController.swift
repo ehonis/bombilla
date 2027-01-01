@@ -468,15 +468,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     show("Export stopped. What was finished is kept for next time")
                     return .stopped
                 default:
-                    show("Export failed: \(info.error ?? "")")
+                    if reveal { show(ShareProblem.export(info.error ?? "").remedy) }
                     NSSound.beep()
                     return .failed(info.error ?? "The export did not finish")
                 }
             }
         } catch {
-            show("export: \(error)")
+            let reason = ShareProblem.text(for: error)
+            if reveal { show(ShareProblem.export(reason).remedy) }
             NSSound.beep()
-            return .failed("\(error)")
+            return .failed(reason)
         }
     }
 

@@ -101,7 +101,7 @@ final class SharePlace: Place {
     }
 
     /// A draft waits for a film that is being made, not for one that nobody makes.
-    private func leftExport() { if form.progress == nil { app.posting.stopWaiting() } }
+    private func leftExport() { if form.exportingDraft != app.posting.waiting?.id { app.posting.stopWaiting() } }
 
     func resized() { columns.asked.right = owner.sideWidth(owner.memory.export) }
 

@@ -9,13 +9,14 @@ struct WhoSees: View {
     private enum Choice: Hashable { case now(Privacy?), later }
 
     var body: some View {
+        let unset = part.privacy == nil && part.publishAt == nil ? [Choice.now(nil)] : []
         ShareChoice("Who can see it", Binding<Choice> { part.publishAt == nil ? .now(part.privacy) : .later } set: { c in
             switch c {
             case .now(let p): show(p, nil)
             // The next full hour that leaves time to upload.
             case .later: show(.public, Date(timeIntervalSince1970: ((Date().timeIntervalSince1970 + 3600) / 3600).rounded(.up) * 3600))
             }
-        }, part.platform.privacies.map { Choice.now($0) } + [.later]) {
+        }, unset + part.platform.privacies.map { Choice.now($0) } + [.later]) {
             switch $0 {
             case .now(let p): p?.words ?? "Choose an audience"
             case .later: "Public at a set time"

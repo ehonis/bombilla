@@ -47,6 +47,16 @@ final class PostModel {
     /// Videos to choose from in this draft, in the order they were added.
     private(set) var files: [VideoFile] = [] { didSet { if files != oldValue { startReading() } } }
     private(set) var pictures: [String: NSImage] = [:]
+    #if DEBUG
+    var delayPicture = false
+    func testNotice(_ text: String?) { notice = text }
+    #endif
+    var preview: VideoFile? {
+        #if DEBUG
+        if delayPicture { return nil }
+        #endif
+        return files.first
+    }
     /// An agent changed the draft that is open.
     private(set) var notice: String?
     /// Parts whose video the person chose by hand.
@@ -64,7 +74,9 @@ final class PostModel {
     private func startReading() { (read, lastInSight) = ([], []) }
     /// When a tool last changed what is shown, or its size changed. A look starts over then.
     @ObservationIgnored private var changed = Date.distantPast
-    @ObservationIgnored private var size: (page: String, words: CGSize)?
+    @ObservationIgnored private var size: (page: String, words: CGSize, viewport: CGSize, height: CGFloat, accounts: [Account])?
+    @ObservationIgnored let pages = NSHashTable<ReadingPage>.weakObjects()
+    var draftWords: ReadingPage? { pages.allObjects.first { $0.page == draft?.id && $0.window != nil } }
     func changedByTool() { startReading(); changed = Date() }
     struct Edge: Hashable { var page: String, end: Bool }
 
@@ -93,10 +105,20 @@ final class PostModel {
     /// What is in full before the person: the sheet, or the open draft as it is on disk.
     private func look() {
         let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
-        let any = CGEventType(rawValue: ~0)!, sight = self.sight(), front = sight.isClear, page = confirming?.id ?? draft?.id ?? ""
-        // However it came to be larger, an animation that goes on after the tool is through included.
-        if front, let size, size.page == page, size.words != sight.words.size { changedByTool() }
-        if front { size = (page, sight.words.size) }
+        let any = CGEventType(rawValue: ~0)!, sight = self.sight(), page = confirming?.id ?? draft?.id ?? ""
+        // Sample the marked content and its clip together with the outer window.
+        // A delayed layout callback could let one look count with the old sizes.
+        let words = pages.allObjects.first { $0.page == page && $0.window != nil }
+        let scroll = words?.enclosingScrollView
+        let front = sight.isClear && scroll != nil
+        if front, let words, let scroll {
+            let viewport = scroll.contentSize, height = words.bounds.height
+            if let size, size.page == page,
+               size.words != sight.words.size || size.viewport != viewport || size.height != height || size.accounts != accounts.list {
+                changedByTool()
+            }
+            size = (page, sight.words.size, viewport, height, accounts.list)
+        }
         // Twice in a row: the first time can still be the page as it was before a change.
         if front { read.formUnion(inSight.intersection(lastInSight)) }
         lastInSight = inSight
@@ -105,7 +127,7 @@ final class PostModel {
         let say: String? = draft.flatMap { d in
             guard accounts.letsAgents(d), !d.parts.contains(where: posts.sent) else { return nil }
             if d == saved, onlooker.has(d) { return "Reviewed. An agent may post this when you ask." }
-            if sight.hindrance == .offScreen, !accounts.letsUnseen(d) { return "Bring all of the window onto the screen, and an agent can post it when you say so" }
+            if sight.hindrance == .offScreen, !accounts.letsUnseen(d) { return "Move the whole window onto the screen to let your agent post this on request." }
             return whole || accounts.letsUnseen(d) ? nil : "Read to the end to let your agent post this on request."
         }
         if say != forAgents { forAgents = say }
@@ -113,15 +135,17 @@ final class PostModel {
 
     /// The posts went out of sight. What the person looks at next starts from the beginning.
     func left() {
-        (lastInSight, size) = ([], nil)
+        startReading()
+        size = nil
         onlooker.look(at: [], inFront: false, inFull: false, changed: changed, input: .distantPast)
     }
 
     private func reload() {
         stamp = book.stamp
         posts = book.all()
+        if let waiting, posts.contains(where: { $0.id == waiting.id && ($0.isQueued || !$0.isDraft) }) { stopWaiting() }
         guard let id = draft?.id, saving == nil, let there = posts.first(where: { $0.id == id }), there != saved else { return }
-        if there.isDraft { notice = "\(there.by ?? "an agent") changed this draft. Look at it again.".capitalizedFirst; show(there) } else { draft = nil }
+        if there.isDraft { notice = "\(there.by ?? "an agent") changed this draft. Look at it again.".capitalizedFirst; show(there) } else { (draft, notice, problem) = (nil, nil, nil) }
     }
 
     // MARK: choosing
@@ -132,7 +156,7 @@ final class PostModel {
         p.parts = parts()
         (saved, files, notice, problem, showsQueue) = (p, [], nil, nil, false)
         (draft, shown) = (p, p.id)
-        if !paths.isEmpty { Task { await add(paths) } }
+        if !paths.isEmpty { Task { if draft?.id == p.id { await add(paths) } } }
     }
 
     /// Whether the open draft is on disk, so that something else can take its place.
@@ -157,10 +181,10 @@ final class PostModel {
 
     private func show(_ p: Post) {
         shown = p.id
-        startReading()
+        changedByTool()
         guard p.isDraft else { draft = nil; return }
         (saved, draft, files) = (p, p, [])
-        Task { await add(p.parts.map(\.file).filter { !$0.isEmpty }, choose: false) }
+        Task { if draft?.id == p.id { await add(p.parts.map(\.file).filter { !$0.isEmpty }, choose: false) } }
     }
 
     /// A new draft with everything of a post that was sent.
@@ -174,7 +198,8 @@ final class PostModel {
         }
         saved = nil
         (draft, shown, files) = (d, d.id, [])
-        Task { await add(d.parts.map(\.file), choose: false) }
+        (notice, problem) = (nil, nil)
+        Task { if draft?.id == d.id { await add(d.parts.map(\.file), choose: false) } }
     }
 
     func discard() {
@@ -183,7 +208,7 @@ final class PostModel {
         if waiting?.id == draft?.id { waiting = nil }
         if let draft { exportFailures[draft.id] = nil }
         if let d = draft { try? book.discard(d.id); accounts.accounts.forgetSeen(d.id); showsQueue = d.isQueued }
-        (draft, saved, shown, files) = (nil, nil, nil, [])
+        (draft, saved, shown, files, notice, problem) = (nil, nil, nil, [], nil, nil)
         reload()
     }
 
@@ -211,20 +236,36 @@ final class PostModel {
 
     /// Reads videos and gives each platform the one of its shape.
     func add(_ paths: [String], choose: Bool = true) async {
-        let id = draft?.id
-        if choose, let id { exportFailures[id] = nil }
+        guard let id = draft?.id else { return }
+        if choose { exportFailures[id] = nil }
         for path in paths {
             do {
                 let f = try await VideoFile.read(path)
+                await loadPicture(f)
                 guard draft?.id == id else { return }
-                if let i = files.firstIndex(where: { $0.path == f.path }) { files[i] = f } else { files.append(f) }
-                if pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
+                include(f)
             } catch {
                 guard draft?.id == id else { return }
                 problem = ShareProblem("Can’t read the video. Choose another file or reconnect its drive.", error)
             }
         }
-        guard draft?.id == id, var d = draft else { return }
+        if draft?.id == id {
+            let before = draft
+            assignFiles(choose: choose)
+            if before != draft { changedByTool() }
+        }
+    }
+
+    private func loadPicture(_ f: VideoFile) async {
+        if pictures[f.fingerprint + f.path] == nil { pictures[f.fingerprint + f.path] = await Self.picture(f) }
+    }
+
+    private func include(_ f: VideoFile) {
+        if let i = files.firstIndex(where: { $0.path == f.path }) { files[i] = f } else { files.append(f) }
+    }
+
+    private func assignFiles(choose: Bool) {
+        guard var d = draft else { return }
         for i in d.parts.indices {
             // Two cards of one channel each keep the video their title and caption are about.
             let alone = !d.parts.contains { $0.id != d.parts[i].id && $0.platform == d.parts[i].platform && $0.account == d.parts[i].account }
@@ -261,7 +302,7 @@ final class PostModel {
         panel.message = "Choose the finished video. Add a vertical and a horizontal version to give each platform its own"
         guard panel.runModal() == .OK else { return }
         let paths = panel.urls.map(\.path)
-        if newDraft { new(paths) } else { Task { await add(paths) } }
+        if newDraft { new(paths) } else if let id = draft?.id { Task { if draft?.id == id { await add(paths) } } }
     }
 
     /// To Share › Export, where the film is made. The draft gets the file when it is done.
@@ -272,6 +313,7 @@ final class PostModel {
     }
 
     func waitForExport() {
+        guard draft?.isQueued != true else { return }
         waiting = draft
         if let draft { exportFailures[draft.id] = nil }
     }
@@ -287,19 +329,36 @@ final class PostModel {
     /// The film is made. True when a draft waited for it and has it now.
     func exported(_ path: String, to id: String?) async -> Bool {
         guard let id, waiting?.id == id else { return false }
+        // Reading the film can take long enough to queue or discard the draft.
+        let file = try? await VideoFile.read(path)
+        if let file { await loadPicture(file) }
+        guard waiting?.id == id else { return false }
         waiting = nil
+        guard let file else {
+            exportFailures[id] = ShareProblem("Can’t read the exported film. Find the file or export it again.", "")
+            return false
+        }
         if draft?.id == id {
-            await add([path])
-            return draft?.id == id && files.contains { $0.path == path }
+            guard draft?.isQueued == false, let stored = try? book.post(id), stored.isDraft, !stored.isQueued else { return false }
+            include(file)
+            assignFiles(choose: true)
+            changedByTool()
+            return true
         }
-        // Another draft was opened meanwhile: it goes into the file of the one that waited.
-        guard let p = try? book.post(id), p.isDraft, let f = try? await VideoFile.read(path) else { return false }
-        change(p) { d in
-            for i in d.parts.indices where d.parts[i].file.isEmpty {
-                (d.parts[i].file, d.parts[i].fingerprint) = (f.path, f.fingerprint)
+        // Edit only the waiting draft, under the book lock. Never clear the
+        // error on the page the person opened in the meantime.
+        var added = false
+        do {
+            try book.edit(draft: id) { d in
+                guard !d.isQueued else { return }
+                for i in d.parts.indices where d.parts[i].file.isEmpty {
+                    (d.parts[i].file, d.parts[i].fingerprint) = (file.path, file.fingerprint)
+                }
+                added = d.parts.contains { $0.file == file.path }
             }
-        }
-        return posts.contains { $0.id == id && $0.parts.contains { $0.file == f.path } }
+        } catch { exportFailures[id] = ShareProblem("Couldn’t add the film. Reopen the draft and choose the video.", error) }
+        reload()
+        return added
     }
 
     func add(_ m: More) {
@@ -316,11 +375,13 @@ final class PostModel {
         panel.message = "Choose the other video. A vertical one of up to 3 minutes becomes a Short"
         guard panel.runModal() == .OK, let path = panel.url?.path else { return }
         Task {
+            guard draft?.id == d.id else { return }
             await add([path], choose: false)
             guard draft?.id == d.id, let f = files.first(where: { $0.path == path }) else { return }
             (part.file, part.fingerprint) = (f.path, f.fingerprint)
             picked.insert(part.id)
             draft?.parts.append(part)
+            changedByTool()
         }
     }
 
@@ -378,7 +439,7 @@ final class PostModel {
             accounts.reload()
             guard draft?.id == id else { return }
             await add(draft?.parts.map(\.file) ?? [], choose: false)
-            if ready, let d = draft {
+            if ready, let d = draft, d.id == id {
                 confirming = LastSight(posts: [d], rows: d.parts.compactMap { p in file(p).map { .init(post: d, part: p, account: account(p)?.label ?? "?", file: $0, picture: picture(p)) } })
             }
         }
@@ -421,12 +482,16 @@ final class PostModel {
     /// Into the queue or out of it, for the draft that is open.
     func queueDraft(_ on: Bool) {
         draft?.queue = on ? book.end : nil
-        if on { openQueue() }
+        if on {
+            if waiting?.id == draft?.id { stopWaiting() }
+            openQueue()
+        }
     }
 
     func leaveQueue(_ p: Post) { change(p) { $0.queue = nil } }
 
     func change(_ p: Post, _ edit: (inout Post) -> Void) {
+        guard showsQueue else { return }
         do { try book.edit(draft: p.id, edit); problem = nil } catch { problem = ShareProblem("Can’t change the queue. Reopen the draft and try again.", error) }
         reload()
     }
@@ -460,9 +525,9 @@ final class PostModel {
                 if p.parts.isEmpty { p.parts = [Part(platform: .youtube, file: f.path)] }
                 p.queue = book.end
                 try book.save(draft: p)
-            } catch { wrong.append(error.localizedDescription) }
+            } catch { wrong.append(ShareProblem.text(for: error)) }
         }
-        problem = wrong.isEmpty ? nil : ShareProblem("Some videos couldn’t be queued. Check the files and try again.", wrong.joined(separator: "\n"))
+        if showsQueue { problem = wrong.isEmpty ? nil : ShareProblem("Some videos couldn’t be queued. Check the files and try again.", wrong.joined(separator: "\n")) }
         reload()
     }
 
@@ -519,8 +584,8 @@ final class PostModel {
         let all = halted
         Task {
             var wrong: [String] = []
-            for h in all { do { try await poster.retry(h.post.id, h.part.id) } catch { wrong.append("\(h.post.title) — \(error.localizedDescription)") } }
-            problem = wrong.isEmpty ? nil : ShareProblem("Some uploads couldn’t resume. Check Sent.", wrong.joined(separator: "\n"))
+            for h in all { do { try await poster.retry(h.post.id, h.part.id) } catch { wrong.append("\(h.post.title) — \(ShareProblem.text(for: error))") } }
+            if showsQueue { problem = wrong.isEmpty ? nil : ShareProblem("Some uploads couldn’t resume. Check Sent.", wrong.joined(separator: "\n")) }
             reload()
         }
     }
@@ -533,22 +598,28 @@ final class PostModel {
         Task {
             do {
                 try await poster.send(seen)
-                if !showsQueue, let one = seen.first, draft == nil || draft?.id == one.id { (draft, saved, shown) = (nil, nil, one.id) }
-            } catch { problem = ShareProblem("Couldn’t send the post. Check Sent before trying again.", error) }
+                if !showsQueue, let one = seen.first, draft?.id == one.id { (draft, saved, shown, problem) = (nil, nil, one.id, nil) }
+            } catch {
+                if showsQueue || seen.contains(where: { $0.id == shown }) { problem = ShareProblem("Couldn’t send the post. Check Sent before trying again.", error) }
+            }
             reload()
         }
     }
 
     func retry(_ post: Post, _ part: Part, isNotThere: Bool = false) {
         Task {
-            do { try await poster.retry(post.id, part.id, isNotThere: isNotThere) } catch { problem = ShareProblem("Couldn’t resume. Check the account and video, then try again.", error) }
+            do { try await poster.retry(post.id, part.id, isNotThere: isNotThere) } catch {
+                if showsQueue || sent?.id == post.id { problem = ShareProblem("Couldn’t resume. Check the account and video, then try again.", error) }
+            }
             reload()
         }
     }
 
     func check(_ post: Post, _ part: Part) {
         Task {
-            do { try await poster.check(post.id, part.id) } catch { problem = ShareProblem("Couldn’t check the upload. Look on the platform before sending again.", error) }
+            do { try await poster.check(post.id, part.id) } catch {
+                if showsQueue || sent?.id == post.id { problem = ShareProblem("Couldn’t check the upload. Look on the platform before sending again.", error) }
+            }
             reload()
         }
     }
@@ -572,10 +643,10 @@ struct PostView: View {
     var onPage: (PostModel.Page) -> Void = { _ in }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: Theme.gap) {
             if model.page == .post || (model.page == .sent && model.posts.contains { !$0.isDraft }) { PostList(model: model).frame(width: 240) }
             Group {
-                if model.draft != nil { DraftView(model: model, showAccounts: showAccounts, export: export).id(model.shown) }
+                if let draft = model.draft { DraftView(id: draft.id, model: model, showAccounts: showAccounts, export: export).id(draft.id) }
                 else if model.showsQueue { QueueView(model: model) }
                 else if let p = model.sent { SentView(model: model, post: p).id(p.id) }
                 else if model.page == .sent {
@@ -617,7 +688,7 @@ private struct PostList: View {
     }
 
     @ViewBuilder private func section(_ name: String?, _ posts: [Post]) -> some View {
-        if posts.isEmpty { Text("No drafts yet").quiet(11).padding(8) } else {
+        if posts.isEmpty { Text("No drafts yet").quiet(11).padding(8).frame(maxWidth: .infinity, alignment: .leading) } else {
             if let name { Text(name).quiet(11).padding(.horizontal, 8).padding(.top, 8) }
             ForEach(posts) { p in
                 Button { model.open(p.id) } label: {
@@ -643,6 +714,7 @@ private struct PostList: View {
 // MARK: a draft
 
 private struct DraftView: View {
+    let id: String
     @Bindable var model: PostModel
     let showAccounts: () -> Void
     let export: ExportModel
@@ -652,19 +724,22 @@ private struct DraftView: View {
 
     var body: some View {
         GeometryReader { g in
-            HStack(spacing: 0) {
-                editor
-                if g.size.width >= 900, let f = model.files.first {
+            let large = g.size.width >= 900 ? model.preview : nil
+            HStack(spacing: Theme.gap) {
+                editor(large: large)
+                if let f = large {
                     SharePicture(file: f).id(f.fingerprint + f.path)
-                        .frame(width: min(360, g.size.width * 0.32), height: g.size.height)
-                        .background(Color(Theme.stage)).accessibilityHidden(true)
+                        .frame(width: min(360, g.size.width * 0.32))
+                        .clipShape(.rect(cornerRadius: Theme.paneRadius))
+                        .padding([.vertical, .trailing], Theme.gap)
+                        .accessibilityHidden(true)
                 }
             }
         }
         .confirmationDialog("Discard this draft?", isPresented: $discarding) { Button("Discard", role: .destructive) { model.discard() } }
     }
 
-    private var editor: some View {
+    private func editor(large: VideoFile?) -> some View {
         VStack(spacing: 0) {
             ShareDestinations(model: model, showAccounts: showAccounts)
             ScrollView {
@@ -677,7 +752,7 @@ private struct DraftView: View {
                             Text(n).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    videos
+                    videos(large: large)
                     field("Title") { TextField("Video title", text: draft.title, axis: .vertical).softInput() }
                     field("Caption") { CaptionField(text: draft.caption) }
                     VStack(alignment: .leading, spacing: 8) {
@@ -695,7 +770,7 @@ private struct DraftView: View {
                         }
                     }
                 }
-                .edges(of: model.shown ?? "", model)
+                .edges(of: id, model)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
                 .frame(maxWidth: 688, alignment: .leading)
@@ -720,13 +795,13 @@ private struct DraftView: View {
         }
     }
 
-    private var videos: some View {
+    private func videos(large: VideoFile?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Video").quiet(11)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(model.files, id: \.path) { f in
                     HStack(spacing: 10) {
-                        Thumbnail(image: model.pictures[f.fingerprint + f.path], tall: f.isTall)
+                        if f != large { Thumbnail(image: model.pictures[f.fingerprint + f.path], tall: f.isTall) }
                         VStack(alignment: .leading, spacing: 3) {
                             Text(f.name).fixedSize(horizontal: false, vertical: true).help(f.path)
                             Text(f.facts).quiet(11).fixedSize(horizontal: false, vertical: true)
@@ -744,7 +819,7 @@ private struct DraftView: View {
                     Button("Stop") { export.stop() }.soft()
                 } else {
                     Button(model.files.isEmpty ? "Choose a video…" : "Add another version…") { model.choose() }.soft(model.files.isEmpty ? .main : .plain)
-                    if export.hasProject { Button("Export this film…") { model.exportFirst() }.soft().disabled(export.progress != nil) }
+                    if export.hasProject, model.draft?.isQueued == false { Button("Export this film…") { model.exportFirst() }.soft().disabled(export.progress != nil) }
                 }
             }
         }
@@ -850,7 +925,7 @@ extension View {
                 .onScrollVisibilityChange(threshold: 0.5) { if $0 { model.inSight.insert(e) } else { model.inSight.remove(e) } }
                 .onDisappear { model.inSight.remove(e) }
         }
-        return overlay(alignment: .top) { mark(false) }.overlay(alignment: .bottom) { mark(true) }
+        return background(ReadingMarker(page: page, model: model)).overlay(alignment: .top) { mark(false) }.overlay(alignment: .bottom) { mark(true) }
     }
 }
 

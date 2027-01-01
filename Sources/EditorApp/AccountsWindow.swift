@@ -48,7 +48,12 @@ final class AccountsModel {
             do {
                 try await accounts.connect(p, open: browse)
                 NSApp.activate()
-            } catch is CancellationError {} catch { said[p] = ShareProblem("Couldn’t connect to \(p.name). Check the developer app and try again.", error) }
+            } catch is CancellationError {
+            } catch let problem as PostProblem where problem.kind == .cancelled && problem.message == "You did not allow it on \(p.name)'s page, so nothing changed" {
+                // The person declined in the browser.
+            } catch {
+                if !Task.isCancelled { said[p] = ShareProblem("Couldn’t connect to \(p.name).", error) }
+            }
             // Cancelled at the last moment, the account may be there all the same.
             reload()
             if !Task.isCancelled { signingIn = nil }
@@ -118,6 +123,7 @@ struct AccountsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Set up a free developer app once for each platform, then connect your account.").quiet()
+                Text("By default, agents can prepare drafts. Only you can send them.").quiet()
                 if let t = model.trouble { ShareFailure(problem: t) }
                 ForEach(Platform.allCases) { PlatformCard(model: model, platform: $0, needed: needed?.platform == $0 ? needed : nil) }
                 Text("Sign-ins stay in this Mac’s Keychain. Only you can change what agents may post.").quiet(11).padding(.horizontal, 4)
@@ -155,7 +161,7 @@ private struct PlatformCard: View {
                 }
                 Spacer()
                 if model.apps[platform] != nil || settingUp {
-                    Button(settingUp ? "Done" : "Developer app") { settingUp.toggle() }.soft(.bare)
+                    Button(settingUp ? "Done" : "Developer app") { settingUp.toggle() }.soft()
                 }
                 if model.signingIn == platform {
                     ProgressView().controlSize(.small)
@@ -166,7 +172,7 @@ private struct PlatformCard: View {
                 } else if accounts.isEmpty {
                     Button("Connect") { model.connect(platform) }.soft(needed == nil ? .plain : .main).disabled(model.signingIn != nil)
                 } else {
-                    Button("Add account") { model.connect(platform) }.soft(.bare).disabled(model.signingIn != nil)
+                    Button("Add account") { model.connect(platform) }.soft().disabled(model.signingIn != nil)
                 }
             }
             if model.signingIn == platform {
@@ -199,8 +205,7 @@ private struct AccountRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: account.state == .connected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(Color(account.state == .connected ? Theme.soundLight : Theme.wrong))
+            if account.state == .connected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(Theme.soundLight)) }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(account.name).fontWeight(.medium)
@@ -233,7 +238,7 @@ private struct AgentRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("Agents").foregroundStyle(Color(Theme.agent))
+                Text("Agents").foregroundStyle(Color(rule.posts == .never ? Theme.quiet : Theme.agent))
                 ShareChoice("What agents may do", choice(\.posts), AgentRule.Posts.allCases) {
                     switch $0 {
                     case .never: "Draft only"
@@ -241,7 +246,6 @@ private struct AgentRow: View {
                     case .whenAsked: "Post when I ask, even unseen"
                     }
                 }
-                .fixedSize()
                 if rule.posts != .never {
                     if !account.platform.privacies.isEmpty {
                         ShareChoice("Who may see it", choice(\.upTo), Privacy.allCases) {
@@ -252,13 +256,13 @@ private struct AgentRow: View {
                             }
                         }
                     }
-                    ShareChoice("Limit", choice(\.perDay), [1, 3, 5, 10, 20]) { "\($0) per 24 hours" }.fixedSize()
+                    ShareChoice("Limit", choice(\.perDay), [1, 3, 5, 10, 20]) { "\($0) per 24 hours" }
                 }
                 Spacer(minLength: 0)
             }
             .labelsHidden()
             .fixedSize(horizontal: false, vertical: true)
-            Text(words).quiet(11).fixedSize(horizontal: false, vertical: true)
+            if rule.posts != .never { Text(words).quiet(11).fixedSize(horizontal: false, vertical: true) }
         }
         .padding(.leading, 22)
     }
@@ -270,7 +274,7 @@ private struct AgentRow: View {
         case .tiktok: " It lands in your TikTok inbox, and you post it on your phone."
         }
         return switch rule.posts {
-        case .never: "Agents can prepare drafts. Only you can send them."
+        case .never: ""
         case .afterLook: "Agents can post on request after you read the whole draft. Changes require another review." + out
         case .whenAsked: "When you ask, agents can post without showing you the draft first." + out
         }

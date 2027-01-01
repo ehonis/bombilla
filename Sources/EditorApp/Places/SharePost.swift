@@ -21,6 +21,10 @@ struct ShareStart: View {
     let showAccounts: () -> Void
 
     var body: some View {
+        ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Post your film").font(Font(Theme.title))
             if !model.accounts.list.contains(where: { $0.state == .connected }) {
@@ -28,7 +32,12 @@ struct ShareStart: View {
                 Button("Connect an account…", action: showAccounts).soft(.main)
             } else {
                 if export.hasProject {
-                    Text("Export \(export.file.lastPathComponent) to \(export.folder.lastPathComponent) and start a draft. Nothing is posted.").quiet()
+                    if let tile = export.tile {
+                        Text("\(tile.title) · \(tile.facts) · \(tile.more)").fontWeight(.medium)
+                        if export.needsName { Text("Give the film a name in Export settings.").quiet() }
+                        else { Text("Export \(export.file.lastPathComponent) to \(export.folder.lastPathComponent) and start a draft. Nothing is posted.").quiet() }
+                    } else { Text("Choose a preset in Export settings.").quiet() }
+                    ShareFootageWarning(model: export)
                     ShareSoundWarning(model: export)
                     HStack {
                         Button("Export and start draft") { export.startDraft() }.soft(.main).disabled(!export.ready)
@@ -73,6 +82,7 @@ struct ShareDestinations: View {
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 10)
+        .frame(maxWidth: 688, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(Theme.pane))
     }
@@ -93,7 +103,29 @@ extension Part {
         if state == .unsure {
             return ShareProblem("It may already be on \(platform.name). Check before sending again.", message ?? "")
         }
-        let action = passes == true ? "Check your connection and try again." : "Check the account and video before trying again."
-        return ShareProblem("\(platform.name) couldn’t finish the upload. " + action, message ?? "")
+        // Saved parts retain the platform’s explanation. Several unrelated
+        // failures allow a retry, including a full quota and an expired sign-in.
+        guard let message, !message.isEmpty else { return ShareProblem("The upload to \(platform.name) failed.", "") }
+        let reason = ShareProblem.explanation(message)
+        return ShareProblem(reason.replacingOccurrences(of: "Connect again", with: "Reconnect"), "")
     }
+}
+
+/// A live ruler in the same scroll view as both reading markers.
+final class ReadingPage: NSView {
+    var page = ""
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+struct ReadingMarker: NSViewRepresentable {
+    let page: String
+    let model: PostModel
+
+    func makeNSView(context: Context) -> ReadingPage {
+        let view = ReadingPage()
+        view.page = page
+        model.pages.add(view)
+        return view
+    }
+    func updateNSView(_ view: ReadingPage, context: Context) { view.page = page }
 }

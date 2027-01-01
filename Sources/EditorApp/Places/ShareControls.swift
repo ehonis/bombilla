@@ -33,6 +33,11 @@ struct ShareChoice<Value: Hashable>: NSViewRepresentable {
         return button
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView button: SoftPopUp, context: Context) -> CGSize? {
+        let size = button.intrinsicContentSize
+        return CGSize(width: min(proposal.width ?? size.width, size.width), height: size.height)
+    }
+
     func updateNSView(_ button: SoftPopUp, context: Context) {
         context.coordinator.menu = self
         let names = items.map(words)
@@ -58,26 +63,26 @@ struct ShareProblem: Equatable {
         self.detail = Self.explanation(detail)
     }
 
+    static func text(for error: Error) -> String {
+        (error as? PostProblem)?.message ?? (error as? EditorError)?.message ?? error.localizedDescription
+    }
+
     init(_ remedy: String, _ error: Error) {
-        if let p = error as? PostProblem {
-            let action = switch p.kind {
-            case .keychain: "Can’t open the Keychain. Unlock it and try again."
-            case .network: "The connection dropped. Check your network and the post’s status."
-            case .signIn, .permission: "The account needs your attention. Reconnect in Accounts."
-            case .spent: "You’ve reached the posting limit. Try again tomorrow."
-            case .busy: "The service is busy. Try again later."
-            default: remedy
-            }
-            self.init(action, p.message)
-        } else {
-            self.init(remedy, (error as? EditorError)?.message ?? error.localizedDescription)
+        let reason = Self.text(for: error)
+        guard let p = error as? PostProblem else { self.init(remedy, reason); return }
+        switch p.kind {
+        case .keychain: self.init("Can’t open the Keychain. Unlock it and try again.", reason)
+        case .network: self.init("Couldn’t reach the service. Check your network and try again.", reason)
+        case .busy: self.init("The service is busy. Try again later.", reason)
+        case .permission: self.init("A permission is missing. Reconnect and allow posting.", reason)
+        case .spent, .signIn, .refused, .cancelled: self.init(Self.explanation(reason), "")
         }
     }
 
     static func explanation(_ text: String) -> String {
         let message = PostProblem(.refused, text).message
-        if ["Error Domain=", "Swift.", "DecodingError", "CodingKeys(", "Optional(", "Error(", "Error."].contains(where: message.contains) {
-            return "Bombilla couldn’t read the response. Check the file or connection and try again."
+        if ["Error Domain=", "Swift.", "EditorCore.EditorError", "DecodingError", "CodingKeys(", "Optional(", "Error(", "Error."].contains(where: message.contains) {
+            return "Bombilla couldn’t read the response."
         }
         return message.capitalizedFirst
     }

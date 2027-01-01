@@ -3,10 +3,12 @@ import EditorKit
 import SwiftUI
 
 struct ShareExport: Identifiable, Equatable {
-    let id: String, path: String, date: Date
+    let id: String, path: String, date: Date, project: String
 
     init?(_ job: JobCenter.Info) {
-        guard job.kind == "export", job.state == .done, let file = job.result?["path"]?.stringValue else { return nil }
+        guard job.kind == "export", job.state == .done, let file = job.result?["path"]?.stringValue,
+              let project = job.result?["projectId"]?.stringValue else { return nil }
+        self.project = project
         (id, path, date) = (job.id, file, job.finished ?? job.started)
     }
 
@@ -19,7 +21,16 @@ struct ShareExport: Identifiable, Equatable {
         let duration = match.map { $0 ? "Length matches the open film." : "Length differs from the open film." }
         let fps = facts["frameRate"]?.doubleValue.map { "\($0.formatted()) fps" }
         let audio = facts["audio"]?["codec"]?.stringValue?.uppercased() ?? "No audio"
-        let lines = ["\(w.formatted(.number.grouping(.never))) × \(h.formatted(.number.grouping(.never)))", fps, facts["codec"]?.stringValue, audio, "\(frames.formatted()) frames"]
+        let codec = facts["codec"]?.stringValue.map { code in
+            switch code {
+            case "hvc1", "hev1": "HEVC"
+            case "avc1", "avc3": "H.264"
+            case "apch", "apcn", "apcs", "apco": "ProRes"
+            case "ap4h", "ap4x": "ProRes 4444"
+            default: code
+            }
+        }
+        let lines = ["\(w.formatted(.number.grouping(.never))) × \(h.formatted(.number.grouping(.never)))", fps, codec, audio, "\(frames.formatted()) frames"]
         return [duration, lines.compactMap { $0 }.joined(separator: " · ")].compactMap { $0 }.joined(separator: "\n")
     }
 }
@@ -27,14 +38,18 @@ struct ShareExport: Identifiable, Equatable {
 extension ShareProblem {
     static func export(_ why: String) -> Self {
         let reason = why.lowercased()
-        let remedy = if reason.contains("space") {
+        let remedy = if reason == "no space left" || reason == "no space left on device" {
             "Not enough space. Choose another folder or free up space."
-        } else if reason.contains("folder") || reason.contains("permission") {
+        } else if reason == "no permission to write the export" || (reason.hasPrefix("folder /") && reason.hasSuffix(" does not exist")) {
             "Can’t write the film. Choose another folder and try again."
-        } else if reason.contains("original") || reason.contains("missing") {
-            "Can’t find the footage. Reconnect the originals and export again."
+        } else if reason.hasPrefix("the originals of ") {
+            "Can’t find the footage. Reconnect the originals or use previews."
+        } else if reason.hasPrefix("cannot reach ") || (!reason.contains("/") && reason.hasSuffix(" is not reachable over ssh")) {
+            "Can’t reach the other Mac. Check its connection or export on this Mac."
+        } else if reason.hasPrefix("/") && reason.hasSuffix(" exists; pass overwrite true to replace it (the old file goes to the trash)") {
+            "A file already has this name. Choose another name or replace it."
         } else {
-            "Export failed. Check the preset and output folder, then try again."
+            "Export failed."
         }
         return Self(remedy, why)
     }

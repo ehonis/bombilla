@@ -8,6 +8,17 @@ import SwiftUI
 final class ExportModel {
     struct Tile: Identifiable, Equatable {
         var title: String { id == "youtube" ? "YouTube" : id.capitalizedFirst }
+        var purpose: String {
+            switch id {
+            case "reel": "Reels and Shorts"
+            case "social": "Vertical feeds"
+            case "story": "Stories and ads"
+            case "lesson": "Course videos"
+            case "youtube": "4K video"
+            case "master": "Further editing"
+            default: isMaster ? "For editing" : "For sharing"
+            }
+        }
         var id: String, facts: String, more: String, shape: CGFloat, container: String, isMaster: Bool, summary: String
     }
     /// `inDraft`: the draft that waited for it has it.
@@ -32,6 +43,7 @@ final class ExportModel {
     /// 0…1 while an export runs, whoever started it.
     private(set) var progress: Double?
     private(set) var says = ""
+    private(set) var exportingDraft: String?
     /// What became of the last export of each project.
     private var ends: [String: End] = [:]
     /// Of the one that is open. What was made of another says nothing here.
@@ -42,12 +54,15 @@ final class ExportModel {
     func loadRecent() async {
         var paths = Set<String>()
         let jobs = await owner.runtime.jobs.list()
-        let latest = jobs.reversed().compactMap(ShareExport.init).filter { paths.insert($0.path).inserted }
+        let latest = jobs.compactMap(ShareExport.init).sorted { $0.date > $1.date }
+            .filter { paths.insert($0.path).inserted && $0.project == given }
         if recent != latest { recent = latest }
     }
 
     func verify(_ path: String) async throws -> String {
+        let project = given
         let facts = try await owner.call("export.verify", ["path": .string(path)])
+        guard project == given else { throw EditorError(.conflict, "The open project changed. Verify again.") }
         return try ShareExport.answer(facts)
     }
 
@@ -68,13 +83,17 @@ final class ExportModel {
 
     var tile: Tile? { tiles.first { $0.id == preset } }
     var file: URL { folder.appendingPathComponent(name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "/", with: "-")).appendingPathExtension(tile?.container ?? "mp4") }
-    var ready: Bool { hasProject && progress == nil && tile != nil && !name.trimmingCharacters(in: .whitespaces).isEmpty }
+    var needsName: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var ready: Bool { hasProject && progress == nil && exportingDraft == nil && tile != nil && !needsName && gone == 0 && (missing == 0 || draft || mac != nil) }
 
     /// Presets, Macs and footage as they are now.
     func refresh() {
         let p = owner.project, s = owner.runtime.editor.settings.current
         hasProject = p != nil
-        if given != p?.id.raw { (given, name, preset, chosen, draft) = (p?.id.raw, p?.name ?? "", "", false, false) }
+        if given != p?.id.raw {
+            if given != nil { posting?.stopWaiting() }
+            (given, name, preset, chosen, draft, recent) = (p?.id.raw, p?.name ?? "", "", false, false, [])
+        }
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
         // Those of the film's own shape first.
         let all = s.exportPresets.map { id, e -> Tile in
@@ -137,7 +156,7 @@ final class ExportModel {
         a.beginSheetModal(for: window) { [weak self] r in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                guard r == .alertSecondButtonReturn, project == self.given, to == self.file, self.ready else { self.posting?.stopWaiting(); return }
+                guard r == .alertSecondButtonReturn, project == self.given, to == self.file, self.ready else { return }
                 self.run(to, over: true, newDraft: newDraft)
             }
         }
@@ -153,6 +172,7 @@ final class ExportModel {
             posting.waitForExport()
         }
         let target = posting?.waiting?.id
+        exportingDraft = target
         let preset = preset, mac = mac, draft = draft
         if case .failed(let why) = end, owner.message?.0 == ShareProblem.export(why).remedy {
             owner.show("")
@@ -161,6 +181,7 @@ final class ExportModel {
         (progress, says) = (0, "Starting")
         Task {
             let r = await owner.startExport(path: to.path, preset: preset, overwrite: over, reveal: false, on: mac, draft: draft)
+            defer { exportingDraft = nil }
             progress = nil
             switch r {
             case .done(let path):
@@ -171,9 +192,11 @@ final class ExportModel {
                 ends[of] = .stopped
                 posting?.stopWaiting()
             case .failed(let why):
-                owner.show(ShareProblem.export(why).remedy)
                 ends[of] = .failed(why)
                 posting?.exportFailed(why, for: target)
+                let tab = owner.here == .share ? owner.sharePlace.tab : nil
+                let visible = (tab == "Export" && of == given) || (tab == "Post" && target != nil && posting?.draft?.id == target && posting?.draftProblem == .export(why))
+                if !visible { owner.show(ShareProblem.export(why).remedy) }
             }
         }
     }
@@ -189,10 +212,19 @@ final class ExportModel {
         Task { await owner.perform(p.tracks.filter(\.solo).map { SetTrack(id: $0.id, solo: false) }, in: owner.openSession) }
     }
     func find() { (NSApp.delegate as? AppDelegate)?.findFootage(nil) }
-    func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+    private func available(_ path: String) -> Bool {
+        guard FileManager.default.isReadableFile(atPath: path) else {
+            owner.show("Can’t find \((path as NSString).lastPathComponent). Reconnect its drive or export it again.")
+            return false
+        }
+        return true
+    }
+    func reveal(_ path: String) {
+        if available(path) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+    }
     /// A draft with the film in it. Nothing goes out before the person looks it over.
     func post(_ path: String) {
-        guard let app = NSApp.delegate as? AppDelegate else { return }
+        guard available(path), let app = NSApp.delegate as? AppDelegate else { return }
         app.posting.new([path])
         owner.go(to: .share, tab: "Post")
     }
@@ -251,8 +283,8 @@ struct ExportForm: View {
                         ForEach(model.tiles) { PresetTile(tile: $0, on: model.preset == $0.id) { model.pick($0) } }
                     }
                 }
-                if let tile = model.tile {
-                    Text(tile.summary.isEmpty ? (tile.isMaster ? "For editing" : "For sharing") : String(tile.summary.prefix { $0 != ":" })).quiet()
+                if compact, let tile = model.tile {
+                    Text(tile.purpose).quiet()
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -276,18 +308,7 @@ struct ExportForm: View {
                 Button("Save frame…") { model.saveFrame() }.soft(.bare)
             }
             if model.mac != nil { Text("Keep the other Mac awake and connected until the file arrives.").quiet() }
-            if model.gone > 0 {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(model.gone) file\(model.gone == 1 ? " is" : "s are") missing. Find \(model.gone == 1 ? "it" : "them") before you export.").fixedSize(horizontal: false, vertical: true)
-                    Button("Find missing files…") { model.find() }.soft()
-                }
-            }
-            if model.missing > 0 {
-                VStack(alignment: .leading, spacing: 4) {
-                    ShareToggle(isOn: $model.draft).fixedSize()
-                    Text("\(model.missing) original\(model.missing == 1 ? " is" : "s are") not connected. A draft uses the small previews in \(model.missing == 1 ? "its" : "their") place.").quiet(11).fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            ShareFootageWarning(model: model)
             if !past.isEmpty || model.recent.isEmpty {
                 part("Recent exports") {
                     if model.recent.isEmpty { Text("No exports this session.").quiet() }
@@ -322,15 +343,11 @@ struct ExportForm: View {
                 .background(Color(Theme.raised), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
             } else {
                 ShareSoundWarning(model: model)
-                VStack(spacing: 6) {
-                    if model.name.trimmingCharacters(in: .whitespaces).isEmpty { Text("Give the film a name.").quiet() }
-                    if let d = model.goesInto { Text("Goes into \(d) when it is done").quiet(11).lineLimit(2) }
-                    Button { model.start() } label: {
-                        Text("Export").frame(maxWidth: .infinity).frame(height: 44)
-                            .background(Color(Theme.main), in: .rect(cornerRadius: Theme.controlRadius))
-                    }
-                    .buttonStyle(.plain).font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color(Theme.onMain)).disabled(!model.ready).opacity(model.ready ? 1 : 0.4)
+                HStack(spacing: 10) {
+                    if model.needsName { Text("Give the film a name.").quiet() }
+                    else if let d = model.goesInto { Text("Goes into \(d) when it is done").quiet(11).lineLimit(2) }
+                    Spacer(minLength: 0)
+                    Button("Export") { model.start() }.soft(.main).disabled(!model.ready)
                 }
             }
             if model.progress == nil { result }
@@ -353,6 +370,25 @@ struct ExportForm: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(name).font(.system(size: 15, weight: .semibold))
             c()
+        }
+    }
+}
+
+struct ShareFootageWarning: View {
+    @Bindable var model: ExportModel
+
+    var body: some View {
+        if model.gone > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(model.gone) file\(model.gone == 1 ? " is" : "s are") missing. Find \(model.gone == 1 ? "it" : "them") before you export.").fixedSize(horizontal: false, vertical: true)
+                Button("Find missing files…") { model.find() }.soft()
+            }
+        }
+        if model.missing > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                ShareToggle(isOn: $model.draft).fixedSize()
+                Text("\(model.missing) original\(model.missing == 1 ? " is" : "s are") not connected. A draft uses the small previews in \(model.missing == 1 ? "its" : "their") place.").quiet(11).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -386,6 +422,7 @@ private struct PresetTile: View {
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tile.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(tile.purpose).font(.system(size: 11)).lineLimit(1)
                     Text(tile.facts).font(Font(Theme.digits(11, .regular))).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
                     Text(tile.more).font(.system(size: 11)).foregroundStyle(Color(Theme.quiet)).lineLimit(1)
                 }
