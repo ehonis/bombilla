@@ -40,6 +40,8 @@ public final class PlayerController {
             watcher?.cancel()
             watcher = nil
             observedSession = nil
+            forgetSeek()
+            late = nil
             player.replaceCurrentItem(with: nil)
             built = nil
             revision = -1
@@ -53,6 +55,8 @@ public final class PlayerController {
             return
         }
         observedSession = id
+        forgetSeek()
+        late = nil
         watcher?.cancel()
         await rebuild()
         let changes = await session.changes()
@@ -130,45 +134,58 @@ public final class PlayerController {
                 rest.partial = true
                 built = try await media.composition(preview: rest)
             }
-            if let old = self.built, old.composition === built.composition, player.currentItem != nil {
-                // Only looks changed: the compositor already reads the new
-                // values; a paused frame is drawn again with them.
-                if player.rate == 0 { redrawFrame() }
-                revision = from
-                lastError = missing
-                onRebuild?()
-                return
-            }
-            let wasPlaying = player.rate != 0
-            let now = player.currentTime()
-            // A seek still on its way wins over where the old item stood:
-            // replacing the item cancels it, and the owner (or an agent)
-            // asked for that time last.
-            let keep = wanted.map(cm) ?? (now.isNumeric ? now : .zero)
-            // Until the new item has landed there, this is where the playhead is.
-            let kept = time(keep)
-            wanted = kept
-            let item = AVPlayerItem(asset: built.composition)
-            item.videoComposition = built.videoComposition
-            item.audioMix = built.audioMix
-            item.audioTimePitchAlgorithm = .spectral
-            player.replaceCurrentItem(with: item)
-            let end = cm(built.duration)
-            self.built = built
-            late = nil
-            built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
-            watchLoop()
-            let target = time(CMTimeMinimum(keep, end))
-            // A time asked for meanwhile is not reached yet.
-            if await exactSeek(target), wanted == kept { wanted = nil }
-            redrawLate()
-            if wasPlaying { player.play() }
+            await install(built, from: from)
             revision = from
             lastError = missing
         } catch {
             lastError = "\(error)"
+            await settleEnd(from: from)
         }
         onRebuild?()
+    }
+
+    /// Installs a composition that may already be behind the latest edit.
+    func install(_ built: BuiltComposition, from: Int) async {
+        if let old = self.built, old.composition === built.composition, player.currentItem != nil {
+            // The compositor already reads the new looks.
+            if player.rate == 0 { redrawFrame() }
+        } else {
+            await replaceItem(with: built)
+        }
+        await settleEnd(from: from)
+    }
+
+    private func replaceItem(with built: BuiltComposition) async {
+        let wasPlaying = player.rate != 0
+        // A seek still on its way wins over where the old item stood:
+        // replacing the item cancels it, and the owner (or an agent)
+        // asked for that time last.
+        let kept = wanted ?? restartTime ?? rawTime
+        restartTime = nil
+        wanted = kept
+        let item = AVPlayerItem(asset: built.composition)
+        item.videoComposition = built.videoComposition
+        item.audioMix = built.audioMix
+        item.audioTimePitchAlgorithm = .spectral
+        player.replaceCurrentItem(with: item)
+        self.built = built
+        late = nil
+        built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
+        watchLoop()
+        let target = Time.min(kept, duration)
+        if await exactSeek(target), target == kept, wanted == kept { wanted = nil }
+        redrawLate()
+        if wasPlaying { player.play() }
+    }
+
+    /// Even a failed build can make the installed item's end final.
+    /// During reopen there is no item yet, so keep the playhead for the retry.
+    private func settleEnd(from revision: Int) async {
+        guard let kept = wanted, kept > duration else { return }
+        if let latest = await media.editor.session?.revision, latest > revision { return }
+        guard built != nil, wanted == kept else { return }
+        wanted = chase == nil ? nil : duration
+        redrawLate()
     }
 
     /// Draws the paused frame again (after its looks changed): a new copy of
@@ -222,7 +239,7 @@ public final class PlayerController {
     /// The playhead: where a seek or a rebuild still on its way is going,
     /// else where the player stands. While an item is being replaced the
     /// player itself reads 0 for a moment; the playhead never jumps there.
-    public var currentTime: Time { player.rate == 0 ? wanted ?? rawTime : rawTime }
+    public var currentTime: Time { player.rate == 0 ? wanted ?? restartTime ?? rawTime : rawTime }
 
     /// Where the player's current item actually stands.
     private var rawTime: Time { time(player.currentTime()) }
@@ -269,14 +286,30 @@ public final class PlayerController {
     private func again() {
         guard let loop else { return }
         let rate = player.rate == 0 ? 1 : player.rate
-        player.seek(to: cm(Time.min(loop.start, duration)), toleranceBefore: .zero, toleranceAfter: .zero)
+        restartPlayback(at: Time.min(loop.start, duration))
         player.rate = rate
     }
 
+    /// Replacing the item can cancel a jump before the player reports its new time.
+    private var restartTime: Time?
+
+    private func restartPlayback(at t: Time) {
+        forgetSeek()
+        restartTime = t
+        player.seek(to: cm(t), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, asks] _ in
+            Task { @MainActor in
+                if self?.asks == asks { self?.restartTime = nil }
+            }
+        }
+    }
+
     public func play(rate: Float = 1) {
-        if let loop, !(loop.start <= currentTime && currentTime < loop.end - Time(seconds: 0.02)) {
-            player.seek(to: cm(loop.start), toleranceBefore: .zero, toleranceAfter: .zero)
-        } else if currentTime >= duration - Time(seconds: 0.05) { player.seek(to: .zero) }
+        let t = currentTime
+        if let loop, !(loop.start <= t && t < loop.end - Time(seconds: 0.02)) {
+            restartPlayback(at: loop.start)
+        } else if t >= duration - Time(seconds: 0.05) {
+            restartPlayback(at: .zero)
+        }
         player.rate = rate
     }
 
@@ -287,6 +320,13 @@ public final class PlayerController {
     /// Where the last seek is going until it has landed; a rebuild in the
     /// meantime goes there instead of back to the old time.
     private var wanted: Time?
+
+    /// A new session or a playback jump supersedes even a seek still stepping.
+    private func forgetSeek() {
+        wanted = nil
+        restartTime = nil
+        asks += 1
+    }
 
     /// Seeks that reached their frame, for measuring how often the picture
     /// follows a scrub (`ui.perfTest`).
@@ -312,6 +352,7 @@ public final class PlayerController {
         let behind = await media.editor.session?.revision != revision
         // A scrub that has moved on waited for a rebuild here; the newer time may be in already.
         if Task.isCancelled { return }
+        restartTime = nil
         wanted = behind ? asked : Time.min(asked, duration)
         asks += 1
         if let chase { return await chase.value }

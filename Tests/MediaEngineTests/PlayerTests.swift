@@ -35,7 +35,7 @@ struct PlayerTests {
         return (c.source + (n - c.at) * c.speed) % 100
     }
 
-    func rig() async throws -> Rig {
+    func rig(follow: Bool = true) async throws -> Rig {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-pl-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let editor = Editor(settings: try UserSettingsStore(directory: dir.appendingPathComponent("home")), prober: AVMediaProber())
@@ -54,7 +54,7 @@ struct PlayerTests {
         try await s.apply([AddClip(track: main, asset: "src", start: f(d.at), sourceStart: f(d.source), sourceDuration: f(d.frames), id: "d")])
         let media = MediaContext(editor: editor)
         let player = PlayerController(media: media)
-        await player.follow()
+        if follow { await player.follow() } else { await player.rebuild() }
         let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         player.player.currentItem?.add(out)
         return Rig(editor: editor, session: s, media: media, player: player, output: out)
@@ -386,6 +386,145 @@ struct PlayerTests {
         #expect(r.player.currentTime == f(53), "a seek past the end stops at the end")
         await r.player.seek(Time(seconds: -1))
         #expect(r.player.currentTime == .zero, "a seek before 0 stops at 0")
+        try await r.editor.closeProject()
+    }
+
+    /// Finish the fourth append's build after the fifth edit and the seek.
+    /// Deliver it by hand so the test does not depend on decoder speed.
+    func seekAfterFiveAppends() async throws -> Rig {
+        let r = try await rig(follow: false)
+        let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
+        func append(_ i: Int) async throws {
+            try await r.session.apply([AddClip(track: main, asset: "src", start: f(53 + i * 8),
+                                               sourceStart: f(3 + i * 3), sourceDuration: f(8))])
+        }
+        for i in 0..<4 { try await append(i) }
+        let revision = await r.session.revision
+        let shorter = try await r.media.composition(preview: r.player.previewMode)
+        try await append(4)
+        await r.player.seek(f(89))
+        await r.player.install(shorter, from: revision)
+        #expect(r.player.duration == f(85))
+        #expect(r.player.currentTime == f(89), "the shorter build must keep the requested time")
+        return r
+    }
+
+    @Test func seekPastTheOldEndAfterFiveAppends() async throws {
+        let r = try await seekAfterFiveAppends()
+        await r.player.rebuild()
+        #expect(r.player.currentTime == f(89))
+        #expect(try await shown(r, at: f(89)) == 19)
+        try await r.editor.closeProject()
+    }
+
+    @Test func undoAfterFiveAppendsMakesTheShorterEndFinal() async throws {
+        let r = try await seekAfterFiveAppends()
+        try await r.session.undo()
+        await r.player.rebuild()
+        #expect(r.player.currentTime == f(85))
+        try await r.session.redo()
+        await r.player.rebuild()
+        #expect(r.player.currentTime == f(85), "the old request must not come back")
+        try await r.editor.closeProject()
+    }
+
+    @Test func aLaterSeekAfterFiveAppendsWins() async throws {
+        let r = try await seekAfterFiveAppends()
+        await r.player.seek(f(20))
+        await r.player.rebuild()
+        #expect(r.player.currentTime == f(20))
+        #expect(try await shown(r, at: f(20)) == Self.expected(20))
+        try await r.editor.closeProject()
+    }
+
+    @Test(arguments: [false, true]) func restartingPlaybackReplacesTheSeek(loop: Bool) async throws {
+        let r = try await seekAfterFiveAppends()
+        let next = try await r.media.composition(preview: r.player.previewMode)
+        let revision = await r.session.revision
+        if loop { r.player.setLoop(TimeRange(start: f(5), duration: f(15))) }
+        r.player.play()
+        // Replacing the item can cancel the jump before the loop starts.
+        if loop { await r.player.install(next, from: revision) }
+        try await Task.sleep(for: .milliseconds(100))
+        r.player.pause()
+        #expect(r.player.currentTime >= f(loop ? 5 : 0))
+        #expect(r.player.currentTime < f(20))
+        try await r.editor.closeProject()
+    }
+
+    /// Play without a jump must keep the seek, even when the item changes
+    /// while the player is decoding the lead-in at the cut.
+    @Test func playingThroughASeekKeepsItsFrame() async throws {
+        let r = try await rig(follow: false)
+        try await r.session.apply([SlipClip(id: "d", by: f(3))])
+        let revision = await r.session.revision
+        let next = try await r.media.composition(preview: r.player.previewMode)
+        let target = f(39)
+        let seek = Task { await r.player.seek(target) }
+        for _ in 0..<1000 {
+            if r.player.currentTime == target { break }
+            await Task.yield()
+        }
+        try #require(r.player.currentTime == target)
+        try #require(time(r.player.player.currentTime()) < target)
+        r.player.play()
+        await r.player.install(next, from: revision)
+        await seek.value
+        #expect(r.player.currentTime >= target)
+        for _ in 0..<100 {
+            if r.player.currentTime > target { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        r.player.pause()
+        #expect(r.player.currentTime > target)
+        try await r.editor.closeProject()
+    }
+
+    @Test(arguments: [false, true]) func aSeekBelongsToOneSession(followClose: Bool) async throws {
+        let r = try await seekAfterFiveAppends()
+        try await r.editor.closeProject()
+        if followClose {
+            await r.player.follow()
+            #expect(r.player.currentTime == .zero)
+        }
+        _ = try await r.editor.openProject(at: r.session.url.path)
+        await r.player.follow()
+        #expect(r.player.currentTime != f(89))
+        try await r.editor.closeProject()
+    }
+
+    /// A missing file gets a partial build. An unreadable movie fails the build.
+    func appendUnreadableMovie(_ r: Rig) async throws {
+        let file = r.session.url.deletingLastPathComponent().appendingPathComponent("bad.mov")
+        try Data("not a movie".utf8).write(to: file)
+        let project = await r.session.project
+        let main = try #require(project.tracks.first { $0.kind == .main }).id
+        let info = try #require(project.media.first).info
+        try await r.session.apply([AddMedia(assets: [MediaAsset(id: "bad", path: file.path, name: "bad", fingerprint: "bad", info: info)]),
+                                   AddClip(track: main, asset: "bad", start: project.duration, sourceStart: .zero, sourceDuration: f(8))])
+    }
+
+    @Test func aFailedBuildEndsTheSeekAtTheInstalledEnd() async throws {
+        let r = try await seekAfterFiveAppends()
+        try await appendUnreadableMovie(r)
+        await r.player.rebuild()
+        #expect(r.player.lastError != nil)
+        #expect(r.player.currentTime == f(85))
+        try await r.editor.closeProject()
+    }
+
+    @Test func aFailedReopenKeepsThePlayheadUntilTheFilesReturn() async throws {
+        let r = try await rig(follow: false)
+        await r.player.seek(f(20))
+        try await appendUnreadableMovie(r)
+        await r.player.reopen()
+        #expect(r.player.lastError != nil)
+        #expect(r.player.built == nil)
+        try await r.session.undo()
+        await r.player.rebuild()
+        #expect(r.player.lastError == nil)
+        #expect(r.player.currentTime == f(20))
+        #expect(try await shown(r, at: f(20)) == Self.expected(20))
         try await r.editor.closeProject()
     }
 
