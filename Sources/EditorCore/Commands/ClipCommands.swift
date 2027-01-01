@@ -82,7 +82,7 @@ public struct AddClip: EditorCommand {
         let a = try p.asset(asset)
         try p.checkAsset(a, fits: p.tracks[ti].kind)
         let s = speed ?? 1
-        guard s >= 0.05, s <= 100 else { throw EditorError.invalid("speed must be between 0.05 and 100", parameter: "speed") }
+        try ClipLimits.speed(s)
         let srcStart = sourceStart ?? .zero
         let srcDur = sourceDuration ?? (a.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : a.info.duration - srcStart)
         try p.checkSource(srcStart, srcDur, in: a)

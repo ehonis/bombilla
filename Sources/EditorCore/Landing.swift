@@ -157,13 +157,14 @@ public enum Landing {
         return m
     }
 
-    private static func apart(_ block: [Clip]) -> Bool { zip(block, block.dropFirst()).contains { $0.end != $1.start } }
+    static func apart(_ block: [Clip]) -> Bool { zip(block, block.dropFirst()).contains { $0.end != $1.start } }
 
     /// Moves `held` by the same time and makes room for each. `id` is the one
     /// under the mouse, nil when it is already in place with the other `fixed`
     /// ones, which nothing here may move.
-    private static func shift(_ id: EntityID?, _ held: Set<EntityID>, by wanted: Time, mouse: Time, from: EntityID, to target: EntityID, _ new: IDs,
-                              fixed: Set<EntityID> = [], in p: Project) -> Move {
+    /// `copies` are put down beside everything there is instead of moved.
+    static func shift(_ id: EntityID?, _ held: Set<EntityID>, by wanted: Time, mouse: Time, from: EntityID, to target: EntityID, _ new: IDs,
+                      fixed: Set<EntityID> = [], copies: [CopiedClip]? = nil, in p: Project) -> Move {
         /// A held clip, the track it is on and the one it goes to.
         var arrivals: [(clip: Clip, from: Int, to: Int)] = [], others = p.tracks.map(\.clips)
         guard let goal = p.tracks.firstIndex(where: { $0.id == target }) else { return Move() }
@@ -171,16 +172,21 @@ public enum Landing {
             for c in t.clips where held.contains(c.id) { arrivals.append((c, i, t.id == from ? goal : i)) }
             others[i].removeAll { held.contains($0.id) }
         }
+        for k in copies ?? [] {
+            guard let to = k.track == from ? goal : p.tracks.firstIndex(where: { $0.id == k.track }) else { return Move(why: "Their track is gone") }
+            arrivals.append((k.clip, to, to))
+        }
         arrivals.sort { ($0.clip.start, $0.from) < ($1.clip.start, $1.from) }
         var by = wanted, places: [EntityID: Time] = [:], closesUp = false
-        var ripple = arrivals.contains { p.tracks[$0.from].kind == .main }
+        // A copy leaves no gap behind.
+        var ripple = copies == nil && arrivals.contains { p.tracks[$0.from].kind == .main }
 
         // The main track first: where its clips can go decides how far the others move.
         if let m = p.tracks.firstIndex(where: { $0.kind == .main }), let lead = arrivals.first(where: { $0.to == m && $0.clip.id == id }) ?? arrivals.first(where: { $0.to == m }) {
             let block = arrivals.filter { $0.to == m }, was = p.tracks[m].clips, c = lead.clip
             let there = c.id == id ? mouse : c.start + by + Time(ticks: c.duration.ticks / 2)
             let i = room(c.start + by, c.duration, mouse: there, among: others[m], closed: true).index
-            let stays = lead.from == m && c.start <= there && there < c.end
+            let stays = copies == nil && lead.from == m && c.start <= there && there < c.end
             let order = others[m][..<i].map(\.id) + block.map(\.clip.id) + others[m][i...].map(\.id)
             var at = start(.zero, .zero, before: i, among: others[m], closed: true)
             if stays || order == was.map(\.id) {
@@ -214,6 +220,15 @@ public enum Landing {
             t.clips = others[a.to]
             t.push([c])
             others[a.to] = t.clips
+        }
+
+        if copies != nil {
+            let put = arrivals.map { a in
+                var c = a.clip
+                c.start = places[c.id]!
+                return CopiedClip(track: p.tracks[a.to].id, clip: c)
+            }
+            return Move(commands: put.isEmpty ? [] : [pasted(put, .push, new)], closesUp: closesUp)
         }
 
         guard let head = arrivals.first(where: { $0.clip.id == id }) ?? arrivals.first(where: { $0.from != $0.to }) ?? arrivals.first else { return Move() }

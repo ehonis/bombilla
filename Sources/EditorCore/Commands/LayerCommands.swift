@@ -194,9 +194,8 @@ public struct SetClipMask: EditorCommand {
     public init(ids: [EntityID]) { self.ids = ids }
 
     public func apply(to p: inout Project) throws {
-        for (v, name, range) in [(x, "x", -4.0...5.0), (y, "y", -4...5), (width, "width", 0.001...8), (height, "height", 0.001...8),
-                                 (radius, "radius", 0...0.5), (feather, "feather", 0...1)] {
-            if let v, !range.contains(v) { throw EditorError.invalid("\(name) must be between \(range.lowerBound) and \(range.upperBound)", parameter: name) }
+        for (v, name) in [(x, "x"), (y, "y"), (width, "width"), (height, "height"), (radius, "radius"), (feather, "feather")] {
+            if let v { try ClipLimits.mask(v, name) }
         }
         for (t, indexes) in try p.clipsByTrack(ids) {
             try p.tracks[t].ensureUnlocked()

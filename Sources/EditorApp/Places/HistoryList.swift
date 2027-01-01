@@ -107,7 +107,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     /// The pill has room for a verb or a short name.
     private static let actions = [
         "clip.add": "Place", "clip.move": "Move", "clip.trim": "Trim", "clip.slip": "Slip", "clip.remove": "Remove",
-        "clip.replaceMedia": "Replace", "clip.duplicate": "Duplicate", "clip.copyTo": "Copy", "clip.nudge": "Nudge",
+        "clip.replaceMedia": "Replace", "clip.duplicate": "Duplicate", "clip.copyTo": "Copy", "clip.paste": "Paste", "clip.nudge": "Nudge",
         "clip.reorder": "Reorder", "clip.detachAudio": "Detach audio", "clip.freezeFrame": "Freeze",
         "clip.setSpeed": "Speed", "clip.setAudio": "Audio", "clip.setTransform": "Transform", "clip.setMask": "Mask",
         "clip.setAnchor": "Anchor", "clip.setKeyframes": "Keyframes", "clip.removeKeyframes": "Keyframes",

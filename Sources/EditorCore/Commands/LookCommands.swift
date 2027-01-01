@@ -187,18 +187,21 @@ public struct PutLook: EditorCommand {
 
     public func apply(to p: inout Project) throws {
         if p.looks.contains(where: { $0.id == look.id }) { throw EditorError(.conflict, "look id \(look.id) already exists") }
-        try requireUnusedID(look.id, in: p)
-        // A profile is a file that may have been edited by hand: the same
-        // rules as for the sliders and colors set one by one.
-        try look.validate()
-        guard look.picked.count <= 4 else { throw EditorError.invalid("a look holds at most 4 picked colors") }
+        let now = p
+        try p.addLook(look, taken: now.containsID)
+    }
+}
+
+extension Look {
+    /// A look that comes in whole, not one slider at a time.
+    func checkWhole() throws {
+        try validate()
+        guard picked.count <= 4 else { throw EditorError.invalid("a look holds at most 4 picked colors") }
         var seen = Set<EntityID>()
-        for c in look.picked {
-            try validate(c)
+        for c in picked {
+            try EditorCore.validate(c)
             guard seen.insert(c.id).inserted else { throw EditorError(.conflict, "picked color id \(c.id) appears twice", parameter: "id") }
-            try requireUnusedID(c.id, in: p)
         }
-        p.looks.append(look)
     }
 }
 

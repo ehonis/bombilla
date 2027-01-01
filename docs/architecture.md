@@ -977,6 +977,63 @@ window, or when the person allowed it.
   Being right on an edge counts, so the line and the tick stay steady.
   SF Symbols has no magnet, so its icon is two arrows that meet at a line, and
   point away from it when it is off.
+- **Every gesture is one step or none.** Escape takes back whatever is held, and
+  a gesture that ends where it began applies nothing. The code of each is a file
+  of its own (`TimelineBox`, `TimelineBlade`, `TimelineSound`, `TimelineClipboard`)
+  beside the view, which only passes the mouse on.
+- A drag from empty track space is a box: it lights what it touches at once and
+  selects when the mouse lets go, so the panels are not filled again for every
+  clip on the way. A click there clears the selection and moves the playhead.
+- The blade (B, the switch on the bar; A is the pointer) cuts at the frame its
+  line shows and leaves the playhead alone. Ends of the clip's own track do not
+  pull it, and within 3 points of one it offers no cut: a second click on a cut
+  would leave a piece too thin to see. What a click cuts is worked out again on
+  the project as it is when the cut is made. Cutting is all it does to a clip: it
+  trims, moves and shapes nothing, and empty space is as with the pointer. B held
+  for longer than 0.3 s, or while something was cut, is only for as long as it is
+  held, or until the window loses the keyboard or another place is shown.
+- Going to another place puts back whatever is held over the timeline, and the
+  picture there is the playhead's. The blade stays chosen, as the selection does.
+  The keys of the blade, of ⌘B and of cut, paste and duplicate count only in Edit.
+- **Under the blade the picture is the film at that frame** (`FilmStill`), titles,
+  pictures and grade included, read from the composition the player already has.
+  Clips whose file is missing are not in it: over one the blade shows the film
+  without it, and past the end of what is left the player's picture stays, never
+  a frame of another clip. Trimming shows the clip alone, because there the frame
+  sought is the clip's own. Nothing lies over the picture while the film runs: whatever was shown or
+  on its way when it started is dropped.
+- ⌘B cuts the selected clips under the playhead, else the clip under it on the
+  main track, and says why when it cuts nothing (`Blade.atPlayhead`).
+- **⌥ when a clip is picked up drags a copy, ⌥ pressed later means exactly
+  here.** The first is what Final Cut and Finder do. Letting ⌥ go and pressing it
+  again during a copy also means exactly here, so nothing is lost.
+- **Copies are whole clips** (`clip.paste`, `Landing.paste`): the clipboard keeps
+  the clips themselves, not their ids, so they can be pasted when the originals
+  are gone and in another version. Effects, keyframes, masks, speed, sound and
+  crop come along. The look comes along too, and is added to a version that
+  lacks it. A link to a marker or a card of the plan stays only where that marker
+  or card is. A layer is shared, not copied: its text changes in both places.
+  Comments belong to a moment of the footage and are not copied. Each clip goes
+  to the track it was on, or, when that is gone, to a free one of its kind or a
+  new one. A look the version has with other values stays as it is there, and the
+  window names it. `clip.paste` holds what comes in to the limits of the single
+  commands, which both take from `ClipLimits`.
+- **A paste starts at the playhead and takes it to its end**, as in Final Cut, so
+  pastes follow one another. All clips keep their distances, also gaps between
+  clips of the main track. Off the main track what is in the way moves on whole.
+  Clips of the main track go between others; where that would start something
+  before 0 s, or move what lies before the playhead, the next place that works is
+  taken, at the latest after the end. Undoing a paste takes the playhead back to
+  where that paste was made and redoing it goes on again, unless it was moved in
+  between. The history says which step it was, by the seed of its command: undoing
+  a deletion, a change of version or another paste of the same clip also brings
+  pasted clips back, and leaves the playhead alone. While the film plays it is left alone. Duplicate leaves the playhead
+  and goes on from the copies, which are selected.
+- Volume and fades are shaped on the clip: a line over the sound, a handle at
+  each end, both through `clip.setAudio`. They show on the clip under the mouse
+  and on selected ones that are wide enough, never over the edge that trims. The
+  waveform follows the volume and the fades. A fade ends at half the clip, as it
+  does in playback. A muted clip is dimmed, has a mark and no line.
 - On a paused picture the covers of the clip in the Clip panel and the selected
   clip have an outline with corners (`PictureOverlay`). Dragging works like on
   the timeline: a copy of the project is changed and shown, letting go sends

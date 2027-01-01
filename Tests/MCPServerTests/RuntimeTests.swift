@@ -24,7 +24,7 @@ import Testing
     @Test func capcutKeysAreTheOnesTheOwnerAskedFor() {
         let k = Dictionary(uniqueKeysWithValues: Keymap.capcut.bindings.map { (Keymap.normalize($0.key), $0) })
         #expect(k["space"]?.tool == "player.toggle")
-        #expect(k["cmd+b"]?.tool == "timeline.split")
+        #expect(k["cmd+b"]?.tool == "ui.split")
         #expect(k["q"]?.args?["side"]?.stringValue == "left")
         #expect(k["w"]?.args?["side"]?.stringValue == "right")
         #expect(k["home"]?.args?["to"]?.stringValue == "start")
@@ -38,9 +38,9 @@ import Testing
         #expect(a["ids"]?.arrayValue == [.string("c1")])
     }
 
-    /// Cmd+B cuts the tracks of the selected clips, or the main track when nothing is selected.
-    @Test func splitCutsTheSelectedClipsTracks() {
-        let b = Keymap.capcut.bindings.first { $0.key == "cmd+b" }!
+    /// The tracks of the selected clips, or the tool's own default when nothing is selected.
+    @Test func selectedTracksAreFilledOrLeftOut() {
+        let b = Keymap.Binding("x", "timeline.split", .object(["time": .string("$playhead"), "tracks": .string("$selectedTracks")]))
         let picked = Keymap.capcut.arguments(for: b, playhead: Time(seconds: 1), selection: ["c1"], selectedTracks: ["overlay1"])
         #expect(picked["tracks"]?.arrayValue == [.string("overlay1")])
         let none = Keymap.capcut.arguments(for: b, playhead: Time(seconds: 1), selection: [])

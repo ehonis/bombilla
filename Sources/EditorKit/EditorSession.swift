@@ -232,16 +232,20 @@ public actor EditorSession {
     public struct WindowState: Sendable {
         public let project: Project, revision: Int, run: AgentRun?, last: HistoryRecord?
         public var edits: [(before: Project, after: Project, record: HistoryRecord)] = []
+        /// Every step since the last look, whoever made it, oldest first.
+        public let news: [HistoryRecord]
     }
 
     public func windowState(since seen: Int?) -> WindowState {
         let last = records.last
         let ownStep = last?.by == .agent && last?.authorID == undoStack.last?.author.id
         let run = ownStep && last?.op != .undo ? agentRun() : nil
-        var state = WindowState(project: project, revision: revision, run: run, last: last)
+        let from = max(seen ?? openedAt, openedAt)
+        var state = WindowState(project: project, revision: revision, run: run, last: last,
+                                news: records.reversed().prefix { $0.revision > from }.reversed())
         guard let run else { return state }
         for (step, record) in zip(undoStack.reversed(), records.reversed()) {
-            guard record.revision > max(seen ?? openedAt, openedAt), step.group == run.id,
+            guard record.revision > from, step.group == run.id,
                   record.by == .agent, record.authorID == step.author.id,
                   record.op == .redo || (record.op == .apply && record.revision == step.revision),
                   step.after.version == project.version else { break }

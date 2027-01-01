@@ -15,10 +15,11 @@ extension TimelineView {
     }
 
     /// What a drag does to the clips it lands on: the setting, or the other
-    /// one while ⌘ is held. ⌥ puts it in exactly at the mouse.
+    /// one while ⌘ is held. ⌥ puts it in exactly at the mouse, unless it is
+    /// still down from picking up a copy.
     var way: Landing.Way {
         let mode = owner?.timelineSettings.landing ?? .makeRoom
-        return Landing.Way(modifiers.contains(.command) ? mode.other : mode, exact: modifiers.contains(.option))
+        return Landing.Way(modifiers.contains(.command) ? mode.other : mode, exact: modifiers.contains(.option) && !optionCopies)
     }
 
     var snaps: Bool { owner?.timelineSettings.snapping ?? true && !modifiers.contains(.control) }
@@ -41,23 +42,31 @@ extension TimelineView {
         // Everything selected comes along, on whatever track it is.
         var held: Set<EntityID> = [id]
         if selection.contains(id) { for t in p.tracks where !t.locked { held.formUnion(t.clips.lazy.map(\.id).filter(selection.contains)) } }
+        // What will lie there: the clips themselves, or a copy of each.
+        let copies = copying ? Landing.copies(of: held, ids: ids, in: p) : []
+        let own = copying ? Dictionary(uniqueKeysWithValues: zip(p.tracks.flatMap { $0.clips.filter { held.contains($0.id) }.map(\.id) }, copies.map(\.clip.id))) : [:]
+        func new(_ id: EntityID) -> EntityID { own[id] ?? id }
+        let landing = Set(held.map(new))
         let mouse = freeTime(atX: dragPoint.x), want = freeTime(atX: dragPoint.x - grab)
-        let (start, caught) = snaps ? Landing.snap(want, c.duration, to: snapPoints(excluding: held), within: snapReach) : (Time.max(.zero, want), nil)
+        let (start, caught) = snaps ? Landing.snap(want, c.duration, to: snapPoints(excluding: landing), within: snapReach) : (Time.max(.zero, want), nil)
         let lane = Landing.lane(sound: from.kind == .audio || asset?.info.video == nil, at: place(atY: dragPoint.y), over: asset?.isImage == true || asset?.layer != nil, own: from.id, in: p)
         /// The clips at the mouse, as far from one another as they will land.
         func hold(on track: EntityID, landed q: Project) -> [Held] {
-            guard let (t, k) = try? q.locate(clip: id) else { return [] }
+            guard let (t, k) = (try? q.locate(clip: new(id))) ?? (try? q.locate(clip: id)) else { return [] }
             let by = want - q.tracks[t].clips[k].start
             return p.tracks.flatMap { t in t.clips.filter { held.contains($0.id) }.map { h in
+                // A copy that lands nowhere is as far from the others as its original.
+                let there = (try? q.locate(clip: new(h.id))) ?? (try? q.locate(clip: h.id))
                 var h = h
-                if let (a, b) = try? q.locate(clip: h.id) { h.start = q.tracks[a].clips[b].start + by }
+                h.id = new(h.id)
+                if let (a, b) = there { h.start = q.tracks[a].clips[b].start + by }
                 return Held(clip: h, track: t.id == from.id ? track : t.id)
             } }
         }
         func refused(_ why: String, on t: EntityID) -> Plan {
-            var out = Plan(project: p, clips: held, lifted: true)
+            var out = Plan(project: p, clips: copying ? [] : held, lifted: true)
             out.hand = hold(on: t, landed: p)
-            (out.label, out.limited, out.lead) = (why, true, id)
+            (out.label, out.limited, out.lead) = (why, true, copying ? nil : id)
             return out
         }
         if case .locked(let t) = lane {
@@ -66,19 +75,20 @@ extension TimelineView {
             return out
         }
         func moved(_ l: Landing.Lane) -> (move: Landing.Move, commands: [any EditorCommand], project: Project)? {
-            let m = Landing.move(id, held: held, to: start, mouse: mouse, lane: l, way, ids: ids, in: p)
+            let m = copying ? Landing.put(copies, lead: new(id), to: start, mouse: mouse, lane: l, way, ids: ids, in: p)
+                : Landing.move(id, held: held, to: start, mouse: mouse, lane: l, way, ids: ids, in: p)
             return applied(m.commands, to: p).map { (m, $0.commands, $0.project) }
         }
         // Where several cannot go together they stay on their own tracks.
-        guard let done = moved(lane) ?? moved(.track(from.id)), let (t, k) = try? done.project.locate(clip: id) else { return refused("They do not go together there", on: from.id) }
+        guard let done = moved(lane) ?? moved(.track(from.id)), let (t, k) = try? done.project.locate(clip: new(id)) else { return refused("They do not go together there", on: from.id) }
         if let why = done.move.why { return refused(why, on: from.id) }
-        var out = Plan(project: done.project, clips: held, lifted: true)
+        var out = Plan(project: done.project, clips: landing, lifted: true)
         if done.project.tracks != p.tracks { out.commands = done.commands }
         let landed = done.project.tracks[t].clips[k]
         if landed.start == start { out.snappedTo = caught }
-        var words = [held.count > 1 ? "\(held.count) clips" : String(format: "%.2f s", landed.duration.seconds)]
+        var words = copying ? [held.count > 1 ? "\(held.count) copies" : "Copy"] : [held.count > 1 ? "\(held.count) clips" : String(format: "%.2f s", landed.duration.seconds)]
         if done.move.closesUp { words.append("Side by side") }
-        tell(&out, p, id, words)
+        tell(&out, p, new(id), words)
         if isFar(want, from: landed.start) { out.hand = hold(on: done.project.tracks[t].id, landed: done.project) }
         return out
     }

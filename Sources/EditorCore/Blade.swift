@@ -1,0 +1,30 @@
+/// Where a cut goes: at the playhead (⌘B) or under the blade.
+public enum Blade {
+    /// The tracks ⌘B cuts at `t`: those where it runs through a selected clip,
+    /// else the main track. Nothing to cut there: why not.
+    public static func atPlayhead(_ t: Time, selection: Set<EntityID>, in p: Project) -> (tracks: [EntityID], why: String?) {
+        let picked = p.tracks.filter { through($0, t).map { selection.contains($0.id) } == true }
+        if !picked.isEmpty {
+            let open = picked.filter { !$0.locked }
+            return (open.map(\.id), open.isEmpty ? "\(picked[0].name) is locked, so nothing was cut" : nil)
+        }
+        guard let main = p.tracks.first(where: { $0.kind == .main }) else { return ([], "There is nothing to cut at the playhead") }
+        guard through(main, t) != nil else {
+            return ([], main.clips.contains { $0.start == t || $0.end == t } ? "The playhead is on a cut already" : "No clip of \(main.name) is under the playhead")
+        }
+        return main.locked ? ([], "\(main.name) is locked, so nothing was cut") : ([main.id], nil)
+    }
+
+    /// The clip that `t` cuts in two.
+    public static func through(_ track: Track, _ t: Time) -> Clip? {
+        track.clipIndex(containing: t).map { track.clips[$0] }.flatMap { $0.start < t ? $0 : nil }
+    }
+
+    /// The tracks a blade held over `track` cuts at `t`: that one, or all that
+    /// are open. None where the track is cut already, or within a `hair` of
+    /// it: a piece too thin to see is a second click on the same cut.
+    public static func cuts(_ t: Time, on track: EntityID, all: Bool, hair: Time = .zero, in p: Project) -> [EntityID] {
+        guard let own = p.tracks.first(where: { $0.id == track }), !own.locked, let c = through(own, t), t - c.start >= hair, c.end - t >= hair else { return [] }
+        return p.tracks.filter { $0.id == track || all && !$0.locked && through($0, t) != nil }.map(\.id)
+    }
+}

@@ -67,11 +67,13 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
             return f < 0 ? "Back \(Int(-f)) frame\(f == -1 ? "" : "s")" : "Forward \(Int(f)) frame\(f == 1 ? "" : "s")"
         }
         if b.tool == "ui.zoom", let to = b.args?["to"]?.stringValue { return ["in": "Zoom in", "out": "Zoom out", "fit": "Zoom to fit"][to] ?? to }
+        if let own = ["ui.copy": "Copy", "ui.paste": "Paste at the playhead"][b.tool] { return own }
         return b.tool
     }
 
     static func group(_ tool: String) -> String {
-        if ["ui.landing", "ui.snap"].contains(tool) { return "Timeline" }
+        if ["ui.landing", "ui.snap", "ui.tool", "ui.split"].contains(tool) { return "Timeline" }
+        if ["ui.copy", "ui.paste", "ui.duplicate"].contains(tool) { return "Clips" }
         if tool == "ui.place" { return "Places" }
         return switch tool.split(separator: ".").first.map(String.init) ?? "" {
         case "player": "Playback"
@@ -81,6 +83,14 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         default: "Clips"
         }
     }
+
+    /// What the keys do together with the mouse on the timeline.
+    static let mouse: [(group: String, key: String, action: String)] = [
+        ("Drag", "Box: select what it touches"), ("⇧ Drag", "Box: add or take out"), ("⌥ Drag", "Drag a copy of a clip"),
+        ("Drag, then ⌥", "Cut in exactly at the mouse"), ("⌘ Drag", "Overwrite, or make room, for this one"), ("⌃ Drag", "Move without catching on edges"),
+        ("⌥ Drag edge", "Trim the other way"), ("⌘ Drag edge", "Move the cut between two clips"), ("⌥ Drag ruler", "Mark a range"),
+        ("Double-click", "Volume line: as recorded"), ("⇧ Click", "Blade: cut every track"), ("Hold B", "Blade until you let go"),
+    ].map { (group: "Mouse", key: $0.0, action: $0.1) }
 
     func reload() {
         guard let app else { return }
@@ -104,7 +114,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
                 menuKeys.append(("Menus", mods + i.keyEquivalent.uppercased(), "\(top.title) › \(i.title)"))
             }
         }
-        rows = out + menuKeys.map { (group: $0.0, key: $0.1, action: $0.2) }
+        rows = out + Self.mouse + menuKeys.map { (group: $0.0, key: $0.1, action: $0.2) }
         applyFilter()
     }
 

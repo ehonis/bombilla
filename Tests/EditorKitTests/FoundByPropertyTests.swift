@@ -153,4 +153,16 @@ import Testing
             #expect(bad.isEmpty, "\(c.name): \(bad)")
         }
     }
+
+    @Test func aPastedClipAndThePiecesItCutsHaveTheirOwnIDs() async throws {
+        let (s, _) = try session()
+        try await s.apply([AddClip(track: "main", asset: "cam", sourceDuration: Time(seconds: 4), id: "a")])
+        // Its id is taken, and it lands in the middle of a clip.
+        let a = await s.project.tracks[0].clips[0]
+        for mode in [PlacementMode.insert, .overwrite] {
+            try await s.apply([PasteClips(clips: [CopiedClip(track: "main", clip: a)], start: Time(seconds: 1), mode: mode)])
+            let bad = FullPropertyTests.problems(await s.project)
+            #expect(bad.isEmpty, "\(bad)")
+        }
+    }
 }

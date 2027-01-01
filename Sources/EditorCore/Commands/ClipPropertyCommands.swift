@@ -32,7 +32,7 @@ public struct SetClipSpeed: EditorCommand {
     }
 
     public func apply(to p: inout Project) throws {
-        guard speed >= 0.05, speed <= 100 else { throw EditorError.invalid("speed must be between 0.05 and 100", parameter: "speed") }
+        try ClipLimits.speed(speed)
         let rate = p.settings.frameRate
         for (ti, indexes) in try p.clipsByTrack(ids) {
             try p.tracks[ti].ensureUnlocked()
@@ -87,7 +87,7 @@ public struct SetClipAudio: EditorCommand {
     }
 
     public func apply(to p: inout Project) throws {
-        if let g = gainDB, !(-60...24).contains(g) { throw EditorError.invalid("gainDB must be between -60 and 24", parameter: "gainDB") }
+        if let gainDB { try ClipLimits.gain(gainDB) }
         for (ti, indexes) in try p.clipsByTrack(ids) {
             try p.tracks[ti].ensureUnlocked()
             for i in indexes {
@@ -96,9 +96,7 @@ public struct SetClipAudio: EditorCommand {
                 if let muted { c.muted = muted }
                 if let fadeIn { c.fadeIn = fadeIn }
                 if let fadeOut { c.fadeOut = fadeOut }
-                guard c.fadeIn.ticks >= 0, c.fadeOut.ticks >= 0, c.fadeIn + c.fadeOut <= c.duration else {
-                    throw EditorError.invalid("fades of clip \(c.id) must not be negative or longer than the clip together (\(c.duration.seconds) s)")
-                }
+                try ClipLimits.fades(of: c)
                 p.tracks[ti].clips[i] = c
             }
         }
@@ -136,10 +134,10 @@ public struct SetClipTransform: EditorCommand {
     public init(ids: [EntityID]) { self.ids = ids }
 
     public func apply(to p: inout Project) throws {
-        if let scale, !(0.01...100).contains(scale) { throw EditorError.invalid("scale must be between 0.01 and 100", parameter: "scale") }
-        if let opacity, !(0...1).contains(opacity) { throw EditorError.invalid("opacity must be between 0 and 1", parameter: "opacity") }
+        if let scale { try ClipLimits.scale(scale) }
+        if let opacity { try ClipLimits.opacity(opacity) }
         for (v, k) in [(cropLeft, "cropLeft"), (cropTop, "cropTop"), (cropRight, "cropRight"), (cropBottom, "cropBottom")] {
-            if let v, !(0..<1).contains(v) { throw EditorError.invalid("\(k) must be at least 0 and below 1", parameter: k) }
+            if let v { try ClipLimits.crop(v, k) }
         }
         for (ti, indexes) in try p.clipsByTrack(ids) {
             try p.tracks[ti].ensureUnlocked()
@@ -155,9 +153,7 @@ public struct SetClipTransform: EditorCommand {
                 if let cropTop { t.cropTop = cropTop }
                 if let cropRight { t.cropRight = cropRight }
                 if let cropBottom { t.cropBottom = cropBottom }
-                guard t.cropLeft + t.cropRight < 1, t.cropTop + t.cropBottom < 1 else {
-                    throw EditorError.invalid("the crop would leave nothing of clip \(p.tracks[ti].clips[i].id)")
-                }
+                try ClipLimits.crops(t, of: p.tracks[ti].clips[i].id)
                 p.tracks[ti].clips[i].transform = t
                 if let opacity { p.tracks[ti].clips[i].opacity = opacity }
             }

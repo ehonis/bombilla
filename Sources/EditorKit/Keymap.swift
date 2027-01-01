@@ -31,7 +31,9 @@ public struct Keymap: Codable, Equatable, Sendable {
     /// CapCut's standard keys for the actions this editor has.
     public static let capcut = Keymap(name: "capcut", bindings: [
         Binding("space", "player.toggle"),
-        Binding("cmd+b", "timeline.split", .object(["time": .string("$playhead"), "tracks": .string("$selectedTracks")])),
+        Binding("cmd+b", "ui.split"),
+        Binding("a", "ui.tool", .object(["tool": .string("select")])),
+        Binding("b", "ui.tool", .object(["tool": .string("blade")])),
         Binding("q", "timeline.deleteToEdge", .object(["time": .string("$playhead"), "side": .string("left")])),
         Binding("w", "timeline.deleteToEdge", .object(["time": .string("$playhead"), "side": .string("right")])),
         Binding("left", "player.step", .object(["frames": .number(-1)])),
@@ -52,8 +54,8 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("cmd+z", "history.undo", .object(["whole": .bool(true)])),
         Binding("cmd+shift+z", "history.redo", .object(["whole": .bool(true)])),
         Binding("cmd+c", "ui.copy"),
-        Binding("cmd+v", "clip.copyTo", .object(["ids": .string("$copied"), "start": .string("$playhead")])),
-        Binding("cmd+d", "clip.duplicate", .object(["ids": .string("$selection")])),
+        Binding("cmd+v", "ui.paste"),
+        Binding("cmd+d", "ui.duplicate"),
         Binding("cmd+a", "ui.select", .object(["ids": .string("$all")])),
         Binding("escape", "ui.select", .object(["ids": .array([])])),
         Binding("m", "marker.add", .object(["time": .string("$playhead")])),

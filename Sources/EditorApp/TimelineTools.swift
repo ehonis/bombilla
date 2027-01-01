@@ -32,11 +32,12 @@ extension MainWindowController {
     func dragSettingsChanged(updating: Bool = true) {
         if updating { timeline.settingsChanged() }
         timelineBar.show(timeline.isCarrying ? timeline.way.mode : timelineSettings.landing, snapping: timelineSettings.snapping, keys: (key(of: "ui.landing"), key(of: "ui.snap")))
+        timelineBar.show(timeline.tool, keys: HandTool.allCases.map { key(of: "ui.tool", ["tool": .string($0.rawValue)]) })
     }
 
     /// " (G)": the key of a tool as the keymap has it now, for a tooltip.
-    private func key(of tool: String) -> String {
-        runtime.keymap.current.bindings.first { $0.tool == tool && ($0.args ?? .object([:])) == .object([:]) }.map { " (\(AppDelegate.glyphs($0.key)))" } ?? ""
+    private func key(of tool: String, _ args: [String: JSONValue] = [:]) -> String {
+        runtime.keymap.current.bindings.first { $0.tool == tool && ($0.args ?? .object([:])) == .object(args) }.map { " (\(AppDelegate.glyphs($0.key)))" } ?? ""
     }
 
     /// Imports files and puts them on the timeline, the way a person expects:
@@ -68,99 +69,5 @@ extension MainWindowController {
         guard !clips.isEmpty else { return }
         timeline.select(clips.sorted())
         timeline.reveal(clips)
-    }
-}
-
-/// Two choices with an icon and a word each: what a dropped clip does with
-/// the ones already there.
-@MainActor
-final class LandingSwitch: NSView {
-    var onPick: ((Landing.Mode) -> Void)?
-    var mode = Landing.Mode.makeRoom {
-        didSet {
-            guard mode != oldValue else { return }
-            for (m, b) in buttons { b.state = m == mode ? .on : .off }
-            needsDisplay = true
-        }
-    }
-    private var buttons: [(Landing.Mode, Part)] = [], tips: [String] = []
-    /// The key that switches it, for the tooltips.
-    var key: String? {
-        didSet {
-            guard let key, key != oldValue else { return }
-            for ((_, b), tip) in zip(buttons, tips) { b.toolTip = String(format: tip, key) }
-        }
-    }
-
-    /// One half of it.
-    private final class Part: NSButton, Hovering {
-        var hovered = false { didSet { needsDisplay = true } }
-        override var state: NSControl.StateValue { didSet { needsDisplay = true } }
-        override var isFlipped: Bool { true }
-        override var wantsUpdateLayer: Bool { false }
-        override var alignmentRectInsets: NSEdgeInsets { .init() }
-        override var focusRingMaskBounds: NSRect { bounds }
-        override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius - 1, yRadius: Theme.controlRadius - 1).fill() }
-        override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
-        override func mouseEntered(with e: NSEvent) { hovered = true }
-        override func mouseExited(with e: NSEvent) { hovered = false }
-
-        var symbol = ""
-        private var color: NSColor { state == .on || hovered ? Theme.text : Theme.quiet }
-        private var written: NSAttributedString { NSAttributedString(string: title, attributes: [.font: Theme.font(12, .medium), .foregroundColor: color]) }
-        private var icon: NSImage? { Theme.symbol(symbol, 11, color) }
-        override var intrinsicContentSize: NSSize { NSSize(width: ceil(written.size().width) + (icon?.size.width ?? 0) + 26, height: 24) }
-
-        override func draw(_ dirty: NSRect) {
-            if state == .on || isHighlighted {
-                Theme.controlHover.setFill()
-                NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius - 1, yRadius: Theme.controlRadius - 1).fill()
-            }
-            let s = written, h = s.size().height
-            var x: CGFloat = 10
-            if let icon {
-                icon.draw(in: NSRect(x: x, y: ((bounds.height - icon.size.height) / 2).rounded(), width: icon.size.width, height: icon.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-                x += icon.size.width + 6
-            }
-            s.draw(at: NSPoint(x: x, y: ((bounds.height - h) / 2).rounded()))
-        }
-    }
-
-    init() {
-        super.init(frame: .zero)
-        for (m, title, symbol, tip) in [
-            (Landing.Mode.makeRoom, "Make room", "arrow.left.and.line.vertical.and.arrow.right", "Clips move aside for one you drop%@.\nHold ⌘ while dragging to overwrite, ⌥ to cut in exactly at the mouse"),
-            (.overwrite, "Overwrite", "square.filled.on.square", "A clip you drop cuts away what is under it, and nothing moves%@.\nHold ⌘ while dragging to make room"),
-        ] {
-            let b = Part(title: title, target: self, action: #selector(pressed(_:)))
-            b.setButtonType(.toggle)
-            b.isBordered = false
-            b.symbol = symbol
-            tips.append(tip)
-            b.setAccessibilityRole(.radioButton)
-            b.state = m == mode ? .on : .off
-            buttons.append((m, b))
-        }
-        let row = NSStackView(views: buttons.map(\.1))
-        row.spacing = 0
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2), row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
-                                     row.topAnchor.constraint(equalTo: topAnchor, constant: 2), row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)])
-        setAccessibilityRole(.radioGroup)
-        setAccessibilityLabel("What a dropped clip does")
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirty: NSRect) {
-        Theme.ground.withAlphaComponent(0.7).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius + 1, yRadius: Theme.controlRadius + 1).fill()
-    }
-
-    @objc private func pressed(_ b: NSButton) {
-        guard let m = buttons.first(where: { $0.1 === b })?.0 else { return }
-        for (k, other) in buttons { other.state = k == m ? .on : .off }
-        onPick?(m)
     }
 }

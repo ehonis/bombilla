@@ -536,7 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             std("Cut", #selector(NSText.cut(_:)), "x"),
             std("Copy", #selector(NSText.copy(_:)), "c"),
             std("Paste", #selector(NSText.paste(_:)), "v"),
-            tool("Duplicate", "clip.duplicate", ["ids": sel]),
+            tool("Duplicate", "ui.duplicate"),
             tool("Delete", "clip.remove", ["ids": sel]),
             .separator(),
             std("Select All", #selector(NSText.selectAll(_:)), "a"),
@@ -550,7 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } + [.separator(), tool("Marker", "marker.add", ["time": playhead])])
 
         menu("Clip", [
-            tool("Split at Playhead", "timeline.split", ["time": playhead, "tracks": .string("$selectedTracks")]),
+            tool("Split at Playhead", "ui.split"),
             tool("Delete to Clip Start", "timeline.deleteToEdge", ["time": playhead, "side": .string("left")]),
             tool("Delete to Clip End", "timeline.deleteToEdge", ["time": playhead, "side": .string("right")]),
             .separator(),
@@ -577,6 +577,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             tool("Switch Between Make Room and Overwrite", "ui.landing"),
             tool("Snapping", "ui.snap"),
+            tool("Pointer", "ui.tool", ["tool": .string("select")]),
+            tool("Blade", "ui.tool", ["tool": .string("blade")]),
             .separator(),
             tool("Close Gaps on Main Track", "timeline.closeGaps"),
             tool("Remove Pauses on Main Track", "audio.applySilenceCuts"),
