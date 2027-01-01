@@ -20,11 +20,11 @@ public struct ProjectDiff: Equatable, Sendable {
         }
         let a = places(old), b = places(new)
         for track in new.tracks {
-            let kept = track.clips.compactMap { c -> (EntityID, Int)? in
+            let kept = track.clips.compactMap { c -> (id: EntityID, index: Int)? in
                 guard let old = a[c.id], old.track == track.id else { return nil }
                 return (c.id, old.index)
             }
-            if zip(kept, kept.dropFirst()).contains(where: { $0.0.1 > $0.1.1 }) {
+            if zip(kept, kept.dropFirst()).contains(where: { earlier, later in earlier.index > later.index }) {
                 changed.formUnion(Self.reordered(kept))
             }
         }
