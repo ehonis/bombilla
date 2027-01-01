@@ -61,7 +61,7 @@ extension MainWindowController {
         button("Reset grade")?.performClick(nil)
         let clear = await until { self.inspector.shownLook == look.resetting(nil) }
         let count = await steps() - before
-        check("Reset grade clears adjustments, curves, picks, LUT and dot", clear && section("looks")?.isDirty == false, "")
+        check("Reset grade clears adjustments, curves, picks, LUT and dot", clear && section("looks")?.isDirty == false && button("Reset grade")?.isEnabled == false, "")
         if count > 0 { _ = try await call("history.undo", [:]) }
         let restored = await until { self.inspector.shownLook == graded }
         check("One undo brings the whole grade back", count == 1 && restored && section("looks")?.isDirty == true, "\(count) edits")

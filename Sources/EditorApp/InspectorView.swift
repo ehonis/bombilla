@@ -28,6 +28,7 @@ final class InspectorView: NSView, HoldsControls {
     private let rangeField = ScrubNumberField(value: 25, unit: "°", width: 46)
     private var rangeRow: ParameterRow!
     private let emptyNote = NSTextField(wrappingLabelWithString: "")
+    private lazy var reset = button("Reset grade", #selector(resetLook))
     private lazy var sharing = button("", #selector(revealSource))
     private var pendingSample: (look: String, color: EntityID)?
     private let shareNote = NSTextField(wrappingLabelWithString: "")
@@ -91,6 +92,7 @@ final class InspectorView: NSView, HoldsControls {
 
         sharing.look = .bare
         sharing.allowsTab = true
+        sharing.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         sharing.toolTip = "Show the shared look in Source"
         let headerRight = NSStackView(views: [sharing, galleryModeButton, enabled])
         headerRight.spacing = 6
@@ -99,7 +101,7 @@ final class InspectorView: NSView, HoldsControls {
         looksSection = FoldingSection(key: "color.looks", title: "Looks", defaultOpen: true, showDivider: false, trailing: headerRight) { [weak self] in
             self?.resetLook()
         }
-        let save = button("Save…", #selector(saveProfile)), reset = button("Reset grade", #selector(resetLook))
+        let save = button("Save…", #selector(saveProfile))
         let keep = NSStackView(views: [save, reset])
         keep.spacing = 6
         looksSection.add(gallery)
@@ -121,8 +123,8 @@ final class InspectorView: NSView, HoldsControls {
 
         // Adjust: split visually into Tone and Color sub-groups
         let adjustPage = makePage()
-        let toneCard = groupCard("Tone", sliders: ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"])
-        let colorCard = groupCard("Color & detail", sliders: ["saturation", "vibrance", "clarity", "brightness"])
+        let toneCard = groupCard("Tone", sliders: ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"], spacing: 4)
+        let colorCard = groupCard("Color & detail", sliders: ["saturation", "vibrance", "clarity", "brightness"], spacing: 4)
         adjustPage.addArrangedSubview(toneCard)
         adjustPage.addArrangedSubview(colorCard)
         adjustPage.setCustomSpacing(10, after: toneCard)
@@ -271,11 +273,11 @@ final class InspectorView: NSView, HoldsControls {
         refresh()
     }
 
-    private func groupCard(_ heading: String, sliders names: [String]) -> NSView {
+    private func groupCard(_ heading: String, sliders names: [String], spacing: CGFloat = 6) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
+        stack.spacing = spacing
         let h = NSTextField(labelWithString: heading)
         h.font = Theme.font(11, .semibold)
         h.textColor = Theme.cardCaption
@@ -372,7 +374,7 @@ final class InspectorView: NSView, HoldsControls {
         field.setAccessibilityLabel("\(Self.display(name)) value")
 
         let symbols = ["exposure": "plusminus.circle", "contrast": "circle.lefthalf.filled",
-                       "highlights": "sun.max", "shadows": "moon.fill"]
+                       "highlights": "sun.max", "shadows": "moon.fill", "whites": "circle.fill", "blacks": "circle"]
         let row = ParameterRow(label: Self.display(name), labelWidth: 102, symbol: symbols[name], control: s, number: field) { [weak self] in
             guard let self else { return }
             s.doubleValue = start
@@ -597,6 +599,7 @@ final class InspectorView: NSView, HoldsControls {
             tabs.setIndicatorDot(look?.resetting(tab) != look, at: i)
         }
         looksSection.isDirty = look?.resetting(nil) != look
+        reset.isEnabled = looksSection.isDirty
     }
 
     private func refreshHSL() {
@@ -893,8 +896,11 @@ final class InspectorView: NSView, HoldsControls {
     func sample(_ color: NSColor?) { sample(color, targetLook) }
 
     private func sample(_ color: NSColor?, _ target: Target) {
-        guard let c = color?.usingColorSpace(.sRGB), let session = target.session, owner?.openSession === session,
-              selection == target.clips, !selection.isEmpty, look?.id.raw == target.look else { return }
+        guard let c = color?.usingColorSpace(.sRGB), let session = target.session, owner?.openSession === session else { return }
+        guard selection == target.clips, !selection.isEmpty, look?.id.raw == target.look else {
+            owner?.show("The selection changed. Pick the color again.")
+            return
+        }
         let hex = String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
         let colorID = EntityID("color_" + IDGenerator.newSeed())
         // Select by id when the edit arrives. Another edit can arrive first.

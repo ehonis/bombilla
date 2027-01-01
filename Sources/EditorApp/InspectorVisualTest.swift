@@ -11,8 +11,8 @@ extension MainWindowController {
               && light(Theme.layerLight) / light(Theme.layer) >= 4.5, "")
         let rows = inspector.allSubviews.compactMap { $0 as? ParameterRow }
         let icons = rows.filter { $0.allSubviews.contains { $0 is NSImageView } }.map { $0.labelField.stringValue }
-        check("Four tone controls have symbols and Style names Denoise",
-              ["Exposure", "Contrast", "Highlights", "Shadows"].allSatisfy(icons.contains)
+        check("All six tone controls have symbols and Style names Denoise",
+              ["Exposure", "Contrast", "Highlights", "Shadows", "Whites", "Blacks"].allSatisfy(icons.contains)
                   && rows.contains { $0.labelField.stringValue == "Denoise" }, "\(icons)")
         let view = playerView.overlay, r = view.bounds
         let centers = [NSPoint(x: r.minX, y: r.minY), NSPoint(x: r.maxX, y: r.maxY)].map(view.handleCenter)
