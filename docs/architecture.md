@@ -1085,7 +1085,8 @@ window, or when the person allowed it.
   and goes on from the copies, which are selected.
 - Volume and fades are shaped on the clip: a line over the sound, a handle at
   each end, both through `clip.setAudio`. They show on the clip under the mouse
-  and on selected ones that are wide enough, never over the edge that trims. The
+  and on selected ones. At 44–64 points across, selecting a sound puts its
+  fade handles at the top corners and leaves the edge below for trimming. The
   waveform follows the volume and the fades. A fade ends at half the clip, as it
   does in playback. A muted clip is dimmed, has a mark and no line.
 - **Slip is ⌥⌘, slide is ⇧⌘, both held when the clip is taken.** They need two

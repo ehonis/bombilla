@@ -214,6 +214,7 @@ extension MainWindowController {
         let e = try await add(main, 16, 2), bed = try await add(sound, 0, 10), tap = try await add(sound, 14, 0.5)
         guard let start = await currentProject() else { return }
         _ = await until { self.timeline.project?.tracks == start.tracks }
+        testShortSound(tap, check)
         let names = [a: "a", c: "c", e: "e", o: "o", bed: "bed", tap: "tap"]
         /// "main: a 0-4, c 8-12", every clip in its order with its whole range.
         func told(_ p: Project?) -> String {
