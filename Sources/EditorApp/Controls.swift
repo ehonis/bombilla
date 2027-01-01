@@ -47,8 +47,11 @@ final class SoftButton: NSButton, Hovering {
     override func mouseEntered(with e: NSEvent) { hovered = true }
     override func mouseExited(with e: NSEvent) { hovered = false }
 
-    private var color: NSColor {
-        let c: NSColor = look == .main ? Theme.onMain : contentTintColor ?? (state == .on && look == .bare ? Theme.you : look == .bare ? (hovered ? Theme.text : Theme.quiet) : Theme.text)
+    // AppKit advances state even on a momentary click. Only a button
+    // whose cell displays that state should stay lit.
+    var color: NSColor {
+        let latched = state == .on && (cell as? NSButtonCell)?.showsStateBy.isEmpty == false
+        let c: NSColor = look == .main ? Theme.onMain : contentTintColor ?? (latched && look == .bare ? Theme.you : look == .bare ? (hovered ? Theme.text : Theme.quiet) : Theme.text)
         return isEnabled ? c : look == .main ? Theme.faint : c.withAlphaComponent(0.35)
     }
 

@@ -64,8 +64,8 @@ extension MainWindowController {
             button.performClick(nil)
             button.action = action
         }
-        check("Search and the transport release after a click", topRow.search.state == .off && buttons.count == 5
-              && buttons.allSatisfy { $0.state == .off }, "\(buttons.count) buttons")
+        check("Search and the transport release after a click", topRow.search.color != Theme.you && buttons.count == 5
+              && buttons.allSatisfy { $0.color != Theme.you }, "\(buttons.count) buttons")
         let all = await find("select all")
         press(36, "\r", [])
         let count = project?.tracks.flatMap(\.clips).count ?? 0
