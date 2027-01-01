@@ -19,9 +19,33 @@ final class PlanPictures {
     private var waiting: Set<Frame> = []
     private var failed: Set<Frame> = []
 
+    private let retryDelay: Duration
+    private var retry: Task<Void, Never>?
+    private var generation = 0
+
+    init(retryDelay: Duration = .seconds(5)) { self.retryDelay = retryDelay }
+
     func reset() {
+        generation += 1
+        retry?.cancel()
+        retry = nil
+        waiting.removeAll()
         pictures.removeAll()
         failed.removeAll()
+    }
+
+    /// A disk can come back at the same path. Give all misses one wake-up,
+    /// then let the next draw retry just the pictures still in sight.
+    private func missed(_ frame: Frame) {
+        failed.insert(frame)
+        guard retry == nil else { return }
+        retry = Task { [weak self, retryDelay] in
+            do { try await Task.sleep(for: retryDelay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            retry = nil
+            failed.removeAll()
+            changed?()
+        }
     }
 
     func picture(_ card: PlanCard, owner: MainWindowController) -> NSImage? {
@@ -35,17 +59,17 @@ final class PlanPictures {
         if let image = pictures[frame] { return image }
         guard !failed.contains(frame), waiting.count < 4, waiting.insert(frame).inserted else { return nil }
         let package = owner.window?.representedURL
-        Task { [weak self] in
+        Task { [weak self, generation] in
             let image = await Task.detached(priority: .utility) {
                 let path = card.reference ?? asset?.here(package: package, small: true).path ?? frame.path
                 return await Self.read(path, frame.start)
             }.value
-            guard let self else { return }
+            guard let self, generation == self.generation else { return }
             waiting.remove(frame)
             if let image {
                 if pictures.count >= 96, let key = pictures.keys.first { pictures[key] = nil }
                 pictures[frame] = NSImage(cgImage: image, size: .zero)
-            } else { failed.insert(frame) }
+            } else { missed(frame) }
             changed?()
         }
         return nil

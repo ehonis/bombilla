@@ -21,7 +21,23 @@ extension PlanBoard {
 }
 
 extension MainWindowController {
+    private func testPictureRetry(_ check: (String, Bool, String) -> Void) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).tiff")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var card = PlanCard(id: "card_offline", what: "A reference")
+        card.reference = url.path
+        let cache = PlanPictures(retryDelay: .milliseconds(200))
+        var draws = 0
+        cache.changed = { draws += 1 }
+        _ = cache.picture(card, owner: self)
+        let missed = await until { draws > 0 }
+        try NSImage(systemSymbolName: "star", accessibilityDescription: nil)?.tiffRepresentation?.write(to: url)
+        let recovered = await until { draws > 1 && cache.picture(card, owner: self) != nil }
+        check("a missing picture returns at the same path without reopening", missed && recovered, "\(draws) redraws")
+    }
+
     func testBoard(_ first: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        try await testPictureRetry(check)
         let board = planPlace.board
         window?.contentView?.layoutSubtreeIfNeeded()
         board.fit()
