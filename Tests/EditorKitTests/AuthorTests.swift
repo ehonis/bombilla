@@ -20,6 +20,45 @@ import Testing
         return s
     }
 
+    @Test func windowSeesOnlyTheLastAgentsOwnSteps() async throws {
+        let s = try await Self.session(tempDir().appendingPathComponent("p"))
+        let seen = await s.revision
+        try await EditContext.$current.withValue(Self.agent("one")) {
+            _ = try await s.apply([SetClipAudio(ids: ["b"], gainDB: -1)])
+        }
+        try await s.apply([SetClipAudio(ids: ["a"], gainDB: -2)])
+        try await EditContext.$current.withValue(Self.agent("two")) {
+            await s.beginRun("Levels")
+            _ = try await s.apply([SetClipAudio(ids: ["c"], gainDB: -3)])
+            _ = try await s.apply([SetClipAudio(ids: ["b"], gainDB: -4)])
+        }
+        let state = await s.windowState(since: seen)
+        #expect(state.run?.agent == "two" && state.run?.clips == ["c", "b"])
+        #expect(state.edits.map { $0.record.agent } == ["two", "two"])
+        #expect(state.edits.map { ChangeSpot(from: $0.before, to: $0.after)?.clips } == [["c"], ["b"]])
+        #expect(state.edits.last?.after == state.project && state.last?.revision == state.revision)
+        try await s.undo()
+        let undone = await s.windowState(since: seen)
+        #expect(undone.run == nil && undone.edits.isEmpty && undone.last?.by == .person)
+        try await s.close()
+    }
+
+    @Test func anAgentsReorderCanBeUndoneAndRedone() async throws {
+        let s = try await Self.session(tempDir().appendingPathComponent("p"))
+        try await EditContext.$current.withValue(Self.agent("one")) {
+            let rev = try await s.apply([ReorderClips(ids: ["c"], before: "a")]).revision
+            #expect(await s.windowState(since: rev - 1).run?.clips == ["c"])
+            let undo = try await s.undo()
+            #expect(await s.windowState(since: rev).run == nil)
+            try await s.redo()
+            let state = await s.windowState(since: undo)
+            let edit = try #require(state.edits.last)
+            #expect(edit.record.op == .redo && state.run?.clips == ["c"])
+            #expect(ChangeSpot(from: edit.before, to: edit.after) == ChangeSpot(time: .zero, clips: ["c"]))
+        }
+        try await s.close()
+    }
+
     @Test func handAndAgentEditsUndoInOrder() async throws {
         let s = try await Self.session(tempDir().appendingPathComponent("p"))
         var states = [await s.project]

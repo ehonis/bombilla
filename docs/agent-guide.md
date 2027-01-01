@@ -95,6 +95,9 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   applied, without making it.
 - **Undo.** Every change is undoable: `history_undo`, `history_redo`,
   `history_revertTo`. `history_list` shows what changed and when.
+- **While you edit**, a sky playhead shows the person where each change lands.
+  It disappears after ten seconds of quiet. Clicking the label or an edge
+  arrow reveals the change in Edit. Reading alone shows no playhead.
 - **Nothing to save.** Every confirmed change is already on disk. A crash or a
   kill loses nothing; `project_open` recovers.
 - **Errors** come back as tool errors with a code (`not_found`, `invalid`,

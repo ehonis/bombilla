@@ -216,9 +216,40 @@ public actor EditorSession {
         guard let top = undoStack.last, top.author.kind == .agent, let group = top.group else { return nil }
         var first = undoStack.count - 1
         while first > 0, undoStack[first - 1].group == group { first -= 1 }
-        let d = ProjectDiff(from: undoStack[first].before, to: top.after)
+        // Switching versions isn't an edit to all the shots in the other cut.
+        var base = top.after
+        for step in undoStack[first...].reversed() {
+            guard step.before.version == top.after.version else { break }
+            base = step.before
+        }
+        let d = ProjectDiff(from: base, to: top.after)
         return AgentRun(id: group, agent: top.author.name, title: top.title, steps: undoStack.count - first,
                         clips: d.added.union(d.changed), removed: d.removed.count)
+    }
+
+    /// One actor read for the window. A notification may cover several edits.
+    /// Only the uninterrupted tail of this agent's current run can still be lit.
+    public struct WindowState: Sendable {
+        public let project: Project, revision: Int, run: AgentRun?, last: HistoryRecord?
+        public var edits: [(before: Project, after: Project, record: HistoryRecord)] = []
+    }
+
+    public func windowState(since seen: Int?) -> WindowState {
+        let last = records.last
+        let ownStep = last?.by == .agent && last?.authorID == undoStack.last?.author.id
+        let run = ownStep && last?.op != .undo ? agentRun() : nil
+        var state = WindowState(project: project, revision: revision, run: run, last: last)
+        guard let run else { return state }
+        for (step, record) in zip(undoStack.reversed(), records.reversed()) {
+            guard record.revision > max(seen ?? openedAt, openedAt), step.group == run.id,
+                  record.by == .agent, record.authorID == step.author.id,
+                  record.op == .redo || (record.op == .apply && record.revision == step.revision),
+                  step.after.version == project.version else { break }
+            state.edits.append((step.before, step.after, record))
+            if step.before.version != project.version { break }
+        }
+        state.edits.reverse()
+        return state
     }
 
     @discardableResult

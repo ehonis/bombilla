@@ -7,7 +7,7 @@ final class TopRow: NSView {
     let project = ProjectButton()
     private let versions: VersionTabs, agent: AgentPill
     private let places = NSStackView()
-    private var nameWidth: NSLayoutConstraint!
+    private var nameWidth: NSLayoutConstraint!, agentWidth: NSLayoutConstraint!
 
     init(versions: VersionTabs, agent: AgentPill) {
         (self.versions, self.agent) = (versions, agent)
@@ -21,6 +21,9 @@ final class TopRow: NSView {
         // The name is over the headings under it: 24 less the button's own room.
         cover(row, insets: .init(top: 0, left: 16, bottom: 0, right: 12))
         heightAnchor.constraint(equalToConstant: Theme.topRow).isActive = true
+        agentWidth = agent.widthAnchor.constraint(equalToConstant: 0)
+        agentWidth.priority = .init(496)
+        agentWidth.isActive = true
         nameWidth = project.widthAnchor.constraint(equalToConstant: 0)
         nameWidth.priority = .init(495)
         nameWidth.isActive = true
@@ -42,7 +45,8 @@ final class TopRow: NSView {
         var room = bounds.width - 28 - 12
         for v in [agent, places] as [NSView] where !v.isHidden {
             // The agent's words are cut before the name is.
-            let w = v === agent ? min(agent.width, max(150, bounds.width * 0.28)) : v.fittingSize.width
+            let w = v === agent ? min(agent.width, max(240, bounds.width * 0.32)) : v.fittingSize.width
+            if v === agent, agentWidth.constant != w { agentWidth.constant = w }
             room -= w + 12
         }
         if !versions.isHidden { room -= 12 }

@@ -67,9 +67,12 @@ final class TimelineView: NSView {
     /// The clip under the mouse shows where it can be taken.
     private var hoveredClip: EntityID? { didSet { if hoveredClip != oldValue { needsDisplay = true } } }
 
+    /// The self-test must catch even a move reversed by the next player tick.
+    private(set) var playheadChanges = 0
     var playhead: Time = .zero {
         didSet {
             guard oldValue != playhead else { return }
+            playheadChanges += 1
             setNeedsDisplay(stripRect(for: oldValue))
             setNeedsDisplay(stripRect(for: playhead))
         }
@@ -101,7 +104,7 @@ final class TimelineView: NSView {
         }
     }
 
-    /// Clips an agent just made or changed: drawn with a ring.
+    /// Clips an agent just made or changed: drawn with a sky name strip.
     var highlight = Set<EntityID>() { didSet { if highlight != oldValue { needsDisplay = true } } }
 
     /// `grab` is how far from the clip's start, or from the edge, the mouse
@@ -236,7 +239,10 @@ final class TimelineView: NSView {
         } else {
             selection = []
         }
-        comments = p.map { p in p.comments.filter { !$0.resolved }.map { ($0, p.place(of: $0).range) } } ?? []
+        let notes = p.map { p in p.comments.map { ($0, p.place(of: $0).range) } } ?? []
+        comments = notes.filter { !$0.0.resolved }
+        // Notes can be placed well after the last cut. Make them reachable even at a close zoom.
+        lastNote = max(p?.markers.map(\.time).max() ?? .zero, notes.map { $0.1.start }.max() ?? .zero)
         // An edit by an agent in the middle of a drag: go on from the new state.
         if isCarrying { updatePlan() }
         relayoutRows()
@@ -346,10 +352,13 @@ final class TimelineView: NSView {
         return r
     }
 
+    private var lastNote = Time.zero
+
     private func resize() {
         let duration = max(shown?.duration ?? .zero, owner?.planStrip.end ?? .zero).seconds
         let visible = scrollView?.contentSize ?? bounds.size
-        let width = max(visible.width, header + CGFloat(duration + 10) * pps)
+        let end = max(duration, lastNote.seconds)
+        let width = max(visible.width, header + CGFloat(end + 10) * pps)
         let height = max(visible.height, (rows.last.map { $0.y + $0.height } ?? rulerHeight) + 20)
         setFrameSize(NSSize(width: width, height: height))
         owner?.planStrip.needsDisplay = true
@@ -890,9 +899,10 @@ final class TimelineView: NSView {
         }
         NSGraphicsContext.restoreGraphicsState()
 
-        if picked || agent {
+        // An agent's clips keep their name strip; the ring is a moment's (`AgentPresence`).
+        if picked {
             let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: max(0, radius - 1), yRadius: max(0, radius - 1))
-            (picked ? Theme.you : Theme.agent).setStroke()
+            Theme.you.setStroke()
             ring.lineWidth = 2
             ring.stroke()
         }

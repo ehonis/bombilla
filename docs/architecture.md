@@ -891,8 +891,34 @@ window, or when the person allowed it.
 - An agent's steps in a row are a run: one undo for the person, however many
   steps it took. `edit.begin` starts a new run and names it; without it a run
   ends when someone else edits or after 2 minutes.
-- The clips a run changed (`ProjectDiff`) are marked in the timeline until the
-  person edits, undoes or closes the mark. Clips that only slid along are not.
+- The window reads the project, revision, last record and undo group together.
+  Notifications can coalesce. For the uninterrupted tail of the last agent's
+  run, each record travels with its own before and after states from undo.
+  Reopening a project, switching versions, a person's edit, undo and dismissal
+  clear the live marks. Undo by an agent names the undone step in History's
+  words. It never labels the group now underneath.
+- `ProjectDiff` supplies both the lasting sky name strips and the count in the
+  pill. It compares layer definitions and the look each clip inherits or
+  overrides. Surviving clips still in order can slide with a ripple. A reorder
+  keeps the longest sequence in its old order, preferring earlier old indices
+  on ties. `ChangeSpot` finds the earliest touched edge, marker or comment.
+  A removed item beyond the remaining film points to the end.
+- While the agent works, a hollow sky playhead glides to each change in 150 ms.
+  A sky outline inside the touched clips lasts about a second. A drag holds
+  the marks back until release. Reduce Motion skips glides and fades. A
+  separate overlay redraws the affected strips. The person's amber playhead,
+  selection, scroll and playback stay put. Only clicking the pill or edge
+  mark goes to Edit and reveals the destination. The last agent to write
+  has the playhead. Ten seconds of quiet ends the live display, even outside
+  Edit. VoiceOver announces each group once per opening, including across
+  pauses. No presence state goes into the project or journal.
+- In debug builds `ui.perfTest` measures display intervals over two passes
+  from the same cut, with and without live marks. Each pass makes 50 edits
+  with a 60 ms sleep after each, then allows 1.3 s for rings to clear.
+  In one 500-cut run, `over16ms` (strictly over 16.7 ms) counted 58 of
+  145 intervals with marks and 57 of 146 without. Both had 47 over 25 ms.
+  Drawing the overlay took 0.05 ms at the median and 0.20 ms at worst.
+  Neither pass sustained 60 fps.
 
 ## UI
 

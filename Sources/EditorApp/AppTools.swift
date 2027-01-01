@@ -980,6 +980,7 @@ extension MainWindowController {
             check("a lost file is named and the rest still plays", runtime.player.built?.duration == (await currentProject()?.duration) && runtime.player.lastError?.contains(png.lastPathComponent) == true,
                   runtime.player.lastError ?? "")
             try await testDrags(asset: EntityID(asset)) { check($0, $1, $2) }
+            try await testAgentPresence { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a color
             // set in the page and its save button (by id) set the accent, and
