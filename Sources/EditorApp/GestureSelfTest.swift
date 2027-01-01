@@ -257,7 +257,13 @@ extension MainWindowController {
                 postCompare(.keyDown)
                 _ = await until { self.isWithoutLooks }
             }
-            let without = isWithoutLooks && (first || table() != dragged)
+            let without = isWithoutLooks && table() != dragged
+            if first {
+                var plain = project?.looks.first { $0.id == look }
+                plain?.enabled = false
+                if let number = seenNumber("exposure.value") { plain?.exposure = number.value }
+                check("Compare stays ungraded when the slider moves under it", without && table() == plain.map { LookUniforms($0) }, "")
+            }
             postCompare(.keyUp)
             _ = await until { !self.isWithoutLooks }
             let now = table()

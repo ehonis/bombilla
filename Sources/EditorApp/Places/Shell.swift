@@ -214,9 +214,7 @@ extension MainWindowController {
             if previewCount == count { endPreview() }
             return
         }
-        var plain = p
-        for i in plain.looks.indices { plain.looks[i].enabled = false }
-        preview(plain)
+        preview(p)
     }
 
     /// What is held shows once more as it is under the mouse; its own end comes.

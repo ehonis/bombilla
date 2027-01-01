@@ -144,7 +144,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.mediaPanel.lookAgain()
             self?.accentTab.skill.pictureChanged()
             // Someone else's edit took what is being dragged out of the picture.
-            if self?.isWithoutLooks == false { self?.showHeldAgain() }
+            if let self, isWithoutLooks, let project { preview(project) }
+            else { self?.showHeldAgain() }
         }
         installKeys()
         Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
@@ -790,7 +791,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// into the player's table: playback picks them up at the next
     /// frame and a paused frame is drawn again. No composition is built.
     func preview(_ wanted: Project) {
-        let p = playerView.overlay.staged(wanted)
+        var p = playerView.overlay.staged(wanted)
+        if isWithoutLooks {
+            for i in p.looks.indices { p.looks[i].enabled = false }
+        }
         previewCount += 1
         previewEnds?.cancel()
         filmStill.stop()
@@ -903,7 +907,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// the player once it has the picture of the project as it is stored.
     func endPreview() {
         // Crop mode shows its own picture until it is left.
-        guard !playerView.overlay.isCropping else { return }
+        guard !playerView.overlay.isCropping, !isWithoutLooks else { return }
         endLivePreview()
         // The mouse is on the timeline by now: its frame stays until that ends.
         guard !showsTimelineFrame else { return }
