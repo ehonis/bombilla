@@ -1269,10 +1269,12 @@ window, or when the person allowed it.
 - I and O mark the file under the pointer when moving over its picture
   was the last action, even while holding Option to listen. Another key
   or a click elsewhere returns those keys to the keyboard focus. Moving
-  alone leaves the field editor in place. Return and Down in the search
-  field focus the grid and pick its first result. Return adds the selection
-  only when the grid has focus. In that grid a mark selects its file, so
-  Return adds what was marked. On a card, Space toggles the highlighted
+  alone leaves the field editor in place. Letters in a search field stay
+  there. Return and Down focus the grid and pick its first result. A mark
+  in Footage selects the file unless already selected and focuses the grid.
+  Return and double-click attach to the shot being sought, or add to the
+  cut otherwise. The search survives a visit to Edit, whose library always
+  adds to the cut. On a card, Space toggles the highlighted
   files that can be imported.
 - A file’s optional marks live on its media asset. A library drag carries
   the asset id alongside the URL. The timeline, picture and plan use the

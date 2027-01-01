@@ -144,6 +144,8 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   shown under a video or sound in both browsers. Give just `id` to clear it.
   `media_get` returns `marks` as `start` and `duration`. The library uses
   that range for drops, Return in the grid and attaching a file to a plan card.
+  While finding footage for a shot, Return and double-click in Footage
+  attach the selection to that shot. In Edit they add it to the cut.
   For `clip_add` pass those values as `sourceStart` and `sourceDuration`.
   Existing clips keep their own ranges.
 

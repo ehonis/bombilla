@@ -293,11 +293,13 @@ extension MainWindowController {
         board.mouseUp(with: board.event(.leftMouseUp, at: point))
         let ticked = await until { self.project?.plan.first?.shotOnDay == true }
         testShootList(check)
+        footagePlace.link.find(first)
         _ = try await call("project.close", [:])
         _ = await until { self.project == nil }
         _ = try await call("project.open", ["path": .string(url.path)])
         let back = await until { self.project?.plan.first?.shotOnDay == true && self.planPanel.plan.rows.count == 2 }
         let reopened = await currentProject()
+        check("a shot search cannot cross project sessions", footagePlace.link.shot == nil, "")
         check("a filming tick survives a reopen without attaching footage or editing the cut",
               ticked && back && reopened?.plan.first?.takes.isEmpty == true && reopened?.tracks == before?.tracks, "\(ticked) \(back)")
         go(to: .plan, tab: "Board")

@@ -52,8 +52,6 @@ final class FootagePlace: Place {
         update()
     }
 
-    func didHide() { link.clear() }
-
     func update() {
         let files = owner.mediaPanel.rows.filter { $0.layer == nil }
         let seconds = files.filter { !$0.isImage }.map(\.info.duration.seconds).reduce(0, +)

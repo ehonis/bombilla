@@ -226,7 +226,11 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
 
     func add() {
         guard items.first?.source == nil else { return }
-        pool?.addAtPlayhead()
+        if let owner = pool?.owner, owner.here == .footage, owner.footagePlace.link.shot != nil {
+            owner.footagePlace.link.attach()
+        } else {
+            pool?.addAtPlayhead()
+        }
     }
 
     /// Called before the window keymap and the field editor. Only marking
@@ -235,7 +239,11 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         if marking, ["i", "o", "alt+i", "alt+o"].contains(key),
            let tile = hovered, tile.item.canMark, let f = tile.fraction, let pool {
-            if window?.firstResponder === self { pick(tile.item, flags: []) }
+            guard (window as? EditorWindow)?.typing != true else { return false }
+            if !compact || window?.firstResponder === self {
+                if picked.contains(tile.item.id) { window?.makeFirstResponder(self) }
+                else { pick(tile.item, flags: []) }
+            }
             pool.mark(tile.item.asset, fraction: f, start: key.hasSuffix("i"))
             return true
         }
@@ -246,7 +254,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
             if let first = group.first { toggle?(first, group.contains { !ticked.contains($0.asset.path) }) }
             return true
         }
-        guard key == "return", items.first?.source == nil else { return false }
+        guard key == "return" else { return false }
         add()
         return true
     }

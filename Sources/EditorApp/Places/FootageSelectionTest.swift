@@ -38,17 +38,26 @@ extension MainWindowController {
             return check("two files to mark", false, "")
         }
         let initial = revision
-        let point = NSPoint(x: first.picture.midX, y: first.picture.midY)
-        first.mouseDown(with: footageEvent(first, .leftMouseDown, point))
-        first.mouseUp(with: footageEvent(first, .leftMouseUp, point))
+        let a = first.item.id, id = next.item.id
+        mediaPanel.select([a, id])
+        let box = next.picture
+        next.mouseMoved(with: footageEvent(next, .mouseMoved, NSPoint(x: box.midX, y: box.midY)))
+        press(34, "i", [])
+        let group = await until { self.window?.firstResponder === grid && next.item.asset.marks != nil }
+        check("marking a selected file keeps the group", group && grid.picked == [a, id], "\(grid.picked)")
+        go(to: .edit, tab: "Media")
+        mediaPanel.select([a])
+        go(to: .footage)
+        window?.makeFirstResponder(nil)
+        guard let next = grid.tiles.values.first(where: { $0.item.id == id }) else { return check("the second file is visible", false, "") }
         func skim(_ seconds: Double) {
             let box = next.picture
             next.mouseMoved(with: footageEvent(next, .mouseMoved, NSPoint(x: box.minX + box.width * seconds / next.item.length, y: box.midY)))
         }
         skim(2)
         press(34, "i", [])
-        let id = next.item.id
-        check("the first mark selects the skimmed tile", await until { grid.picked == [id] }, "\(grid.picked)")
+        check("a mark after visiting Edit selects the skimmed tile and focuses the grid",
+              await until { grid.picked == [id] && self.window?.firstResponder === grid }, "\(grid.picked)")
         skim(5)
         press(31, "o", [])
         let named = await until { card.note.stringValue.contains("Return adds \(next.item.name) · 3 s") }

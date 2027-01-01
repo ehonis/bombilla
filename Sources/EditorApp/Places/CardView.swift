@@ -307,15 +307,22 @@ final class CardView: NSView {
         onSelection?()
         guard projectShown else { return }
         let files = browser.grid.selection
-        let hint = "Skim to preview · I and O mark a range"
+        note.lineBreakMode = .byTruncatingMiddle
+        guard !files.isEmpty else {
+            note.stringValue = "Skim to preview · I and O mark a range"
+            note.toolTip = note.stringValue
+            return
+        }
+        let attach = mainWindow?.footagePlace.link.number.map { "Return attaches to shot \($0)" }
         if files.count == 1, let file = files.first {
             let duration = file.marks?.duration ?? (file.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : file.info.duration)
             let length = (duration.seconds * 100).rounded() / 100
-            let destination = mainWindow?.footagePlace.link.shot == nil ? "" : " to the cut"
-            let mark = file.kind == .file ? "   ·   I and O mark a range" : ""
-            note.stringValue = "Return adds \(file.name) · \(length.formatted()) s" + destination + mark
+            let action = attach.map { $0 + " · " } ?? "Return adds "
+            let mark = file.kind == .file && mainWindow?.mediaPanel.places[file.id] != .missing ? " · I and O mark a range" : ""
+            note.stringValue = "\(action)\(file.name) · \(length.formatted()) s" + mark
         } else {
-            note.stringValue = files.isEmpty ? hint : "Return adds \(files.count) selected at the playhead"
+            let action = attach.map { "\($0) · \(files.count) selected" } ?? "Return adds \(files.count) selected at the playhead"
+            note.stringValue = action
         }
         note.toolTip = note.stringValue
     }
@@ -340,6 +347,7 @@ final class CardView: NSView {
         importButton.title = busy ? "Stop" : noProject ? "New project…" : chosen.isEmpty ? "Import" : "Import \(chosen.count) · \(Self.size(mb))"
         importButton.isEnabled = busy ? job != nil : noProject || !chosen.isEmpty
         if from, !busy {
+            note.lineBreakMode = .byTruncatingTail
             let bad = browser.grid.items.filter { $0.source?.problem != nil }.count
             let count = available.isEmpty ? "No new files shown" : "\(chosen.count) checked for import"
             note.stringValue = count + (hidden > 0 ? " · \(hidden) hidden, excluded from import" : "")

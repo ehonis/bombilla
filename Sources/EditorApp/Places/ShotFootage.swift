@@ -10,6 +10,7 @@ final class ShotFootage: NSStackView {
     let add = SoftButton(title: "Attach", target: nil, action: nil)
     let cancel = SoftButton(title: "Cancel", target: nil, action: nil)
     private(set) var shot: EntityID?
+    private(set) var number: Int?
     private weak var session: EditorSession?
     private var attaching = false
 
@@ -40,8 +41,9 @@ final class ShotFootage: NSStackView {
         owner.footagePlace.card.browser.grid.revealPicked()
     }
 
-    func clear() {
+    private func clear() {
         shot = nil
+        number = nil
         session = nil
         isHidden = true
     }
@@ -49,6 +51,7 @@ final class ShotFootage: NSStackView {
     func update() {
         guard let owner, let shot, session === owner.openSession,
               let row = owner.planPanel.plan.rows.first(where: { $0.card.id == shot }), let number = row.number else { return clear() }
+        self.number = number
         isHidden = false
         let name = row.card.what
         title.stringValue = "Shot \(number)" + (name.isEmpty ? "" : " · \(name)")
@@ -59,12 +62,13 @@ final class ShotFootage: NSStackView {
     }
 
     @objc private func back() {
-        guard let owner, let shot, owner.go(to: .plan, tab: "Board") else { return }
-        owner.planPanel.show(card: shot)
+        guard let owner, let shot else { return }
+        clear()
+        if owner.here == .footage, owner.go(to: .plan, tab: "Board") { owner.planPanel.show(card: shot) }
     }
 
-    @objc private func attach() {
-        guard let owner, let shot, let session, add.isEnabled else { return }
+    @objc func attach() {
+        guard let owner, let shot, let session, !attaching, add.isEnabled else { return }
         let files = owner.footagePlace.card.browser.grid.selection
         attaching = true
         update()
@@ -72,7 +76,9 @@ final class ShotFootage: NSStackView {
             defer { attaching = false; update() }
             let assets = await owner.mediaPanel.marked(files)
             guard self.shot == shot, self.session === session, assets.count == files.count else { return }
-            if await owner.perform(assets.map { $0.attach(to: shot) }, in: session), self.shot == shot, self.session === session { back() }
+            guard await owner.perform(assets.map { $0.attach(to: shot) }, in: session),
+                  self.shot == shot, self.session === session else { return }
+            back()
         }
     }
 }
