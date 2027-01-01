@@ -4,12 +4,18 @@ import EditorKit
 
 extension MainWindowController {
     func testInspectorEdges(asset: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        let tab = editPlace.tab, inspectorTab = editPlace.inspector.tab
+        let library = editPlace.showsLibrary, inspector = editPlace.showsInspector
+        defer {
+            go(to: .edit, tab: inspectorTab)
+            if tab != inspectorTab { editPlace.tab = tab }
+            if editPlace.showsLibrary != library { editPlace.show(library: library) }
+            if editPlace.showsInspector != inspector { editPlace.show(inspector: inspector) }
+        }
         go(to: .edit, tab: "Effects")
         // With Media open in a narrow window the inspector drawer covers
         // the picture's corner. A press there folds Move and scale instead.
-        let hideLibrary = editPlace.columns.drawer && editPlace.showsLibrary
-        if hideLibrary { editPlace.show(library: false) }
-        defer { if hideLibrary { editPlace.show(library: true) } }
+        if editPlace.columns.drawer && library { editPlace.show(library: false) }
         guard let film = try await stage(asset), let a = clip(film.start, film.a), let b = clip(film.start, film.b) else {
             return check("Clips for inspector checks", false, "")
         }
@@ -21,7 +27,6 @@ extension MainWindowController {
         _ = await until { self.effectsPanel.clip?.keyframes.isEmpty == true }
         try await testFineRelease(a.id, b.id, check)
         try await testEndValues(a, film.start.settings.frameRate, check)
-        go(to: .edit, tab: "Clip")
     }
 
     private func testScrubLimits(_ check: (String, Bool, String) -> Void) {
