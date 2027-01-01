@@ -27,6 +27,8 @@ final class ExportModel {
     @ObservationIgnored private unowned let owner: MainWindowController
     private(set) var tiles: [Tile] = []
     private(set) var hasProject = false
+    private(set) var hasCut = false
+    private(set) var revision = -1
     private(set) var macs: [String] = []
     /// Originals that are not here, though their previews are.
     private(set) var missing = 0
@@ -68,7 +70,8 @@ final class ExportModel {
         return try ShareExport.answer(facts)
     }
 
-    func saveFrame() { owner.saveStill() }
+    func saveFrame() { if hasCut { owner.saveStill() } }
+    func edit() { owner.go(to: .edit, tab: "Media") }
     func presets() { (NSApp.delegate as? AppDelegate)?.saveExportPreset(nil) }
     func settings() { (NSApp.delegate as? AppDelegate)?.showSettings(nil) }
 
@@ -86,12 +89,14 @@ final class ExportModel {
     var tile: Tile? { tiles.first { $0.id == preset } }
     var file: URL { folder.appendingPathComponent(name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "/", with: "-")).appendingPathExtension(tile?.container ?? "mp4") }
     var needsName: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    var ready: Bool { hasProject && progress == nil && exportingDraft == nil && tile != nil && !needsName && gone == 0 && (missing == 0 || draft || mac != nil) }
+    var ready: Bool { hasCut && progress == nil && exportingDraft == nil && tile != nil && !needsName && gone == 0 && (missing == 0 || draft || mac != nil) }
 
     /// Presets, Macs and footage as they are now.
     func refresh() {
         let p = owner.project, s = owner.runtime.editor.settings.current
         hasProject = p != nil
+        hasCut = (p?.duration ?? .zero) > .zero
+        revision = owner.revision
         if given != p?.id.raw {
             if given != nil { posting?.stopWaiting() }
             (given, name, preset, chosen, draft, recent) = (p?.id.raw, p?.name ?? "", "", false, false, [])
@@ -113,11 +118,10 @@ final class ExportModel {
         let there = s.macs.keys.sorted()
         if there != macs { macs = there }
         if let mac, !there.contains(mac) { self.mac = nil }
-        let away = owner.mediaPanel.places.values.filter { $0 == .preview }.count
-        if away != missing { missing = away }
-        let lost = owner.mediaPanel.places.values.filter { $0 == .missing }.count
-        if lost != gone { gone = lost }
-        if away == 0 { draft = false }
+        let availability = (p?.mediaOnTimeline ?? []).compactMap { owner.mediaPanel.places[$0.id] }
+        missing = availability.filter { $0 == .preview }.count
+        gone = availability.filter { $0 == .missing }.count
+        if missing == 0 { draft = false }
         let only = p?.soloed?.capitalizedFirst
         if only != solo { solo = only }
     }
@@ -307,7 +311,7 @@ struct ExportForm: View {
                 if model.macs.isEmpty { Text("This Mac") }
                 else { ShareChoice("Export on", $model.mac, [nil] + model.macs.map(Optional.some)) { $0 ?? "This Mac" } }
                 Spacer()
-                Button("Save frame…") { model.saveFrame() }.soft(.bare)
+                Button("Save frame…") { model.saveFrame() }.soft(.bare).disabled(!model.hasCut)
             }
             if model.mac != nil { Text("Keep the other Mac awake and connected until the file arrives.").quiet() }
             ShareFootageWarning(model: model)
@@ -343,6 +347,9 @@ struct ExportForm: View {
                 .padding(.horizontal, 14)
                 .frame(minHeight: 52)
                 .background(Color(Theme.raised), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+            } else if !model.hasCut {
+                Button("Add a clip in Edit") { model.edit() }.soft(.main)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 ShareSoundWarning(model: model)
                 HStack(spacing: 10) {

@@ -79,6 +79,11 @@ extension MainWindowController {
         check("Import puts it in the media list and selects it", ok, "Wanted \(id), picked \(mediaPanel.browser.grid.picked), shown \(mediaPanel.browser.grid.items.map(\.name))")
 
         try await testBrowser(id, track: track, check)
+        try fm.moveItem(at: card, to: away)
+        mediaPanel.lookAgain()
+        _ = await until { self.mediaPanel.places[id] == .preview }
+        try await testCutExport(id, check)
+        try fm.moveItem(at: away, to: card)
         let end = await currentProject()?.duration.seconds ?? 0
         _ = try await call("clip.add", ["asset": .string(id.raw), "track": .string(track.raw), "start": .number(end), "sourceStart": .number(0), "sourceDuration": .number(1)])
         try fm.moveItem(at: card, to: away)
