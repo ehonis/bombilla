@@ -169,11 +169,12 @@ extension MainWindowController {
         editor.selectAll(nil)
         editor.insertText("not sent", replacementRange: NSRange(location: NSNotFound, length: 0))
         let typed = editor.string == "not sent"
-        pop.view.window?.layoutIfNeeded()
-        await Hands.click(cancel)
+        let hit = Hands.clickInPopover(cancel)
         let closed = await until { !CommentPopover.isShown }
         let after = await revisionNow()
-        check("Cancel in the comment popover adds nothing", typed && closed && after == r1, "typed \(typed), closed \(closed), revision \(r1) → \(after)")
+        check("Cancel in the comment popover adds nothing", typed && hit && pop.dismissed && closed && after == r1,
+              "typed \(typed), hit \(hit), dismissed \(pop.dismissed), closed \(closed), revision \(r1) → \(after)")
+        if !closed { CommentPopover.closeActive() }
         _ = await front(window)
     }
 

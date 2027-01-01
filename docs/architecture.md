@@ -1167,10 +1167,11 @@ window, or when the person allowed it.
   equivalents (single-key bindings such as Q and M show as right-aligned hints),
   and Undo, Redo, Cut, Copy, Paste, Delete and Select All route through the
   responder chain so ⌘Z undoes typing inside text fields and project edits
-  everywhere else. Commands that change the project count only while the editor
+  everywhere else. Timeline edits count only while the editor
   is in front with no sheet or popover on it and nobody typing. Menus, keys
   and `runEntry` ask `takesCommands` and the current place's `keyCounts`.
-  In Plan, ⌘N adds a card and ⌥⌘← or ⌥⌘→ moves one. Elsewhere ⌘N opens
+  In Plan, ⌘N finishes the field being typed and adds one card, even when
+  held. ⌥⌘← and ⌥⌘→ move a card outside text fields. Elsewhere ⌘N opens
   New Project. The person's own bindings take precedence. `NSMenuItemValidation`
   disables items that cannot act, by rules read from the project (`MenuRules.swift`):
   trying each command on a copy took 72 ms to open Edit with 500 clips selected.

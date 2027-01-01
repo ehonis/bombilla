@@ -224,7 +224,7 @@ final class CommentPopover: NSViewController, NSTextFieldDelegate, NSPopoverDele
     private static var inHand: String?
 
     private let heading: String, moment: String
-    private var dismissed = false
+    private(set) var dismissed = false
     private let onSubmit: (String) -> Void
     private weak var popover: NSPopover?
     let field = SoftField(frame: .zero)
@@ -321,7 +321,7 @@ final class CommentPopover: NSViewController, NSTextFieldDelegate, NSPopoverDele
 
     @objc private func cancelPressed() {
         dismissed = true
-        popover?.performClose(nil)
+        popover?.close()
     }
 
     func popoverDidClose(_ notification: Notification) {

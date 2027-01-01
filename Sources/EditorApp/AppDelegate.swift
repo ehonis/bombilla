@@ -370,6 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// tool and arguments, whatever the keymap says now.
     final class Entry: NSObject {
         let title: String, tool: String, args: JSONValue?
+        var whileTyping: Bool { tool == "ui.place" || tool == "ui.addCard" }
         init(_ title: String, _ tool: String, _ args: JSONValue?) { self.title = title; self.tool = tool; self.args = args }
     }
     /// AppKit adds its own rows to Edit and Window after installation.
@@ -384,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func runEntry(_ sender: NSMenuItem) {
         guard let e = sender.representedObject as? Entry else { return }
-        guard window.takesCommands(whileTyping: e.tool == "ui.place"), window.keyCounts(e.tool) else { return }
+        guard window.takesCommands(whileTyping: e.whileTyping), window.keyCounts(e.tool) else { return }
         window.runBinding(tool: e.tool, args: e.args)
     }
 

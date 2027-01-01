@@ -9,7 +9,7 @@ import MediaEngine
 @MainActor
 enum Hands {
     private static let codes: [String: Int] = [
-        "space": kVK_Space, "left": kVK_LeftArrow, "right": kVK_RightArrow, "home": kVK_Home, "return": kVK_Return, "escape": kVK_Escape,
+        "space": kVK_Space, "left": kVK_LeftArrow, "right": kVK_RightArrow, "home": kVK_Home, "return": kVK_Return, "escape": kVK_Escape, "delete": kVK_Delete,
         "a": kVK_ANSI_A, "b": kVK_ANSI_B, "d": kVK_ANSI_D, "k": kVK_ANSI_K, "n": kVK_ANSI_N, "w": kVK_ANSI_W, "z": kVK_ANSI_Z,
     ]
 
@@ -24,10 +24,11 @@ enum Hands {
         }
         var mods = key.modifiers
         if ["left", "right", "home"].contains(where: name.hasSuffix) { mods.formUnion([.function, .numericPad]) }
+        let characters = code == kVK_Delete ? "\u{7f}" : key.keyEquivalent
         func post(_ type: NSEvent.EventType, again: Bool = false) {
             guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
-                                           windowNumber: NSApp.keyWindow?.windowNumber ?? 0, context: nil, characters: key.keyEquivalent,
-                                           charactersIgnoringModifiers: key.keyEquivalent, isARepeat: again, keyCode: UInt16(code)) else { return }
+                                           windowNumber: NSApp.keyWindow?.windowNumber ?? 0, context: nil, characters: characters,
+                                           charactersIgnoringModifiers: characters, isARepeat: again, keyCode: UInt16(code)) else { return }
             NSApp.postEvent(e, atStart: false)
         }
         if !began { post(.keyDown) }
@@ -52,6 +53,24 @@ enum Hands {
             }
         }
         try? await Task.sleep(for: .milliseconds(150) + held)
+    }
+
+    /// A popover can have a field editor while its parent is still the key window.
+    /// Send the press to the window that owns the button, with the release waiting
+    /// for the button's tracking loop, as in the inspector's mouse checks.
+    static func clickInPopover(_ button: NSButton) -> Bool {
+        guard let window = button.window else { return false }
+        window.layoutIfNeeded()
+        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        guard window.contentView?.superview?.hitTest(point) === button else { return false }
+        func event(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+        }
+        guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return false }
+        NSApp.postEvent(up, atStart: true)
+        window.sendEvent(down)
+        return true
     }
 }
 
@@ -202,6 +221,7 @@ extension MainWindowController {
             let moved = await steps() == before + 3
             check("⌥⌘ arrows move the selected shot once per press", left && back && moved, "left \(left), back \(back), two moves \(moved)")
         }
+        await testNextCard(check)
         for place in [PlaceName.plan, .footage, .color, .share] {
             go(to: place)
             window?.makeFirstResponder(nil)
@@ -213,8 +233,57 @@ extension MainWindowController {
             let live = items.filter { $0.target == nil ? self.validateMenuItem($0) : app.validateMenuItem($0) }
             check("editing menus stay dim in \(place.title)", items.count >= cuts.count && live.isEmpty, live.map(\.title).joined(separator: ", "))
         }
-        go(to: .edit)
+        go(to: .edit, tab: "Words")
         check("⌘N belongs to New Project again in Edit", projectItem?.keyEquivalent == "n" && cardItem?.keyEquivalent.isEmpty == true, "")
+        let count = project?.plan.count
+        wordsPanel.search.selectText(nil)
+        let editor = wordsPanel.search.currentEditor() as? NSTextView
+        editor?.insertText("shot", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let typing = editor?.string == "shot"
+        await Hands.press("cmd+n")
+        let opened = await until { self.window?.attachedSheet != nil }
+        check("⌘N while typing in Edit opens New Project", typing && opened && project?.plan.count == count, "typing \(typing), sheet \(opened)")
+        if let panel = window?.attachedSheet as? NSSavePanel { panel.cancel(nil) }
+        else if opened { await Hands.press("escape") }
+        _ = await until { self.window?.attachedSheet == nil }
+        _ = await front(window)
+        go(to: .edit, tab: "Clip")
+    }
+
+    /// A fresh card takes the keyboard even when the key that made it is still down.
+    private func testNextCard(_ check: (String, Bool, String) -> Void) async {
+        func what() -> NSTextField? { planPanel.controls["card.what"] as? NSTextField }
+        for (title, held) in [("Wide", false), ("Detail", true), ("", true)] {
+            let from = title.isEmpty ? "the board" : "What"
+            let name = "⌘N\(held ? " held" : "") from \(from) adds just the next card"
+            guard let old = project?.plan, let index = old.firstIndex(where: { $0.id == planPanel.open }) else {
+                return check(name, false, "no card selected")
+            }
+            if title.isEmpty {
+                window?.makeFirstResponder(planPlace.board)
+                guard window?.firstResponder === planPlace.board else { return check(name, false, "board has no focus") }
+            } else {
+                what()?.selectText(nil)
+                guard let editor = what()?.currentEditor() as? NSTextView else { return check(name, false, "no editor") }
+                editor.insertText(title + "abc", replacementRange: editor.selectedRange())
+                await Hands.press("delete", repeats: 2)
+                check("held Delete removes three letters in What", editor.string == title, editor.string)
+            }
+            await Hands.press("cmd+n", letGo: !held)
+            let ready = await until {
+                self.planPanel.open != old[index].id && what()?.currentEditor() != nil
+            }
+            if held {
+                await Hands.press("cmd+n", repeats: 1, began: true, letGo: false)
+                await Hands.press("cmd+n", repeats: 3, began: true)
+            }
+            let cards = await currentProject()?.plan ?? []
+            let saved = cards.indices.contains(index) && cards[index].id == old[index].id
+                && cards[index].what == (title.isEmpty ? old[index].what : title)
+            let next = cards.count == old.count + 1 && cards[index + 1].id == planPanel.open && cards[index + 1].what.isEmpty
+            check(name, ready && saved && next && window?.attachedSheet == nil, "focus \(ready), saved \(saved), \(old.count) → \(cards.count)")
+            if let sheet = window?.attachedSheet { window?.endSheet(sheet, returnCode: .cancel) }
+        }
     }
 
     /// B3: the project's keys count in the editor alone, with nothing over it and nobody typing.
