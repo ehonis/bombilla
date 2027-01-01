@@ -1334,7 +1334,8 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
   without room are in the "…" menu, and the current one always has its tab.
 - **The picture pane is as wide as the film needs.** In Edit a tall film gets its own width and 96 points
   at each side, and the panes beside it get the rest, up to 420 each. The picture pane is the last to give way:
-  under 1180 the left pane starts hidden, under 1000 the right one lies over the picture. There it folds away
+  under 1080 the left pane starts hidden. Under 1000 only one side opens at a time, always beside the picture.
+  There the inspector folds away
   while crop or the mask is edited on the picture, and comes back after; that is not remembered as a choice.
 - What is in the panes never decides the size of the window: their constraints are weaker than
   the 500 that holds a window at its size. A tool never makes the window larger than the part of its screen that can be seen.

@@ -13,7 +13,7 @@ final class Columns: NSView {
     var shape: CGFloat = 16 / 9 { didSet { if shape != oldValue { needsLayout = true } } }
     var showsLeft = true { didSet { needsLayout = true } }
     var showsRight = true { didSet { needsLayout = true } }
-    /// In a small window the right side lies over the picture and takes nothing from it.
+    /// In a small window the sides take turns beside the picture.
     var drawer = false { didSet { needsLayout = true } }
     /// Widths set by hand.
     var asked: (left: CGFloat?, right: CGFloat?) { didSet { needsLayout = true } }
@@ -34,7 +34,6 @@ final class Columns: NSView {
                 onDrag?()
             }
         }
-        right.shadow = NSShadow()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -64,16 +63,14 @@ final class Columns: NSView {
 
     override func layout() {
         super.layout()
-        let p = Self.plan(bounds.size, shape: shape, left: showsLeft, right: showsRight && !drawer, asked: asked)
-        let h = bounds.height, w = bounds.width, over = min(w - 40, asked.right ?? Self.rightSize)
+        let p = Self.plan(bounds.size, shape: shape, left: showsLeft, right: showsRight, asked: asked)
+        let h = bounds.height, w = bounds.width
         left.isHidden = !showsLeft
         right.isHidden = !showsRight
         left.frame = NSRect(x: 0, y: 0, width: showsLeft ? p.left : Self.leftSize, height: h)
-        let x = showsLeft ? p.left + Theme.gap : 0, end = showsRight && !drawer ? w - p.right - Theme.gap : w
+        let x = showsLeft ? p.left + Theme.gap : 0, end = showsRight ? w - p.right - Theme.gap : w
         middle.frame = NSRect(x: x, y: 0, width: max(0, end - x), height: h)
-        right.frame = drawer ? NSRect(x: w - over, y: 0, width: over, height: h) : NSRect(x: w - max(p.right, 1), y: 0, width: max(p.right, 1), height: h)
-        right.shadow?.shadowColor = drawer ? .black.withAlphaComponent(0.6) : .clear
-        right.shadow?.shadowBlurRadius = drawer ? 24 : 0
+        right.frame = NSRect(x: w - max(p.right, 1), y: 0, width: max(p.right, 1), height: h)
         grips[0].isHidden = !showsLeft
         grips[1].isHidden = !showsRight || drawer
         grips[0].frame = NSRect(x: x - Theme.gap / 2 - 4, y: 0, width: 8, height: h)

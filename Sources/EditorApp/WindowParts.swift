@@ -5,6 +5,8 @@ import EditorKit
 /// Play: the one round amber thing in the window.
 @MainActor
 final class PlayButton: NSButton, Hovering {
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     var hovered = false { didSet { needsDisplay = true } }
     var playing = false { didSet { if playing != oldValue { needsDisplay = true; setAccessibilityLabel(playing ? "Pause" : "Play") } } }
     override var isHighlighted: Bool { didSet { needsDisplay = true } }
