@@ -1250,6 +1250,23 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 - Leaving Edit in the middle of a drag puts back what is held (`TimelineView.putBack`, `cancelDrag` for the controls), so letting go never changes a film nobody sees.
 - `ui.selfTest` goes through every place and back and checks that playhead and selection stayed.
 
+### Starting and finding work
+
+With no project, every place shows Welcome. Recent covers read the last saved
+snapshot and the first available picture on a visible video track. This takes
+no project lock, runs no code from the project and skips footage with a cover
+on it. Opening the film still uses normal journal recovery. Files dropped
+on the window go through project creation and the same import and placement
+as a drop on the picture, after the new project's id reaches the window.
+
+The command palette (⌘K) walks the menus and their tool entries, adds the
+remaining bindings from the active keymap, then the places' tabs, clips,
+markers and recent projects. Picking a command uses its menu action or
+the same binding as a key. The palette has no remote dispatch tool. It
+omits post tools and keys that would dispatch other keys. The Post menu
+item still only opens the page. While the palette is up, it covers the
+window, so a post behind it cannot count as read.
+
 ### Plan and comments
 
 - A card (`PlanCard`) says what happens, the shot, the camera, a target length,

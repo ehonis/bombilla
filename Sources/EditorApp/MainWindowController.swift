@@ -43,6 +43,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let toast = Toast()
     var toastPlace: [NSLayoutConstraint] = []
     let welcome = Welcome()
+    var palette: Palette?
+    var paletteHistory: [String] = []
 
     private(set) lazy var planPlace = PlanPlace(self)
     private(set) lazy var footagePlace = FootagePlace(self)
@@ -160,6 +162,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// With no project there is nothing to cut: a way in instead.
     func showWelcome() {
         stage.hasFilm = project != nil
+        host.subviews.first?.isHidden = project == nil && place.needsProject
         topRow.offers = project != nil || !place.needsProject
         guard project == nil, place.needsProject else { welcome.isHidden = true; return }
         Task { [weak self] in
@@ -194,6 +197,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// whoever made it (the owner here or an agent over MCP).
     func followSessions() async {
         for await ref in await runtime.editor.sessions() {
+            shuttle.cancel()
+            palette?.dismiss()
             fullPicture?.leave()
             projectWatch?.cancel()
             presence.reset()
@@ -568,6 +573,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     return down && picture.take(key, code: code, held: held)
                 }
                 guard windowNumber == self.window?.windowNumber else { return false }
+                if key == "cmd+k", self.binding(key) == nil {
+                    if !held { self.togglePalette() }
+                    return true
+                }
+                if self.palette != nil { return false }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
                 if escape, self.cancelHeld() || self.timeline.dragStarted && self.timeline.drag != nil && self.timeline.cancelDrag() { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
@@ -647,7 +657,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func refreshStatus() {
         var parts: [String] = []
         if let m = message, Date().timeIntervalSince(m.1) < 6 { parts.append(m.0) }
-        if let e = runtime.player.lastError { parts.append("Cannot play this: \(e)") }
+        if project != nil, let e = runtime.player.lastError { parts.append("Cannot play this: \(e)") }
         toast.text = parts.joined(separator: "\n")
     }
 

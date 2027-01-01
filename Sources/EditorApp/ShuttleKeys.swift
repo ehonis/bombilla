@@ -15,6 +15,7 @@ final class ShuttleKeys {
     init(_ player: PlayerController) { self.player = player }
 
     func take(_ binding: Keymap.Binding?, code: UInt16, held: Bool) -> Bool {
+        if binding?.tool == "player.toggle" { cancel() }
         guard let binding, binding.tool == "player.shuttle",
               let action = binding.args?["action"]?.stringValue.flatMap(PlayerController.Shuttle.init) else { return false }
         guard !held else { return true }

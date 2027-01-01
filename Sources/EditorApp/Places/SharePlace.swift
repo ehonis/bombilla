@@ -82,7 +82,6 @@ final class SharePlace: Place {
     var showsPicture: Bool { current == "Export" && owner.project != nil }
     /// The film plays here while it is exported. Nothing here cuts it.
     func takes(_ keys: Keys) -> Bool { keys == .window || (keys == .play && showsPicture) }
-    var needsProject: Bool { false }
 
     /// Whether posts are what the person sees: only then can they have read one.
     var showsPosts: Bool { view.window != nil && PostModel.Page(rawValue: current) != nil }

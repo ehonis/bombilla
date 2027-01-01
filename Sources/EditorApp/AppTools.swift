@@ -379,6 +379,7 @@ extension MainWindowController {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).bombilla")
         do {
             if previous != nil { _ = try await call("project.close", [:]) }
+            try await testWelcome(path) { check($0, $1, $2) }
             _ = try await call("project.create", ["path": .string(dir.path), "name": .string("ui self-test"),
                                                   "width": .number(1080), "height": .number(1920), "frameRate": .number(30)])
             let imported = try await call("media.import", ["paths": .array([.string(path)])])
@@ -400,6 +401,7 @@ extension MainWindowController {
             let o1 = try await add(ov, 10, 30, 3)
             _ = await until { self.project?.tracks.count == 2 && self.project?.tracks.last?.clips.count == 1 }
             if let project { try await testCardReaders(project, in: dir, check) }
+            try await testPalette { check($0, $1, $2) }
             try await testShuttle { check($0, $1, $2) }
             timeline.pixelsPerSecond = 60
             timeline.scrollView?.contentView.scroll(to: .zero)

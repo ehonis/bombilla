@@ -5,6 +5,27 @@ import EditorKit
 import Testing
 
 extension PlayerTests {
+    @Test func reverseFromTheEndAndSpaceAtNormalSpeed() async throws {
+        let r = try await rig()
+        let p = r.player
+        await p.seek(p.duration)
+        p.shuttle(.reverse)
+        #expect(p.player.rate == -1 && p.player.isMuted)
+        p.shuttle(.reverse)
+        #expect(p.player.rate == -2)
+        p.togglePlay()
+        #expect(!p.isPlaying)
+        await p.seek(f(20))
+        p.togglePlay()
+        #expect(p.player.rate == 1 && !p.player.isMuted)
+        p.shuttle(.forward)
+        #expect(p.player.rate == 2 && !p.player.isMuted)
+        p.shuttle(.forward)
+        #expect(p.player.rate == 4 && p.player.isMuted)
+        p.shuttle(.stop)
+        try await r.editor.closeProject()
+    }
+
     /// Playback composes ahead. The first picture after a loop may still
     /// show its neighbor when the clock catches it and the person stops.
     @Test func pausingJustAfterALoopShowsTheFrameUnderThePlayhead() async throws {

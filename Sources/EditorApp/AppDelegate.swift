@@ -54,7 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.mediaPanel.browser.grid.lookAgain()
             window.mediaPanel.lookAgain()
             if leaving { window.footagePlace.card.browser.grid.lookAgain() }
-            else { window.footagePlace.card.reload() }
+            else {
+                if !window.welcome.isHidden { window.welcome.findCard() }
+                window.footagePlace.card.reload()
+            }
         }
         Task { await window.followSessions() }
         Task { await window.followLayers() }
@@ -137,6 +140,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: menu actions
 
     @objc func newProject(_ sender: Any?) {
+        startFilm(in: nil)
+    }
+
+    func startFilm(in place: PlaceName?, files: [URL] = [], card: Footage.Card? = nil) {
         let panel = NSSavePanel()
         panel.title = "New Project"
         panel.nameFieldStringValue = "Untitled.bombilla"
@@ -150,7 +157,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         panel.accessoryView = stack
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        run("project.create", ["path": .string(url.path), "preset": .string(popup.titleOfSelectedItem ?? "reel")])
+        let preset = popup.titleOfSelectedItem ?? "reel"
+        Task { await window.startFilm(at: url, preset: preset, in: place, files: files, card: card) }
     }
 
     @objc func openProject(_ sender: Any?) {
@@ -628,7 +636,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Go to End", "player.jump", ["to": .string("end")]),
         ]).delegate = self
 
-        var view: [NSMenuItem] = PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
+        var view: [NSMenuItem] = [item("Command palette…", #selector(showPalette(_:)), "k"), .separator()] + PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
             .separator(),
             tool("Library", "ui.place", ["place": .string("edit"), "library": .string("toggle")]),
             tool("Inspector", "ui.place", ["place": .string("edit"), "inspector": .string("toggle")]),

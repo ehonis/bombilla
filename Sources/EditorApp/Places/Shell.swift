@@ -55,9 +55,8 @@ extension MainWindowController {
         rail.foot.onJob = { [weak self] in _ = self?.go(to: $0.place, tab: $0.tab) }
 
         welcome.isHidden = true
-        welcome.onNew = { (NSApp.delegate as? AppDelegate)?.newProject(nil) }
-        welcome.onOpen = { (NSApp.delegate as? AppDelegate)?.openProject(nil) }
-        welcome.onPick = { [weak self] p in Task { await self?.runTool("project.open", .object(["path": .string(p)])) } }
+        welcome.owner = self
+        window?.registerForDraggedTypes([.fileURL])
 
         let all = NSStackView(views: [topRow, allowBar, host])
         all.orientation = .vertical
@@ -95,6 +94,7 @@ extension MainWindowController {
         if isThere, let tab, tab == next.tab { next.tab = tab }
         guard !isThere || (tab != nil && tab != next.tab) else { return true }
         guard window?.attachedSheet == nil, isThere || host.subviews.isEmpty || place.mayLeave() else { NSSound.beep(); return false }
+        palette?.dismiss()
         if !isThere {
             // What is being typed is done with. The rail keeps the arrow keys.
             if window?.firstResponder !== rail { window?.makeFirstResponder(nil) }

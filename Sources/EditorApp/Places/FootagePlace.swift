@@ -39,7 +39,6 @@ final class FootagePlace: Place {
     }
 
     var actions: [NSView] { [more, edit] }
-    var needsProject: Bool { false }
 
     func willShow() {
         owner.mediaPanel.lookAgain()

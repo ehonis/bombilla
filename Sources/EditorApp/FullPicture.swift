@@ -81,7 +81,10 @@ final class FullPicture: NSWindow {
         play.playing = p.isPlaying
     }
 
-    override func mouseMoved(with event: NSEvent) { reveal() }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .mouseMoved || event.type == .leftMouseDown { reveal() }
+        super.sendEvent(event)
+    }
 
     func reveal() {
         controls.isHidden = false
