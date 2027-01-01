@@ -5,6 +5,10 @@ extension MainWindowController {
     func testCutExport(_ id: EntityID, _ check: (String, Bool, String) -> Void) async throws {
         let form = sharePlace.form
         guard let p = project, let track = p.tracks.first(where: { $0.kind == .main }) else { return }
+        let last = here
+        go(to: .share, tab: "Export")
+        defer { go(to: last) }
+        await form.loadRecent()
         let jobs = JobCenter(), current = try p.renderDigest()
         let job = await jobs.start("export") { _ in
             .object(["projectId": .string(p.id.raw), "renderDigest": .string(current), "path": .string("Film.mov")])
@@ -21,7 +25,6 @@ extension MainWindowController {
         _ = try await call("history.undo", [:])
         _ = await until { self.project == p }
         check("taking the offline clip out clears the preview draft", form.missing == 0 && !form.draft, "\(form.missing)")
-        let restored = try project?.renderDigest()
-        check("undoing the edit makes the export current again", restored == current && film?.outdated(at: restored) == false, "")
+        check("undoing the edit makes the export current again", form.renderDigest == current && film?.outdated(at: form.renderDigest) == false, "")
     }
 }
