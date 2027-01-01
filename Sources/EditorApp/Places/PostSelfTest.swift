@@ -72,6 +72,39 @@ extension MainWindowController {
         }
         check("ui.post shows the post it was asked for, wherever Share was left, and says so", wrong.isEmpty, wrong.joined(separator: "; "))
 
+        // The question shows a frozen post, even when the open draft is different.
+        let file = try await VideoFile.read(film)
+        let parts = [Platform.youtube, .instagram, .tiktok].map { Part(platform: $0, file: film) }
+        let caption = (1...20).map { "Line \($0) of a long caption" }.joined(separator: "\n")
+        let post = Post(title: "Three destinations", caption: caption, parts: parts)
+        let rows = parts.map { LastSight.Row(post: post, part: $0, account: "Studio on \($0.platform.name)", file: file, picture: nil) }
+        let question = LastSight(posts: [post], rows: rows)
+        posting.confirming = question
+        var checked = 0
+        for end in [false, true] {
+            let edge = PostModel.Edge(page: question.id, end: end)
+            if end, let document = posting.words(on: question.id)?.enclosingScrollView?.documentView {
+                document.scroll(NSPoint(x: 0, y: document.bounds.height))
+            }
+            guard await until(3, { posting.inSight.contains(edge) }),
+                  let sheet = window.attachedSheet, let content = sheet.contentView,
+                  let scroll = posting.words(on: question.id)?.enclosingScrollView, scroll.window === sheet else { break }
+            let viewport = scroll.convert(scroll.bounds, to: nil)
+            let bounds = content.convert(content.bounds, to: nil)
+            let labels = content.allSubviews.compactMap { view -> String? in
+                guard let label = view as? NSTextField, label.enclosingScrollView == nil, !label.isHiddenOrHasHiddenAncestor else { return nil }
+                let frame = label.convert(label.bounds, to: nil)
+                guard !frame.isEmpty, bounds.contains(frame), frame.minY >= viewport.maxY else { return nil }
+                return label.stringValue
+            }
+            guard !posting.inSight.contains(.init(page: question.id, end: !end)),
+                  rows.allSatisfy({ labels.contains($0.file.kind($0.part.platform)) && labels.contains($0.account) && labels.contains($0.part.audience) }) else { break }
+            checked += 1
+        }
+        check("the final question keeps every account and audience above the captions at both ends", checked == 2, "ends checked: \(checked)")
+        posting.confirming = nil
+        _ = await until { window.attachedSheet == nil }
+
         // The warning after an export, over a draft that is all in sight.
         warnAfterExport(["a face is cut off at 0:03"], film)
         await look()

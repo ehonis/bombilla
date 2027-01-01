@@ -981,8 +981,21 @@ private struct ConfirmView: View {
     let sight: LastSight, post: Post
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let compact = sight.rows.count > 5
+        VStack(alignment: .leading, spacing: compact ? 4 : 10) {
             Text(post.parts.count == 1 ? "Post this?" : "Post these \(post.parts.count)?").font(.system(size: 15, weight: .semibold))
+            // Keep every audience in sight, even halfway through a long caption.
+            VStack(spacing: compact ? 0 : 4) {
+                ForEach(sight.rows, id: \.part.id) { row in
+                    HStack(spacing: 8) {
+                        Text(row.file.kind(row.part.platform)).fontWeight(.medium).fixedSize()
+                        Text(row.account).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(row.part.audience).foregroundStyle(row.part.audienceColor).fixedSize()
+                    }
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+                }
+            }
             ShareReview(sight: sight, model: model)
             HStack {
                 Spacer()
@@ -990,8 +1003,9 @@ private struct ConfirmView: View {
                 Button(post.parts.allSatisfy { $0.platform == .tiktok } ? "Send the draft" : "Post") { model.send([post]) }.soft(.main)
             }
         }
-        .padding(20)
-        .frame(width: 480)
+        .padding(.horizontal, 16)
+        .padding(.vertical, compact ? 5 : 10)
+        .frame(width: 640)
         .background(OwnWindow { model.question = $0 })
         .background(Color(Theme.ground))
         .font(.system(size: 12))
