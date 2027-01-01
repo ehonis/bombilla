@@ -290,15 +290,19 @@ extension MainWindowController {
         _ = pressed("", down)
         tile.mouseDown(with: down)
         tile.mouseUp(with: footageMouse(tile, .leftMouseUp, r.midX, r.midY))
-        for key in ["i", "o"] {
-            check("A click leaves \(key.uppercased()) with the skim line", library.take(key), "")
-        }
-        _ = await until { self.project != before }
-        _ = await until { tile.item.asset.marks != nil }
-        try await Task.sleep(for: .milliseconds(100))
+        press(34, "i", [])
+        let clickedIn = await until { (tile.item.asset.marks?.start ?? .zero) > .zero }
+        check("A click leaves I with the skim line", clickedIn, "")
+        press(31, "o", [])
+        let clickedOut = await until { (tile.item.asset.marks?.end.seconds ?? .infinity) < tile.item.length }
+        check("A click leaves O with the skim line", clickedOut, "")
         try await undo(await steps() - start)
         library.leave(tile)
-        tile.mouseEntered(with: footageMouse(tile, .mouseMoved, r.midX, r.midY))
+        if let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: down.locationInWindow, modifierFlags: [],
+                                              timestamp: down.timestamp, windowNumber: down.windowNumber, context: nil,
+                                              eventNumber: 0, trackingNumber: 0, userData: nil) {
+            tile.mouseEntered(with: enter)
+        }
         check("Scrolling a file under a still pointer leaves I and O alone", !library.take("i") && !library.take("o"), "")
         let range = timeline.markedRange
         timeline.markedRange = nil

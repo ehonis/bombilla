@@ -148,6 +148,7 @@ extension MainWindowController {
         window?.makeFirstResponder(welcome.new)
         press(48, "\t", [])
         check("Tab reaches the other starts", await until { self.window?.firstResponder === self.welcome.plan }, "")
+        _ = await front(window)
         window?.makeFirstResponder(welcome.open)
         press(48, "\t", [])
         func outsideWelcome() -> Bool {
