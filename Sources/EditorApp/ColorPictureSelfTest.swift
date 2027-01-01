@@ -38,6 +38,12 @@ extension MainWindowController {
         _ = looks.first?.accessibilityPerformPress()
         let clear = await until { self.inspector.shownLook == nil }
         check("Press on Original clears the clip look", clear, "")
+        window?.makeFirstResponder(gallery)
+        await Hands.press("right")
+        let browsed = gallery.cursor == 1 && inspector.shownLook == nil
+        await Hands.press("return")
+        let used = await until { self.inspector.shownLook?.name == gallery.names.first }
+        check("Arrows browse looks and Return applies one", browsed && used, "")
         let changes = await steps() - before
         for _ in 0..<changes { _ = try await call("history.undo", [:]) }
         _ = try await call("player.seek", ["time": .number(saved.seconds)])

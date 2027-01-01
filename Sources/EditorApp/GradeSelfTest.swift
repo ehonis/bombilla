@@ -44,6 +44,19 @@ extension MainWindowController {
         button("Reset channel")?.performClick(nil)
         let one = await until { self.inspector.shownLook?.curves.count == 1 }
         check("Reset channel leaves the other curve and LUT", one && inspector.shownLook?.curves["blue"] != nil && inspector.shownLook?.lut == look.lut, "")
+        let tabs = inspector.allSubviews.compactMap { $0 as? SegmentedChoice }.first { $0.accessibilityLabel() == "Color category" }
+        let children = tabs?.accessibilityChildren() as? [ChoiceElement]
+        if let tabs, let white = children?.first(where: { $0.accessibilityLabel()?.hasPrefix("White") == true }), let window {
+            let box = tabs.convert(window.convertFromScreen(white.accessibilityFrame()), from: nil)
+            let e = mouse(.rightMouseDown, NSPoint(x: box.midX, y: box.midY), in: tabs)
+            let menu = tabs.menu(for: e)
+            if menu?.items.first?.title == "Reset White" { menu?.performActionForItem(at: 0) }
+        }
+        let whiteReset = await until { self.inspector.shownLook?.temperature == 0 }
+        check("Reset White from the tab menu leaves HSL, curves and LUT", whiteReset && inspector.shownLook?.picked.last == chip
+              && inspector.shownLook?.curves.count == 1 && inspector.shownLook?.lut == look.lut, "")
+        _ = try await call("look.update", ["id": id, "contrast": .number(10)])
+        _ = await until { self.inspector.shownLook?.contrast == 10 }
         let graded = inspector.shownLook, before = await steps()
         button("Reset grade")?.performClick(nil)
         let clear = await until { self.inspector.shownLook == look.resetting(nil) }
