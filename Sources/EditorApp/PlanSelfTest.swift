@@ -103,6 +103,8 @@ extension MainWindowController {
         ok = await until { await plan().map(\.id) == ["card_hill", door.id] }
         check("dragging a card above the timeline moves it in the plan", ok && planPanel.open == "card_hill", "\(await plan().map(\.what))")
 
+        try await testCardLanding(check)
+
         // An agent's suggestion waits for a yes.
         try await EditContext.$current.withValue(EditContext(author: Author(kind: .agent, name: "helper", id: "selftest"))) {
             try await EditContext.recording {

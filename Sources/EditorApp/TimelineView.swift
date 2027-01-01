@@ -132,6 +132,7 @@ final class TimelineView: NSView {
     /// The marks were places in a film that is not shown any more. What is held goes back too:
     /// another version has clips with the same ids, and the drop would land in it.
     func forgetVersion() {
+        owner?.planStrip.cancelCard()
         cancelOverwrite()
         (markedRange, markedBefore) = (nil, nil)
         switch drag {
@@ -751,6 +752,7 @@ final class TimelineView: NSView {
     /// hold of, so that letting go changes nothing nobody sees.
     /// The blade shows nothing in the picture any more; one that was chosen is still there later.
     func putBack() {
+        owner?.planStrip.cancelCard()
         cancelOverwrite()
         if drag != nil {
             if dragStarted { _ = cancelDrag() } else { dropDrag() }

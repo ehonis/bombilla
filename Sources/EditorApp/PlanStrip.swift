@@ -16,7 +16,7 @@ final class PlanStrip: NSView, TakesKeys {
     private var spans: [EntityID: [(start: Time, end: Time)]] = [:]
     /// The card open in Plan.
     var selected: EntityID? { didSet { if selected != oldValue { needsDisplay = true } } }
-    private var drag: (card: EntityID, from: CGFloat, x: CGFloat)?
+    var drag: (card: EntityID, from: CGFloat, x: CGFloat, placing: Bool)?
     private var target: EntityID?
 
     static let height: CGFloat = 70
@@ -117,7 +117,7 @@ final class PlanStrip: NSView, TakesKeys {
         for r in plan.rows { drawSpans(r) }
         for r in plan.rows where r.state != .suggested { drawCard(r) }
         for r in plan.rows where r.state == .suggested { drawCard(r) }
-        if let d = drag, abs(d.x - d.from) > 4 {
+        if let d = drag, !d.placing, abs(d.x - d.from) > 4 {
             let at = place(d.x, moving: d.card)
             Theme.you.setFill()
             NSBezierPath(roundedRect: NSRect(x: at.line - 1.5, y: 1, width: 3, height: cardHeight + 8), xRadius: 1.5, yRadius: 1.5).fill()
@@ -220,18 +220,22 @@ final class PlanStrip: NSView, TakesKeys {
         }
         // It is open in Plan, for when the person goes there.
         owner?.planPanel.show(card: r.card.id)
-        if e.clickCount == 2 { goTo(r) } else { drag = (r.card.id, p.x, p.x) }
+        if e.clickCount == 2 { goTo(r) } else { drag = (r.card.id, p.x, p.x, false) }
     }
 
     override func mouseDragged(with e: NSEvent) {
-        drag?.x = convert(e.locationInWindow, from: nil).x
-        needsDisplay = true
+        followCard(e)
     }
 
     override func mouseUp(with e: NSEvent) {
+        followCard(e)
         guard let d = drag else { return }
         drag = nil
         needsDisplay = true
+        if d.placing {
+            if owner?.timeline.drop != nil { _ = owner?.timeline.releaseDrop() }
+            return
+        }
         let at = place(d.x, moving: d.card).index
         guard abs(d.x - d.from) > 4, at != plan.rows.firstIndex(where: { $0.card.id == d.card }) else { return }
         Task { await owner?.runTool("plan.move", .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
