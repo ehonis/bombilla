@@ -6,9 +6,9 @@ extension MediaPoolPanel {
     /// the take, even when two assets refer to the same file.
     static let fileType = NSPasteboard.PasteboardType("bombilla.footage")
 
-    static func writer(_ a: MediaAsset) -> NSPasteboardItem {
+    static func writer(_ a: MediaAsset, original: String? = nil) -> NSPasteboardItem {
         let item = NSPasteboardItem()
-        if a.layer == nil { item.setString(URL(fileURLWithPath: a.path).absoluteString, forType: .fileURL) }
+        if a.layer == nil, let original { item.setString(URL(fileURLWithPath: original).absoluteString, forType: .fileURL) }
         item.setString(a.id.raw, forType: a.layer == nil ? fileType : layerType)
         return item
     }

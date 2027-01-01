@@ -109,9 +109,21 @@ extension MainWindowController {
         await runtime.player.reopen()
         ok = await until { self.mediaPanel.places[id] == .preview }
         check("with the card out, the film plays from the preview", ok && runtime.player.lastError == nil && runtime.player.built != nil, "\(runtime.player.lastError ?? "") \(String(describing: mediaPanel.places[id]))")
+        mediaPanel.select([id])
+        if let file = mediaPanel.selected.first {
+            let item = MediaPoolPanel.writer(file, original: mediaPanel.originals[id])
+            check("Preview-only footage drags by id without a broken Finder link", item.string(forType: .fileURL) == nil
+                  && item.string(forType: MediaPoolPanel.fileType) == id.raw && mediaPanel.finderURLs.isEmpty
+                  && mediaPanel.menuForSelection().item(withTitle: "Show in Finder") == nil, "")
+        }
         await findFootage(in: away)
         ok = await until { self.mediaPanel.places[id] == .here }
         let path = await currentProject()?.media.first { $0.id == id }?.path ?? ""
+        if let file = mediaPanel.selected.first {
+            let item = MediaPoolPanel.writer(file, original: mediaPanel.originals[id])
+            check("Finder and a drag share the resolved original", mediaPanel.finderURLs.first?.path == path
+                  && item.string(forType: .fileURL) == URL(fileURLWithPath: path).absoluteString, "")
+        }
         check("Find Missing Files points the clip at its original", ok && path.contains("/AWAY/"), path)
         _ = try await call("history.undo", [:])
     }

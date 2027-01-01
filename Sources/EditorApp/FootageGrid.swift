@@ -272,7 +272,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
 
     func drag(_ event: NSEvent, tile: FootageTile) {
         guard tile.item.source == nil, !selection.isEmpty else { return }
-        let writers = selection.map(MediaPoolPanel.writer)
+        let writers = selection.map { MediaPoolPanel.writer($0, original: pool?.originals[$0.id]) }
         if let testBoard {
             testBoard.writeObjects(writers)
             revealDestination()

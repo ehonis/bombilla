@@ -12,6 +12,7 @@ final class MediaPoolPanel: NSView {
     weak var full: FootageBrowser?
     private var project: Project?
     private(set) var rows: [MediaAsset] = []
+    private(set) var originals: [EntityID: String] = [:]
     private var files: [EntityID: String] = [:]
     private var looking: Task<Void, Never>?
     static let layerType = NSPasteboard.PasteboardType("bombilla.layer")
@@ -46,7 +47,12 @@ final class MediaPoolPanel: NSView {
         guard p?.media != old?.media || p?.tracks != old?.tracks || p?.plan != old?.plan || p?.versions != old?.versions || p?.id != old?.id else { return }
         let changed = p?.id != old?.id
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
-        if changed { places = [:]; files = [:] }
+        if changed { places = [:]; files = [:]; originals = [:] }
+        if p?.media != old?.media {
+            for a in old?.media ?? [] where !rows.contains(where: { $0.id == a.id && $0.path == a.path }) {
+                originals[a.id] = nil
+            }
+        }
         select(changed ? [] : rows.map(\.id).filter(browser.grid.picked.contains))
         browser.show(items, reset: changed)
         if p?.media != old?.media || changed { lookAgain() }
@@ -69,16 +75,17 @@ final class MediaPoolPanel: NSView {
         let assets = rows.filter { $0.layer == nil }, package = owner?.window?.representedURL
         looking?.cancel()
         looking = Task { [weak self] in
-            guard let (now, paths) = try? await MediaReads.files.run({ () -> ([EntityID: Place], [EntityID: String]) in
-                var now: [EntityID: Place] = [:], paths: [EntityID: String] = [:]
+            guard let (now, paths, found) = try? await MediaReads.files.run({ () -> ([EntityID: Place], [EntityID: String], [EntityID: String]) in
+                var now: [EntityID: Place] = [:], paths: [EntityID: String] = [:], found: [EntityID: String] = [:]
                 for a in assets {
                     try Task.checkCancellation()
                     let original = a.original(package: package)
                     let small = package.flatMap { Previews.made(a, package: $0) }?.path
                     now[a.id] = original != nil ? .here : small != nil ? .preview : .missing
                     paths[a.id] = small ?? original
+                    found[a.id] = original
                 }
-                return (now, paths)
+                return (now, paths, found)
             }), let self, !Task.isCancelled else { return }
             if now != places || paths != files {
                 browser.grid.lookAgain()
@@ -86,6 +93,7 @@ final class MediaPoolPanel: NSView {
             }
             places = now
             files = paths
+            originals = found
             browser.show(items)
             owner?.footageChecked()
         }
@@ -192,8 +200,8 @@ final class MediaPoolPanel: NSView {
             m.addItem(withTitle: "Attach to plan card", action: nil, keyEquivalent: "").submenu = sub
         }
         if selected.contains(where: { $0.layer == nil }) {
-            item("Locate file…", #selector(relink))
-            item("Show in Finder", #selector(reveal))
+            item("Locate original…", #selector(relink))
+            if !finderURLs.isEmpty { item("Show in Finder", #selector(reveal)) }
         }
         let inUse = used
         if selected.contains(where: { !inUse.contains($0.id) }) { item("Remove unused selection…", #selector(removeSelection)) }
@@ -207,7 +215,10 @@ final class MediaPoolPanel: NSView {
         Task { _ = await owner?.perform(commands, in: session) }
     }
 
-    @objc private func relink() { if let a = selected.first(where: { $0.layer == nil }) { locate(a) } }
+    @objc private func relink() {
+        let files = selected.filter { $0.layer == nil }
+        if let a = files.first(where: { originals[$0.id] == nil }) ?? files.first { locate(a) }
+    }
 
     func locate(_ a: MediaAsset) {
         guard let owner else { return }
@@ -251,8 +262,12 @@ final class MediaPoolPanel: NSView {
         }
     }
 
+    var finderURLs: [URL] {
+        selected.compactMap { originals[$0.id].map { URL(fileURLWithPath: $0) } }
+    }
+
     @objc private func reveal() {
-        let urls = selected.filter { $0.layer == nil }.map { URL(fileURLWithPath: $0.path) }
+        let urls = finderURLs
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
     }
 }
