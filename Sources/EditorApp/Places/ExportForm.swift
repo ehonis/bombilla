@@ -28,7 +28,7 @@ final class ExportModel {
     private(set) var tiles: [Tile] = []
     private(set) var hasProject = false
     private(set) var hasCut = false
-    private(set) var revision = -1
+    private(set) var renderDigest: String?
     private(set) var macs: [String] = []
     /// Originals that are not here, though their previews are.
     private(set) var missing = 0
@@ -59,6 +59,13 @@ final class ExportModel {
         let latest = jobs.compactMap(ShareExport.init).sorted { $0.date > $1.date }
             .filter { paths.insert($0.path).inserted && $0.project == given }
         if recent != latest { recent = latest }
+        refreshDigest()
+    }
+
+    private func refreshDigest() {
+        guard !recent.isEmpty, owner.here == .share else { return }
+        let digest = try? owner.project?.renderDigest()
+        if renderDigest != digest { renderDigest = digest }
     }
 
     func verify(_ path: String) async throws -> String {
@@ -94,13 +101,14 @@ final class ExportModel {
     /// Presets, Macs and footage as they are now.
     func refresh() {
         let p = owner.project, s = owner.runtime.editor.settings.current
-        hasProject = p != nil
-        hasCut = (p?.duration ?? .zero) > .zero
-        revision = owner.revision
+        if hasProject != (p != nil) { hasProject = p != nil }
+        let cut = (p?.duration ?? .zero) > .zero
+        if cut != hasCut { hasCut = cut }
         if given != p?.id.raw {
             if given != nil { posting?.stopWaiting() }
             (given, name, preset, chosen, draft, recent) = (p?.id.raw, p?.name ?? "", "", false, false, [])
         }
+        refreshDigest()
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
         // Those of the film's own shape first.
         let all = s.exportPresets.map { id, e -> Tile in
@@ -119,9 +127,11 @@ final class ExportModel {
         if there != macs { macs = there }
         if let mac, !there.contains(mac) { self.mac = nil }
         let availability = (p?.mediaOnTimeline ?? []).compactMap { owner.mediaPanel.places[$0.id] }
-        missing = availability.filter { $0 == .preview }.count
-        gone = availability.filter { $0 == .missing }.count
-        if missing == 0 { draft = false }
+        let previews = availability.filter { $0 == .preview }.count
+        let absent = availability.filter { $0 == .missing }.count
+        if missing != previews { missing = previews }
+        if gone != absent { gone = absent }
+        if missing == 0 && draft { draft = false }
         let only = p?.soloed?.capitalizedFirst
         if only != solo { solo = only }
     }
@@ -348,8 +358,11 @@ struct ExportForm: View {
                 .frame(minHeight: 52)
                 .background(Color(Theme.raised), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
             } else if !model.hasCut {
-                Button("Add a clip in Edit") { model.edit() }.soft(.main)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                HStack {
+                    Text("There’s nothing in the cut to export yet.").quiet()
+                    Spacer(minLength: 0)
+                    Button("Add a clip in Edit") { model.edit() }.soft(.main)
+                }
             } else {
                 ShareSoundWarning(model: model)
                 HStack(spacing: 10) {

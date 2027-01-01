@@ -1350,8 +1350,12 @@ film through the same save panel as the Welcome buttons. Color waits for a
 project. Footage can browse sources and Share has the same posts and accounts,
 with Export available once a film is open. The export form and draft use
 only media in the active cut and require a positive duration. A finished file
-keeps its job’s project revision so a later edit is visible even when the
-length stays the same.
+keeps a digest of the cut captured when the export starts. Share compares it
+with the current cut, so undo can make an export current again. EditorCore
+hashes the project as sorted JSON with the system CryptoKit SHA-256, leaving
+out unused media, other versions and notes. A marker counts when a layer
+uses it for timing. This compares saved project inputs, without reading
+external files again.
 
 Recent covers read the last saved
 snapshot and the first available picture on a visible video track. This takes

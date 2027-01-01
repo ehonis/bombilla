@@ -169,6 +169,7 @@ public enum ExportTools {
                     }
                 }
                 let (project, revision) = await (session.project, session.revision)
+                let digest = try project.renderDigest()
                 let options = editor.settings.current.export
                 let target = url
                 let replace = try args.bool("overwrite") == true, draft = try args.bool("draft") ?? false
@@ -188,6 +189,7 @@ public enum ExportTools {
                     }
                     var result = try JSONValue(encoding: report).objectValue ?? [:]
                     result["projectId"] = .string(project.id.raw)
+                    result["renderDigest"] = .string(digest)
                     return .object(result)
                 }
                 return .object(["jobId": .string(id), "path": .string(url.path), "preset": try JSONValue(encoding: p)])

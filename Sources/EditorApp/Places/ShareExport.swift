@@ -4,15 +4,15 @@ import SwiftUI
 
 struct ShareExport: Identifiable, Equatable {
     let id: String, path: String, date: Date, project: String
-    let revision: Int?
+    let renderDigest: String?
 
-    func outdated(at current: Int) -> Bool { revision.map { $0 != current } ?? false }
+    func outdated(at current: String?) -> Bool { renderDigest.map { $0 != current } ?? false }
 
     init?(_ job: JobCenter.Info) {
         guard job.kind == "export", job.state == .done, let file = job.result?["path"]?.stringValue,
               let project = job.result?["projectId"]?.stringValue else { return nil }
         self.project = project
-        revision = job.result?["projectRevision"]?.doubleValue.map { Int($0) }
+        renderDigest = job.result?["renderDigest"]?.stringValue
         (id, path, date) = (job.id, file, job.finished ?? job.started)
     }
 
@@ -75,7 +75,7 @@ struct ShareExportRow: View {
                 Spacer()
                 Text(export.date.formatted(date: .omitted, time: .shortened)).quiet(11)
             }
-            if export.outdated(at: model.revision) {
+            if export.outdated(at: model.renderDigest) {
                 ViewThatFits(in: .horizontal) {
                     HStack { warning }
                     VStack(alignment: .leading, spacing: 6) { warning }

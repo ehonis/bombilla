@@ -126,12 +126,6 @@ extension Project {
         return p
     }
 
-    /// Media on the timeline as it is now.
-    public var mediaOnTimeline: [MediaAsset] {
-        let used = Set(tracks.flatMap { $0.clips.map(\.asset) })
-        return media.filter { used.contains($0.id) }
-    }
-
     /// Media the film is made of: on the timeline of any version, or a take
     /// attached to a card.
     public var mediaInUse: Set<EntityID> {

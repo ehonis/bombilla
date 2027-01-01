@@ -396,7 +396,8 @@ card across cuts. Reply, resolve and remove them with the same tools.
 - `export_listPresets` shows the formats (reel, story, lesson, youtube,
   master). `export_start` with `path` and `preset` runs as a job; any field
   can be overridden (size, frame rate, dynamic range, codec, bit rate).
-- Follow it with `job_wait` or `export_status`. The finished report includes the original `projectId`. If it stops, run the same
+- Follow it with `job_wait` or `export_status`. The finished report includes the original `projectId`,
+  `projectRevision` and `renderDigest` of the cut when the job started. If it stops, run the same
   export again: finished segments are reused. After a small edit, exporting
   again renders only what changed.
 - `export_verify` checks the file: frames, duration, codec, color tags,
