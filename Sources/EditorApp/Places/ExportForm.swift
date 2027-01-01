@@ -154,6 +154,9 @@ final class ExportModel {
         }
         let target = posting?.waiting?.id
         let preset = preset, mac = mac, draft = draft
+        if case .failed(let why) = end, owner.message?.0 == ShareProblem.export(why).remedy {
+            owner.show("")
+        }
         ends[of] = nil
         (progress, says) = (0, "Starting")
         Task {
