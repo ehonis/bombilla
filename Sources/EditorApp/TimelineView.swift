@@ -950,6 +950,8 @@ final class TimelineView: NSView {
         // Track names stay at the left edge while scrolling.
         Theme.pane.setFill()
         NSRect(x: visible.minX, y: dirty.minY, width: header, height: dirty.height).intersection(dirty).fill()
+        Theme.line.setFill()
+        NSRect(x: dirty.minX, y: rulerBottom - 1, width: dirty.width, height: 1).fill()
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: visible.minX, y: rulerBottom, width: visible.width, height: max(0, visible.height - rulerHeight)).clip()
         for r in rows where NSRect(x: visible.minX, y: r.y, width: header, height: r.height + 3).intersects(dirty) { drawHeader(r) }

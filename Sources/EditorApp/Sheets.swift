@@ -699,8 +699,7 @@ extension TimelineView {
     func beginInlineRename(of track: Track) {
         InlineRename.begin(in: self, place: { [weak self] in
             guard let self, let r = rows.first(where: { $0.track.id == track.id }) else { return nil }
-            // Its text starts 8 in, on top of the name.
-            return NSRect(x: visibleRect.minX + 6, y: r.y + 3, width: TimelineView.headerWidth - 10, height: 22)
+            return nameRect(r).insetBy(dx: -2, dy: -3)
         }, value: track.name) { [weak self] name in
             Task { await self?.owner?.runTool("track.set", .object(["id": .string(track.id.raw), "name": .string(name)])) }
         }
@@ -729,7 +728,7 @@ extension TimelineView {
         let minX = visibleRect.minX + TimelineView.headerWidth + 8
         let maxX = max(minX, visibleRect.maxX - 8)
         let clampedX = min(max(rawX, minX), maxX)
-        return NSRect(x: clampedX - 6, y: 2, width: 12, height: 24)
+        return NSRect(x: clampedX - 6, y: rulerTop + 2, width: 12, height: 24)
     }
 }
 

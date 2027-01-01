@@ -127,7 +127,9 @@ extension TimelineView {
         guard let c = clip(id) else { return nil }
         let end = edge == .start ? x(c.start) : x(c.end), mouse = dragPoint.x - grab
         let sign: CGFloat = edge == .start ? 1 : -1, reach = sign * (mouse - end)
-        let width = compact(c) ? max(0, (reach - 6) / (1 - 26 / (CGFloat(c.duration.seconds) * pps))) : Self.width(reach)
+        let pixels = CGFloat(c.duration.seconds) * pps
+        guard pixels > 26 else { return nil }
+        let width = compact(c) ? max(0, (reach - 6) / (1 - 26 / pixels)) : Self.width(reach)
         let (t, caught) = width > 0 ? snapped(freeTime(atX: end + sign * width), excluding: [id]) : (edge == .start ? c.start : c.end, nil)
         let half = Time(ticks: c.duration.ticks / 2).snapped(to: p.settings.frameRate), most = Time.min(half, c.duration - (edge == .start ? c.fadeOut : c.fadeIn))
         let wanted = edge == .start ? t - c.start : c.end - t, length = Time.max(.zero, Time.min(wanted, most))

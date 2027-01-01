@@ -126,6 +126,10 @@ extension TimelineView {
 
     // MARK: drawing
 
+    func nameRect(_ r: Row) -> NSRect {
+        NSRect(x: visibleRect.minX + 14, y: r.y + r.height / 2 - 19, width: header - 20, height: 16)
+    }
+
     func drawHeader(_ r: Row) {
         let left = visibleRect.minX, box = NSRect(x: left, y: r.y, width: header, height: r.height)
         var moved = false, sized = litLine == r.track.id && drag == nil
@@ -142,7 +146,7 @@ extension TimelineView {
         }
         let off = r.track.hidden || r.track.muted || r.track.kind != .overlay && unheard.contains(r.track.id)
         NSAttributedString(string: r.track.name, attributes: [.foregroundColor: off ? Theme.faint : Theme.text, .font: Theme.font(12, .medium)])
-            .draw(with: NSRect(x: box.minX + 14, y: box.midY - 19, width: header - 20, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            .draw(with: nameRect(r), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         (sized ? Theme.you : Theme.line).setFill()
         NSBezierPath(roundedRect: NSRect(x: left + 10, y: box.maxY + (sized ? 0.5 : 1), width: header - 18, height: sized ? 2 : 1), xRadius: 1, yRadius: 1).fill()
         if isCarrying, r.track.id == ids.overlay || r.track.id == ids.sound { return }
