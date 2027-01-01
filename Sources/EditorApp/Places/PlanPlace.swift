@@ -12,6 +12,7 @@ final class PlanPlace: Place {
     let bar = PlanBar()
     let inspector: TabbedPane
     private let scroll = NSScrollView()
+    private var selectedShot: EntityID?
     let start = PlanStart()
     private let mode = SoftTabs(labels: ["Board", "On the day"], trackingMode: .selectOne, target: nil, action: nil)
     let remaining = Toggle(checkboxWithTitle: "To shoot", target: nil, action: nil)
@@ -139,23 +140,30 @@ final class PlanPlace: Place {
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
         if empty { start.update(owner.runtime.editor.settings.current.planTemplates) }
         start.shape = shape
+        // The inspector may already have picked a fallback in board order.
+        // Keep the position in shooting order, including when an agent removes a card.
+        let previous = board.order.firstIndex { board.rows[$0].card.id == selectedShot }
         board.update(plan.rows, shape)
-        if board.day && board.toShootOnly { selectVisibleShot() }
+        if board.day && board.toShootOnly && !board.order.isEmpty {
+            let visible = board.order.contains { board.rows[$0].card.id == board.selected }
+            let removed = previous != nil && !board.rows.contains { $0.card.id == selectedShot }
+            if !visible || removed {
+                let i = board.order[min(previous ?? 0, board.order.count - 1)]
+                owner.planPanel.show(card: board.rows[i].card.id)
+            }
+        }
+        selectedShot = board.selected
         bar.update(plan)
         if empty, board.day { tab = "Board" }
     }
 
     func picked(reveal: Bool) {
+        selectedShot = board.selected
         inspector.tab = "Card"
         board.needsDisplay = true
         NSAccessibility.post(element: board, notification: .selectedChildrenChanged)
         bar.needsDisplay = true
         if reveal { board.revealSelection() }
-    }
-
-    private func selectVisibleShot() {
-        guard let i = board.order.first, !board.order.contains(where: { board.rows[$0].card.id == board.selected }) else { return }
-        owner.planPanel.show(card: board.rows[i].card.id)
     }
 
     @objc private func filter() {
