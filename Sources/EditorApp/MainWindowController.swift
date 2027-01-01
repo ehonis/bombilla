@@ -664,8 +664,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var previewTask: Task<Void, Never>?
     private var previewPending: (project: Project, fast: Bool)?
-    /// A preview lies over the player. A new one is not taken away by the end of the last.
-    var previewShown = false { didSet { if previewShown { previewEnds?.cancel() } } }
+    /// A preview lies over the player.
+    var previewShown = false
     private var previewEnds: Task<Void, Never>?
     /// The film under the blade.
     private(set) lazy var filmStill = FilmStill(self)
@@ -705,6 +705,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         guard !runtime.player.isPlaying else { return }
+        // The end of the last one does not take this one away.
+        previewEnds?.cancel()
         previewPending = (p, fast)
         guard previewTask == nil else { return }
         previewTask = Task { [weak self] in
@@ -713,9 +715,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 let t = self.runtime.player.currentTime
                 let width = Int(self.playerView.bounds.width * (self.window?.backingScaleFactor ?? 2))
                 let built = next.fast ? self.runtime.player.built : try? await self.runtime.media.composition(for: next.project, preview: self.runtime.player.previewMode)
-                if let built,
-                   let image = try? await FrameCapture.timelineFrame(built, at: t, maxWidth: max(320, width)),
-                   !Task.isCancelled {
+                let image = if let built { try? await FrameCapture.timelineFrame(built, at: t, maxWidth: max(320, width)) } else { CGImage?.none }
+                // What is wanted by now is for the one that came after it.
+                if Task.isCancelled { return }
+                if let image {
                     self.playerView.showStill(image)
                     self.previewShown = true
                 }
@@ -793,10 +796,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         stopEdge()
         filmStill.stop()
         twoUp.stop()
-        guard previewShown else { return }
+        guard previewShown || previewTask != nil else { return }
         previewEnds?.cancel()
         previewEnds = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
+            // The last picture may still be on its way, and would stay over the player for good.
+            await self?.previewThrough()
             guard let self, !Task.isCancelled, self.previewShown, self.previewTask == nil, self.edgeTask == nil, self.filmStill.time == nil else { return }
             self.uncover()
         }

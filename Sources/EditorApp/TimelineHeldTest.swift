@@ -107,6 +107,25 @@ extension MainWindowController {
             await back(to: start)
         }
 
+        // The last picture of a slider comes after it was let go: over nothing, then over the one before.
+        try await seek(3)
+        if var p = await currentProject(), let (k, i) = try? p.locate(clip: a) {
+            for (way, scale) in [("with none before it", 0.5), ("after another", 0.6)] {
+                if way == "after another" {
+                    preview(p)
+                    _ = await until { self.previewShown }
+                }
+                p.tracks[k].clips[i].transform.scale = scale
+                preview(p)
+                // It is being made by now.
+                await pause(5)
+                endPreview()
+                await previewThrough()
+                let came = previewShown
+                check("a slider's picture that comes after it was let go (\(way)) goes away again", await until(2) { !self.previewShown && self.playerView.stillImage == nil } && came, "came \(came)")
+            }
+        }
+
         // ⌘ up beside a still picture: that one has no frame of its own to show.
         let png = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-held-\(UUID().uuidString).png")
         away.append(png)
