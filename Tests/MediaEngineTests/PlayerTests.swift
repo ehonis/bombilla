@@ -35,7 +35,7 @@ struct PlayerTests {
         return (c.source + (n - c.at) * c.speed) % 100
     }
 
-    func rig() async throws -> Rig {
+    func rig(follow: Bool = true) async throws -> Rig {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-pl-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let editor = Editor(settings: try UserSettingsStore(directory: dir.appendingPathComponent("home")), prober: AVMediaProber())
@@ -54,7 +54,7 @@ struct PlayerTests {
         try await s.apply([AddClip(track: main, asset: "src", start: f(d.at), sourceStart: f(d.source), sourceDuration: f(d.frames), id: "d")])
         let media = MediaContext(editor: editor)
         let player = PlayerController(media: media)
-        await player.follow()
+        if follow { await player.follow() } else { await player.rebuild() }
         let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         player.player.currentItem?.add(out)
         return Rig(editor: editor, session: s, media: media, player: player, output: out)
@@ -386,6 +386,54 @@ struct PlayerTests {
         #expect(r.player.currentTime == f(53), "a seek past the end stops at the end")
         await r.player.seek(Time(seconds: -1))
         #expect(r.player.currentTime == .zero, "a seek before 0 stops at 0")
+        try await r.editor.closeProject()
+    }
+
+    /// Finish the fourth append's build after the fifth edit and the seek.
+    /// Deliver it by hand so the test does not depend on decoder speed.
+    func seekAfterFiveAppends() async throws -> Rig {
+        let r = try await rig(follow: false)
+        let main = try #require(await r.session.project.tracks.first { $0.kind == .main }).id
+        func append(_ i: Int) async throws {
+            try await r.session.apply([AddClip(track: main, asset: "src", start: f(53 + i * 8),
+                                               sourceStart: f(3 + i * 3), sourceDuration: f(8))])
+        }
+        for i in 0..<4 { try await append(i) }
+        let revision = await r.session.revision
+        let shorter = try await r.media.composition(preview: r.player.previewMode)
+        try await append(4)
+        await r.player.seek(f(89))
+        await r.player.install(shorter, from: revision)
+        #expect(r.player.duration == f(85))
+        #expect(r.player.currentTime == f(89), "the shorter build must keep the requested time")
+        return r
+    }
+
+    @Test func seekPastTheOldEndAfterFiveAppends() async throws {
+        let r = try await seekAfterFiveAppends()
+        await r.player.rebuild()
+        #expect(r.player.currentTime == f(89))
+        #expect(try await shown(r, at: f(89)) == 19)
+        try await r.editor.closeProject()
+    }
+
+    @Test func undoAfterFiveAppendsMakesTheShorterEndFinal() async throws {
+        let r = try await seekAfterFiveAppends()
+        try await r.session.undo()
+        await r.player.rebuild()
+        #expect(r.player.currentTime == f(85))
+        try await r.session.redo()
+        await r.player.rebuild()
+        #expect(r.player.currentTime == f(85), "the old request must not come back")
+        try await r.editor.closeProject()
+    }
+
+    @Test func aLaterSeekAfterFiveAppendsWins() async throws {
+        let r = try await seekAfterFiveAppends()
+        await r.player.seek(f(20))
+        await r.player.rebuild()
+        #expect(r.player.currentTime == f(20))
+        #expect(try await shown(r, at: f(20)) == Self.expected(20))
         try await r.editor.closeProject()
     }
 
