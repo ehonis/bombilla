@@ -223,6 +223,7 @@ final class AgentPresence: NSObject {
         link?.invalidate()
         link = nil
         view.show(.none)
+        owner?.timeline.agentEdge = nil
         view.isHidden = true
     }
 
@@ -239,6 +240,9 @@ final class AgentPresence: NSObject {
         }
         if run == nil, headAlpha(now) == 0 { return finish() }
         view.show(view.window == nil ? .none : picture(now))
+        if let timeline = owner?.timeline {
+            timeline.agentEdge = view.covered.map { timeline.convert($0, from: view) }
+        }
     }
 
     /// What the view draws at `now`.

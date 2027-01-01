@@ -204,11 +204,12 @@ extension MainWindowController {
     /// unless it was moved in between. Of that very step: its clips also come and
     /// go with other ones, as when a deletion, a change of version or an agent's move is undone.
     func followPastes(_ news: [HistoryRecord], in session: EditorSession) {
-        let same = followed?.session == session.instanceID
+        let prior = followed
         followed = (session.instanceID, revision)
-        guard same, !pastes.isEmpty, let p = project else { return }
-        // Two quick undos can arrive as one change.
-        for step in news {
+        guard let prior, prior.session == session.instanceID, !pastes.isEmpty, let p = project else { return }
+        // Two quick undos can arrive together, and overlapping window loads
+        // can deliver the same undo twice.
+        for step in news where step.revision > prior.revision {
             guard step.op != .apply, case let seeds = step.pasted, let paste = pastes.last(where: { seeds.contains($0.seed) }) else { continue }
             let (was, to) = step.op == .redo ? (paste.from, paste.to) : (paste.to, paste.from)
             // A film that got shorter has pulled it back to its end already.

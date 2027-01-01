@@ -12,7 +12,8 @@ public final class PlayerController {
     public let player = AVPlayer()
     public private(set) var built: BuiltComposition?
     public private(set) var revision = -1
-    public private(set) var lastError: String?
+    public private(set) var playbackError: Error?
+    public var lastError: String? { playbackError.map { String(describing: $0) } }
     /// Called on the main actor after each rebuild.
     public var onRebuild: (() -> Void)?
     /// A new run of playback, even if no window tick saw the pause.
@@ -48,6 +49,8 @@ public final class PlayerController {
             ahead.removeAll()
             player.replaceCurrentItem(with: nil)
             built = nil
+            frameRate = .fps60
+            playbackError = nil
             revision = -1
             return
         }
@@ -55,19 +58,26 @@ public final class PlayerController {
         if id == observedSession {
             // Catch up at once if an edit has not been picked up yet.
             let behind = await session.revision != revision
+            guard observedSession == id else { return }
             if behind || previewMode != builtMode { await rebuild() }
             return
         }
         observedSession = id
+        playbackError = nil
         forgetSeek()
         late = nil
         loopRate = 0
         ahead.removeAll()
         watcher?.cancel()
+        let rate = await session.project.settings.frameRate
+        guard observedSession == id else { return }
+        frameRate = rate
         await rebuild()
         let changes = await session.changes()
+        guard observedSession == id else { return }
         watcher = Task { [weak self] in
             for await _ in changes {
+                guard self?.observedSession == id else { return }
                 await self?.rebuild()
             }
         }
@@ -133,20 +143,22 @@ public final class PlayerController {
         let mode = previewMode
         builtMode = mode
         do {
-            var built: BuiltComposition, missing: String?
+            var built: BuiltComposition, missing: BuildError?
             do { built = try await media.composition(preview: mode) } catch let e as BuildError {
                 // One lost file is no reason to show nothing: the rest plays.
                 guard case .missingFile = e else { throw e }
-                missing = "\(e)"
+                missing = e
                 var rest = mode
                 rest.partial = true
                 built = try await media.composition(preview: rest)
             }
             await install(built, from: from)
             revision = from
-            lastError = missing
+            playbackError = missing
+        } catch is CancellationError {
+            return
         } catch {
-            lastError = "\(error)"
+            playbackError = error
             await settleEnd(from: from)
         }
         onRebuild?()
@@ -168,7 +180,7 @@ public final class PlayerController {
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
         // asked for that time last.
-        let kept = wanted ?? restartTime ?? rawTime
+        let kept = (wanted ?? restartTime ?? rawTime).snapped(to: built.frameRate)
         restartTime = nil
         wanted = kept
         let item = AVPlayerItem(asset: built.composition)

@@ -26,10 +26,22 @@ extension MainWindowController {
         let skipped = await until { !cut.loading.contains(movie.id) }
         let blank = cut.waveforms[movie.id] == nil && grid.tiles[0]?.image == nil && grid.tiles[1]?.samples == nil
         Disks.stayed(link.path)
-        cut.lookAgain()
-        grid.lookAgain()
+        AppDelegate.refreshReaders(cut, grid)
         let restored = await until(10) { cut.waveforms[movie.id] != nil && grid.tiles[0]?.image != nil && grid.tiles[1]?.samples != nil }
         check("after a refused eject the timeline and footage tiles fill in without an edit", skipped && blank && restored, "skipped \(skipped), blank \(blank), restored \(restored)")
+
+        // Before the missing file's read comes back, the same asset is
+        // marked and its disk is back.
+        let retry = TimelineView(frame: .zero)
+        var offline = film
+        offline.media[0].path = link.path + ".gone"
+        offline.media[0].fingerprint += "-offline"
+        retry.setProject(offline)
+        film.media[0].marks = TimeRange(start: .zero, duration: Time(seconds: 1))
+        retry.setProject(film)
+        retry.lookAgain()
+        let returned = await until(10) { retry.waveforms[movie.id] != nil }
+        check("A disk change retries a waveform even when marks changed during the read", returned, "")
     }
 
     /// The self-test's part on footage: a card is read, its clip imported with a
@@ -45,7 +57,11 @@ extension MainWindowController {
         go(to: .footage)
         defer { go(to: .edit) }
         let w = footagePlace.card
+        Disks.leaving(card.path)
         w.open(.init(title: "Card", path: card.path, symbol: "folder"))
+        check("Opening an ejecting folder waits without starting a reader", w.ejecting && w.listing == nil, "")
+        Disks.stayed(card.path)
+        w.reload()
         var ok = await until(10) { w.rows.count == 3 }
         check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 2, "\(w.rows)")
         w.browser.search.stringValue = "0001"
@@ -267,6 +283,27 @@ extension MainWindowController {
             press(code, key, flags, up: true)
         }
 
+        let start = await steps()
+        let r = tile.picture
+        let down = footageMouse(tile, .leftMouseDown, r.midX, r.midY)
+        skim(tile, 0.5)
+        _ = pressed("", down)
+        tile.mouseDown(with: down)
+        tile.mouseUp(with: footageMouse(tile, .leftMouseUp, r.midX, r.midY))
+        press(34, "i", [])
+        let clickedIn = await until { (tile.item.asset.marks?.start ?? .zero) > .zero }
+        check("A click leaves I with the skim line", clickedIn, "")
+        press(31, "o", [])
+        let clickedOut = await until { (tile.item.asset.marks?.end.seconds ?? .infinity) < tile.item.length }
+        check("A click leaves O with the skim line", clickedOut, "")
+        try await undo(await steps() - start)
+        library.leave(tile)
+        if let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: down.locationInWindow, modifierFlags: [],
+                                              timestamp: down.timestamp, windowNumber: down.windowNumber, context: nil,
+                                              eventNumber: 0, trackingNumber: 0, userData: nil) {
+            tile.mouseEntered(with: enter)
+        }
+        check("Scrolling a file under a still pointer leaves I and O alone", !library.take("i") && !library.take("o"), "")
         let range = timeline.markedRange
         timeline.markedRange = nil
         window?.makeFirstResponder(timeline)
@@ -288,6 +325,13 @@ extension MainWindowController {
                 let marked = await until { tile.item.asset.marks != nil }
                 let first = tile.item.asset.marks
                 skim(tile, 0.6, flags)
+                if flags.contains(.option) {
+                    timeline.markedRange = nil
+                    press(code, key, [], again: true)
+                    try await Task.sleep(for: .milliseconds(100))
+                    check("Releasing Option during \(name) leaves the timeline unmarked", timeline.markedRange == nil, "")
+                    timeline.markedRange = range
+                }
                 try await repeats(code, key, flags)
                 let n = await steps() - r
                 check("\(name) held keeps the frame where it was pressed", marked && n == 1 && tile.item.asset.marks == first, "\(n) steps")
@@ -330,6 +374,36 @@ extension MainWindowController {
             check("Return pressed again after \(name) adds again", again && count == 2, "\(count) steps")
             try await undo(count)
         }
+
+        go(to: .footage)
+        let browser = footagePlace.card.browser, grid = browser.grid
+        defer { browser.showAll(); go(to: .edit); timeline.markedRange = range }
+        // Only the visible rows have tiles. Bring this file to the first row
+        // even on a small screen, then wait for its picture to have a size.
+        browser.search.stringValue = tile.item.name
+        browser.changed()
+        func visibleFile() -> FootageTile? {
+            grid.tiles.values.first { $0.item.id == id && $0.window != nil && !$0.bounds.isEmpty && !$0.picture.isEmpty }
+        }
+        _ = await front(window)
+        let ready = await until {
+            self.window?.contentView?.layoutSubtreeIfNeeded()
+            return visibleFile() != nil
+        }
+        guard ready, let file = visibleFile() else { return check("A file to mark before Return", false, "\(grid.items.count) files, \(grid.tiles.count) tiles") }
+        mediaPanel.select([id])
+        window?.makeFirstResponder(grid)
+        timeline.markedRange = nil
+        let prior = await steps()
+        skim(file, 0.4)
+        press(34, "i", [])
+        let marked = await until { file.item.asset.marks != nil }
+        press(36, "\r", [])
+        let added = await until { self.here == .edit && self.project?.tracks.flatMap(\.clips).count == total + 1 }
+        try await repeats(34, "i")
+        check("I held across Return from Footage leaves the timeline unmarked", marked && added && timeline.markedRange == nil,
+              "marked \(marked), added \(added)")
+        try await undo(await steps() - prior)
     }
 
     private func testPictureDrop(_ drag: FakeDrag, _ asset: MediaAsset, _ range: TimeRange, _ check: (String, Bool, String) -> Void) async throws {

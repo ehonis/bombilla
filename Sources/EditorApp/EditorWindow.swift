@@ -147,7 +147,7 @@ extension MainWindowController {
             return true
         }
         if welcome.take(key) { return true }
-        if mediaPanel.takeFootageKey(key, held: held) { return true }
+        if mediaPanel.takeFootageKey(key, code: down ? event.keyCode : nil, held: held) { return true }
         if escape, cancelHeld() || timeline.dragStarted && timeline.drag != nil && timeline.cancelDrag() { return true }
         if escape, projectPopup.cancelField() { return true }
         guard !key.isEmpty else { return false }
@@ -173,7 +173,7 @@ extension MainWindowController {
         if key == "escape" {
             if focused !== timeline, focused !== playerView.overlay, focused !== window { return window.focusTimeline() }
         }
-        if key == "delete", focused === playerView.overlay, playerView.overlay.removePicked() { return true }
+        if key == "delete" || key == "forwarddelete", focused === playerView.overlay, playerView.overlay.removePicked() { return true }
         if (NSApp.delegate as? AppDelegate)?.menuClaimsKey(event) == true { return false }
         return handleKey(key)
     }

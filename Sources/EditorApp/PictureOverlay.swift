@@ -380,6 +380,7 @@ final class PictureOverlay: NSView, TakesKeys {
         guard let drag, !drag.isSet else { return }
         dropDrag()
         InspectorEdits.cancelPreview(in: owner)
+        update()
     }
 
     /// A drag that is held shows once more on the picture.

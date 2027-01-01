@@ -109,12 +109,16 @@ final class MediaPoolPanel: NSView {
 
     /// Repeats belong to the grid that took the press, even after Return
     /// has switched from Footage to Edit.
-    private var taken: String?
+    private var taken: Set<UInt16> = []
 
-    func takeFootageKey(_ key: String, held: Bool) -> Bool {
-        if held { return key == taken }
-        taken = activeGrid.take(key) ? key : nil
-        return taken != nil
+    func takeFootageKey(_ key: String, code: UInt16?, held: Bool) -> Bool {
+        if let code {
+            if held { return taken.contains(code) }
+            taken.remove(code)
+        }
+        guard activeGrid.take(key), let code else { return false }
+        taken.insert(code)
+        return true
     }
 
     @objc func importFiles() { (NSApp.delegate as? AppDelegate)?.importMedia(nil) }

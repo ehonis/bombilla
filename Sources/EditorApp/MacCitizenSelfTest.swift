@@ -8,6 +8,8 @@ import MediaEngine
 extension MainWindowController {
     func testMacCitizen(_ check: (String, Bool, String) -> Void) async throws {
         guard let app = NSApp.delegate as? AppDelegate else { return }
+        check("Source and look names trim spaces and reject blank answers",
+              Sheets.name(" \t\n") == nil && Sheets.name("") == nil && Sheets.name("  Night sky  ") == "Night sky", "")
         // 1. Real key equivalents for ⌘/⌃/⌥ bindings; right-aligned hint for single keys.
         let splitItem = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.split" }
         check(
@@ -232,6 +234,14 @@ extension MainWindowController {
         guard let app = NSApp.delegate as? AppDelegate else { return }
         _ = await until(2) { self.project == nil }
         _ = await front(window)
+        let prior = message?.1
+        press(16, "y", .command)
+        press(6, "z", .command)
+        app.showHistory(nil)
+        try? await Task.sleep(for: .milliseconds(150))
+        check("History stays closed on Welcome", !historyPopup.isShown, "")
+        historyPopup.close()
+        check("Undo on Welcome leaves the window quiet", !keyCounts("history.undo") && message?.1 == prior, message?.0 ?? "")
         let places = app.entries.filter { item in
             guard let e = item.representedObject as? AppDelegate.Entry else { return false }
             return e.tool == "ui.place" && e.args?["library"] == nil && e.args?["inspector"] == nil

@@ -67,6 +67,10 @@ extension PlanBoard {
         }
     }
 
+    static func titleRight(_ r: NSRect, pad: CGFloat, mustHave: Bool) -> CGFloat {
+        r.maxX - (mustHave ? max(pad + 18, 29) : pad)
+    }
+
     private func card(_ i: Int, _ r: NSRect) {
         let row = rows[i], c = row.card, on = selected == c.id || drop == i
         let outline = NSBezierPath(roundedRect: r, xRadius: Theme.cardRadius, yRadius: Theme.cardRadius)
@@ -80,7 +84,10 @@ extension PlanBoard {
         } else if let owner, let image = images.picture(c, owner: owner) {
             image.image.planFrame(in: picture)
             if image.reference {
-                icon("photo", picture.maxX - 17, picture.minY + 17, 14, .white)
+                let back = NSRect(x: picture.maxX - 29, y: picture.minY + 6, width: 24, height: 22)
+                NSColor.black.withAlphaComponent(0.6).setFill()
+                NSBezierPath(roundedRect: back, xRadius: 5, yRadius: 5).fill()
+                icon("photo", back.midX, back.midY, 14, .white)
             }
         } else {
             Theme.lane.setFill()
@@ -96,7 +103,8 @@ extension PlanBoard {
         let color = c.suggested != nil ? Theme.agent : on ? Theme.you : Theme.quiet
         words(row.number.map(String.init) ?? "", NSRect(x: x, y: y, width: 30, height: 18), Theme.digits(13, .semibold), color)
         let indent: CGFloat = row.number.map { $0 > 99 ? 30 : $0 > 9 ? 21 : 14 } ?? 0
-        words(c.what.isEmpty ? "Untitled shot" : c.what, NSRect(x: x + indent, y: y, width: w - indent - (c.mustHave ? 18 : 0), height: 34), Theme.font(13, .semibold), wrap: true)
+        let right = Self.titleRight(r, pad: pad, mustHave: c.mustHave)
+        words(c.what.isEmpty ? "Untitled shot" : c.what, NSRect(x: x + indent, y: y, width: right - x - indent, height: 34), Theme.font(13, .semibold), wrap: true)
         if c.mustHave { icon("star.fill", r.maxX - 17, y + 8, 11, Theme.text) }
         let comments = c.comments.filter { !$0.resolved }.count
         let how = [c.shot, c.camera].filter { !$0.isEmpty }.joined(separator: " · ")

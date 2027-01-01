@@ -144,7 +144,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.mediaPanel.lookAgain()
             self?.accentTab.skill.pictureChanged()
             // Someone else's edit took what is being dragged out of the picture.
-            if self?.isWithoutLooks == false { self?.showHeldAgain() }
+            if let self, isWithoutLooks, let project { preview(project) }
+            else { self?.showHeldAgain() }
         }
         installKeys()
         Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
@@ -215,6 +216,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             showAgentRun(nil)
             closedRun = nil
             timeline.forgetVersion()
+            playerView.overlay.putBack()
+            clearStills()
             openSession = ref?.session
             revision = -1
             await runtime.player.follow()
@@ -696,7 +699,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func refreshStatus() {
         var parts: [String] = []
         if let m = message, Date().timeIntervalSince(m.1) < 6 { parts.append(m.0) }
-        if project != nil, let e = runtime.player.lastError { parts.append("Cannot play this: \(e)") }
+        if project != nil, let error = runtime.player.playbackError {
+            if case let BuildError.missingFile(_, path) = error {
+                parts.append("Can’t find \((path as NSString).lastPathComponent). Connect its drive or choose File › Footage › Find Missing Files.")
+            } else {
+                parts.append("Couldn’t play this film. Check that its files open and try again.")
+            }
+        }
         toast.text = parts.joined(separator: "\n")
     }
 
@@ -784,7 +793,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// into the player's table: playback picks them up at the next
     /// frame and a paused frame is drawn again. No composition is built.
     func preview(_ wanted: Project) {
-        let p = playerView.overlay.staged(wanted)
+        var p = playerView.overlay.staged(wanted)
+        if isWithoutLooks {
+            for i in p.looks.indices { p.looks[i].enabled = false }
+        }
         previewCount += 1
         previewEnds?.cancel()
         filmStill.stop()
@@ -897,7 +909,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// the player once it has the picture of the project as it is stored.
     func endPreview() {
         // Crop mode shows its own picture until it is left.
-        guard !playerView.overlay.isCropping else { return }
+        guard !playerView.overlay.isCropping, !isWithoutLooks else { return }
         endLivePreview()
         // The mouse is on the timeline by now: its frame stays until that ends.
         guard !showsTimelineFrame else { return }

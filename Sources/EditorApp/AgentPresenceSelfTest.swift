@@ -227,6 +227,11 @@ extension MainWindowController {
         guard let old = v.target else { return check("a reachable edge mark", false, "") }
         let edge = v.edgeRect(v.picture) ?? .zero
         check("the edge mark stays off the names of markers", edge.maxY <= v.picture.top + TimelineView.timesHeight, "\(edge)")
+        let corner = AgentPresenceView.Picture(head: v.bounds.maxX, person: v.bounds.maxX - 18, alpha: 1)
+        let area = v.areas(corner).first ?? .zero
+        check("The hollow head redraws in full near the right edge", area.minX <= v.bounds.maxX - 39 && area.maxX >= v.bounds.maxX, "\(area)")
+        let label = timeline.convert(NSRect(x: edge.minX - 38, y: edge.minY, width: 35, height: 12), from: v)
+        check("The edge arrow reserves even its background before a label is drawn", !timeline.fitsBesideArrow(label), "\(label)")
         // The window stops at the screen edge. Measure the space the timeline actually gained.
         let width = sv.contentView.bounds.width
         resize(width: 1600, height: nil)
@@ -242,6 +247,7 @@ extension MainWindowController {
         hit(mark)?.mouseDown(with: mouse(.leftMouseDown, point))
         func there() -> Bool { v.edge == nil && v.target == nil && timeline.visibleTimes.start.seconds <= 60 && timeline.visibleTimes.end.seconds >= 60 }
         let reached = await until { there() }
+        check("Moving the arrow away restores the ruler label", timeline.fitsBesideArrow(label), "")
         sv.contentView.scroll(to: .zero)
         _ = await until { v.edge == .right }
         agentPill.clickWords()

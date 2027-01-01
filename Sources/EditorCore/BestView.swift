@@ -55,6 +55,7 @@ public enum BestView {
         let margin: CGFloat = 20
         return [now] + sorted(spans.flatMap { [$0.from - margin, $0.to + margin - room] })
             + sorted(spans.flatMap { let r = range($0, room); return [r.from, r.to] })
+            + sorted(spans.map { range($0, room).to + 0.5 })
     }
 
     private static func along(_ spans: [Extent], _ room: CGFloat, now: CGFloat, end: CGFloat) -> (at: CGFloat, shown: Int) {

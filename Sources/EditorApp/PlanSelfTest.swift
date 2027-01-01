@@ -23,12 +23,44 @@ extension MainWindowController {
             let empty = await until { self.planPanel.plan.rows.isEmpty }
             check("a template adds its shots in one undo step", made && empty, template.name)
         }
+        let list = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).txt")
+        defer { try? FileManager.default.removeItem(at: list) }
+        var notice = ""
+        let emptyList = await planPanel.writeChecklist(to: list) { notice = $0 }
+        check("An empty shot list asks for a card", !emptyList && notice.contains("Add a card"), notice)
         planPanel.addCard()
         var ok = await until { self.planPanel.plan.rows.count == 1 && self.planPanel.controls["card.what"] != nil }
         check("Add card opens an empty card", ok, "\(planPanel.controls.keys.sorted())")
         type("card.what", "The door")
         ok = await until { await plan().first?.what == "The door" }
         _ = await until { self.planPanel.plan.rows.first?.card.what == "The door" }
+        let field = await steady { self.planPanel.controls["card.length"] as? ScrubNumberField }
+        check("The shot length and film target scrub and can be cleared", field?.parseValue("") == 0
+              && field?.formatted(0) == "" && field?.parseValue("1,5 s") == 1.5
+              && field?.step == 0.5 && planPlace.bar.target.parseValue("") == 0, "")
+        let target = planPlace.bar.target
+        check("Both lengths accept seconds with a unit and keep their full typing limits",
+              ["90 s", "90 S"].allSatisfy { target.parseValue($0) == 90 && field?.parseValue($0) == 90 }
+              && target.limits.upperBound == Time.maxTimelineSeconds && field?.limits.upperBound == PlanCard.maxLength.seconds, "")
+        func shiftDrag(_ f: ScrubNumberField) {
+            window?.makeFirstResponder(nil)
+            window?.contentView?.layoutSubtreeIfNeeded()
+            let p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
+            hand(.leftMouseDown, p, in: f, .shift)
+            hand(.leftMouseDragged, NSPoint(x: p.x + 10, y: p.y), in: f, .shift)
+            hand(.leftMouseUp, NSPoint(x: p.x + 10, y: p.y), in: f, .shift)
+        }
+        shiftDrag(target)
+        let film = await until { (60...180).contains(self.project?.planTarget?.seconds ?? 0) }
+        check("A ten-point Shift-drag from Any adds minutes to Target", film && !target.shy, target.stringValue)
+        _ = try await call("plan.target", ["length": .number(0)])
+        _ = await until { self.project?.planTarget == nil }
+        if let shot = await steady({ self.planPanel.controls["card.length"] as? ScrubNumberField }) {
+            shiftDrag(shot)
+            let set = await until { (10...30).contains(self.project?.plan.first?.length?.seconds ?? 0) }
+            check("A ten-point Shift-drag from Any adds seconds to Length", set && !shot.shy, shot.stringValue)
+        } else { check("A shot length to drag", false, "") }
+        _ = await steady { self.planPanel.controls["card.length"] as? ScrubNumberField }
         type("card.length", "1.5")
         let length = await until { await plan().first?.length == Time(seconds: 1.5) }
         check("a card is filled in by hand", ok && length, "\(await plan())")
@@ -36,6 +68,14 @@ extension MainWindowController {
         ok = await until { self.planStrip.plan.missing.count == 2 }
         check("cards without footage are missing in the window and for an agent", ok && !planStrip.isHidden, "\(planStrip.plan.summary)")
         guard let door = await plan().first else { return }
+
+        let badName = await planPanel.writeChecklist(to: list.appendingPathExtension("pdf")) { notice = $0 }
+        check("An unsupported checklist name suggests a file extension", !badName && notice.contains(".txt"), notice)
+        var messages: [String] = []
+        let saved = await planPanel.writeChecklist(to: list) { messages.append($0) }
+        check("The shot list says when it is saving and saved", saved && messages == ["Saving the shot list…", "Shot list saved."], "\(messages)")
+        let failed = await planPanel.writeChecklist(to: list.appendingPathComponent("list.txt")) { messages.append($0) }
+        check("A failed save suggests a writable folder", !failed && messages.last?.contains("folder you can write to") == true, "\(messages)")
 
         try await testBoard(door.id, check)
         planPanel.show(card: door.id)

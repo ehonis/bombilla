@@ -71,12 +71,13 @@ final class AgentPresenceView: NSView {
     }
 
     /// Where a picture draws: what has to be drawn again when it changes.
-    private func areas(_ p: Picture) -> [NSRect] {
+    func areas(_ p: Picture) -> [NSRect] {
         var out = p.rings.map { $0.rect.insetBy(dx: -3, dy: -3) }
         if let e = edgeRect(p) {
-            out.append(e.insetBy(dx: -6, dy: -4))
+            out.append(edgeBackground(e))
         } else if let x = p.head {
-            out.append(NSRect(x: x.rounded() - 24, y: 0, width: 48, height: bounds.height))
+            let shaft = x.rounded(), center = headCenter(shaft, p)
+            out.append(NSRect(x: min(shaft, center) - 10, y: 0, width: abs(center - shaft) + 20, height: bounds.height))
         }
         return out
     }
@@ -95,6 +96,9 @@ final class AgentPresenceView: NSView {
         let size = NSSize(width: 22, height: 18), y = max(4, p.top + (TimelineView.timesHeight - size.height) / 2)
         return NSRect(x: s == .left ? header + 6 : bounds.maxX - size.width - 6, y: y, width: size.width, height: size.height)
     }
+
+    private func edgeBackground(_ rect: NSRect) -> NSRect { rect.insetBy(dx: -6, dy: -4) }
+    var covered: NSRect? { edgeRect(picture).map(edgeBackground) }
 
     var edge: Side? { side(picture) }
 
@@ -131,17 +135,22 @@ final class AgentPresenceView: NSView {
         if let e = edgeRect(p), let s = side(p) { drawEdge(e, s, p.alpha) } else { drawHead(x, p) }
     }
 
+    private func headCenter(_ x: CGFloat, _ p: Picture) -> CGFloat {
+        // At the same frame, put the hollow head beside the solid one.
+        var center = min(x, bounds.maxX - 7)
+        if let person = p.person, abs(person - center) < 14 {
+            center = person + 14 <= bounds.maxX - 7 && x >= person ? person + 14 : person - 14
+        }
+        return center
+    }
+
     /// The agent's playhead: the person's shape in daylight, with a hollow
     /// head, so where the two meet the person's still shows.
     private func drawHead(_ x: CGFloat, _ p: Picture) {
         let a = p.alpha, top = p.top
         NSColor.black.withAlphaComponent(0.35 * a).setFill()
         NSRect(x: x - 2, y: top + p.ruler, width: 4, height: max(0, bounds.height - top - p.ruler)).fill()
-        // At the same frame, put the hollow head beside the solid one.
-        var center = min(x, bounds.maxX - 7)
-        if let person = p.person, abs(person - center) < 14 {
-            center = person + 14 <= bounds.maxX - 7 && x >= person ? person + 14 : person - 14
-        }
+        let center = headCenter(x, p)
         let l = center - 5.5, r = center + 5.5, t = top + 3.75, side = top + 11, tip = top + 18.5, round: CGFloat = 3
         Theme.agent.withAlphaComponent(a).setStroke()
         if x != p.person {
@@ -172,7 +181,7 @@ final class AgentPresenceView: NSView {
     private func drawEdge(_ rect: NSRect, _ s: Side, _ a: CGFloat) {
         let box = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
         Theme.pane.withAlphaComponent(a).setFill()
-        rect.insetBy(dx: -6, dy: -4).fill()
+        edgeBackground(rect).fill()
         Theme.agent.withAlphaComponent(a).setStroke()
         box.lineWidth = Accessibility.increaseContrast ? 2 : 1
         box.stroke()

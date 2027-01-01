@@ -16,6 +16,7 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
     var defaultValue: Double?
     /// Shown after the number: `"%"`, `"°"`, `" dB"`, `" s"`.
     var unit: String = "" { didSet { if !isEditingText { syncDisplay() } } }
+    var parseValue: (String) -> Double? = { ValueField.number($0) }
     var formatValue: ((Double) -> String)? { didSet { if !isEditingText { syncDisplay() } } }
     /// Called while dragging (`isFinal == false`) and once when a value is set.
     /// A drag always ends with a final call, also back where it began, so the
@@ -304,7 +305,7 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
 
     private func nudge(_ direction: Double, _ mods: NSEvent.ModifierFlags) {
         // From what is typed, if anything is.
-        let from = currentEditor().flatMap { $0.string == editBefore ? nil : ValueField.number($0.string) } ?? value
+        let from = currentEditor().flatMap { $0.string == editBefore ? nil : parseValue($0.string) } ?? value
         let by = mods.contains(.shift) ? coarseStep : mods.contains(.option) ? fineStep : step
         set(min(max(range.upperBound, from), max(min(range.lowerBound, from), Self.clean(from + direction * by))))
         editBefore = formatted(value)
@@ -314,7 +315,7 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
 
     @objc private func typed() {
         let raw = stringValue.trimmingCharacters(in: .whitespaces)
-        guard raw != editBefore, let v = ValueField.number(raw) else { return }
+        guard raw != editBefore, let v = parseValue(raw) else { syncDisplay(); return }
         set(v)
     }
 

@@ -138,6 +138,7 @@ extension MainWindowController {
 
     /// Whether a key or a menu item that runs this tool counts where the person is.
     func keyCounts(_ tool: String) -> Bool {
+        if project == nil, tool == "history.undo" || tool == "history.redo" { return false }
         if tool == "ui.addCard" || tool == "ui.moveCard" { return here == .plan && project != nil }
         return place.takes(Keys(tool: tool))
     }
@@ -176,7 +177,10 @@ extension MainWindowController {
 
     @objc func exportPressed() { go(to: .share, tab: "Export") }
     @objc func projectPressed() { projectPopup.toggle(at: topRow.project, .minY) }
-    @objc func historyPressed() { historyPopup.toggle(at: rail.foot.history, .maxX) }
+    @objc func historyPressed() {
+        guard project != nil else { return }
+        historyPopup.toggle(at: rail.foot.history, .maxX)
+    }
     @objc func toggleLibrary(_ sender: Any?) { go(to: .edit); editPlace.show(library: !editPlace.showsLibrary) }
     @objc func toggleInspector(_ sender: Any?) { go(to: .edit); editPlace.show(inspector: !editPlace.showsInspector) }
 
@@ -210,9 +214,7 @@ extension MainWindowController {
             if previewCount == count { endPreview() }
             return
         }
-        var plain = p
-        for i in plain.looks.indices { plain.looks[i].enabled = false }
-        preview(plain)
+        preview(p)
     }
 
     /// What is held shows once more as it is under the mouse; its own end comes.

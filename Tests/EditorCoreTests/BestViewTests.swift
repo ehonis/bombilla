@@ -24,6 +24,13 @@ import Testing
         #expect(r.at.x >= 446 && r.at.x <= 576)
     }
 
+    @Test func fractionalZoomUsesTheSameHalfPointAtBothEnds() {
+        let row = Row(down: (42, 116), along: [(0, 730.65), (1461.30, 2191.95)])
+        let r = BestView.origin(of: [row], room: CGSize(width: 778, height: 300), now: .zero, end: CGPoint(x: 1500, y: 0))
+        #expect(r.shown == 2)
+        #expect(r.at.x > 706.8 && r.at.x <= 707.15)
+    }
+
     @Test func twoTallTracksThatFitOnlyFromBetween() {
         let rows = [Row(down: (282, 518), along: [(100, 300)]), Row(down: (522, 758), along: [(0, 200)])]
         let r = BestView.origin(of: rows, room: CGSize(width: 778, height: 230), now: .zero, end: CGPoint(x: 0, y: 700))

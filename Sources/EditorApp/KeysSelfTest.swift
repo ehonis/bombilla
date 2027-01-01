@@ -321,7 +321,9 @@ extension MainWindowController {
         historyPopup.close()
         _ = await front(window)
         app.saveExportPreset(nil)
-        let sheet = await until { self.window?.attachedSheet?.isKeyWindow == true }
+        _ = await until { self.window?.attachedSheet != nil }
+        let keySheet = await front(window?.attachedSheet)
+        let sheet = keySheet && window?.attachedSheet?.isKeyWindow == true
         try await still("under a sheet", ready: sheet)
         if let s = window?.attachedSheet { window?.endSheet(s, returnCode: .cancel) }
         _ = await until { self.window?.attachedSheet == nil }
@@ -382,8 +384,34 @@ extension MainWindowController {
         _ = try? await call("project.open", ["path": .string(url.path)])
         _ = await until { self.project != nil }
         _ = await front(window)
+        showTab("Clip")
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let overlay = playerView.overlay
+        let clip = project?.tracks.first(where: { $0.kind == .main })?.clips.first
+        var ready = false
+        if let clip {
+            await runtime.player.seek(clip.start)
+            timeline.select([clip.id])
+            ready = await until(5) {
+                self.timeline.playhead == clip.start && overlay.clip?.id == clip.id && overlay.rotateHandlePoint != nil
+            }
+        }
+        check("The reopened clip has its rotation handle at the playhead", ready,
+              "wanted \(String(describing: clip?.id)) at \(clip?.start.seconds ?? -1), got \(String(describing: overlay.clip?.id)) at \(timeline.playhead.seconds)")
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+        }
+        if ready, let handle = overlay.rotateHandlePoint {
+            overlay.mouseDown(with: event(.leftMouseDown, handle))
+            overlay.mouseDragged(with: event(.leftMouseDragged, CGPoint(x: handle.x + 30, y: handle.y + 15)))
+        }
+        let held = overlay.drag?.command != nil
         await Hands.press("cmd+w")
         let gone = await until { self.project == nil }
+        check("Closing the film gives up a held rotation and its preview", held && gone && overlay.drag == nil && !previewShown,
+              "held \(held), closed \(gone), drag left \(overlay.drag != nil), preview left \(previewShown)")
+        overlay.mouseUp(with: event(.leftMouseUp, .zero))
         check("⌘W on the editor closes the project and keeps the window", gone && window?.isVisible == true, "project closed \(gone), window there \(window?.isVisible == true)")
         try? await runtime.jobs.cancel(job)
     }

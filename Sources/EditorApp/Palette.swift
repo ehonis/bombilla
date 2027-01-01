@@ -94,7 +94,7 @@ final class Palette: NSView, NSTextFieldDelegate {
         case "cmd+c": editor.copy(nil)
         case "cmd+v": editor.paste(nil)
         case "cmd+x": editor.cut(nil)
-        case "cmd+delete", "cmd+forwarddelete": editor.interpretKeyEvents([event])
+        case "cmd+delete", "cmd+forwarddelete", "ctrl+a", "ctrl+e": editor.interpretKeyEvents([event])
         default:
             if event.modifierFlags.contains(.control) { return true }
             // Leave typing, including Option dead keys, to the input method.

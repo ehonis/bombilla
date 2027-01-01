@@ -73,6 +73,7 @@ else
     timed='timed[A-Z]'
     sweep='^MediaEngineTests\.LookSweep'
     pictures='^MediaEngineTests\.(Look|Accent|HLG|SDR|Preview|Source|Still|Effect)'
+    playback='^MediaEngineTests\.(Player|OpenGOP|FrameTimes|Color|Face|AudioRender)'
     # A small machine renders one thing at a time: the tests block a thread
     # while they read and write video, and with three threads they all wait.
     small=(); if (($(sysctl -n hw.ncpu) < ${BOMBILLA_SMALL:-6})); then small=(--no-parallel); fi
@@ -83,14 +84,15 @@ else
     part mcp MCPServerTests --filter '^MCPServerTests\.' --skip "$timed" &
     turn; part sweep MediaEngineTests --filter "$sweep" --skip "$timed" ${small[@]+"${small[@]}"} &
     turn; part pictures MediaEngineTests --filter "$pictures" --skip "$sweep" --skip "$timed" ${small[@]+"${small[@]}"} &
-    turn; part media MediaEngineTests --filter '^MediaEngineTests\.' --skip "$pictures" --skip "$timed" ${small[@]+"${small[@]}"} &
+    turn; part playback MediaEngineTests --filter "$playback" --skip "$timed" ${small[@]+"${small[@]}"} &
+    turn; part media MediaEngineTests --filter '^MediaEngineTests\.' --skip "$pictures" --skip "$playback" --skip "$timed" ${small[@]+"${small[@]}"} &
     wait
     # Wall-clock limits: beside other suites they would measure the queue.
     for m in EditorKitTests MediaEngineTests; do
         part "timed-$m" "$m" --filter "^$m\..*$timed" --no-parallel
     done
     # A filter that matches nothing passes: that would drop tests silently.
-    for l in core kit posting mcp sweep pictures media timed-EditorKitTests timed-MediaEngineTests; do
+    for l in core kit posting mcp sweep pictures playback media timed-EditorKitTests timed-MediaEngineTests; do
         grep -qE 'Test run with [1-9]' "$logs/$l.log" || { echo "error: no test ran in $l" >&2; echo 1 >"$logs/$l.status"; }
     done
 fi

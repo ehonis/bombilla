@@ -107,6 +107,16 @@ extension MainWindowController {
                     check("vertical scrolling and zoom keep paging", !held && clip.bounds.minX > 0, "flags \(flags.rawValue)")
                 } else { check("make a wheel event", false, "") }
             }
+            if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 1, wheel3: 0),
+               let wheel = NSEvent(cgEvent: event) {
+                scroll.byHand = false
+                scroll.scrollWheel(with: wheel)
+                clip.scroll(to: .zero)
+                scroll.follow(timeline, enabled: true)
+                check("One sideways pixel holds a deferred scroll", scroll.byHand && clip.bounds.minX == 0, "")
+                scroll.byHand = false
+                scroll.follow(timeline, enabled: true)
+            } else { check("make a slow wheel event", false, "") }
             func scrollAway() {
                 let followed = clip.bounds.minX
                 if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 2400, wheel3: 0),
@@ -151,6 +161,7 @@ extension MainWindowController {
         if let id = project?.tracks.first?.clips.first?.id { timeline.select([id]) }
         key(3, "f", [.shift, .command])
         check("full picture by key", await until { self.fullPicture?.isVisible == true }, "")
+        await testCoveredMenu("the full-screen picture", check)
         if let picture = fullPicture {
             picture.reveal()
             picture.resignKey()

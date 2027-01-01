@@ -194,7 +194,7 @@ extension TimelineView {
         flag.fill()
         Theme.text.withAlphaComponent(0.25).setFill()
         NSRect(x: item.x, y: rulerHeight, width: 1, height: bounds.height - rulerHeight).fill()
-        if item.name.width > 0 {
+        if item.name.width > 0, fitsBesideArrow(item.name) {
             NSAttributedString(string: m.name, attributes: Self.markerText).draw(with: item.name, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
@@ -224,6 +224,8 @@ extension TimelineView {
         return h > 0 ? "\(h):" + String(format: "%02d", m) + ":" + seconds : "\(m):" + seconds
     }
 
+    func fitsBesideArrow(_ label: NSRect) -> Bool { agentEdge?.intersects(label) != true }
+
     func drawRuler(_ dirty: NSRect) {
         let foot = Self.timesHeight
         Theme.pane.setFill()
@@ -239,7 +241,9 @@ extension TimelineView {
                 Theme.controlHover.setFill()
                 NSRect(x: px, y: foot - 6, width: 1, height: 6).fill()
                 for k in 1..<4 { NSRect(x: px + CGFloat(step) * pps * CGFloat(k) / 4, y: foot - 3, width: 1, height: 3).fill() }
-                NSAttributedString(string: Self.short(t, step), attributes: attrs).draw(at: NSPoint(x: px + 4, y: 4))
+                let label = NSAttributedString(string: Self.short(t, step), attributes: attrs)
+                let at = NSPoint(x: px + 4, y: 4)
+                if agentEdge == nil || fitsBesideArrow(NSRect(origin: at, size: label.size())) { label.draw(at: at) }
             }
             t += step
         }

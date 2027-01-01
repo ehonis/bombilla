@@ -388,6 +388,20 @@ struct PlayerTests {
         await r.player.seek(Time(seconds: -1))
         #expect(r.player.currentTime == .zero, "a seek before 0 stops at 0")
         try await r.editor.closeProject()
+        await r.player.follow()
+
+        // Step while the first composition of a different-rate film is on its way.
+        let path = r.session.url.deletingLastPathComponent().appendingPathComponent("next.bombilla")
+        let next = try await r.editor.createProject(at: path.path, name: "Next",
+            settings: ProjectSettings(width: 320, height: 240, frameRate: .fps60, dynamicRange: .sdr))
+        let main = try #require(await next.project.tracks.first { $0.kind == .main }).id
+        let asset = try #require(await r.session.project.media.first)
+        try await next.apply([AddMedia(assets: [asset]), AddClip(track: main, asset: asset.id, start: .zero, sourceStart: .zero, sourceDuration: f(10))])
+        let opening = Task.immediate { @MainActor in await r.player.follow() }
+        await r.player.step(frames: 1)
+        await opening.value
+        #expect(r.player.currentTime == FrameRate.fps60.frameDuration, "the first step uses the new film’s rate")
+        try await r.editor.closeProject()
     }
 
     /// Finish the fourth append's build after the fifth edit and the seek.

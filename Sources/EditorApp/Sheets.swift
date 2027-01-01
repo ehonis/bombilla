@@ -68,6 +68,11 @@ enum Sheets {
         return await run(a, on: window, about: editor) == .alertFirstButtonReturn
     }
 
+    static func name(_ raw: String?) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+    }
+
     /// Asks for one line of text in a window-scoped sheet.
     static func askText(
         _ question: String,
