@@ -58,20 +58,26 @@ public final class PlayerController {
         if id == observedSession {
             // Catch up at once if an edit has not been picked up yet.
             let behind = await session.revision != revision
+            guard observedSession == id else { return }
             if behind || previewMode != builtMode { await rebuild() }
             return
         }
         observedSession = id
+        playbackError = nil
         forgetSeek()
         late = nil
         loopRate = 0
         ahead.removeAll()
         watcher?.cancel()
-        frameRate = await session.project.settings.frameRate
+        let rate = await session.project.settings.frameRate
+        guard observedSession == id else { return }
+        frameRate = rate
         await rebuild()
         let changes = await session.changes()
+        guard observedSession == id else { return }
         watcher = Task { [weak self] in
             for await _ in changes {
+                guard self?.observedSession == id else { return }
                 await self?.rebuild()
             }
         }
@@ -149,6 +155,8 @@ public final class PlayerController {
             await install(built, from: from)
             revision = from
             playbackError = missing
+        } catch is CancellationError {
+            return
         } catch {
             playbackError = error
             await settleEnd(from: from)
