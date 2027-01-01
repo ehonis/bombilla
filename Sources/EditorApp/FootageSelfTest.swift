@@ -42,6 +42,17 @@ extension MainWindowController {
         retry.lookAgain()
         let returned = await until(10) { retry.waveforms[movie.id] != nil }
         check("A disk change retries a waveform even when marks changed during the read", returned, "")
+
+        // A recording moved with the project. Its stored absolute path is stale.
+        let library = MediaPoolPanel()
+        library.owner = self
+        film.media[0].path = folder.appendingPathExtension("old.bombilla").appendingPathComponent("card.mov").path
+        library.update(project: film)
+        library.select([movie.id])
+        let found = await until { library.originals[movie.id] == link.path }
+        let writer = MediaPoolPanel.writer(film.media[0], original: library.originals[movie.id])
+        check("A moved recording reveals and drags from its current package", found && library.finderURLs.first?.path == link.path
+              && writer.string(forType: .fileURL) == link.absoluteString, "")
     }
 
     /// The self-test's part on footage: a card is read, its clip imported with a
