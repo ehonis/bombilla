@@ -64,12 +64,26 @@ extension MainWindowController {
         if let sheet = window.attachedSheet { window.endSheet(sheet) }
         check("answering an export's warning is not a look at the draft under it", hidden && no && why == .question, "\(hidden) \(no) \(String(describing: why))")
 
-        // The history over it.
+        // A transient popover can disappear as the warning finishes closing.
+        let gone = await until { window.attachedSheet == nil && self.sharePlace.sight().hindrance != .question }
+        check("the export warning has closed before opening History", gone, "")
         _ = try await ask("ui.window", ["window": .string("history")])
-        await look()
+        func covered() -> Bool {
+            let sight = sharePlace.sight()
+            return historyPopup.isShown && sight.hindrance == .covered && NSApp.windows.contains {
+                $0.title == "History" && $0.isVisible && $0.frame.intersects(sight.words)
+            }
+        }
+        var continuous = await until { covered() }
+        for sample in 0..<35 {
+            try await Task.sleep(for: .milliseconds(100))
+            if sample == 2 { posting.onlooker.pretendedInput = Date() }
+            if !covered() { continuous = false }
+        }
         let under = !seen(older), over = sharePlace.sight().hindrance
         historyPopup.close()
-        check("a draft under the history is not looked at", under && over == .covered, "\(under) \(String(describing: over))")
+        check("History covers the draft throughout the look", continuous, continuous ? "" : "Lost cover, last sample \(String(describing: over))")
+        check("a draft under the history is not looked at", under && over == .covered && continuous, !under ? "The draft was read" : continuous ? "" : "History lost cover")
 
         // Nothing over it but a message, which has room of its own.
         _ = await until { window.attachedSheet == nil && !self.historyPopup.isShown }
@@ -89,6 +103,22 @@ extension MainWindowController {
         check("no tool makes the window larger than its screen, and it says how large it is", window.frame.height <= room && said["window"]?["height"]?.doubleValue == Double(window.frame.height), "\(window.frame.height) of \(room)")
         await look()
         check("a draft that fits only since a tool made the window larger needs a new look", cut && grown && seen(long), "\(cut) \(grown) \(seen(long)), \(posting.forAgents ?? "")")
+
+        // The same verified file can go into a draft, never into a different one.
+        let export = sharePlace.form
+        await export.loadRecent()
+        let answer = if let recent = export.recent.first { try? await export.verify(recent.path) } else { nil as String? }
+        check("recent exports can be verified in Share", answer?.contains("frames") == true, answer ?? "no file")
+        posting.waitForExport()
+        let other = await posting.exported(film, to: older)
+        check("an export for another draft leaves this one alone", !other && posting.waiting?.id == long, "")
+        posting.exportFailed("No space left", for: long)
+        check("a failed export tells the waiting draft what to do", posting.waiting == nil && posting.draftProblem?.remedy.contains("space") == true, posting.draftProblem?.remedy ?? "")
+        posting.waitForExport()
+        let added = await posting.exported(film, to: long)
+        check("the waiting draft gets the finished film without sending", added && posting.waiting == nil && posting.draft?.isDraft == true, "")
+        let privateVideo = Part(platform: .youtube, file: film)
+        check("a private video names its audience", privateVideo.shortAudience == "Only you", privateVideo.shortAudience)
 
         sharePlace.pretend = nil
         posting.onlooker.pretendedInput = nil
