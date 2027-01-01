@@ -29,18 +29,14 @@ final class AgentPresence: NSObject {
     /// While the person drags, the agent's playhead steps back to this and waits.
     static let underDrag: CGFloat = 0.35
 
-    #if DEBUG
-    /// The self-test's Reduce Motion, so it does not touch the Mac's setting.
+    /// The self-test's Reduce Motion (it runs in release builds too), so it
+    /// does not touch the Mac's setting.
     var reduceMotionForTest: Bool?
+    #if DEBUG
     /// Shows nothing, for a measure of the window without it.
     var hiddenForTest = false
     #endif
-    var reduceMotion: Bool {
-        #if DEBUG
-        if let r = reduceMotionForTest { return r }
-        #endif
-        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
+    var reduceMotion: Bool { reduceMotionForTest ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// The run in flight.
     private(set) var run: Int?
