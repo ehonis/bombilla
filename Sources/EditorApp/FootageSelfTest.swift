@@ -67,7 +67,7 @@ extension MainWindowController {
         w.reload()
         var ok = await until(10) { w.rows.count == 3 }
         check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 2, "\(w.rows)")
-        testCheckedFiles(check)
+        await testCheckedFiles(check)
         w.browser.search.stringValue = "0001"
         w.browser.changed()
         w.tickNone()

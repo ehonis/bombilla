@@ -9,7 +9,7 @@ extension MainWindowController {
                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
-    func testCheckedFiles(_ check: (String, Bool, String) -> Void) {
+    func testCheckedFiles(_ check: (String, Bool, String) -> Void) async {
         let card = footagePlace.card, grid = card.browser.grid
         window?.contentView?.layoutSubtreeIfNeeded()
         let before = card.ticked
@@ -21,9 +21,10 @@ extension MainWindowController {
         }
         check("highlighting files leaves the checked count alone", grid.picked.count == 3 && card.ticked == before && card.note.stringValue.hasPrefix("2 checked for import"), card.note.stringValue)
         press(49, " ", [])
-        let cleared = card.ticked.isEmpty
+        let cleared = await until { card.ticked.isEmpty }
         press(49, " ", [])
-        check("Space toggles the highlighted group and skips unreadable files", cleared && card.ticked == before, "\(card.ticked)")
+        let restored = await until { card.ticked == before }
+        check("Space toggles the highlighted group and skips unreadable files", cleared && restored, "\(card.ticked)")
     }
 
     func testMarkedFile(_ check: (String, Bool, String) -> Void) async throws {
@@ -47,7 +48,7 @@ extension MainWindowController {
         skim(2)
         press(34, "i", [])
         let id = next.item.id
-        check("the first mark selects the skimmed tile", grid.picked == [id], "\(grid.picked)")
+        check("the first mark selects the skimmed tile", await until { grid.picked == [id] }, "\(grid.picked)")
         skim(5)
         press(31, "o", [])
         let named = await until { card.note.stringValue.contains("Return adds \(next.item.name) · 3 s") }
