@@ -9,11 +9,19 @@ struct ExportWriterTests {
     @Test func writerFailureIncludesTheUnderlyingReason() {
         let cause = NSError(domain: NSOSStatusErrorDomain, code: Int(kVTParameterErr))
         let error = NSError(domain: AVFoundationErrorDomain, code: -11800, userInfo: [NSUnderlyingErrorKey: cause])
-        let message = ExportEngine.writerError(segment: 1, frame: 7, status: .failed, error: error).message
-        #expect(message.contains("failed"))
-        #expect(message.contains("AVFoundationErrorDomain -11800"))
-        #expect(message.contains("NSOSStatusErrorDomain -12902"))
-        #expect(message.contains("rejected a parameter"))
+        let steps: [(ExportEngine.WriterStep, String)] = [
+            (.start, "Couldn’t start encoding segment 1."),
+            (.frame(7), "Couldn’t encode frame 7 of segment 1."),
+            (.finish, "Couldn’t finish encoding segment 1."),
+        ]
+        for (step, problem) in steps {
+            let message = ExportEngine.writerError(segment: 1, step: step, status: .failed, error: error).message
+            #expect(message.hasPrefix(problem))
+            #expect(message.contains("Writer status: failed"))
+            #expect(message.contains("AVFoundationErrorDomain -11800"))
+            #expect(message.contains("NSOSStatusErrorDomain -12902"))
+            #expect(message.contains("rejected a parameter"))
+        }
     }
 
     @Test func aRefusedFrameIdentifiesTheSegmentAndWriter() async throws {

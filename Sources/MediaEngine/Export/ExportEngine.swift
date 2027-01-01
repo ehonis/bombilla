@@ -39,6 +39,7 @@ public enum ExportEngine {
 
     struct Segment: Sendable {
         var index: Int
+        var number: Int { index + 1 }
         var start: Time
         var end: Time
         var frames: Int
@@ -163,11 +164,11 @@ public enum ExportEngine {
                     let n = try await renderSegmentWithRetry(picture, s, offset: preroll, settings: settings.value, to: tmp,
                                                              stallLimit: max(0.01, options.stallSeconds))
                     guard n == s.frames else {
-                        throw EditorError(.io, "segment \(s.index) gave \(n) frames instead of \(s.frames)")
+                        throw EditorError(.io, "segment \(s.number) gave \(n) frames instead of \(s.frames)")
                     }
                     try FileManager.default.moveItem(at: tmp, to: s.url)
                     let done = await counter.add()
-                    try await progress(done, total, "segment \(s.index + 1) of \(total) rendered")
+                    try await progress(done, total, "segment \(s.number) of \(total) rendered")
                 }
             }
             for _ in 0..<min(parallel, missing.count) { launch() }
@@ -275,7 +276,7 @@ public enum ExportEngine {
                 continue
             }
         }
-        throw EditorError(.io, "segment \(s.index) could not be read: no frame came for \(stallLimit) s, even reading from the start of the timeline. Raise export.stallSeconds in the settings if the machine is just slow.")
+        throw EditorError(.io, "segment \(s.number) could not be read: no frame came for \(stallLimit) s, even reading from the start of the timeline. Raise export.stallSeconds in the settings if the machine is just slow.")
     }
 
     typealias AppendFrame = @Sendable (AVAssetWriterInputPixelBufferAdaptor, CVPixelBuffer, CMTime) -> Bool
@@ -299,7 +300,10 @@ public enum ExportEngine {
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
         guard reader.startReading() else { throw EditorError(.io, "cannot read the timeline: \(reader.error?.localizedDescription ?? "")") }
-        guard writer.startWriting() else { throw EditorError(.io, "cannot write a segment: \(writer.error?.localizedDescription ?? "")") }
+        guard writer.startWriting() else {
+            reader.cancelReading()
+            throw writerError(segment: s.number, step: .start, status: writer.status, error: writer.error)
+        }
         writer.startSession(atSourceTime: cm(s.start))
 
         let state = Unchecked(SegmentState())
@@ -317,7 +321,7 @@ public enum ExportEngine {
         }
         defer { watchdog.cancel() }
         do {
-            try await Self.pumpVideo(box, segment: s.index + 1, state: state, from: startTime, to: endTime, half: half, shift: shift, append: append)
+            try await Self.pumpVideo(box, segment: s.number, state: state, from: startTime, to: endTime, half: half, shift: shift, append: append)
         } catch {
             if !(error is Stalled) { guarded.cancel() }
             if writer.status == .writing { writer.cancelWriting() }
@@ -325,7 +329,9 @@ public enum ExportEngine {
         }
         writer.endSession(atSourceTime: endTime)
         await writer.finishWriting()
-        guard writer.status == .completed else { throw EditorError(.io, "segment not written: \(writer.error?.localizedDescription ?? "")") }
+        guard writer.status == .completed else {
+            throw writerError(segment: s.number, step: .finish, status: writer.status, error: writer.error)
+        }
         return state.value.frames
     }
 
@@ -340,7 +346,7 @@ public enum ExportEngine {
                           half: CMTime, shift: CMTime, append: AppendFrame) async throws {
         let (reader, writer, input, adaptor) = box.value
         func failure() -> EditorError {
-            writerError(segment: segment, frame: state.value.frames + 1, status: writer.status, error: writer.error)
+            writerError(segment: segment, step: .frame(state.value.frames + 1), status: writer.status, error: writer.error)
         }
         while true {
             try Task.checkCancellation()

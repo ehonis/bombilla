@@ -81,8 +81,8 @@ struct ExportStallTests {
     @Test func everyAttemptStalledIsAnError() async throws {
         let (built, settings) = try await setup()
         let s = segment(1, "fail")
-        await #expect(throws: EditorError.self) {
+        await #expect {
             _ = try await ExportEngine.renderSegmentWithRetry(built, s, settings: settings.value, to: s.url, stallLimit: 0)
-        }
+        } throws: { ($0 as? EditorError)?.message.hasPrefix("segment 2 could not be read") == true }
     }
 }

@@ -44,6 +44,8 @@ extension ShareProblem {
             "Can’t write the film. Choose another folder and try again."
         } else if reason.hasPrefix("couldn’t encode frame ") {
             "Couldn’t encode a frame. Try exporting again."
+        } else if reason.hasPrefix("couldn’t start encoding segment ") || reason.hasPrefix("couldn’t finish encoding segment ") {
+            "Couldn’t encode the video. Try exporting again."
         } else if reason.hasPrefix("the originals of ") {
             "Can’t find the footage. Reconnect the originals or use previews."
         } else if reason.hasPrefix("cannot reach ") || (!reason.contains("/") && reason.hasSuffix(" is not reachable over ssh")) {
