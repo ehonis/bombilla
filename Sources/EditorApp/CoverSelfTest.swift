@@ -63,22 +63,27 @@ extension MainWindowController {
         let gone = await until { await self.currentProject()?.covers.isEmpty == true }
         check("Delete removes the box clicked last", ok && gone, "")
 
+        _ = await until { self.project?.covers.isEmpty == true }
         for menu in [true, false] {
             _ = try await call("history.undo", [:])
-            _ = await until { outline() != nil }
+            _ = await until { self.project?.covers.first?.id == id && outline() != nil }
+            _ = await front(window)
             if let o = outline() {
                 view.mouseDown(with: mouse(.leftMouseDown, middle(o)))
                 view.mouseUp(with: mouse(.leftMouseUp, middle(o)))
             }
+            let picked = view.picked == id && window?.firstResponder === view
+            var sent = false
             if menu, let app = NSApp.delegate as? AppDelegate, let item = app.menuItem(for: #selector(NSText.delete(_:))),
                let action = item.action, app.enabled(item) {
-                NSApp.sendAction(action, to: item.target, from: item)
+                sent = NSApp.sendAction(action, to: item.target, from: item)
             } else if !menu {
                 self.press(117, "\u{F728}", [])
+                sent = true
             }
             let removed = await until { self.project?.covers.isEmpty == true }
             check((menu ? "Edit › Delete" : "Forward Delete") + " keeps the clip under a picked box",
-                  removed && project?.containsID(main.id) == true, "\(timeline.selection)")
+                  picked && sent && removed && project?.containsID(main.id) == true, "picked \(picked), sent \(sent), removed \(removed), \(timeline.selection)")
         }
 
         // A clip above, chosen and moved on the picture.
