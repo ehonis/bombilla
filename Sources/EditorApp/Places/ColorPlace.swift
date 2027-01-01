@@ -137,7 +137,7 @@ final class ClipStrip: NSView, TakesKeys {
             let video = a?.info.video
             let aspect = CGFloat(video?.width ?? 16) / CGFloat(max(1, video?.height ?? 9))
             let h = Self.pictureHeight
-            let rect = NSRect(x: x, y: (Self.height - h) / 2, width: max(1, h * aspect), height: h)
+            let rect = NSRect(x: x, y: (Self.height - h) / 2, width: max(20, h * aspect), height: h)
             x = rect.maxX + Self.space
             return Shot(id: c.id.raw, label: label, start: c.start.seconds, end: c.end.seconds, middle: middle.seconds,
                         url: here.map { URL(fileURLWithPath: $0.path) }, still: a?.isImage == true, rect: rect)
