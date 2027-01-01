@@ -78,6 +78,34 @@ final class Palette: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    func take(_ key: String, event: NSEvent) -> Bool {
+        if MainWindowController.appShortcuts.contains(key) { return false }
+        if key == "cmd+k" {
+            if !event.isARepeat { dismiss() }
+            return true
+        }
+        guard let editor = field.currentEditor() as? NSTextView else {
+            if key == "escape" { dismiss() }
+            return true
+        }
+        if event.keyCode == 48 && !editor.hasMarkedText() { return true }
+        // Send editing chords straight to this field. Even with no selection
+        // or nothing to undo, the project must not get a turn.
+        switch key {
+        case "cmd+a": editor.selectAll(nil)
+        case "cmd+c": editor.copy(nil)
+        case "cmd+v": editor.paste(nil)
+        case "cmd+x": editor.cut(nil)
+        case "cmd+delete", "cmd+forwarddelete": editor.interpretKeyEvents([event])
+        default:
+            if event.modifierFlags.contains(.control) { return true }
+            // Leave typing, including Option dead keys, to the input method.
+            guard event.modifierFlags.contains(.command) else { return false }
+            if (123...126).contains(event.keyCode) { editor.interpretKeyEvents([event]) }
+        }
+        return true
+    }
+
     func show(_ choices: [Choice]) {
         self.choices = choices
         filter()

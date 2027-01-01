@@ -9,7 +9,8 @@ extension MainWindowController {
     /// the files. Another project may have been opened in the meantime.
     func startFilm(at url: URL, preset: String, in place: PlaceName?, files: [URL], card: Footage.Card?) async {
         let made: JSONValue?
-        if url.pathExtension == "bombilla", FileManager.default.fileExists(atPath: url.path) {
+        var entry = stat()
+        if url.pathExtension == "bombilla", lstat(url.path, &entry) == 0 {
             guard let settings = runtime.editor.settings.current.projectPresets[preset] else {
                 show("Choose an available preset.")
                 return

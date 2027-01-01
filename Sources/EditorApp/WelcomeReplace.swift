@@ -8,13 +8,13 @@ enum WelcomeReplace {
     static func prepare(at url: URL, settings: ProjectSettings) async throws {
         let fm = FileManager.default
         let name = url.deletingPathExtension().lastPathComponent
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        guard values.isDirectory == true, values.isSymbolicLink == false,
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              values.isDirectory == true, values.isSymbolicLink == false,
               (try? WelcomeFilm.snapshot(url)) != nil else {
             throw EditorError.invalid("That name belongs to something other than a Bombilla project. Choose another name.")
         }
         let lock = url.appendingPathComponent(".lock").path
-        let fd = Darwin.open(lock, O_RDONLY | O_NOFOLLOW)
+        let fd = Darwin.open(lock, O_CREAT | O_RDWR | O_NOFOLLOW, 0o644)
         guard fd >= 0 else { throw EditorError.invalid("Cannot check whether \(name) is open. Choose another name.") }
         defer { Darwin.close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {

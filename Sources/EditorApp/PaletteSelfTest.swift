@@ -48,6 +48,20 @@ extension MainWindowController {
         check("Escape closes the palette", await until { self.palette == nil }, "")
         let typed = await find("jkl")
         check("J K L stay text while typing", typed && !runtime.player.isPlaying, "")
+        press(17, "t", .command)
+        press(17, "t", .command, again: true)
+        press(26, "7", [.command, .option])
+        press(16, "y", .command)
+        press(6, "z", .command)
+        // Replacing the query tells us AppKit reached the end of the keys.
+        press(0, "a", .command)
+        press(7, "x", [])
+        let edited = await until { self.palette?.field.stringValue == "x" }
+        check("palette keeps shortcuts out of the film and edits the query", edited && revision == rev && here == .edit &&
+              project?.tracks.flatMap(\.clips).count == count && !historyPopup.isShown, "revision \(rev) → \(revision), \(here)")
+        if historyPopup.isShown { historyPopup.close() }
+        press(40, "k", .command)
+        check("Command-K closes the palette", await until { self.palette == nil }, "")
     }
 
     func testWelcome(_ path: String, _ check: (String, Bool, String) -> Void) async throws {
@@ -89,6 +103,13 @@ extension MainWindowController {
         defer { try? FileManager.default.removeItem(at: foreign) }
         await startFilm(at: foreign, preset: "reel", in: nil, files: [], card: nil)
         check("Replace leaves other files alone", (try? Data(contentsOf: foreign)) == content && toast.text.contains("another name"), toast.text)
+        let broken = foreign.deletingPathExtension().appendingPathExtension("link.bombilla")
+        let destination = broken.path + ".missing"
+        try FileManager.default.createSymbolicLink(atPath: broken.path, withDestinationPath: destination)
+        defer { try? FileManager.default.removeItem(at: broken) }
+        await startFilm(at: broken, preset: "reel", in: nil, files: [], card: nil)
+        check("Replace explains a broken link and leaves it alone", toast.text.contains("other than a Bombilla project") &&
+              (try? FileManager.default.destinationOfSymbolicLink(atPath: broken.path)) == destination, toast.text)
         let cover = WelcomeFilm(url.path)
         await cover.load()
         check("a compacted film shows a picture", cover.picture != nil, "")
@@ -104,8 +125,10 @@ extension MainWindowController {
         await cover.load()
         check("an unreadable journal hides the picture", cover.picture == nil, "")
         try Data().write(to: journal)
+        // A copy made without hidden files has no lock yet.
+        try FileManager.default.removeItem(at: url.appendingPathComponent(".lock"))
         await startFilm(at: url, preset: "reel", in: .edit, files: [], card: nil)
-        check("Replace opens a new film under the old name", project != nil && project?.id != id && project?.tracks.first?.clips.isEmpty == true, toast.text)
+        check("Replace opens a new film even without a lock file", project != nil && project?.id != id && project?.tracks.first?.clips.isEmpty == true, toast.text)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil }
     }

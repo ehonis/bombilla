@@ -559,6 +559,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: keys
 
+    /// Only these app shortcuts may reach the menus behind a covered window.
+    static let appShortcuts: Set<String> = ["cmd+q", "cmd+h", "alt+cmd+h", "cmd+m"]
+
     private func installKeys() {
         keyUpMonitor = watchHeldKeys()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
@@ -572,11 +575,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     return down && picture.take(key, code: code, held: held)
                 }
                 guard windowNumber == self.window?.windowNumber else { return false }
+                if let palette = self.palette { return down && palette.take(key, event: event) }
                 if key == "cmd+k", self.binding(key) == nil {
                     if !held { self.togglePalette() }
                     return true
                 }
-                if self.palette != nil { return false }
                 if self.welcome.take(key, held: held) { return true }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
                 if escape, self.cancelHeld() || self.timeline.dragStarted && self.timeline.drag != nil && self.timeline.cancelDrag() { return true }

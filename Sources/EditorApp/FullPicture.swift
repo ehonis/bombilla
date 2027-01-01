@@ -23,6 +23,7 @@ final class FullPicture: NSWindow {
     private weak var owner: MainWindowController?
     private let film = PlayerView()
     private let controls = NSStackView()
+    var controlsHidden: Bool { controls.isHidden }
     private let play = PlayButton()
     private let time = NSTextField(labelWithString: "")
     private let display: NSNumber?
@@ -100,13 +101,13 @@ final class FullPicture: NSWindow {
             try? await Task.sleep(for: .seconds(2))
             guard let self, !Task.isCancelled else { return }
             controls.isHidden = true
-            if isKeyWindow, frame.contains(NSEvent.mouseLocation) { NSCursor.setHiddenUntilMouseMoves(true) }
+            if isKeyWindow { hidePointer() }
         }
     }
 
     func take(_ key: String, code: UInt16, held: Bool) -> Bool {
         guard let owner else { return false }
-        if ["cmd+q", "cmd+h", "alt+cmd+h", "cmd+m"].contains(key) { return false }
+        if MainWindowController.appShortcuts.contains(key) { return false }
         let b = owner.binding(key)
         if code == 53 || b?.tool == "ui.fullPicture" {
             if !held { leave() }
@@ -136,7 +137,16 @@ final class FullPicture: NSWindow {
 
     override func resignKey() {
         super.resignKey()
-        restorePointer()
+        NSCursor.setHiddenUntilMouseMoves(false)
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        if controls.isHidden { hidePointer() }
+    }
+
+    private func hidePointer() {
+        if frame.contains(NSEvent.mouseLocation) { NSCursor.setHiddenUntilMouseMoves(true) }
     }
 
     override func close() {

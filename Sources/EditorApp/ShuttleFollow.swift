@@ -6,16 +6,21 @@ import EditorKit
 /// paging. Zoom and layout also move the clip view, without user scrolling.
 final class TimelineScroll: NSScrollView {
     var byHand = false
+    private var lastX: CGFloat = 0
 
     override func scrollWheel(with event: NSEvent) {
         let before = contentView.bounds.minX
         super.scrollWheel(with: event)
+        guard event.modifierFlags.isDisjoint(with: [.command, .option]) else { return }
         // A trackpad may deliver the movement after this event returns.
-        if event.scrollingDeltaX != 0 || before != contentView.bounds.minX { byHand = true }
+        let dx = abs(event.scrollingDeltaX)
+        if before != contentView.bounds.minX || (dx >= 2 && dx > abs(event.scrollingDeltaY)) { byHand = true }
     }
 
     override func reflectScrolledClipView(_ clip: NSClipView) {
         super.reflectScrolledClipView(clip)
+        guard clip.bounds.minX != lastX else { return }
+        lastX = clip.bounds.minX
         if let scroller = horizontalScroller, scroller.hitPart != .noPart,
            let kind = NSApp.currentEvent?.type, kind == .leftMouseDown || kind == .leftMouseDragged { byHand = true }
     }
