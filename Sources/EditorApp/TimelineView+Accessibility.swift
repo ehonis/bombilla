@@ -31,7 +31,7 @@ extension TimelineView {
 
     fileprivate func row(_ id: EntityID) -> Row? { rows.first { $0.track.id == id } }
 
-    fileprivate func clip(_ id: EntityID) -> (Row, Clip)? {
+    fileprivate func rowAndClip(_ id: EntityID) -> (Row, Clip)? {
         for r in rows { if let c = r.track.clips.first(where: { $0.id == id }) { return (r, c) } }
         return nil
     }
@@ -88,7 +88,7 @@ final class TimelineElement: NSAccessibilityElement {
                 let verb = switch flag { case .solo: "Solo"; case .locked: "Lock"; case .muted: "Mute"; case .hidden: "Hide" }
                 return view.row(id).map { "\(verb) \($0.track.name)" }
             case .clip(let id):
-                guard let (_, c) = view.clip(id) else { return nil }
+                guard let (_, c) = view.rowAndClip(id) else { return nil }
                 return "\(view.spokenName(c)), starts at \(MainWindowController.format(c.start)), length \(MainWindowController.format(c.duration))"
                     + (view.selection.contains(id) ? ", selected" : "")
             }
@@ -120,7 +120,7 @@ final class TimelineElement: NSAccessibilityElement {
             case .marks: view.markedRange.map { NSRect(x: view.x($0.start), y: 0, width: view.x($0.end) - view.x($0.start), height: TimelineView.timesHeight) }
             case .track(let id): view.row(id).map { NSRect(x: view.visibleRect.minX, y: $0.y, width: view.visibleRect.width, height: $0.height) }
             case .flag(let id, let flag): view.row(id).flatMap { r in view.headerButtons(r).first { $0.0 == flag }?.1 }
-            case .clip(let id): view.clip(id).map { view.clipRect($0.1, in: $0.0) }
+            case .clip(let id): view.rowAndClip(id).map { view.clipRect($0.1, in: $0.0) }
             }
             return place.map { NSAccessibility.screenRect(fromView: view, rect: $0) }
         } ?? .zero
@@ -135,7 +135,7 @@ final class TimelineElement: NSAccessibilityElement {
                 guard let t = view.row(id)?.track else { return false }
                 view.toggle(flag, of: t)
             case .clip(let id):
-                guard view.clip(id) != nil else { return false }
+                guard view.rowAndClip(id) != nil else { return false }
                 view.select([id])
             }
             return true
