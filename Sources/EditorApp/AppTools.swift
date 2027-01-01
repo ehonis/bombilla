@@ -466,7 +466,7 @@ extension MainWindowController {
                 // Hold the first capture until the next drag has asked for its frame.
                 previewEdge(of: c, .end, by: Time(seconds: -1)) { built, time, width in
                     let image = try await FrameCapture.timelineFrame(built, at: time, maxWidth: width)
-                    self.endPreview()
+                    self.endTimelineFrame()
                     next = HandDrag(self, at: NSPoint(x: p.x - 2, y: p.y))
                     next?.go(by: pps, 0)
                     return image
@@ -474,6 +474,21 @@ extension MainWindowController {
                 let picture = await until(4) { self.previewShown && self.playerView.stillImage != nil }
                 check("a second edge drag gets its frame when the first capture finishes late", next != nil && picture)
                 next?.cancel()
+                clearStills()
+
+                // End one request before its task gets a turn on the main actor.
+                let side = TwoUp.Side(clip: c, title: "Clip")
+                twoUp.show(side, side)
+                twoUp.stop()
+                twoUp.show(side, side)
+                ok = await until(4) { self.playerView.showsPair && self.playerView.pair.shown.allSatisfy { $0 != nil } }
+                check("a new pair shows even when the previous drag ended before its first frame", ok)
+                clearStills()
+                filmStill.show(.zero)
+                filmStill.stop()
+                filmStill.show(Time(seconds: 1))
+                ok = await until(4) { self.previewShown && self.playerView.stillImage != nil }
+                check("the blade shows its frame after a cancelled hover", ok)
                 clearStills()
             }
             edgeDrag(4, -2, by: 1)

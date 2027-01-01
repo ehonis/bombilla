@@ -22,7 +22,7 @@ final class FilmStill {
         (wanted, time) = (t, t)
         guard task == nil else { return }
         task = Task { [weak self] in
-            while let self, let t = self.wanted {
+            while !Task.isCancelled, let self, let t = self.wanted {
                 self.wanted = nil
                 let image = await self.frame(t)
                 if Task.isCancelled { return }
