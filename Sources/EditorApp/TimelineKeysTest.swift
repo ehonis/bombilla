@@ -213,6 +213,7 @@ extension MainWindowController {
         look(8 * room / 3, 0)
         r = await steps()
         show("-")
+        _ = await front(window)
         press(0, "a", .command)
         _ = await until { self.timeline.selection.count == 4 }
         press(51, "\u{7f}", [])

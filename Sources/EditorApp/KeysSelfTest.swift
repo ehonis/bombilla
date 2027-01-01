@@ -321,7 +321,9 @@ extension MainWindowController {
         historyPopup.close()
         _ = await front(window)
         app.saveExportPreset(nil)
-        let sheet = await until { self.window?.attachedSheet?.isKeyWindow == true }
+        _ = await until { self.window?.attachedSheet != nil }
+        let keySheet = await front(window?.attachedSheet)
+        let sheet = keySheet && window?.attachedSheet?.isKeyWindow == true
         try await still("under a sheet", ready: sheet)
         if let s = window?.attachedSheet { window?.endSheet(s, returnCode: .cancel) }
         _ = await until { self.window?.attachedSheet == nil }
