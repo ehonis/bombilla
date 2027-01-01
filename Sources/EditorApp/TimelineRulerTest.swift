@@ -13,6 +13,9 @@ extension MainWindowController {
         t.relayoutRows()
         scroller.scroll(to: NSPoint(x: 0, y: min(90, t.bounds.height - scroller.bounds.height)))
         let top = t.visibleRect.minY
+        check("track controls stay by the middle of a tall header", t.rows.allSatisfy { row in
+            t.headerButtons(row).allSatisfy { abs($0.1.midY - (row.y + row.height / 2 + 10)) < 1 }
+        }, "")
         let scrub = HandDrag(self, at: NSPoint(x: t.x(Time(seconds: 1)), y: top + 18))
         check("the times still scrub over lower tracks", top > 0 && t.isScrubbing, "\(top)")
         scrub.letGo()

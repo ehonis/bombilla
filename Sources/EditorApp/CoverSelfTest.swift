@@ -105,7 +105,11 @@ extension MainWindowController {
         let tr = clip(await currentProject(), above)?.transform
         check("a selected clip is moved on the picture", ok && (tr?.y ?? 1) < 0.49, "\(String(describing: tr))")
         _ = await until { abs((view.outlines.first.map { middle($0).x } ?? 0) - at.x - 40) < 2 }
-        if let o = view.outlines.first { await drag(o.corners[2], by: 30, 30) }
+        if let o = view.outlines.first {
+            check("transform corners offer both resize diagonals over their hit areas",
+                  o.diagonal(0) != o.diagonal(1) && o.corners.indices.allSatisfy { view.part(at: o.corners[$0])?.corner == $0 }, "")
+            await drag(o.corners[2], by: 30, 30)
+        }
         ok = await until { (self.clip(await self.currentProject(), above)?.transform.scale ?? 0) > 0.42 }
         check("its corner resizes it", ok, "\(String(describing: clip(await currentProject(), above)?.transform))")
 

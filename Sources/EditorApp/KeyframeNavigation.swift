@@ -93,6 +93,7 @@ extension EffectsInspectorView {
         let keys = navigation
         guard let t = forward ? keys.next : keys.previous else { return }
         owner?.timeline.go(to: t)
+        owner?.timeline.revealDestination(t)
     }
 }
 

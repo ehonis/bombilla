@@ -56,10 +56,15 @@ extension MainWindowController {
         let scale = t.pps
         t.scrollWheel(with: NSEvent(cgEvent: event)!)
         check("sideways ⌘ scroll leaves the scale alone", t.pps == scale, "\(t.pps)")
+        let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0)!
+        wheel.flags = .maskCommand
+        let precise = NSEvent(cgEvent: wheel)!
+        t.scrollWheel(with: precise)
+        check("precise ⌘ scroll scales with the vertical distance", abs(t.pps - scale * exp(precise.scrollingDeltaY * 0.012)) < 0.01, "\(t.pps)")
         t.pixelsPerSecond = original
         scroll.scroll(to: .zero)
         await runtime.player.seek(time)
-        guard let at = t.point(at: Time(seconds: 1), track: main) else { return }
+        guard let at = t.point(at: Time(seconds: 1), track: main), let cut = clip(p, id)?.end else { return }
         t.mouseMoved(with: mouse(.mouseMoved, at))
         check("a movable clip offers an open hand", NSCursor.current == .openHand, "")
         let d = HandDrag(self, at: at)
@@ -67,9 +72,9 @@ extension MainWindowController {
         check("moving the clip closes the hand", NSCursor.current == .closedHand, "")
         d.cancel()
         check("Escape restores the hand over the clip", NSCursor.current == .openHand, "")
-        let edge = HandDrag(self, at: NSPoint(x: t.x(p.tracks[0].clips[0].end) - 2, y: at.y))
+        let edge = HandDrag(self, at: NSPoint(x: t.x(cut) - 2, y: at.y))
         for (keys, name) in [(NSEvent.ModifierFlags(), "Ripple"), (.option, "Trim"), (.command, "Roll")] {
-            edge.go(NSPoint(x: t.x(p.tracks[0].clips[0].end - Time(seconds: 0.5)), y: at.y), keys)
+            edge.go(NSPoint(x: t.x(cut - Time(seconds: 0.5)), y: at.y), keys)
             check("the trim is named \(name)", t.plan?.label.hasPrefix(name + " ") == true, t.plan?.label ?? "")
         }
         edge.cancel()
