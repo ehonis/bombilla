@@ -1261,8 +1261,8 @@ window, or when the person allowed it.
 - Footage and the Media pane in Edit use the same searchable browser. Source
   files precede layers in recording order and in Edit. Layer pictures and
   sound come from existing renders or native drawings. Browsing never
-  runs layer code. Only
-  visible rows request pictures and waveforms. One image generator follows
+  runs layer code. Only visible rows request pictures and waveforms. One
+  image generator follows
   the pointer until it leaves the file. Each finished frame shows while the
   next one is read. Moving allows a nearby key frame. At rest the exact
   frame replaces it.
