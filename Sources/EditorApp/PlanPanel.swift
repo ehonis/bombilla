@@ -182,10 +182,12 @@ final class PlanPanel: ControlPanel {
             if choice != c.shot { self?.run("plan.update", ["id": id, "shot": .string(choice)]) }
         }
         let length = c.length?.seconds ?? 0
-        let seconds = ScrubNumberField(range: 0...PlanCard.maxLength.seconds, step: 0.5, width: 76)
+        let limit = PlanCard.maxLength.seconds
+        let seconds = ScrubNumberField(range: 0...min(limit, max(120, length * 2)), limits: 0...limit, step: 0.5, width: 76)
+        seconds.shy = false
         seconds.formatValue = { $0 == 0 ? "" : Self.number($0) + " s" }
         seconds.parseValue = { [weak self] text in
-            let value = text.hasSuffix("s") ? String(text.dropLast()) : text
+            let value = text.lowercased().hasSuffix("s") ? String(text.dropLast()) : text
             guard let n = text.isEmpty ? 0 : Self.number(value), (0...PlanCard.maxLength.seconds).contains(n) else {
                 self?.owner?.show("Enter up to 86,400 seconds or clear the length.")
                 return nil
@@ -317,10 +319,14 @@ final class PlanPanel: ControlPanel {
             _ = try await owner.call("plan.checklist", ["path": .string(url.path)])
             status("Shot list saved.")
             return true
-        } catch {
+        } catch let error as EditorError where error.code == .invalid {
+            status(error.parameter == "path" ? "Use a name ending in .html, .txt or .md." : "Add a card before saving the shot list.")
+        } catch let error as EditorError where error.code == .io {
             status("Couldn’t save the shot list. Choose a folder you can write to.")
-            return false
+        } catch {
+            status("Couldn’t save the shot list. Check that the film is open and try again.")
         }
+        return false
     }
 
     // MARK: comments

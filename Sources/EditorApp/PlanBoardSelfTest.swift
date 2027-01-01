@@ -272,6 +272,12 @@ extension MainWindowController {
             let ok = await until { self.project?.planTarget == Time(seconds: seconds) && target.stringValue == shown }
             check("film target reads \(typed)", ok, target.stringValue)
         }
+        _ = try await call("plan.target", ["length": .number(720)])
+        _ = await until { target.stringValue == "12:00" }
+        window?.makeFirstResponder(target)
+        target.currentEditor()?.keyDown(with: boardKey(126, "\u{F700}", [.numericPad, .function]))
+        let stepped = await until { self.project?.planTarget == Time(seconds: 721) && target.stringValue == "12:01" }
+        check("Up on a twelve-minute target adds one second", stepped, target.stringValue)
         go(to: .plan, tab: "On the day")
         window?.contentView?.layoutSubtreeIfNeeded()
         guard let rect = board.frames.first, let url = await runtime.editor.session?.url else { return check("a filming list", false, "") }

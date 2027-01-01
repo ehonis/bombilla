@@ -6,7 +6,7 @@ import EditorKit
 final class PlanBar: NSView {
     weak var owner: MainWindowController?
     let input = NSStackView()
-    let target = ScrubNumberField(range: 0...Time.maxTimelineSeconds, step: 1, width: 64)
+    let target = ScrubNumberField(range: 0...600, limits: 0...Time.maxTimelineSeconds, step: 1, width: 64)
     private var plan = PlanComparison()
     override var isFlipped: Bool { true }
 
@@ -16,6 +16,7 @@ final class PlanBar: NSView {
         name.font = Theme.body
         name.textColor = Theme.quiet
         target.setAccessibilityLabel("Film target in seconds or minutes and seconds")
+        target.shy = false
         target.placeholderString = "Any"
         target.toolTip = "Drag or enter seconds or minutes:seconds. Clear to leave it open."
         target.formatValue = Self.duration
@@ -41,13 +42,17 @@ final class PlanBar: NSView {
         setAccessibilityRole(.staticText)
         setAccessibilityLabel("Plan and cut lengths")
         setAccessibilityValue(c.summary)
-        if !target.isHeld { target.value = c.target?.seconds ?? 0 }
+        if !target.isHeld {
+            target.value = c.target?.seconds ?? 0
+            target.range = 0...min(target.limits.upperBound, max(600, target.value * 2))
+        }
         toolTip = "Each part is one shot. Stripes allow 3 s for an open length. The white line marks the cut."
         needsDisplay = true
     }
 
     static func seconds(_ s: String) -> Double? {
         if s.isEmpty { return 0 }
+        let s = s.lowercased().hasSuffix("s") ? String(s.dropLast()).trimmingCharacters(in: .whitespaces) : s
         if !s.contains(":") { return ControlPanel.number(s) }
         let parts = s.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 2, let minutes = Int(parts[0]), minutes >= 0,
