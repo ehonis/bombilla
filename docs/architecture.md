@@ -305,7 +305,10 @@ and the design that follows from it:
 - Textures come from a fixed-size pool. Decoded frames are not retained past
   presentation.
 - Timeline thumbnails and waveforms are generated lazily and stored in a
-  bounded cache with least-recently-used eviction.
+  bounded cache with least-recently-used eviction. Blocking media reads run
+  on dedicated dispatch queues via Swift task executors. Two waveforms,
+  three film strip batches and three probes can run concurrently. Waiting
+  for a slot suspends the caller so tool calls can still make progress.
 - The only rendered media the editor writes are HyperFrames slices and export
   segments, both in the bounded cache.
 

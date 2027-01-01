@@ -50,7 +50,7 @@ extension ToolCatalog {
                     }
                     let info = try await editor.prober.probe(url)
                     assets.append(MediaAsset(id: .random("media"), path: url.path, name: url.lastPathComponent,
-                                             fingerprint: try Editor.fingerprint(url), info: info,
+                                             fingerprint: try await MediaReads.files.run { try Editor.fingerprint(url) }, info: info,
                                              kind: info.video?.codec.hasPrefix("image/") == true ? .image : .file))
                 } catch {
                     failed.append(.object(["path": .string(url.path), "error": .string("\(error)")]))
@@ -98,7 +98,7 @@ extension ToolCatalog {
             let url = URL(fileURLWithPath: (try args.requiredString("path") as NSString).expandingTildeInPath).standardizedFileURL
             let info = try await editor.prober.probe(url)
             let cmd = SetMediaPath(id: EntityID(try args.requiredString("id")), path: url.path, name: url.lastPathComponent,
-                                   fingerprint: try Editor.fingerprint(url), info: info)
+                                   fingerprint: try await MediaReads.files.run { try Editor.fingerprint(url) }, info: info)
             return try JSONValue(encoding: try await s.apply([cmd], ifRevision: try args.int("ifRevision"),
                                                              dryRun: try args.bool("dryRun") ?? false))
         },

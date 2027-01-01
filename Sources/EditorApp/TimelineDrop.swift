@@ -41,7 +41,7 @@ final class Incoming {
         reading = Task { [weak self] in
             for a in files {
                 let url = URL(fileURLWithPath: a.path)
-                let info = try? await prober.probe(url), print = try? Editor.fingerprint(url)
+                let info = try? await prober.probe(url), print = try? await MediaReads.files.run { try Editor.fingerprint(url) }
                 guard let self, !Task.isCancelled else { return }
                 if let info, let print {
                     learn(a.id, info, print)
