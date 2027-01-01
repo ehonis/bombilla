@@ -114,6 +114,9 @@ public final class PlayerController {
     }
 
     private func rebuildNow() async {
+        // Before it is built: an edit in the meantime is not in it, and a seek
+        // past the old end has to wait for the next one.
+        let from = await media.editor.session?.revision ?? -1
         if let session = await media.editor.session { hdrFootage = await session.project.showsHDRFootage }
         let mode = previewMode
         builtMode = mode
@@ -131,7 +134,7 @@ public final class PlayerController {
                 // Only looks changed: the compositor already reads the new
                 // values; a paused frame is drawn again with them.
                 if player.rate == 0 { redrawFrame() }
-                self.revision = await media.editor.session?.revision ?? -1
+                revision = from
                 lastError = missing
                 onRebuild?()
                 return
@@ -143,7 +146,8 @@ public final class PlayerController {
             // asked for that time last.
             let keep = wanted.map(cm) ?? (now.isNumeric ? now : .zero)
             // Until the new item has landed there, this is where the playhead is.
-            wanted = time(keep)
+            let kept = time(keep)
+            wanted = kept
             let item = AVPlayerItem(asset: built.composition)
             item.videoComposition = built.videoComposition
             item.audioMix = built.audioMix
@@ -153,9 +157,10 @@ public final class PlayerController {
             self.built = built
             watchLoop()
             let target = time(CMTimeMinimum(keep, end))
-            if await exactSeek(target), let w = wanted, w >= target { wanted = nil }
+            // A time asked for meanwhile is not reached yet.
+            if await exactSeek(target), wanted == kept { wanted = nil }
             if wasPlaying { player.play() }
-            self.revision = await media.editor.session?.revision ?? -1
+            revision = from
             lastError = missing
         } catch {
             lastError = "\(error)"
@@ -273,6 +278,8 @@ public final class PlayerController {
         // An edit not picked up yet may change the length (a seek right
         // after adding a long clip): the rebuild clamps to the new end.
         let behind = await media.editor.session?.revision != revision
+        // A scrub that has moved on waited for a rebuild here; the newer time may be in already.
+        if Task.isCancelled { return }
         wanted = behind ? asked : Time.min(asked, duration)
         asks += 1
         if let chase { return await chase.value }
