@@ -52,6 +52,46 @@ struct ExportTests {
         return n
     }
 
+    @Test func hidingTheOnlyPictureExportsBlackWithItsSound() async throws {
+        let source = out.appendingPathComponent("with-sound.mov")
+        try await ExportEngine.join([OpenGOPTests.fixture], audio: AudioRenderTests.tone, duration: Time(seconds: 8),
+                                    container: .mov, to: source)
+        var p = try await OpenGOPTests().project()
+        p.media[0].path = source.path
+        p.media[0].info = try await AVMediaProber().probe(source)
+        p.tracks[0].hidden = true
+        let built = try await media.composition(for: p)
+        let review = try await FrameCapture.timelineFrame(built, at: Time(seconds: 1), maxWidth: nil)
+        #expect(review.width == 320 && review.height == 240)
+        #expect(ColorTools.Pixels(review).rgb(160, 120).1 < 0.01)
+        let report = try await export(p, "hidden.mp4")
+        let file = out.appendingPathComponent("hidden.mp4")
+        let frames = try await frameNumbers(file)
+        // Video black is 16. The numbered fixture starts at 20.
+        #expect(report.frames == 53 && frames.count == 53 && frames.allSatisfy { $0 < 0 })
+        let sound = AudioRenderTests()
+        var listen = try await sound.project { $0.clips = [sound.clip("sample", at: 0, from: 0, 1)] }
+        listen.media[0].path = file.path
+        listen.media[0].info = try await AVMediaProber().probe(file)
+        let levels = try await sound.levels(listen)
+        #expect(levels.count >= 95 && levels[20] > 0.2 && levels[80] > 0.2)
+    }
+
+    @Test func aWholeSegmentWithoutPictureIsBlack() async throws {
+        let sound = AudioRenderTests()
+        var p = try await sound.project { $0.clips = [sound.clip("bed", at: 0, from: 0, 1)] }
+        let picture = try await OpenGOPTests().project()
+        p.media += picture.media
+        p.tracks[0].clips = [picture.tracks[0].clips[0]]
+        _ = try await export(p, "gap.mp4")
+        let frames = try await frameNumbers(out.appendingPathComponent("gap.mp4"))
+        #expect(frames.count == 30 && frames.prefix(15).allSatisfy { $0 >= 0 } && frames.suffix(15).allSatisfy { $0 < 0 })
+        p.tracks[0].clips = []
+        _ = try await export(p, "sound.mp4")
+        let black = try await frameNumbers(out.appendingPathComponent("sound.mp4"))
+        #expect(black.count == 30 && black.allSatisfy { $0 < 0 })
+    }
+
     @Test func exportedFramesMatchTheTimeline() async throws {
         let p = try await OpenGOPTests().project()
         let r = try await export(p, "a.mp4")

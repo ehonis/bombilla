@@ -1439,7 +1439,10 @@ An AVComposition ends with its last real media, so a timeline whose end is
 still pictures, HyperFrames layers or nothing would stop the player and
 refuse seeks early. A one-second black video made once into the cache
 (`Filler`) is stretched over the whole timeline on its own track; the
-compositor never draws it. A seek made while an edit's rebuild is pending
+compositor never draws it. A film with sound alone or every picture track
+hidden gets the same track even when the sound fills the timeline. The
+compositor draws black at the film's frame rate, as it does in a gap.
+A seek made while an edit's rebuild is pending
 is kept and clamped to the new length, not the old one.
 
 ### Shuttling and pausing

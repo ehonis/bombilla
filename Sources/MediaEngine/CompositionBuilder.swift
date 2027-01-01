@@ -216,9 +216,9 @@ public actor CompositionBuilder {
         }
 
         let duration = p.duration
-        // The composition ends with its last real media; stills, HyperFrames
-        // layers or empty space after that would cut playback short.
-        if duration.ticks > 0, comp.duration < cm(duration) {
+        // Sound can fill the timeline even with every picture hidden.
+        // The reader still needs a video track to render the gap as black.
+        if duration.ticks > 0, visual.isEmpty || comp.duration < cm(duration) {
             let filler = try await Filler.track()
             let ft = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
             let one = CMTimeRange(start: .zero, duration: CMTime(seconds: Filler.seconds, preferredTimescale: 600))
@@ -231,7 +231,7 @@ public actor CompositionBuilder {
             + sliceTracks.values.map { FrameTimes.File(asset: $0.asset, track: $0.track, segments: $0.segments) }
         let late = LateFrames(FrameTimes(comp, files: files))
         var videoComposition: AVMutableVideoComposition?
-        if !visual.isEmpty, duration.ticks > 0 {
+        if duration.ticks > 0 {
             let vc = AVMutableVideoComposition()
             vc.customVideoCompositorClass = LayerCompositor.self
             vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps.fps))
