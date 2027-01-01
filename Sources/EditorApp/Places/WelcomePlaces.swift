@@ -1,5 +1,5 @@
 import AppKit
-import EditorCore
+import EditorKit
 
 extension MainWindowController {
     /// Only a person choosing a destination starts a film. Asking ui.place
