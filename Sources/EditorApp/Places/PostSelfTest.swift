@@ -47,6 +47,21 @@ extension MainWindowController {
         try? await Task.sleep(nanoseconds: 1_100_000_000)
         let newer = try await draft("The newer one")
 
+        // Sample before the watch task or the film load can run.
+        let fresh = PostModel(posting.poster, accounts: app.accounts)
+        fresh.open(newer)
+        let opened = fresh.changed, box = CGSize(width: 600, height: 500)
+        var accounts = app.accounts.list
+        if !accounts.isEmpty { accounts[0].state = .expired }
+        let visible = fresh.laidOut(page: newer, words: box, viewport: box, height: 300, accounts: accounts)
+        check("an account change before the first look needs new input", visible && fresh.changed > opened, "visible \(visible), restarted \(fresh.changed > opened)")
+        let empty: [(CGSize, CGFloat)] = [(CGSize(width: 0, height: 500), 300), (CGSize(width: 600, height: 0), 300), (box, 0)]
+        let counted = empty.filter { viewport, height in
+            fresh.left()
+            return fresh.laidOut(page: newer, words: box, viewport: viewport, height: height, accounts: app.accounts.list)
+        }
+        check("a page without a viewport or content height cannot count as in front", counted.isEmpty, "\(counted)")
+
         // Shown when it is asked for, wherever Share was left.
         var wrong: [String] = []
         for tab in SharePlace.labels {
@@ -196,7 +211,6 @@ extension MainWindowController {
         sharePlace.pretend = nil
         posting.onlooker.pretendedInput = nil
         for id in drafts { _ = try? await ask("post.discard", ["id": .string(id)]) }
-        _ = newer
         for a in app.accounts.list { try await app.accounts.accounts.setAgentRule(a.id, AgentRule()) }
         window.setFrame(before, display: true)
         go(to: .edit)

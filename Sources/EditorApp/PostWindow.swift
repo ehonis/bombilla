@@ -33,7 +33,12 @@ final class PostModel {
 
     private(set) var posts: [Post] = []
     /// The draft being written, which may not be on disk yet; nil while a sent post is shown.
-    var draft: Post? { didSet { if draft != oldValue { save() } } }
+    var draft: Post? {
+        didSet {
+            if draft?.id != oldValue?.id { openingAccounts = accounts.list }
+            if draft != oldValue { save() }
+        }
+    }
     private(set) var shown: String?
     /// The page with the queue is open.
     private(set) var showsQueue = false
@@ -65,7 +70,7 @@ final class PostModel {
     private(set) var problem: ShareProblem?
     var trouble: String? { problem?.remedy }
     /// Exactly what the person is asked to confirm, and what then goes out.
-    var confirming: LastSight? { didSet { changedByTool() } }
+    var confirming: LastSight? { didSet { openingAccounts = accounts.list; changedByTool() } }
     /// Beginnings and ends of pages that are in sight, and those that were since the page came up.
     @ObservationIgnored var inSight: Set<Edge> = []
     @ObservationIgnored private var read: Set<Edge> = []
@@ -73,8 +78,10 @@ final class PostModel {
     /// The page is another one, or longer, before the edges in sight say so.
     private func startReading() { (read, lastInSight) = ([], []) }
     /// When a tool last changed what is shown, or its size changed. A look starts over then.
-    @ObservationIgnored private var changed = Date.distantPast
+    @ObservationIgnored private(set) var changed = Date.distantPast
     @ObservationIgnored private var size: (page: String, words: CGSize, viewport: CGSize, height: CGFloat, accounts: [Account])?
+    // Accounts can change before the first measurement of a new page.
+    @ObservationIgnored private var openingAccounts: [Account]?
     @ObservationIgnored let pages = NSHashTable<ReadingPage>.weakObjects()
     func words(on page: String) -> ReadingPage? {
         pages.allObjects.first { $0.page == page && $0.window != nil }
@@ -104,23 +111,29 @@ final class PostModel {
         }
     }
 
+    /// Keep even a zero measurement so a collapse and return starts the look over.
+    func laidOut(page: String, words: CGSize, viewport: CGSize, height: CGFloat, accounts: [Account]) -> Bool {
+        if let size, size.page == page,
+           size.words != words || size.viewport != viewport || size.height != height || size.accounts != accounts {
+            changedByTool()
+        } else if let openingAccounts, openingAccounts != accounts {
+            changedByTool()
+        }
+        openingAccounts = nil
+        size = (page, words, viewport, height, accounts)
+        return viewport.width > 0 && viewport.height > 0 && height > 0
+    }
+
     /// What is in full before the person: the sheet, or the open draft as it is on disk.
     private func look() {
         let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
         let any = CGEventType(rawValue: ~0)!, sight = self.sight(), page = confirming?.id ?? draft?.id ?? ""
         // Sample the marked content and its clip together with the outer window.
         // A delayed layout callback could let one look count with the old sizes.
-        let words = words(on: page)
-        let scroll = words?.enclosingScrollView
-        let front = sight.isClear && scroll != nil
-        if front, let words, let scroll {
-            let viewport = scroll.contentSize, height = words.bounds.height
-            if let size, size.page == page,
-               size.words != sight.words.size || size.viewport != viewport || size.height != height || size.accounts != accounts.list {
-                changedByTool()
-            }
-            size = (page, sight.words.size, viewport, height, accounts.list)
-        }
+        let front: Bool
+        if sight.isClear, let words = words(on: page), let scroll = words.enclosingScrollView {
+            front = laidOut(page: page, words: sight.words.size, viewport: scroll.contentSize, height: words.bounds.height, accounts: accounts.list)
+        } else { front = false }
         // Twice in a row: the first time can still be the page as it was before a change.
         if front { read.formUnion(inSight.intersection(lastInSight)) }
         lastInSight = inSight
@@ -139,6 +152,7 @@ final class PostModel {
     func left() {
         startReading()
         size = nil
+        openingAccounts = accounts.list
         onlooker.look(at: [], inFront: false, inFull: false, changed: changed, input: .distantPast)
     }
 
@@ -786,7 +800,12 @@ private struct DraftView: View {
                 .frame(maxWidth: 688, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let t = model.draftProblem { ShareFailure(problem: t).padding(.horizontal, 16).padding(.vertical, 6) }
+            if let t = model.draftProblem {
+                ShareFailure(problem: t)
+                    .padding(.horizontal, 24).padding(.vertical, 6)
+                    .frame(maxWidth: 688, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(spacing: 10) {
                 Button("Discard") { discarding = true }.soft(.bare)
                 Spacer()
