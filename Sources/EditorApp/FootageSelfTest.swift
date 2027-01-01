@@ -374,6 +374,25 @@ extension MainWindowController {
             check("Return pressed again after \(name) adds again", again && count == 2, "\(count) steps")
             try await undo(count)
         }
+
+        go(to: .footage)
+        defer { go(to: .edit); timeline.markedRange = range }
+        let grid = footagePlace.card.browser.grid
+        window?.contentView?.layoutSubtreeIfNeeded()
+        guard let file = grid.tiles.values.first(where: { $0.item.id == id }) else { return check("A file to mark before Return", false, "") }
+        mediaPanel.select([id])
+        window?.makeFirstResponder(grid)
+        timeline.markedRange = nil
+        let prior = await steps()
+        skim(file, 0.4)
+        press(34, "i", [])
+        let marked = await until { file.item.asset.marks != nil }
+        press(36, "\r", [])
+        let added = await until { self.here == .edit && self.project?.tracks.flatMap(\.clips).count == total + 1 }
+        try await repeats(34, "i")
+        check("I held across Return from Footage leaves the timeline unmarked", marked && added && timeline.markedRange == nil,
+              "marked \(marked), added \(added)")
+        try await undo(await steps() - prior)
     }
 
     private func testPictureDrop(_ drag: FakeDrag, _ asset: MediaAsset, _ range: TimeRange, _ check: (String, Bool, String) -> Void) async throws {

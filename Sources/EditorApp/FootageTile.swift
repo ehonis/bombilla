@@ -165,7 +165,7 @@ final class FootageTile: NSView {
     // movement or a click on the picture gives it I and O.
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if picture.contains(point) { grid?.skim(self, fraction: (point.x - picture.minX) / picture.width, listen: item.sound || event.modifierFlags.contains(.option)) }
+        if picture.contains(point) { grid?.skim(self, fraction: (point.x - picture.minX) / picture.width, listen: event.type == .mouseMoved && (item.sound || event.modifierFlags.contains(.option))) }
         else { grid?.leave(self) }
     }
     override func mouseExited(with event: NSEvent) { grid?.leave(self) }
