@@ -66,7 +66,7 @@ extension MoveClip {
     /// Explicit starts (including previously prepared moves) are authoritative.
     mutating func prepareGroup(in p: Project) throws {
         guard mode == .push, starts == nil, let along, !along.isEmpty else { return }
-        let (own, _) = try p.locate(clip: id)
+        let (own, index) = try p.locate(clip: id)
         let goal = try track.map { try p.trackIndex($0) } ?? own
         let held = Set([id] + along)
         var others = p.tracks
@@ -79,6 +79,11 @@ extension MoveClip {
         // As in a drag, separated clips on Main land side by side.
         let block = moving.indices.filter { moving[$0].to == main }.sorted { moving[$0].clip.start < moving[$1].clip.start }
         for (a, b) in zip(block, block.dropFirst()) { moving[b].clip.start = moving[a].clip.end }
+        // Pack around the requested clip so the other tracks keep their distance to it.
+        if let lead = block.first(where: { moving[$0].clip.id == id }) {
+            let shift = p.tracks[own].clips[index].start - moving[lead].clip.start
+            for i in block { moving[i].clip.start = moving[i].clip.start + shift }
+        }
         let positions = Dictionary(uniqueKeysWithValues: moving.map { ($0.clip.id, $0.clip.start) })
         let by = Landing.nearest(start - positions[id]!, moving: moving, among: others, main: main)
         start = positions[id]! + by

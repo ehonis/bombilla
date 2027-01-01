@@ -200,9 +200,8 @@ public enum Landing {
             }
             for b in block { places[b.clip.id] = at; at = at + b.clip.duration }
             closesUp = apart(block.map(\.clip))
-            // Packing separated clips changes the later clips’ offsets. Keep
-            // other tracks in sync with the start of the packed block.
-            by = places[block[0].clip.id]! - block[0].clip.start
+            // Other tracks follow the clip in the hand if it lands on Main.
+            by = places[c.id]! - c.start
         } else if ripple, let m = p.tracks.firstIndex(where: { $0.kind == .main }) {
             others[m].clips = closing(p.tracks[m].clips, held)
         }

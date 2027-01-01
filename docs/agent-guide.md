@@ -456,7 +456,8 @@ in one batch take about a quarter of a second.
   shift that fits the whole selection wins (earlier on a tie). Touching clips
   on the destination push as one. On Main, clips go side by side at a cut,
   at the latest the end of the last remaining clip. At either end or when no
-  cut works for every track, the other tracks make room while keeping sync.
+  cut works for every track, the other tracks make room. They keep their
+  distance to `id` if it lands on Main, otherwise to the first clip in the block.
   Read the prepared starts from the result. Give explicit starts for exact
   placement.
 - `clip_paste` puts whole clips on the timeline, `[{"track", "clip"}]` as `ui_copy`

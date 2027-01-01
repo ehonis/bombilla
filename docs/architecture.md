@@ -998,9 +998,11 @@ window, or when the person allowed it.
   the nearest shift that fits the group, earlier on a tie. A copy uses the
   same rule. Main takes a block side by side at a cut, from zero through the
   last clip's end. A drop at either end stays there. If no cut fits all tracks,
-  Main decides and the other tracks make room at the same offset. The label
-  says when separated clips on Main will be packed together. For `clip.move`
-  with `push` and `along`, `prepare` records the starts unless supplied.
+  Main decides and the other tracks make room. They keep their distance to
+  the clip in the hand if it lands on Main, otherwise to the first clip in
+  the block. The label says when separated clips on Main will be packed
+  together. For `clip.move` with `push` and `along`, `prepare` records the
+  starts unless supplied.
   Replay uses the saved times without searching.
 - While something is held only that is lit, at the place where it lands. At the
   mouse is a lighter copy, small for a file from outside, and an arrow at the

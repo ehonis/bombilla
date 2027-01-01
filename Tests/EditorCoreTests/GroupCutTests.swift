@@ -77,6 +77,41 @@ extension LandingTests {
         #expect(map(q, "music") == ["bed 0.0-3.0", "x 5.0-7.0", "z 7.0-17.0"])
     }
 
+    @Test func titleFollowsTheHeldClipWhenMainPacksSeparatedClips() throws {
+        let p = try film([("main", "a", 0, 4), ("main", "b", 4, 4), ("main", "c", 8, 4),
+                          ("main", "d", 12, 4), ("over", "x", 9, 2)])
+        let held: Set<EntityID> = ["a", "c", "x"]
+        let hand = try moved(p, "c", held, to: 15, mouse: 17, "main").project
+        let agent = try apply([MoveClip(id: "c", start: s(12), mode: .push, along: ["x", "a"], ripple: true)], to: p)
+        for q in [hand, agent] {
+            #expect(map(q, "main") == ["b 0.0-4.0", "d 4.0-8.0", "a 8.0-12.0", "c 12.0-16.0"])
+            #expect(map(q, "over") == ["x 13.0-15.0"])
+        }
+
+        // A copy leaves the originals in place. Check the same cut and an append.
+        let ids = Landing.IDs(), copies = Landing.copies(of: held, ids: ids, in: p)
+        let lead = try #require(copies.first { $0.track == "main" && $0.clip.start == s(8) })
+        for cut in [8.0, 16.0] {
+            let put = Landing.put(copies, lead: lead.clip.id, to: s(cut), mouse: s(cut + 0.5), lane: .track("main"), .init(), ids: ids, in: p)
+            let q = try apply(put.commands, to: p)
+            let main = q.tracks[0].clips
+            #expect(main.first?.start == .zero && !Landing.apart(main))
+            #expect(main.first { $0.id == lead.clip.id }?.start == s(cut + 4))
+            #expect(q.tracks[1].clips.map(\.start) == [s(9), s(cut + 5)])
+        }
+    }
+
+    @Test func packingOverlappingSourcesStopsTheWholeGroupAtZero() throws {
+        let p = try film([("main", "a", 0, 4), ("main", "b", 4, 4), ("over", "x", 1, 2), ("music", "tap", 2, 1)])
+        // Relative to x at 1, the four seconds of a would start at -3.
+        let hand = try moved(p, "x", ["a", "x", "tap"], to: 0, mouse: 0.5, "main").project
+        let agent = try apply([MoveClip(id: "x", start: .zero, track: "main", mode: .push, along: ["tap", "a"], ripple: true)], to: p)
+        for q in [hand, agent] {
+            #expect(map(q, "main") == ["a 0.0-4.0", "x 4.0-6.0", "b 6.0-10.0"])
+            #expect(map(q, "music") == ["tap 5.0-6.0"])
+        }
+    }
+
     @Test func randomGroupsKeepMainClosedAndFindTheNearestGapToTheHand() throws {
         var seed: UInt64 = 57
         func pick(_ n: Int) -> Int {
@@ -104,6 +139,8 @@ extension LandingTests {
             let copy = try #require(copies.first { $0.track == lane && $0.clip.start == lead.start })
             let put = Landing.put(copies, lead: copy.clip.id, to: s(want), mouse: s(mouse), lane: .track(lane), .init(), ids: ids, in: p)
             let agent = try apply([MoveClip(id: lead.id, start: s(want), mode: .push, along: held.subtracting([lead.id]).sorted(), ripple: true)], to: p)
+            let block = p.tracks[0].clips.filter { held.contains($0.id) }.map(\.id)
+            let anchor = block.contains(lead.id) ? lead.id : block.first
             for q in [hand, agent, try apply(put.commands, to: p)] {
                 let main = q.tracks[0].clips
                 #expect(main.first?.start == .zero && !Landing.apart(main))
@@ -111,14 +148,14 @@ extension LandingTests {
                 let placed = q.tracks.flatMap(\.clips)
                 var shifts = Set<Time>()
                 for (i, c) in sorted.enumerated() {
-                    if i > 0 && p.tracks[0].clips.contains(where: { $0.id == c.id }) { continue }
+                    if block.contains(c.id), c.id != anchor { continue }
                     let key = placed.count > all.count ? copies[i].clip.id : c.id
                     let there = try #require(placed.first { $0.id == key })
                     shifts.insert(there.start - c.start)
                 }
                 #expect(shifts.count == 1)
             }
-            guard !p.tracks[0].clips.contains(where: { held.contains($0.id) }) else { continue }
+            guard block.isEmpty else { continue }
             // Exhaustive reference on a whole-second grid. Only the front of a
             // run of touching clips has to find a gap or a cut.
             let by = s(want) - lead.start
