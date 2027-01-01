@@ -279,6 +279,36 @@ extension MainWindowController {
         let jumped = await until { self.timeline.playhead == .zero || self.project != old }
         check("Return over a library file still follows timeline focus", library.grid.hovered != nil && jumped && project == old && timeline.playhead == .zero, "\(timeline.playhead.seconds)")
         if project != old { _ = try await call("history.undo", [:]); _ = await until { self.project == old } }
+        if let selected = project?.tracks.flatMap(\.clips).first, let app = NSApp.delegate as? AppDelegate {
+            let oldSelection = timeline.selection, marks = timeline.markedRange, prior = revision
+            timeline.select([selected.id])
+            timeline.markedRange = (start: .zero, end: Time(seconds: 0.5))
+            _ = await front(window)
+            window?.makeFirstResponder(library.grid)
+            mediaPanel.select([])
+            await Hands.press("cmd+a")
+            let cut = app.menuItem(for: #selector(NSText.cut(_:)))
+            let delete = app.menuItem(for: #selector(NSText.delete(_:)))
+            check("Select All in Media takes only filtered files and disables Cut",
+                  library.grid.picked == [id] && timeline.selection == [selected.id] && cut.map(app.enabled) == false, "")
+            for route in ["Delete", "Forward Delete", "Edit menu"] {
+                if route == "Edit menu", let delete, let action = delete.action, app.enabled(delete) {
+                    NSApp.sendAction(action, to: delete.target, from: delete)
+                } else if route == "Forward Delete" { press(117, "\u{F728}", []) }
+                else if route == "Delete" { await Hands.press("delete") }
+                let asked = await until { self.window?.attachedSheet != nil }
+                if let sheet = window?.attachedSheet { window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+                _ = await until { self.window?.attachedSheet == nil }
+                check("Cancel \(route) in Media leaves the film and marks alone", asked && revision == prior && timeline.selection == [selected.id]
+                      && timeline.markedRange?.end == Time(seconds: 0.5), "")
+                window?.makeFirstResponder(library.grid)
+            }
+            mediaPanel.select([])
+            check("Delete is unavailable without picked footage", delete.map(app.enabled) == false, "")
+            timeline.select(Array(oldSelection))
+            timeline.markedRange = marks
+            mediaPanel.select([id])
+        }
         try await testFootageKeys(id, check)
         library.showAll()
         testGroupDrag(mediaPanel.browser.grid, check)

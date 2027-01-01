@@ -221,9 +221,14 @@ final class MediaPoolPanel: NSView {
     }
 
     @objc func removeUnused() { confirm(rows) }
+    func canRemove(_ files: [MediaAsset]) -> Bool {
+        let inUse = used
+        return files.contains { !inUse.contains($0.id) }
+    }
+
     @objc private func removeSelection() { confirm(selected) }
 
-    private func confirm(_ candidates: [MediaAsset]) {
+    func confirm(_ candidates: [MediaAsset]) {
         let inUse = used, session = owner?.openSession
         let list = candidates.filter { !inUse.contains($0.id) }
         guard !list.isEmpty else { owner?.show("Every file is in use. Nothing to remove."); return }

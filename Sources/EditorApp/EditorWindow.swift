@@ -165,6 +165,10 @@ extension MainWindowController {
         if held, takesOnce(key) { return true }
         guard takesCommands(whileTyping: isPlaceKey(key)), key != "tab", key != "shift+tab" else { return false }
         let focused = window.firstResponder
+        if let grid = focused as? FootageGrid, key == "delete" || key == "forwarddelete" || binding(key)?.tool == "clip.remove" {
+            if !held { grid.delete(nil) }
+            return true
+        }
         if focused === rail, rail.take(key) { return true }
         if escape, here == .plan, planPlace.board.drag != nil { planPlace.board.cancel(); return true }
         if let view = focused as? TakesKeys, view.takes(key) {
