@@ -3,14 +3,16 @@ import EditorCore
 import EditorKit
 
 extension Palette {
-    struct Choice {
-        let title: String
+    final class Choice {
+        var title: String
         let group: String
         var key: String
-        let why: String?
+        var why: String?
+        let tool: String?
         let run: @MainActor () -> Void
 
-        init(_ title: String, _ group: String, _ key: String = "", why: String? = nil, run: @escaping @MainActor () -> Void) {
+        init(_ title: String, _ group: String, _ key: String = "", why: String? = nil, tool: String? = nil, run: @escaping @MainActor () -> Void) {
+            self.tool = tool
             (self.title, self.group, self.key, self.why, self.run) = (title, group, key, why, run)
         }
 
@@ -99,7 +101,7 @@ extension MainWindowController {
                 let keys = key.map { first in
                     ([first] + matches.map { AppDelegate.glyphs($0.key) }.filter { $0 != first }).joined(separator: "  ")
                 } ?? ""
-                command(.init(words.title, group, keys, why: why) {
+                command(.init(words.title, group, keys, why: why, tool: tool) {
                     NSApp.sendAction(action, to: item.target, from: item)
                 })
             } else {

@@ -292,6 +292,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         canRedo = redo != nil
         undoMenuTitle = HistoryWords.actionTitle(verb: "Undo", step: undo)
         redoMenuTitle = HistoryWords.actionTitle(verb: "Redo", step: redo)
+        palette?.refreshHistory()
         guard let app = NSApp.delegate as? AppDelegate else { return }
         app.refreshUndoMenuItems()
         refreshUndoTooltips(app)

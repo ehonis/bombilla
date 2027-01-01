@@ -20,6 +20,9 @@ extension MainWindowController {
             for c in word { press(c == " " ? 49 : 0, String(c), []) }
             return await until { self.palette?.field.stringValue == word && self.palette?.ready == true }
         }
+        await testButtonKeys(topRow.search, "Search in Edit", check)
+        try await testPaletteHistory(check)
+        timeline.select([])
         var keys = runtime.keymap.current
         let excluded = ["Post.send", "post_send", "UI_key", "ui.perfTest", "ui.dragTest", "ui.footageTest"]
         for (i, tool) in excluded.enumerated() { keys.bindings.append(.init("ctrl+alt+\(i)", tool)) }
@@ -104,6 +107,10 @@ extension MainWindowController {
             go(to: place)
             check("Welcome in " + place.title, !welcome.isHidden && welcome.new.window === window, "")
         }
+        _ = await front(window)
+        welcome.show([])
+        await testButtonKeys(welcome.new, "New film", check)
+        await testWelcomeRing(nil, check)
         let commands = paletteChoices()
         window?.makeFirstResponder(welcome.new)
         press(48, "\t", [])
@@ -134,6 +141,10 @@ extension MainWindowController {
         _ = await until { self.project == nil }
         _ = await until { !self.welcome.isHidden }
         welcome.show([url.path])
+        if let film = welcome.subviews.compactMap({ $0 as? WelcomeFilm }).first {
+            await testButtonKeys(film, "a recent film", check)
+            await testWelcomeRing(film, check)
+        } else { check("a recent film for Tab", false, "") }
         window?.makeFirstResponder(welcome.new)
         press(48, "\t", .shift)
         check("Shift-Tab reaches a recent film", await until { self.window?.firstResponder is WelcomeFilm }, "")

@@ -85,18 +85,36 @@ final class Welcome: NSView {
         needsDisplay = true
     }
 
-    /// Walk the covers and starts in reading order. On a fresh window
-    /// AppKit's key loop can still lead back into the same group.
+    /// The covers come and go outside AppKit's key loop. Treat the
+    /// starts and covers as one group, leaving the other stops to AppKit.
     func take(_ key: String) -> Bool {
-        guard !isHidden, key == "tab" || key == "shift+tab", let window else { return false }
+        guard !isHidden, key == "tab" || key == "shift+tab", let window,
+              let focus = window.firstResponder as? NSView, !(focus is NSText) else { return false }
+        let back = key == "shift+tab"
         let buttons: [NSButton] = covers + [new, plan, footage, open]
-        guard let index = buttons.firstIndex(where: { $0 === window.firstResponder }) else { return false }
-        let next = index + (key == "tab" ? 1 : -1)
-        if buttons.indices.contains(next) { return window.makeFirstResponder(buttons[next]) }
-        let neighbor = next < 0 ? buttons[index].previousValidKeyView : buttons[index].nextValidKeyView
-        if let neighbor, !neighbor.isDescendant(of: self) { return window.makeFirstResponder(neighbor) }
-        guard let owner else { return false }
-        return window.makeFirstResponder(next < 0 ? owner.topRow.search : owner.rail)
+        var from = focus
+        if let index = buttons.firstIndex(where: { $0 === focus }) {
+            let next = index + (back ? -1 : 1)
+            if buttons.indices.contains(next) { return window.makeFirstResponder(buttons[next]) }
+            from = back ? new : open
+        }
+
+        // Controls in a hidden place may still say they can take keys.
+        func step(_ view: NSView) -> NSView? { back ? view.previousValidKeyView : view.nextValidKeyView }
+        var neighbor = step(from)
+        var seen = Set<NSView>()
+        while let view = neighbor, view.isHiddenOrHasHiddenAncestor || view is WelcomeFilm {
+            guard seen.insert(view).inserted else { return false }
+            neighbor = step(view)
+        }
+        guard let neighbor else { return false }
+        if neighbor.isDescendant(of: self) { return window.makeFirstResponder(back ? open : buttons.first) }
+        if neighbor === step(focus) {
+            if !back { return false }
+            window.selectPreviousKeyView(nil)
+            return true
+        }
+        return window.makeFirstResponder(neighbor)
     }
 
     func findCard() {
