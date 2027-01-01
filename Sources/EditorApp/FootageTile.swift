@@ -12,6 +12,7 @@ final class FootageTile: NSView {
     var fraction: Double? { didSet { needsDisplay = true } }
     private let tick = Toggle(checkboxWithTitle: "", target: nil, action: nil)
     private let locate = SoftButton(title: "Locate…", target: nil, action: nil)
+    private var selectOnRelease = false
     private var compact: Bool { grid?.compact == true }
     override var isFlipped: Bool { true }
 
@@ -140,10 +141,23 @@ final class FootageTile: NSView {
     }
     override func mouseExited(with event: NSEvent) { grid?.leave(self) }
     override func mouseDown(with event: NSEvent) {
-        grid?.pick(item, flags: event.modifierFlags)
-        if event.clickCount == 2 { grid?.add() }
+        guard let grid else { return }
+        // A press on the group can still turn into a drag of every selected file.
+        selectOnRelease = event.clickCount == 1 && event.modifierFlags.isDisjoint(with: [.command, .shift])
+            && grid.picked.count > 1 && grid.picked.contains(item.id)
+        if selectOnRelease { window?.makeFirstResponder(grid); return }
+        grid.pick(item, flags: event.modifierFlags)
+        if event.clickCount == 2 { grid.add() }
     }
-    override func mouseDragged(with event: NSEvent) { grid?.drag(event, tile: self) }
+    override func mouseUp(with event: NSEvent) {
+        guard selectOnRelease else { return }
+        selectOnRelease = false
+        grid?.pick(item, flags: [])
+    }
+    override func mouseDragged(with event: NSEvent) {
+        selectOnRelease = false
+        grid?.drag(event, tile: self)
+    }
     override func menu(for event: NSEvent) -> NSMenu? {
         guard item.source == nil else { return nil }
         if grid?.picked.contains(item.id) != true { grid?.pick(item, flags: []) }

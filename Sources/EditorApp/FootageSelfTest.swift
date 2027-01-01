@@ -41,9 +41,9 @@ extension MainWindowController {
 }
 
 extension MainWindowController {
-    private func footageMouse(_ view: NSView, _ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+    private func footageMouse(_ view: NSView, _ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, flags: NSEvent.ModifierFlags = []) -> NSEvent {
         let point = view.convert(NSPoint(x: x, y: y), to: nil)
-        return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        return NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                                  windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
@@ -60,6 +60,27 @@ extension MainWindowController {
         tile.mouseDragged(with: footageMouse(tile, .leftMouseDragged, tile.picture.midX, tile.picture.maxY + 20))
         grid?.testBoard = nil
         return drag
+    }
+
+    private func testGroupDrag(_ grid: FootageGrid, _ check: (String, Bool, String) -> Void) {
+        let name = grid.compact ? "Edit" : "Footage"
+        window?.contentView?.layoutSubtreeIfNeeded()
+        guard let a = grid.tiles[0], let b = grid.tiles[1], let project else {
+            return check("Two files visible in \(name)", false, "\(grid.tiles.count)")
+        }
+        func click(_ tile: FootageTile, _ flags: NSEvent.ModifierFlags = []) {
+            let r = tile.picture
+            tile.mouseDown(with: footageMouse(tile, .leftMouseDown, r.midX, r.midY, flags: flags))
+            tile.mouseUp(with: footageMouse(tile, .leftMouseUp, r.midX, r.midY, flags: flags))
+        }
+        click(a)
+        click(b, grid.compact ? .shift : .command)
+        click(a)
+        check("A plain click selects just one file in \(name)", grid.picked == [a.item.id], "\(grid.picked)")
+        click(b, grid.compact ? .shift : .command)
+        let drag = lift(a)
+        let ids = MediaPoolPanel.libraryFiles(drag.board, in: project)?.map(\.id) ?? []
+        check("Dragging a selected file in \(name) carries the group", Set(ids) == [a.item.id, b.item.id], "\(ids)")
     }
 
     private func testBrowser(_ id: EntityID, track: EntityID, _ check: (String, Bool, String) -> Void) async throws {
@@ -113,6 +134,10 @@ extension MainWindowController {
         check("A dragged range previews and lands at its marked length", took && landed && preview == actual && actual?.sourceStart == range.start && actual?.duration == range.duration.snapped(to: rate), "\(String(describing: actual?.duration.seconds))")
         if landed { _ = try await call("history.undo", [:]); _ = await until { self.project == before } }
         _ = try await call("media.mark", ["id": .string(id.raw)])
+        testGroupDrag(mediaPanel.browser.grid, check)
+        go(to: .footage)
+        testGroupDrag(b.grid, check)
+        mediaPanel.select([id])
     }
 
     func footageTestTools() -> [Tool] {
