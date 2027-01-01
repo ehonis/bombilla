@@ -18,6 +18,7 @@ final class FilmStill {
 
     /// The newest time wins and one frame is made at a time.
     func show(_ t: Time) {
+        owner.dropPreview()
         (wanted, time) = (t, t)
         guard task == nil else { return }
         task = Task { [weak self] in

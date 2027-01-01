@@ -64,6 +64,7 @@ extension MainWindowController {
         try await testCompareInDrag(look, check)
         try await testAgentInDrag(main, ids, look, check)
         try await testDrawer(main, ids, check)
+        try await testBesideBlade(main, ids, check)
         _ = try await call("look.remove", ["id": .string(look.raw)])
         showTab("Clip")
     }
@@ -334,6 +335,110 @@ extension MainWindowController {
         _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
     }
 
+    // MARK: the blade
+
+    /// The blade and the controls share Escape and the picture over the player.
+    private func testBesideBlade(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+        guard let p = project, let track = p.tracks.first(where: { $0.kind == .main }), let other = track.clips.first(where: { $0.id != main.id }) else { return check("two clips", false, "") }
+        defer { timeline.tool = .select }
+        func scale() async -> Double? { clip(await currentProject(), main.id)?.transform.scale }
+        func covered() -> Bool { playerView.stillImage != nil }
+        /// The mouse over the middle of the other clip, and the film there.
+        let far = other.start + Time(seconds: other.duration.seconds / 2)
+        func hover() { timeline.mouseMoved(with: mouse(.mouseMoved, timeline.point(at: far, track: track.id) ?? .zero, in: timeline)) }
+        func leave() { timeline.mouseExited(with: mouse(.mouseMoved, .zero, in: timeline)) }
+        func off(_ image: CGImage?) -> Double { Self.difference(playerView.stillImage, image) }
+        _ = try await call("player.seek", ["time": .number(main.start.seconds + main.duration.seconds / 2)])
+        showTab("Effects")
+        timeline.select([main.id])
+        window?.makeFirstResponder(nil)
+        timeline.zoomToFit()
+        /// Every change builds the panel again.
+        func slider() async -> TrackSlider? { await steady { self.effectsPanel.controls["scale"] as? TrackSlider } }
+        func number() async -> ScrubNumberField? { await steady { self.seenNumber("scale.value") } }
+        _ = await until { !self.previewShown }
+
+        for what in ["a slider", "a number"] {
+            guard let v: NSView = what == "a slider" ? await slider() : await number() else { check("\(what) beside the blade", false, ""); continue }
+            let before = await steps(), was = await scale()
+            let at = await take(v, by: 21), value = (v as? NSControl)?.doubleValue
+            press(11, "b", [])
+            press(11, "b", [], up: true)
+            let took = await until { self.timeline.tool == .blade }
+            await pause(0.3)
+            let same = heldNow != nil && (v as? NSControl)?.doubleValue == value
+            post(key: 53)
+            let free = await until { self.heldNow == nil }, stays = timeline.tool == .blade
+            hand(.leftMouseUp, at, in: v)
+            await pause(0.4)
+            let n = await steps() - before, now = await scale()
+            window?.makeFirstResponder(nil)
+            post(key: 53)
+            let away = await until { self.timeline.tool == .select }, over = await until { !self.previewShown }
+            check("the blade taken up while \(what) is held: Escape gives that up first, then puts the blade away", took && same && free && stays && n == 0 && now == was && away && over,
+                  "blade \(took), as held \(same), given up \(free), blade still there \(stays), \(n) steps, blade away \(away), preview over \(over)")
+        }
+
+        guard let f = await number() else { return check("a number beside the blade", false, "") }
+        timeline.tool = .blade
+        // In the field, Escape is the text's.
+        let middle = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
+        hand(.leftMouseDown, middle, in: f)
+        hand(.leftMouseUp, middle, in: f)
+        let typed = await until { self.typing(in: f) != nil }
+        post(key: 53)
+        let left = await until { self.typing(in: f) == nil }
+        check("Escape while a number is typed leaves the blade", typed && left && timeline.tool == .blade, "typed \(typed), left \(left), \(timeline.tool)")
+
+        // Let go at once: the last value shows, and its picture goes when the player has it.
+        guard let s = await slider() else { return check("a slider beside the blade", false, "") }
+        var before = await steps()
+        hand(.leftMouseDown, knob(s), in: s)
+        let from = knob(s)
+        for d in [10, 20, 30] { hand(.leftMouseDragged, NSPoint(x: from.x + CGFloat(d), y: from.y), in: s) }
+        hand(.leftMouseUp, NSPoint(x: from.x + 30, y: from.y), in: s)
+        let set = await until { await self.steps() == before + 1 }, clear = await until { !self.previewShown && !covered() }
+        await pause(0.6)
+        check("a slider let go at once: one step, and nothing stays over the player", set && clear && !covered() && !previewShown, "set \(set), clear \(clear), covered \(covered())")
+
+        // And the mouse goes straight on to the timeline: the blade's frame is the last word.
+        guard let again = await slider() else { return check("the slider again", false, "") }
+        before = await steps()
+        let knobNow = knob(again)
+        hand(.leftMouseDown, knobNow, in: again)
+        for d in [10, 20] { hand(.leftMouseDragged, NSPoint(x: knobNow.x - CGFloat(d), y: knobNow.y), in: again) }
+        hand(.leftMouseUp, NSPoint(x: knobNow.x - 20, y: knobNow.y), in: again)
+        hover()
+        _ = await until { await self.steps() == before + 1 && covered() }
+        await pause(1.2)
+        var film: CGImage?
+        if let built = runtime.player.built { film = try? await FrameCapture.timelineFrame(built, at: far, maxWidth: 320) }
+        let blade = off(film)
+        leave()
+        let gone = await until { !self.previewShown && !covered() }
+        check("  and under the blade right after: its frame stays, and goes with the mouse", blade < 2 && gone, "off by \(blade), gone \(gone)")
+
+        // Crop mode has its own picture, which comes back.
+        playerView.overlay.mode = .crop
+        _ = await until { self.previewShown && covered() }
+        await pause(0.6)
+        let stage = playerView.stillImage
+        hover()
+        let took = await until { off(stage) > 2 }
+        leave()
+        let back = await until { off(stage) < 1 && self.previewShown }
+        await pause(0.6)
+        let holds = off(stage) < 1 && playerView.overlay.isCropping
+        check("the blade over the timeline in crop mode: the whole clip is back when the mouse leaves", took && back && holds, "the blade's frame \(took), back \(back), off by \(off(stage))")
+        runtime.player.play()
+        let plays = await until { self.runtime.player.isPlaying && !covered() && !self.previewShown && !self.playerView.overlay.isCropping }
+        await pause(0.3)
+        check("playing leaves crop mode with nothing over the film", plays && !covered(), "covered \(covered()), \(playerView.overlay.mode)")
+        runtime.player.pause()
+        _ = await until { !self.runtime.player.isPlaying }
+        _ = try await call("clip.setTransform", ["ids": ids, "scale": .number(1)])
+    }
+
     // MARK: the drawer
 
     private func testDrawer(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
@@ -355,10 +460,9 @@ extension MainWindowController {
                 guard let b = await steady({ self.clipPanel.controls[key] as? NSButton }), !editPlace.inspector.isHidden else { wrong.append("\(at): no open drawer"); continue }
                 b.scrollToVisible(b.bounds)
                 settle()
-                let place = scroll?.contentView.bounds.origin, p = NSPoint(x: b.bounds.midX, y: b.bounds.midY)
-                // A button waits for the release itself, and looks for it in the queue.
-                NSApp.postEvent(mouse(.leftMouseUp, p, in: b), atStart: false)
-                hand(.leftMouseDown, p, in: b)
+                let place = scroll?.contentView.bounds.origin
+                // The button itself is not in question, and its press fails while the app comes forward.
+                b.performClick(nil)
                 _ = await until { view.mode == mode && (mode == .mask || self.previewShown) }
                 settle()
                 if view.mode != mode { wrong.append("\(at): not on") }

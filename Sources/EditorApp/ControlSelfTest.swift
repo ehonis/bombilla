@@ -26,9 +26,22 @@ extension MainWindowController {
     /// Where the mouse is in the window: a control can be gone from it before the button is let go.
     private static var mouseAt = NSPoint.zero
 
+    /// Another app can come to the front while this runs. A window behind it keeps a press
+    /// for coming forward, and what is typed next would be taken for shortcuts.
+    func comeForward() {
+        guard let window, !window.isKeyWindow || !NSApp.isActive else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        let end = Date().addingTimeInterval(2)
+        while !window.isKeyWindow || !NSApp.isActive, Date() < end {
+            if let e = NSApp.nextEvent(matching: [.appKitDefined, .systemDefined], until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+        }
+    }
+
     /// Gives the window an event of the mouse, as the system does. Who gets it, and what a
     /// press does to the keyboard first, is the window's to say, and part of what is checked.
     func hand(_ type: NSEvent.EventType, _ p: NSPoint, in v: NSView, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1) {
+        if type == .leftMouseDown { comeForward() }
         if type == .leftMouseDown, v.enclosingScrollView != nil {
             v.scrollToVisible(v.bounds)
             window?.contentView?.layoutSubtreeIfNeeded()
@@ -109,8 +122,7 @@ extension MainWindowController {
         let t = main.start + Time(seconds: min(0.5, main.duration.seconds / 2)).snapped(to: .fps30)
         _ = try await call("player.seek", ["time": .number(t.seconds)])
         _ = await until { self.timeline.playhead == t }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        comeForward()
         try await testNumbers(main, ids, check)
         try await testControlKeys(main, ids, check)
         try await testCrop(main, ids, check)

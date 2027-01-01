@@ -1041,6 +1041,10 @@ window, or when the person allowed it.
   a frame of another clip. Trimming shows the clip alone, because there the frame
   sought is the clip's own. Nothing lies over the picture while the film runs: whatever was shown or
   on its way when it started is dropped.
+- The picture over the player is the last one asked for. A control that is let go ends only its own preview, so
+  the blade's frame stays when the mouse went straight on to the timeline (`endTimelineFrame` ends that one), and
+  crop mode's picture comes back after it. Escape first gives up what the mouse holds, then goes to what has the
+  keyboard, and only then puts the blade away.
 - ⌘B cuts the selected clips under the playhead, else the clip under it on the
   main track, and says why when it cuts nothing (`Blade.atPlayhead`).
 - **⌥ when a clip is picked up drags a copy, ⌥ pressed later means exactly
