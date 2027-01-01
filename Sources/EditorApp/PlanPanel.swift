@@ -305,8 +305,22 @@ final class PlanPanel: ControlPanel {
         panel.message = "A page with ticks that opens on a phone without a connection. Name it .txt for plain text."
         Task {
             guard await Sheets.run(panel, on: self.window, about: owner) == .OK, let url = panel.url else { return }
-            guard await owner?.callTool("plan.checklist", .object(["path": .string(url.path)])) != nil else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            if await writeChecklist(to: url, status: { owner?.show($0) }) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+        }
+    }
+
+    func writeChecklist(to url: URL, status: (String) -> Void) async -> Bool {
+        guard let owner else { return false }
+        status("Saving the shot list…")
+        do {
+            _ = try await owner.call("plan.checklist", ["path": .string(url.path)])
+            status("Shot list saved.")
+            return true
+        } catch {
+            status("Couldn’t save the shot list. Choose a folder you can write to.")
+            return false
         }
     }
 

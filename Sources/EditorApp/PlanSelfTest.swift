@@ -37,6 +37,14 @@ extension MainWindowController {
         check("cards without footage are missing in the window and for an agent", ok && !planStrip.isHidden, "\(planStrip.plan.summary)")
         guard let door = await plan().first else { return }
 
+        let list = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).txt")
+        defer { try? FileManager.default.removeItem(at: list) }
+        var messages: [String] = []
+        let saved = await planPanel.writeChecklist(to: list) { messages.append($0) }
+        check("The shot list says when it is saving and saved", saved && messages == ["Saving the shot list…", "Shot list saved."], "\(messages)")
+        let failed = await planPanel.writeChecklist(to: list.appendingPathComponent("list.txt")) { messages.append($0) }
+        check("A failed save suggests a writable folder", !failed && messages.last?.contains("folder you can write to") == true, "\(messages)")
+
         try await testBoard(door.id, check)
         planPanel.show(card: door.id)
         timeline.select([first.id])
