@@ -4,7 +4,11 @@ import EditorKit
 import MediaEngine
 
 /// Shows the full source, including what lies outside the marked take.
-final class PlanTake: NSView {
+final class PlanTake: NSView, KeepsKeysAfterClick, TakesKeys {
+    func takes(_ key: String) -> Bool {
+        if key == "escape" { return original != nil }
+        return cursor != nil && !offline && !asset.isImage && (key == "i" || key == "o")
+    }
     var preview: ((NSImage?) -> Void)?
     var mark: ((Double?, Double?) -> Void)?
     var locate: (() -> Void)?
@@ -144,6 +148,7 @@ final class PlanTake: NSView {
     }
 
     override func draw(_ dirty: NSRect) {
+        defer { FocusRing.draw(on: self) }
         let w = bounds.width, h: CGFloat = 56
         guard w > 1 else { return }
         Theme.stage.setFill()

@@ -64,6 +64,25 @@ extension MainWindowController {
                     return .object(["loop": p.loop.map { .object(["start": .number($0.start.seconds), "end": .number($0.end.seconds)]) } ?? .null])
                 }
             },
+            Tool("ui.addCard", .write, "Press Add card in Plan. For a shot with details, use plan_add.") { _, _ in
+                try await MainActor.run {
+                    guard w.value.keyCounts("ui.addCard") else { throw EditorError.invalid("Open a project and go to Plan first") }
+                    w.value.planPlace.addCard()
+                    return .object(["requested": .bool(true)])
+                }
+            },
+            Tool("ui.moveCard", .write, "Move the selected shot one place on the Plan board. For an exact position use plan_move.", [
+                Parameter("by", .integer, "-1 for left or 1 for right", required: true),
+            ]) { _, args in
+                let by = try args.int("by") ?? 0
+                return try await MainActor.run {
+                    guard [-1, 1].contains(by), w.value.keyCounts("ui.moveCard"), w.value.planPlace.board.canMove(by) else {
+                        throw EditorError.invalid("Select a shot on the Plan board that can move one place in this direction", parameter: "by")
+                    }
+                    w.value.planPlace.board.move(by)
+                    return .object(["requested": .bool(true)])
+                }
+            },
             Tool("ui.place", .manage, "Go to one of the places of the window: plan (the cards and your notes), footage (cards and folders to import from), edit (the timeline), color, or share (export, posts, accounts). The playhead and the selection stay. It can also show or hide Edit's side panes and size the window. Answers with what is on the screen then, `window` its real size included.", [
                 Parameter("place", .oneOf(PlaceName.allCases.map(\.rawValue)), "Place; default the one that is shown"),
                 Parameter("tab", .string, "Part of it. edit: Media, Words, Comments, Clip, Effects. color: Grade, Accent. share: Export, Post, Queue, Sent, Accounts"),
@@ -187,7 +206,7 @@ extension MainWindowController {
             } after: { posts, who in
                 await MainActor.run { for p in posts { Notices.posted(p, by: who) } }
             },
-            Tool("ui.comment", .manage, "Ask the person for a comment on the playhead or the marked range, as ⇧M does. To write one yourself use comment_add.") { _, _ in
+            Tool("ui.comment", .manage, "Ask the person for a comment on the playhead or the marked range, as Timeline › Comment does. To write one yourself use comment_add.") { _, _ in
                 await MainActor.run { DispatchQueue.main.async { w.value.askForComment() }; return .object(["asked": .bool(true)]) }
             },
             Tool("ui.editCode", .manage, "Open the window with a layer's source for the person to read and change.", [
@@ -219,6 +238,12 @@ extension MainWindowController {
                 }
                 try await Task.sleep(nanoseconds: 300_000_000)
                 return await MainActor.run { w.value.uiState() }
+            },
+            Tool("ui.menus", .read, "The app's menu bar: every menu's titles, real key equivalents, single-key hints and whether each item is enabled right now.") { _, _ in
+                await MainActor.run {
+                    let menus = (NSApp.delegate as? AppDelegate)?.menuSnapshot() ?? []
+                    return .object(["menus": .array(menus)])
+                }
             },
             Tool("ui.selfTest", .manage, "Work the app window like a person, on a scratch project made from the given video: clicks, drags and trims on the timeline, snapping, scrubbing, every shortcut (play, steps, jumps, split, delete to edge, delete, undo, redo), the color, effect and transform sliders and the Accent panel. Reports each check. The open project is closed first and opened again at the end.", [
                 Parameter("media", .string, "A video file to build the scratch project from", required: true),
@@ -312,7 +337,32 @@ extension MainWindowController {
               let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else {
             throw EditorError(.io, "the app has no window to draw")
         }
-        if let image = windowServerPicture(window) { return image }
+        if let image = windowServerPicture(window), let baseWin = window {
+            let overlays = ([baseWin.attachedSheet].compactMap { $0 } + (baseWin.childWindows ?? []))
+                .filter { $0.isVisible && !$0.isMiniaturized && $0.windowNumber != baseWin.windowNumber }
+            guard !overlays.isEmpty,
+                  let ctx = CGContext(
+                      data: nil,
+                      width: image.width,
+                      height: image.height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: 0,
+                      space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return image }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let scaleX = CGFloat(image.width) / max(1, baseWin.frame.width)
+            let scaleY = CGFloat(image.height) / max(1, baseWin.frame.height)
+            for child in overlays {
+                guard let childImage = windowServerPicture(child) else { continue }
+                let dx = (child.frame.minX - baseWin.frame.minX) * scaleX
+                let dy = (child.frame.minY - baseWin.frame.minY) * scaleY
+                let w = child.frame.width * scaleX
+                let h = child.frame.height * scaleY
+                ctx.draw(childImage, in: CGRect(x: dx, y: dy, width: w, height: h))
+            }
+            return ctx.makeImage() ?? image
+        }
         frameView.cacheDisplay(in: frameView.bounds, to: rep)
         if playerView.window != nil, let built = runtime.player.built, project != nil, built.duration > .zero,
            let frame = try? await FrameCapture.timelineFrame(built, at: runtime.player.currentTime, maxWidth: 1920),
@@ -374,6 +424,8 @@ extension MainWindowController {
             // The app's log says how far it came, should it not come back.
             FileHandle.standardError.write(Data("\(ok ? "ok" : "FAIL") \(name)\n".utf8))
         }
+        runtime.keymap.lend(.capcut)
+        defer { runtime.keymap.lend(nil) }
         let previous = await runtime.editor.session?.url, wasAt = (here, place.tab)
         go(to: .edit, tab: "Clip")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).bombilla")
@@ -850,10 +902,10 @@ extension MainWindowController {
             check("⌥-drag on the ruler marks a range", timeline.markedRange != nil, "\(String(describing: timeline.markedRange))")
             await key("delete", expect: { abs((await self.currentProject()?.duration.seconds ?? 0) - (d0 - 1)) < 2 * frame }, "delete the marked range")
 
-            // Menus run their tools and show the current keys.
+            // Menus run their tools and show real key equivalents from the live keymap.
             if let app = NSApp.delegate as? AppDelegate {
                 let split = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.split" }
-                check("menu titles show the bound key", split?.title.hasSuffix("⌘B") == true, split?.title ?? "")
+                check("menu titles show the bound key", split?.title == "Split at Playhead" && split?.keyEquivalent == "b" && split?.keyEquivalentModifierMask == .command, split?.title ?? "")
                 check("key glyphs", AppDelegate.glyphs("cmd+shift+z") == "⇧⌘Z" && AppDelegate.glyphs("shift+left") == "⇧←")
                 let n = await currentProject()?.markers.count ?? 0
                 if let m = app.entries.first(where: { ($0.representedObject as? AppDelegate.Entry)?.tool == "marker.add" }) { app.runEntry(m) }
@@ -1015,6 +1067,8 @@ extension MainWindowController {
             try await testLeaving(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testHeld(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testKeys(asset: EntityID(asset)) { check($0, $1, $2) }
+            go(to: .edit, tab: "Clip")
+            try await testMacCitizen { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a color
             // set in the page and its save button (by id) set the accent, and
@@ -1037,7 +1091,9 @@ extension MainWindowController {
         } catch {
             check("self-test ran to the end", false, "\(error)")
         }
+        if await runtime.editor.session != nil { await testClosing { check($0, $1, $2) } }
         _ = try? await call("project.close", [:])
+        await testNoProjectMenus { check($0, $1, $2) }
         try? FileManager.default.trashItem(at: dir, resultingItemURL: nil)
         if let previous { _ = try? await call("project.open", ["path": .string(previous.path)]) }
         go(to: wasAt.0, tab: wasAt.1.isEmpty ? nil : wasAt.1)

@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FoldingSection.settings = settings
         window = MainWindowController(runtime: runtime)
         NSApp.mainMenu = buildMenu()
+        refreshMenuKeys()
         window.showWindow(nil)
         NSApp.activate()
         startServer(settings)
@@ -61,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task { await window.followSessions() }
         Task { await window.followLayers() }
+        followKeymap()
         // A project opened from Finder, else the last one.
         if let asked = openAtLaunch {
             run("project.open", ["path": .string(asked)])
@@ -83,30 +85,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if runtime != nil { refreshMenuKeys() }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Closing windows never quits: agents go on working, and the Dock brings the editor back.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { window?.showWindow(nil) }
+        return true
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
-            for w in window.codeWindows.values {
-                guard await w.mayGo() else { return sender.reply(toApplicationShouldTerminate: false) }
-            }
-            if let posting, !posting.leave() {
-                showPost(nil)
-                let a = NSAlert()
-                a.messageText = "Your draft is not saved"
-                a.informativeText = (posting.trouble.map { $0 + ".\n\n" } ?? "").replacingOccurrences(of: "..", with: ".") + "Quit now and what you wrote since it was last saved is lost."
-                a.addButton(withTitle: "Keep Bombilla Open")
-                a.addButton(withTitle: "Quit").hasDestructiveAction = true
-                guard a.runModal() == .alertSecondButtonReturn else { return sender.reply(toApplicationShouldTerminate: false) }
-            }
-            if let posting, await posting.poster.isUploading {
-                let a = NSAlert()
-                a.messageText = "A post is still on its way"
-                a.informativeText = "Quit now and it stops. You can go on with it under Share."
-                a.addButton(withTitle: "Keep Bombilla Open")
-                a.addButton(withTitle: "Quit")
-                guard a.runModal() == .alertSecondButtonReturn else { return sender.reply(toApplicationShouldTerminate: false) }
-            }
+            guard await window.mayLeave(quitting: true) else { return sender.reply(toApplicationShouldTerminate: false) }
             window.keepMemory()
             try? await runtime.editor.closeProject()
             sender.reply(toApplicationShouldTerminate: true)
@@ -150,16 +139,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let type = UTType(filenameExtension: "bombilla") { panel.allowedContentTypes = [type] }
         let presets = runtime.editor.settings.current.projectPresets.keys.sorted()
         let popup = SoftPopUp(frame: .zero, pullsDown: false)
-        popup.addItems(withTitles: presets)
-        popup.selectItem(withTitle: "reel")
+        popup.fill(presets, choose: "reel")
         popup.sizeToFit()
         let label = NSTextField(labelWithString: "Preset:")
         let stack = NSStackView(views: [label, popup])
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         panel.accessoryView = stack
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let preset = popup.titleOfSelectedItem ?? "reel"
-        Task { await window.startFilm(at: url, preset: preset, in: place, files: files, card: card) }
+        Task {
+            guard await Sheets.run(panel, on: window.window) == .OK, let url = panel.url else { return }
+            await window.startFilm(at: url, preset: popup.chosen ?? "reel", in: place, files: files, card: card)
+        }
     }
 
     @objc func openProject(_ sender: Any?) {
@@ -168,90 +157,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.canChooseFiles = true
         panel.treatsFilePackagesAsDirectories = false
         panel.message = "Choose a .bombilla project"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        run("project.open", ["path": .string(url.path)])
+        Task {
+            guard await Sheets.run(panel, on: window.window) == .OK, let url = panel.url else { return }
+            run("project.open", ["path": .string(url.path)])
+        }
     }
 
-    @objc func closeProject(_ sender: Any?) { run("project.close") }
+    @objc func closeProject(_ sender: Any?) { window.leaveProject() }
 
     @objc func importMedia(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.movie, .audio, .video, .image]
         panel.message = "Files are used where they are, never copied. Footage goes to the end of the main track; pictures and sound go on a free track at the playhead. You can also drop files on the timeline or the picture."
-        guard panel.runModal() == .OK else { return }
-        let urls = panel.urls
-        Task { await window.importAndAppend(urls) }
+        Task {
+            guard await Sheets.run(panel, on: window.window, about: window) == .OK else { return }
+            await window.importAndAppend(panel.urls)
+        }
     }
 
     @objc func importFromCard(_ sender: Any?) { window.mediaPanel.fromCard() }
 
     /// File › Footage › Other Macs: where originals can stay and exports run.
     @objc func otherMacs(_ sender: Any?) {
-        let macs = runtime.editor.settings.current.macs, names = macs.keys.sorted()
-        let a = NSAlert()
-        a.messageText = "Other Macs"
-        a.informativeText = "A Mac that keeps the footage and can export the film. It needs Bombilla and Remote Login, and ssh to it must work without a password."
-        let which = SoftPopUp(frame: .zero, pullsDown: false), name = NSTextField(string: ""), ssh = NSTextField(string: ""), folders = NSTextField(string: "")
-        which.addItems(withTitles: ["New Mac"] + names)
-        (name.placeholderString, ssh.placeholderString, folders.placeholderString) = ("Studio", "studio or user@studio.local", "/Volumes/Footage, /Users/me/Movies")
-        let fill = PopupTarget {
-            let m = macs[which.titleOfSelectedItem ?? ""]
-            (name.stringValue, ssh.stringValue, folders.stringValue) = (m == nil ? "" : which.titleOfSelectedItem ?? "", m?.ssh ?? "", m?.footage.joined(separator: ", ") ?? "")
-        }
-        which.selectItem(at: names.isEmpty ? 0 : 1)
-        fill.changed()
-        (which.target, which.action) = (fill, #selector(PopupTarget.changed))
-        let grid = NSGridView(views: [[NSTextField(labelWithString: "Mac"), which], [NSTextField(labelWithString: "Name"), name],
-                                      [NSTextField(labelWithString: "ssh"), ssh], [NSTextField(labelWithString: "Footage in"), folders]])
-        grid.frame = NSRect(x: 0, y: 0, width: 380, height: 120)
-        name.widthAnchor.constraint(greaterThanOrEqualToConstant: 270).isActive = true
-        a.accessoryView = grid
-        a.addButton(withTitle: "Save and Check")
-        a.addButton(withTitle: "Cancel")
-        if !names.isEmpty { a.addButton(withTitle: "Forget") }
-        let answer = withExtendedLifetime(fill) { a.runModal() }
-        let old = which.indexOfSelectedItem > 0 ? which.titleOfSelectedItem : nil
-        if answer == .alertThirdButtonReturn, let old {
-            Task {
+        guard let host = Sheets.host(window.window) else { return }
+        let macs = runtime.editor.settings.current.macs
+        Task {
+            guard let outcome = await OtherMacsSheet.run(macs: macs, on: host) else { return }
+            switch outcome {
+            case .forget(let old):
                 await window.runTool("mac.remove", .object(["name": .string(old)]))
                 window.footagePlace.card.reload()
+            case .save(let old, let new, let sshHost, let folders):
+                var args: [String: JSONValue] = [
+                    "name": .string(new),
+                    "ssh": .string(sshHost),
+                    "footage": .array(folders.map { .string($0) }),
+                ]
+                if let old, let tool = macs[old]?.tool { args["tool"] = .string(tool) }
+                guard await window.callTool("mac.set", .object(args)) != nil else { return }
+                if let old, old != new { await window.runTool("mac.remove", .object(["name": .string(old)])) }
+                window.footagePlace.card.reload()
+                window.show("asking \(new)…")
+                if let r = await window.callTool("mac.check", .object(["name": .string(new)])) {
+                    window.show("\(new) answers: Bombilla \(r["version"]?.stringValue ?? ""), \(Int(r["freeGB"]?.doubleValue ?? 0)) GB free")
+                }
             }
-            return
-        }
-        guard answer == .alertFirstButtonReturn else { return }
-        let new = name.stringValue.trimmingCharacters(in: .whitespaces)
-        let list = folders.stringValue.split(separator: ",").map { JSONValue.string($0.trimmingCharacters(in: .whitespaces)) }
-        Task {
-            var args: [String: JSONValue] = ["name": .string(new), "ssh": .string(ssh.stringValue.trimmingCharacters(in: .whitespaces)), "footage": .array(list)]
-            if let old, let tool = macs[old]?.tool { args["tool"] = .string(tool) }
-            guard await window.callTool("mac.set", .object(args)) != nil else { return }
-            if let old, old != new { await window.runTool("mac.remove", .object(["name": .string(old)])) }
-            window.footagePlace.card.reload()
-            window.show("asking \(new)…")
-            if let r = await window.callTool("mac.check", .object(["name": .string(new)])) { window.show("\(new) answers: Bombilla \(r["version"]?.stringValue ?? ""), \(Int(r["freeGB"]?.doubleValue ?? 0)) GB free") }
         }
     }
 
     @objc func makePreviews(_ sender: Any?) { Task { await window.makePreviews() } }
 
-    private func folder(_ message: String, _ prompt: String) -> URL? {
+    private func folder(_ message: String, _ prompt: String) async -> URL? {
         let panel = NSOpenPanel()
         (panel.canChooseDirectories, panel.canChooseFiles, panel.canCreateDirectories) = (true, false, true)
         (panel.message, panel.prompt) = (message, prompt)
-        return panel.runModal() == .OK ? panel.url : nil
+        return await Sheets.run(panel, on: window.window, about: window) == .OK ? panel.url : nil
     }
 
     @objc func copyFootage(_ sender: Any?) {
         guard window.project != nil else { window.show("open or create a project first"); return }
-        guard let f = folder("Where to copy the footage the film uses. A folder of its own is best.", "Copy Here") else { return }
-        Task { await window.copyFootage(to: f) }
+        Task {
+            guard let f = await folder("Where to copy the footage the film uses. A folder of its own is best.", "Copy Here") else { return }
+            await window.copyFootage(to: f)
+        }
     }
 
     @objc func findFootage(_ sender: Any?) {
         guard window.project != nil else { window.show("open or create a project first"); return }
-        guard let f = folder("Where to look for files that moved. The folders in it are searched too.", "Look Here") else { return }
-        Task { await window.findFootage(in: f) }
+        Task {
+            guard let f = await folder("Where to look for files that moved. The folders in it are searched too.", "Look Here") else { return }
+            await window.findFootage(in: f)
+        }
     }
 
     /// File › Export: Share, where the film is made.
@@ -268,18 +245,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func cancelExport(_ sender: Any?) { window.cancelExport() }
 
-    /// File › Verify Exported File: export.verify on a file, result in an alert.
+    /// File › Verify Exported File: export.verify on a file, result in a sheet.
     @objc func verifyExport(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie]
         panel.message = "Choose an exported file to check against the project"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
+            guard await Sheets.run(panel, on: window.window, about: window) == .OK, let url = panel.url else { return }
             guard let r = await window.callTool("export.verify", .object(["path": .string(url.path)])) else { return }
             let a = NSAlert()
             a.messageText = "Exported file: \(url.lastPathComponent)"
             a.informativeText = String(Self.describe(r).prefix(1500))
-            a.runModal()
+            _ = await Sheets.run(a, on: window.window)
         }
     }
 
@@ -295,41 +272,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// File › Save Export Preset: a new preset from an existing one with a
     /// changed size, frame rate or bit rate.
     @objc func saveExportPreset(_ sender: Any?) {
-        let presets = runtime.editor.settings.current.exportPresets.keys.sorted()
-        guard !presets.isEmpty else { return }
-        let a = NSAlert()
-        a.messageText = "Save Export Preset"
-        a.informativeText = "Starts from the chosen preset; empty fields keep its values."
-        let from = SoftPopUp(frame: .zero, pullsDown: false)
-        from.addItems(withTitles: presets)
-        let name = NSTextField(string: ""), w = NSTextField(string: ""), h = NSTextField(string: ""), fps = NSTextField(string: ""), mbps = NSTextField(string: "")
-        name.placeholderString = "name"; w.placeholderString = "width"; h.placeholderString = "height"; fps.placeholderString = "fps"; mbps.placeholderString = "Mbps"
-        let grid = NSGridView(views: [[NSTextField(labelWithString: "From"), from], [NSTextField(labelWithString: "Name"), name],
-                                      [NSTextField(labelWithString: "Size"), NSStackView(views: [w, h])],
-                                      [NSTextField(labelWithString: "Frame rate"), fps], [NSTextField(labelWithString: "Video bit rate"), mbps]])
-        grid.frame = NSRect(x: 0, y: 0, width: 320, height: 150)
-        for f in [name, w, h, fps, mbps] { f.widthAnchor.constraint(greaterThanOrEqualToConstant: 70).isActive = true }
-        a.accessoryView = grid
-        a.addButton(withTitle: "Save")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn, !name.stringValue.isEmpty else { return }
-        var args: [String: JSONValue] = ["name": .string(name.stringValue), "from": .string(from.titleOfSelectedItem ?? presets[0])]
-        if let v = Int(w.stringValue) { args["width"] = .number(Double(v)) }
-        if let v = Int(h.stringValue) { args["height"] = .number(Double(v)) }
-        if let v = Int(fps.stringValue) { args["frameRate"] = .number(Double(v)) }
-        if let v = Double(mbps.stringValue) { args["videoBitrateMbps"] = .number(v) }
-        run("export.savePreset", args)
+        let presets = runtime.editor.settings.current.exportPresets
+        guard !presets.isEmpty, let host = Sheets.host(window.window) else { return }
+        let canvas = window.project?.settings
+        Task {
+            guard let result = await SaveExportPresetSheet.run(presets: presets, canvas: canvas, on: host) else { return }
+            var args: [String: JSONValue] = ["name": .string(result.name), "from": .string(result.from)]
+            if let v = result.width { args["width"] = .number(Double(v)) }
+            if let v = result.height { args["height"] = .number(Double(v)) }
+            if let v = result.frameRate { args["frameRate"] = .number(Double(v)) }
+            if let v = result.videoBitrateMbps { args["videoBitrateMbps"] = .number(v) }
+            await window.runTool("export.savePreset", .object(args))
+            window.sharePlace.form.refresh()
+        }
     }
 
     @objc func clearExportCache(_ sender: Any?) {
         Task {
             let info = await window.callTool("export.cacheInfo", .object([:]))
-            let a = NSAlert()
-            a.messageText = "Move cached export segments to the Trash?"
-            a.informativeText = "The next export renders everything again." + (info.map { "\n\n" + Self.describe($0).prefix(600) } ?? "")
-            a.addButton(withTitle: "Move to Trash")
-            a.addButton(withTitle: "Cancel")
-            guard a.runModal() == .alertFirstButtonReturn else { return }
+            let sizes = info?["projects"].flatMap { p -> [Double]? in
+                guard case .object(let all) = p else { return nil }
+                return all.values.compactMap { $0["megabytes"]?.doubleValue }
+            } ?? []
+            let more = sizes.isEmpty ? "" : " The cache holds \(CardView.size(sizes.reduce(0, +))) from \(sizes.count) project\(sizes.count == 1 ? "" : "s")."
+            guard await Sheets.sure("Move cached export segments to the Trash?", "The next export renders everything again." + more, "Move to Trash", on: window.window) else { return }
             run("export.clearCache")
         }
     }
@@ -409,21 +375,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// AppKit adds its own rows to Edit and Window after installation.
     private(set) var menuItems = Set<NSMenuItem>()
     private(set) var entries: [NSMenuItem] = []
+    /// Where the keys stand in each menu.
+    var tabStops: [ObjectIdentifier: CGFloat] = [:]
+    /// The items with a key of their own, and that key: the person's keymap may take it.
+    private(set) var fixedKeys: [(item: NSMenuItem, key: String, mods: NSEvent.ModifierFlags)] = []
+    private(set) weak var undoMenuItem: NSMenuItem?
+    private(set) weak var redoMenuItem: NSMenuItem?
 
     @objc func runEntry(_ sender: NSMenuItem) {
         guard let e = sender.representedObject as? Entry else { return }
+        guard window.takesCommands(whileTyping: e.tool == "ui.place"), window.keyCounts(e.tool) else { return }
         window.runBinding(tool: e.tool, args: e.args)
-    }
-
-    /// Puts the current key of each entry's binding into its title.
-    func refreshMenuKeys() {
-        let bindings = runtime.keymap.current.bindings
-        for item in entries {
-            guard let e = item.representedObject as? Entry else { continue }
-            let b = bindings.first { $0.tool == e.tool && ($0.args ?? .object([:])) == (e.args ?? .object([:])) }
-            item.title = b.map { "\(e.title)    \(Self.glyphs($0.key))" } ?? e.title
-        }
-        window?.showKeys()
     }
 
     /// "cmd+shift+z" → "⇧⌘Z".
@@ -473,6 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let main = NSMenu()
         entries = []
         menuItems.removeAll()
+        fixedKeys = []
         @discardableResult
         func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
             let m = NSMenu(title: title)
@@ -495,17 +458,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
             i.keyEquivalentModifierMask = key.isEmpty ? [] : mods
             i.target = target ?? self
+            if !key.isEmpty { fixedKeys.append((i, key, mods)) }
             return i
         }
         /// A standard item for the first responder (text fields get it first).
         func std(_ title: String, _ action: Selector, _ key: String, _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
             i.keyEquivalentModifierMask = mods
+            fixedKeys.append((i, key, mods))
             return i
         }
         func tool(_ title: String, _ name: String, _ args: [String: JSONValue]? = nil) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: #selector(runEntry(_:)), keyEquivalent: "")
             i.target = self
+            i.representedObject = Entry(title, name, args.map { .object($0) })
+            entries.append(i)
+            return i
+        }
+        /// A responder-chain item whose key equivalent still follows the live keymap.
+        func responderTool(_ title: String, _ action: Selector, _ name: String, _ args: [String: JSONValue]? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = nil
             i.representedObject = Entry(title, name, args.map { .object($0) })
             entries.append(i)
             return i
@@ -532,10 +505,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recentMenu = recentSub
         menu("File", [
             item("New Project…", #selector(newProject(_:)), "n"),
+            tool("New Card", "ui.addCard"),
+            tool("Move Card Left", "ui.moveCard", ["by": .number(-1)]),
+            tool("Move Card Right", "ui.moveCard", ["by": .number(1)]),
             item("Open Project…", #selector(openProject(_:)), "o"),
             recent,
             .separator(),
+            std("Close", #selector(NSWindow.performClose(_:)), "w"),
             item("Close Project", #selector(closeProject(_:)), "w", [.command, .shift]),
+            item("Reveal Project in Finder", #selector(revealProject(_:)), "r", [.command, .shift]),
             item("Project Settings…", #selector(projectSettings(_:)), ";", [.command, .option]),
             .separator(),
             item("Import Media…", #selector(importMedia(_:)), "i"),
@@ -559,18 +537,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ]),
         ])
 
+        let undoItem = responderTool("Undo", #selector(MainWindowController.undo(_:)), "history.undo", ["whole": .bool(true)])
+        let redoItem = responderTool("Redo", #selector(MainWindowController.redo(_:)), "history.redo", ["whole": .bool(true)])
+        undoMenuItem = undoItem
+        redoMenuItem = redoItem
         menu("Edit", [
-            tool("Undo", "history.undo", ["whole": .bool(true)]),
-            tool("Redo", "history.redo", ["whole": .bool(true)]),
-            item("History…", #selector(showHistory(_:)), "y"),
+            undoItem,
+            redoItem,
+            item("History…", #selector(showHistory(_:)), "y", [.command, .shift]),
             .separator(),
             std("Cut", #selector(NSText.cut(_:)), "x"),
-            std("Copy", #selector(NSText.copy(_:)), "c"),
-            std("Paste", #selector(NSText.paste(_:)), "v"),
+            responderTool("Copy", #selector(NSText.copy(_:)), "ui.copy"),
+            responderTool("Paste", #selector(NSText.paste(_:)), "ui.paste"),
             tool("Duplicate", "ui.duplicate"),
-            tool("Delete", "clip.remove", ["ids": sel]),
+            responderTool("Delete", #selector(NSText.delete(_:)), "clip.remove", ["ids": sel]),
             .separator(),
-            std("Select All", #selector(NSText.selectAll(_:)), "a"),
+            responderTool("Select All", #selector(NSText.selectAll(_:)), "ui.select", ["ids": .string("$all")]),
             tool("Deselect All", "ui.select", ["ids": .array([])]),
         ])
 
@@ -652,7 +634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Zoom to Fit", "ui.zoom", ["to": .string("fit")]),
             .separator(),
         ]
-        for (i, t) in MainWindowController.tabLabels.enumerated() {
+        for (i, t) in MainWindowController.tabLabels.enumerated() where !["Plan", "Color"].contains(t) {
             let m = item("\(t)", #selector(showTab(_:)), String(i + 1), [.command, .option])
             m.representedObject = t
             view.append(m)
@@ -681,7 +663,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Copy MCP Address", #selector(copyConnection(_:))),
         ])
         NSApp.helpMenu = help
-        refreshMenuKeys()
         return main
     }
 }

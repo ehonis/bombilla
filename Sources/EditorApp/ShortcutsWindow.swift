@@ -37,7 +37,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         filter.delegate = self
         let change = SoftButton(title: "Change Keys…", target: self, action: #selector(changeKeys))
         change.bezelStyle = .rounded
-        let note = NSTextField(labelWithString: "Timeline keys work when no text field is being edited.")
+        let note = NSTextField(labelWithString: "Keys act on the film while the editor is in front and you are not typing.")
         note.textColor = Theme.quiet
         note.font = .systemFont(ofSize: 11)
         let bar = NSStackView(views: [note, NSView(), change])
@@ -47,7 +47,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
         for v in [filter, scroll, bar] as [NSView] { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true }
         w.contentView = stack
-        w.center()
+        WindowState.attach(w, name: "Shortcuts", directory: app.runtime.editor.settings.directory)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -74,6 +74,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     static func group(_ tool: String) -> String {
         if ["ui.landing", "ui.snap", "ui.tool", "ui.split", "ui.mark"].contains(tool) { return "Timeline" }
         if ["ui.copy", "ui.paste", "ui.duplicate", "ui.nudge"].contains(tool) { return "Clips" }
+        if tool == "ui.addCard" || tool == "ui.moveCard" { return "Plan" }
         if tool == "ui.place" { return "Places" }
         return switch tool.split(separator: ".").first.map(String.init) ?? "" {
         case "player": "Playback"
@@ -97,24 +98,29 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     func reload() {
         guard let app else { return }
         let order = ["Places", "Playback", "Timeline", "Clips", "Selection", "Edit"]
-        var out = app.runtime.keymap.current.bindings.map { b in
+        var out = app.runtime.keymap.current.working.map { b in
             (group: Self.group(b.tool), key: AppDelegate.glyphs(b.key), action: Self.describe(b, entries: app.entries))
         }
         // By name, and the places in the order of the rail, which is that of their keys.
         func rank(_ r: (group: String, key: String, action: String)) -> (Int, String) { (order.firstIndex(of: r.group) ?? 9, r.group == "Places" ? r.key : r.action) }
         out.sort { rank($0) < rank($1) }
-        // Keys of the menus themselves.
+        let boundItems = Set(app.entries.map(ObjectIdentifier.init))
         var menuKeys: [(String, String, String)] = []
-        for top in NSApp.mainMenu?.items ?? [] {
-            for i in top.submenu?.items ?? [] where !i.keyEquivalent.isEmpty {
-                var mods = ""
-                let m = i.keyEquivalentModifierMask
-                if m.contains(.control) { mods += "⌃" }
-                if m.contains(.option) { mods += "⌥" }
-                if m.contains(.shift) || i.keyEquivalent != i.keyEquivalent.lowercased() { mods += "⇧" }
-                if m.contains(.command) { mods += "⌘" }
-                menuKeys.append(("Menus", mods + i.keyEquivalent.uppercased(), "\(top.title) › \(i.title)"))
+        func collectMenuKeys(_ menu: NSMenu, prefix: String) {
+            for i in menu.items {
+                // macOS adds items of its own, some of them hidden twins.
+                if i.isHidden { continue }
+                if let sub = i.submenu {
+                    collectMenuKeys(sub, prefix: "\(prefix) › \(i.title)")
+                    continue
+                }
+                guard !boundItems.contains(ObjectIdentifier(i)),
+                      let glyphs = KeyChord.glyphs(of: i) else { continue }
+                menuKeys.append(("Menus", glyphs, "\(prefix) › \(i.title)"))
             }
+        }
+        for top in NSApp.mainMenu?.items ?? [] {
+            if let sub = top.submenu { collectMenuKeys(sub, prefix: top.title) }
         }
         rows = out + Self.mouse + menuKeys.map { (group: $0.0, key: $0.1, action: $0.2) }
         applyFilter()

@@ -86,11 +86,21 @@ import Testing
         func marks(_ k: Keymap) -> [String] { k.bindings.filter { $0.tool == "ui.mark" }.map(\.key) }
         try Data(#"{"name":"mine","knowsPlaces":true,"knowsPlayback":true,"bindings":[{"key":"o","tool":"player.toggle"}]}"#.utf8).write(to: dir.appendingPathComponent("keymap.json"))
         let store = KeymapStore(settings: settings)
-        #expect(marks(store.current) == ["i", "alt+x"] && store.current.bindings.count == 3)
+        #expect(marks(store.current) == ["i", "alt+x"])
+        let cards = store.current.bindings.filter { $0.tool == "ui.addCard" || $0.tool == "ui.moveCard" }
+        #expect(cards.map(\.key) == ["cmd+n", "alt+cmd+left", "alt+cmd+right"])
+        #expect(store.current.bindings.count == 6)
+        #expect(store.current.binding(key: "o")?.tool == "player.toggle")
         var k = store.current
-        k.bindings.removeAll { $0.tool == "ui.mark" }
+        k.bindings.removeAll { $0.tool == "ui.mark" || cards.contains($0) }
         try store.save(k)
-        #expect(marks(KeymapStore(settings: settings).current).isEmpty)
+        let reopened = KeymapStore(settings: settings).current
+        #expect(marks(reopened).isEmpty)
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? [String: Any]
+        for flag in ["knowsPlaces", "knowsMarks", "knowsPlayback", "knowsCards"] {
+            #expect(saved?[flag] as? Bool == true)
+        }
+        #expect(reopened.bindings == [.init("o", "player.toggle")])
     }
 
     @Test func oldKeysGetPlaybackOnlyWhereFreeAndOnlyOnce() throws {

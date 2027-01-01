@@ -17,7 +17,6 @@ final class PlanPlace: Place {
     private let add = SoftButton(title: "Add card", target: nil, action: nil)
     private let list = SoftButton(title: "Shot list for your phone…", target: nil, action: nil)
     private unowned let owner: MainWindowController
-    private var keys: Any?
 
     init(_ owner: MainWindowController) {
         self.owner = owner
@@ -35,7 +34,6 @@ final class PlanPlace: Place {
         add.look = .main
         add.target = self
         add.action = #selector(addCard)
-        add.toolTip = "Add a shot after this one (⌘N)"
         list.target = self
         list.action = #selector(checklist)
         list.toolTip = "Save a copy of the checklist as a web page or plain text"
@@ -92,25 +90,15 @@ final class PlanPlace: Place {
     func willShow() {
         notes.reload()
         update()
-        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            let key = MainWindowController.keyString(e), number = e.windowNumber
-            let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, number == self.view.window?.windowNumber, self.owner.window?.attachedSheet == nil, self.owner.project != nil else { return false }
-                if key == "cmd+n" { self.addCard(); return true }
-                if key == "escape", self.board.drag != nil { self.board.cancel(); return true }
-                if !(self.view.window?.firstResponder is NSText), key == "alt+cmd+left" || key == "alt+cmd+right" {
-                    self.board.move(key.hasSuffix("left") ? -1 : 1)
-                    return true
-                }
-                return false
-            }
-            return handled ? nil : e
-        }
     }
 
-    func didHide() {
-        board.cancel()
-        if let keys { NSEvent.removeMonitor(keys); self.keys = nil }
+    func didHide() { board.cancel() }
+
+    func refreshTooltips(_ app: AppDelegate) {
+        add.toolTip = app.tooltip("Add a shot after this one", tool: "ui.addCard")
+        start.new.toolTip = app.tooltip("Add card", tool: "ui.addCard")
+        let keys = [-1.0, 1.0].compactMap { app.glyphs(tool: "ui.moveCard", args: .object(["by": .number($0)])) }
+        board.toolTip = "Drag to move a shot" + (keys.isEmpty ? "" : ", or use " + keys.joined(separator: " and ")) + ". The photo symbol marks a reference picture."
     }
 
     func resized() { board.fit(); board.revealSelection() }

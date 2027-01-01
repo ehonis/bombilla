@@ -4,7 +4,7 @@
 /// store the files first.
 public struct PutLayer: EditorCommand {
     public static let name = "layer.put"
-    public static let spec = CommandSpec("Replace what a layer is made of.", exposedAsTool: false)
+    public static let spec = CommandSpec(short: "update code layer", badge: "Layer", "Replace what a layer is made of.", exposedAsTool: false)
 
     public var id: EntityID
     public var layer: CodeLayer
@@ -39,7 +39,7 @@ public struct PutLayer: EditorCommand {
 
 public struct SetLayerParams: EditorCommand {
     public static let name = "layer.setParams"
-    public static let spec = CommandSpec("Set controls of a layer: text, numbers, colors, times, choices and files. Only this layer renders again.", [
+    public static let spec = CommandSpec(short: "adjust layer", badge: "Layer", "Set controls of a layer: text, numbers, colors, times, choices and files. Only this layer renders again.", [
         Parameter("id", .id, "Layer id", required: true),
         Parameter("values", .object, "New values by control name, for example {\"headline\": \"Hello\", \"size\": 120}", required: true),
     ])
@@ -66,7 +66,7 @@ public struct SetLayerParams: EditorCommand {
 
 public struct LinkLayerParam: EditorCommand {
     public static let name = "layer.linkParam"
-    public static let spec = CommandSpec("Make a time control of a layer follow a marker, so what happens at that time stays on the marker when it or the clip moves. Omit marker to let go; the time stays where it is.", [
+    public static let spec = CommandSpec(short: "link layer control", badge: "Layer", "Make a time control of a layer follow a marker, so what happens at that time stays on the marker when it or the clip moves. Omit marker to let go; the time stays where it is.", [
         Parameter("id", .id, "Layer id", required: true),
         Parameter("param", .string, "Name of a time control", required: true),
         Parameter("marker", .id, "Marker id"),
@@ -94,7 +94,7 @@ public struct LinkLayerParam: EditorCommand {
 
 public struct SetMarker: EditorCommand {
     public static let name = "marker.set"
-    public static let spec = CommandSpec("Move or rename a marker. Clips anchored to it move with it, and layer times that follow it change with it, so a sound and the animation it belongs to stay together.", [
+    public static let spec = CommandSpec(short: "update marker", badge: "Marker", "Move or rename a marker. Clips anchored to it move with it, and layer times that follow it change with it, so a sound and the animation it belongs to stay together.", [
         Parameter("id", .id, "Marker id", required: true),
         Parameter("time", .seconds, "New timeline time"),
         Parameter("name", .string, "New text"),
@@ -143,7 +143,7 @@ public struct SetMarker: EditorCommand {
 
 public struct SetClipAnchor: EditorCommand {
     public static let name = "clip.setAnchor"
-    public static let spec = CommandSpec("Anchor clips to a marker: when the marker moves, they move with it. Omit marker to let them go.", [
+    public static let spec = CommandSpec(short: "anchor clip", badge: "Anchor", "Anchor clips to a marker: when the marker moves, they move with it. Omit marker to let them go.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("marker", .id, "Marker id"),
     ])
@@ -167,7 +167,7 @@ public struct SetClipAnchor: EditorCommand {
 
 public struct SetClipMask: EditorCommand {
     public static let name = "clip.setMask"
-    public static let spec = CommandSpec("Show only part of clips' pictures through a shape on the canvas. Omitted values stay as they are; the first mask of a clip starts as the whole canvas.", [
+    public static let spec = CommandSpec(short: "edit mask", badge: "Mask", "Show only part of clips' pictures through a shape on the canvas. Omitted values stay as they are; the first mask of a clip starts as the whole canvas.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("shape", .oneOf(Mask.Shape.allCases.map(\.rawValue)), "rectangle or ellipse"),
         Parameter("x", .number, "Center across the canvas, 0 to 1"),
@@ -219,7 +219,7 @@ public struct SetClipMask: EditorCommand {
 
 public struct SetMediaCredit: EditorCommand {
     public static let name = "media.setCredit"
-    public static let spec = CommandSpec("Write down where a music track, sound or stock clip came from and its license. Omitted values stay; an empty text clears one.", [
+    public static let spec = CommandSpec(short: "update credit", badge: "Credit", "Write down where a music track, sound or stock clip came from and its license. Omitted values stay; an empty text clears one.", [
         Parameter("id", .id, "Media asset id", required: true),
         Parameter("title", .string, "Title of the work"),
         Parameter("author", .string, "Who made it"),
@@ -257,7 +257,7 @@ public struct SetMediaCredit: EditorCommand {
 
 public struct AddVersion: EditorCommand {
     public static let name = "version.add"
-    public static let spec = CommandSpec("Make another version of the edit (A, B, C...) and go on in it. It starts as a copy; timeline, markers, looks, canvas and layer settings are its own, imported files are shared. Nothing is rendered or copied on disk.", [
+    public static let spec = CommandSpec(short: "add version", badge: "Version", "Make another version of the edit (A, B, C...) and go on in it. It starts as a copy; timeline, markers, looks, canvas and layer settings are its own, imported files are shared. Nothing is rendered or copied on disk.", [
         Parameter("name", .string, "Name; default the next letter"),
         Parameter("id", .id, "Id for the new version; one is made if omitted"),
     ])
@@ -293,7 +293,7 @@ public struct AddVersion: EditorCommand {
 
 public struct SwitchVersion: EditorCommand {
     public static let name = "version.switch"
-    public static let spec = CommandSpec("Go to another version of the edit. The one left stays as it is.", [
+    public static let spec = CommandSpec(short: "switch version", badge: "Version", "Go to another version of the edit. The one left stays as it is.", [
         Parameter("id", .id, "Version id", required: true),
     ])
 
@@ -312,7 +312,7 @@ public struct SwitchVersion: EditorCommand {
 
 public struct RenameVersion: EditorCommand {
     public static let name = "version.rename"
-    public static let spec = CommandSpec("Rename a version.", [
+    public static let spec = CommandSpec(short: "rename version", badge: "Version", "Rename a version.", [
         Parameter("id", .id, "Version id", required: true),
         Parameter("name", .string, "New name", required: true),
     ])
@@ -334,7 +334,7 @@ public struct RenameVersion: EditorCommand {
 
 public struct RemoveVersion: EditorCommand {
     public static let name = "version.remove"
-    public static let spec = CommandSpec("Remove a version other than the one being edited.", [
+    public static let spec = CommandSpec(short: "remove version", badge: "Version", "Remove a version other than the one being edited.", [
         Parameter("id", .id, "Version id", required: true),
     ])
 

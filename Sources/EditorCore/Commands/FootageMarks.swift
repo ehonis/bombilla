@@ -2,7 +2,7 @@
 /// them, so changing the marks later leaves the cut alone.
 public struct MarkMedia: EditorCommand {
     public static let name = "media.mark"
-    public static let spec = CommandSpec("Choose the range used when placing a file from Footage or the library. Omit both ends to clear the marks.", [
+    public static let spec = CommandSpec(short: "mark footage", badge: "Mark", "Choose the range used when placing a file from Footage or the library. Omit both ends to clear the marks.", [
         Parameter("id", .id, "Media asset id", required: true),
         Parameter("from", .seconds, "In point in file time, default 0"),
         Parameter("to", .seconds, "Out point in file time, default the end"),

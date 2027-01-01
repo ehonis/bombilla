@@ -122,7 +122,7 @@ final class AgentPresenceView: NSView {
         NSRect(x: header, y: 0, width: max(0, bounds.width - header), height: bounds.height).clip()
         for r in p.rings {
             let ring = NSBezierPath(roundedRect: r.rect.insetBy(dx: 1, dy: 1), xRadius: max(0, r.radius - 1), yRadius: max(0, r.radius - 1))
-            ring.lineWidth = 2
+            ring.lineWidth = Accessibility.increaseContrast ? 3 : 2
             Theme.agent.withAlphaComponent(r.alpha).setStroke()
             ring.stroke()
         }
@@ -149,7 +149,7 @@ final class AgentPresenceView: NSView {
             shaft.move(to: NSPoint(x: center, y: tip))
             shaft.line(to: NSPoint(x: x, y: top + 26))
             shaft.line(to: NSPoint(x: x, y: bounds.maxY))
-            shaft.lineWidth = 2
+            shaft.lineWidth = Accessibility.increaseContrast ? 3 : 2
             shaft.stroke()
         }
         let head = NSBezierPath()
@@ -174,7 +174,7 @@ final class AgentPresenceView: NSView {
         Theme.pane.withAlphaComponent(a).setFill()
         rect.insetBy(dx: -6, dy: -4).fill()
         Theme.agent.withAlphaComponent(a).setStroke()
-        box.lineWidth = 1
+        box.lineWidth = Accessibility.increaseContrast ? 2 : 1
         box.stroke()
         guard let c = Theme.symbol(s == .left ? "chevron.left" : "chevron.right", 10, Theme.agent, .bold) else { return }
         let at = NSRect(x: (rect.midX - c.size.width / 2).rounded(), y: (rect.midY - c.size.height / 2).rounded(), width: c.size.width, height: c.size.height)

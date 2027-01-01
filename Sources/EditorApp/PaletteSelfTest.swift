@@ -5,6 +5,9 @@ import EditorKit
 extension MainWindowController {
     func testPalette(_ check: (String, Bool, String) -> Void) async throws {
         go(to: .edit)
+        _ = await front(window)
+        let saved = clipboard
+        defer { clipboard = saved }
         timeline.select([])
         let before = timeline.pixelsPerSecond, history = paletteHistory
         defer {
@@ -20,12 +23,22 @@ extension MainWindowController {
         var keys = runtime.keymap.current
         let excluded = ["Post.send", "post_send", "UI_key", "ui.perfTest", "ui.dragTest", "ui.footageTest"]
         for (i, tool) in excluded.enumerated() { keys.bindings.append(.init("ctrl+alt+\(i)", tool)) }
-        let commands = paletteChoices(undo: false, redo: false, keymap: keys).filter {
+        let commands = paletteChoices(keymap: keys).filter {
             !$0.group.hasPrefix("Clip · ") && $0.group != "Marker" && $0.group != "Recent film"
         }
         let names = commands.map { $0.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…")) }
         check("each palette command appears once", Set(names).count == names.count, "")
         check("no post, test or key forwarding in the palette", commands.allSatisfy { !excluded.contains($0.title) }, "")
+        if let app = NSApp.delegate as? AppDelegate {
+            let missing = app.menuItems.compactMap { item -> String? in
+                guard !item.isHidden, item.submenu == nil, !item.isSeparatorItem, let action = item.action,
+                      action != #selector(AppDelegate.showPalette(_:)) else { return nil }
+                let title = app.menuWords(item).title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+                return names.contains(title) ? nil : title
+            }
+            check("the palette lists every menu command", missing.isEmpty && !names.isEmpty, missing.joined(separator: ", "))
+        }
+        check("the palette shows single-key menu hints", commands.contains { $0.title == "Play forward" && $0.key == "L" }, "")
         topRow.search.performClick(nil)
         check("Search opens the palette from the window", await until { self.palette?.ready == true }, "")
         palette?.dismiss()
@@ -34,7 +47,24 @@ extension MainWindowController {
         let count = project?.tracks.flatMap(\.clips).count ?? 0
         let selected = await until { self.palette == nil && self.timeline.selection.count == count }
         check("Select All picks the clips from the palette", all && count > 0 && selected, "")
+        clipboard = nil
+        let copy = await find("copy")
+        let prior = await revisionNow()
+        press(2, "d", .command)
+        press(6, "z", .command)
+        press(36, "\r", [])
+        let copied = await until { self.palette == nil && self.copiedClips.count == count }
+        check("the palette runs Copy on the selected clips", copy && copied && count > 0, "copied \(copiedClips.count)")
+        let unchanged = await revisionNow() == prior
+        check("⌘D and ⌘Z behind the palette leave the film alone", selected && copied && unchanged, "")
         timeline.select([])
+        _ = try await call("marker.add", ["time": .number(1), "name": .string("Palette marker")])
+        let added = await until { self.project?.markers.contains { $0.name == "Palette marker" } == true && self.canUndo }
+        let undo = await find("undo")
+        let named = palette?.matches.first?.title == undoMenuTitle && palette?.matches.first?.why == nil
+        press(36, "\r", [])
+        let gone = await until { self.palette == nil && self.project?.markers.contains { $0.name == "Palette marker" } == false }
+        check("the palette runs the named Undo on the film", added && undo && named && gone, "")
         let found = await find("zoom in")
         check("⌘K finds a menu command with its key", found && palette?.matches.first?.key == "⌘=", palette?.field.stringValue ?? "closed")
         press(36, "\r", [])
@@ -44,6 +74,10 @@ extension MainWindowController {
         press(36, "\r", [])
         try await Task.sleep(for: .milliseconds(100))
         check("a refused command stays open with a reason", refused && palette?.matches.first?.why != nil && revision == rev, "")
+        let row = palette?.allSubviews.compactMap { $0 as? PaletteRow }.first { !$0.isHidden }
+        if let row { await Hands.click(row) }
+        check("clicking a refused command keeps the query focused", row != nil && palette?.field.currentEditor() != nil
+              && palette?.field.currentEditor() === window?.firstResponder, "")
         press(53, "\u{1b}", [])
         check("Escape closes the palette", await until { self.palette == nil }, "")
         let typed = await find("jkl")
@@ -70,10 +104,17 @@ extension MainWindowController {
             go(to: place)
             check("Welcome in " + place.title, !welcome.isHidden && welcome.new.window === window, "")
         }
-        let commands = paletteChoices(undo: false, redo: false)
+        let commands = paletteChoices()
         window?.makeFirstResponder(welcome.new)
         press(48, "\t", [])
         check("Tab reaches the other starts", await until { self.window?.firstResponder === self.welcome.plan }, "")
+        window?.makeFirstResponder(welcome.open)
+        press(48, "\t", [])
+        func outsideWelcome() -> Bool {
+            guard let view = self.window?.firstResponder as? NSView else { return false }
+            return !view.isDescendant(of: self.welcome)
+        }
+        check("Tab leaves the last Welcome button for the window", await until { outsideWelcome() }, String(describing: window?.firstResponder))
         window?.makeFirstResponder(nil)
         for name in ["Accounts…", "Agent Notes", "Save Frame…"] {
             check(name + " needs a project", commands.first { $0.title == name }?.why == "Open a project first", "")
@@ -96,6 +137,8 @@ extension MainWindowController {
         window?.makeFirstResponder(welcome.new)
         press(48, "\t", .shift)
         check("Shift-Tab reaches a recent film", await until { self.window?.firstResponder is WelcomeFilm }, "")
+        press(48, "\t", .shift)
+        check("Shift-Tab leaves the first recent film for the window", await until { outsideWelcome() }, String(describing: window?.firstResponder))
         window?.makeFirstResponder(nil)
         let foreign = url.deletingLastPathComponent().appendingPathComponent("other-\(UUID().uuidString).bombilla")
         let content = Data("unrelated file".utf8)

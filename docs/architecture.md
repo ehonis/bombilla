@@ -1143,9 +1143,14 @@ window, or when the person allowed it.
   the timeline: a copy of the project is changed and shown, letting go sends
   the same change as a tool. A click selects the smallest clip under it. A shot
   that fills the picture is resized by its corners but not moved by a drag.
-- Menus follow the macOS layout: the app, File, Edit, Clip, Timeline,
+- Menus follow the macOS layout: the app, File, Edit, Insert, Clip, Timeline,
   Playback, View, Window, Help. Help › Keyboard Shortcuts (⌘/) lists every
-  key from the current keymap and the menus.
+  key from the current keymap and the menus. `⌘W` closes the front window; on
+  the editor it closes the project and leaves Welcome, as `⇧⌘W` does, and the
+  app stays open without a window. While an export, an import, a copy or a post
+  is running, closing and quitting ask first (`Leaving.swift`), and work that
+  is stopped takes its temporary files with it. `⇧⌘R` reveals the project in Finder, and `⇧⌘Y`
+  opens History.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and
@@ -1157,9 +1162,57 @@ window, or when the person allowed it.
   second (a 60 fps frame 100 px wide) to 0.02 px a second (hours on one
   screen); times show hours from an hour on. Sound shows as CapCut-style
   bars: across sound clips, along the bottom of picture clips.
-- Every menu item and key runs a tool from the same catalog agents use. A
-  menu item runs its tool directly (not through a key), and its title shows
-  the key bound to that tool and those arguments in the current keymap.
+- Every menu item and key runs a tool from the same catalog agents use. Menu
+  items whose live keymap binding uses ⌘, ⌃ or ⌥ carry real AppKit key
+  equivalents (single-key bindings such as Q and M show as right-aligned hints),
+  and Undo, Redo, Cut, Copy, Paste, Delete and Select All route through the
+  responder chain so ⌘Z undoes typing inside text fields and project edits
+  everywhere else. Commands that change the project count only while the editor
+  is in front with no sheet or popover on it and nobody typing. Menus, keys
+  and `runEntry` ask `takesCommands` and the current place's `keyCounts`.
+  In Plan, ⌘N adds a card and ⌥⌘← or ⌥⌘→ moves one. Elsewhere ⌘N opens
+  New Project. The person's own bindings take precedence. `NSMenuItemValidation`
+  disables items that cannot act, by rules read from the project (`MenuRules.swift`):
+  trying each command on a copy took 72 ms to open Edit with 500 clips selected.
+  A test holds every rule to what its command does on random projects.
+  Undo and Redo name what they undo (`HistoryWords`, shared with History),
+  including agent runs (`Undo Claude: grade footage`). Each command spec
+  supplies its action phrase and the small label beside the agent's playhead.
+  Tooltips resolve
+  shortcuts from the live keymap through one helper, and keymap changes over
+  MCP refresh menus and tooltips immediately.
+- Project questions and open/save panels attach as window-scoped sheets
+  (`Sheets.swift`); track, marker and version renames happen in place, comments
+  open in a small popover at the playhead, and Save Export Preset / Other Macs
+  use styled form sheets. Only a failed start, and quitting with a sheet already
+  up, are app-modal. An answer about a project counts only while that project is
+  open (`about:`), and Return never confirms losing something (`Sheets.sure`).
+  Escape closes each of them from any field (`Sheets.escaping`), as a text field
+  keeps the key from the Cancel button.
+  An unsent comment is kept for its moment until it is sent or emptied.
+- **Clicking a control leaves playback keys with the film.** In places with
+  a player, Space plays and arrows step. Text, lists, the picture, the footage
+  grid and the plan board and take strip keep their own keys after a click
+  (`KeepsKeysAfterClick` in `EditorWindow`). Tab
+  goes to controls, a 2 pt amber ring shows the item, and Escape goes back. A
+  control names the keys it uses (`TakesKeys`); every other key is the
+  timeline's. A held key is like a drag: one change when it comes up. A click
+  on anything but text first sets the value being typed, and the panels wait for
+  its release before they are built again, so the pressed button stays.
+- **A value goes to the clip it was set on.** A control reads its clips and look
+  when it is used, never in the task that runs the command, and a panel ends a
+  held key or typing (`PanelFocus.settle` and `TrackSlider.settleNow`) before
+  it turns to other clips. A drag in progress is cancelled when the selection changes.
+- VoiceOver exposes
+  timeline tracks and heights, lock, mute, solo and hide checkboxes, clips
+  and marks (`TimelineView+Accessibility.swift`), footage tiles and their marks,
+  the Plan board and strip, and toast announcements. Reduce Motion and Increase
+  Contrast are honored through
+  `Accessibility.swift`.
+- Secondary windows remember their frames in `window-frames.json` inside the
+  active settings folder (`WindowState.swift`, never touching the installed
+  app's saved state under `BOMBILLA_HOME`) and set `.fullScreenAuxiliary` so
+  they can sit beside a full-screen editor.
 - **Two colors, for the two who edit** (`Theme.swift`). Amber is the person:
   the playhead, play, what is selected, a value that was moved, their comments,
   a shot still to film. Sky is the agent: its clips while it works, its comments,
@@ -1212,7 +1265,10 @@ window, or when the person allowed it.
 - The keymap maps key chords to tools with fixed arguments; `$playhead` and
   `$selection` are filled in when the key is pressed. The default follows
   CapCut; a user `keymap.json` next to the settings file replaces it, and
-  the `keymap` tools change it.
+  the `keymap` tools change it. A bound key is taken from the menu item that
+  had it, except the keys of the Mac and of typing (⌘Q, ⌘H, ⌘, and ⌘Z X C V A),
+  which `keymap.set` refuses, as it does a key that cannot be pressed. A keymap
+  saved with one still opens, without it.
 - The person sees agent work live: timeline edits, and jobs with progress.
 
 ### Places
@@ -1274,8 +1330,10 @@ putting the new film in place fails, move the original back. The
 
 The command palette (⌘K) walks the menus and their tool entries, adds the
 remaining bindings from the active keymap, then the places' tabs, clips,
-markers and recent projects. Picking a command uses its menu action or
-the same binding as a key. The palette has no remote dispatch tool. It
+markers and recent projects. It checks menu actions through the editor's
+responder chain before the search field takes focus. After the palette
+closes, the chosen menu action goes through that chain again. Commands
+with only a key run their binding. The palette has no remote dispatch tool. It
 omits test tools, post tools and keys that would dispatch other keys. The Post menu
 item still only opens the page. While the palette is up, it covers the
 window, so a post behind it cannot count as read. The palette and full-screen

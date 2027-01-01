@@ -34,8 +34,7 @@ final class SoftButton: NSButton, Hovering {
     override var wantsUpdateLayer: Bool { false }
     override var isFlipped: Bool { true }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
 
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }
@@ -43,7 +42,7 @@ final class SoftButton: NSButton, Hovering {
 
     private var color: NSColor {
         let c: NSColor = look == .main ? Theme.onMain : contentTintColor ?? (state == .on && look == .bare ? Theme.you : look == .bare ? (hovered ? Theme.text : Theme.quiet) : Theme.text)
-        return isEnabled ? c : c.withAlphaComponent(0.35)
+        return isEnabled ? c : look == .main ? Theme.faint : c.withAlphaComponent(0.35)
     }
 
     private var written: NSAttributedString {
@@ -69,8 +68,10 @@ final class SoftButton: NSButton, Hovering {
         case .bare: isHighlighted ? Theme.controlHover : hovered ? Theme.control : .clear
         case .onLit: isHighlighted ? Theme.controlHover : hovered ? Theme.onLitHover : Theme.onLit
         }
-        (isEnabled ? back : back.withAlphaComponent(look == .bare ? 0 : 0.5)).setFill()
+        // Off, the main button is quieter than the plain one beside it, and still reads.
+        (isEnabled ? back : look == .main ? Theme.raised : back.withAlphaComponent(look == .bare ? 0 : 0.5)).setFill()
         shape.fill()
+        if look == .plain { Accessibility.strokeControl(shape) }
         if let progress {
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()
@@ -92,6 +93,7 @@ final class SoftButton: NSButton, Hovering {
             if imagePosition != .imageTrailing { x += iw + space }
         }
         s.draw(with: NSRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: tw, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        FocusRing.draw(on: self, radius: radius, onAccent: look == .main)
     }
 }
 
@@ -105,8 +107,8 @@ final class Toggle: NSButton, Hovering {
     override var wantsUpdateLayer: Bool { false }
     override var isFlipped: Bool { true }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
-    override var focusRingMaskBounds: NSRect { NSRect(x: 0, y: (bounds.height - track.height) / 2, width: track.width, height: track.height) }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 8, yRadius: 8).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
+    private var place: NSRect { NSRect(x: 0, y: (bounds.height - track.height) / 2, width: track.width, height: track.height) }
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }
     override func mouseExited(with e: NSEvent) { hovered = false }
@@ -118,16 +120,17 @@ final class Toggle: NSButton, Hovering {
     override var intrinsicContentSize: NSSize { NSSize(width: track.width + (title.isEmpty ? 0 : 8 + ceil(written.size().width)), height: 22) }
 
     override func draw(_ dirty: NSRect) {
-        let on = state == .on, r = focusRingMaskBounds
+        let on = state == .on, r = place
         var back = on ? Theme.you : hovered ? Theme.controlHover : Theme.control
         if !isEnabled { back = back.withAlphaComponent(0.4) }
         back.setFill()
         NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
         let d = r.height - 4
-        (on ? Theme.onYou : isEnabled ? Theme.text : Theme.faint).setFill()
+        (on ? Theme.onMain : isEnabled ? Theme.text : Theme.faint).setFill()
         NSBezierPath(ovalIn: NSRect(x: on ? r.maxX - d - 2 : r.minX + 2, y: r.minY + 2, width: d, height: d)).fill()
         let s = written, h = s.size().height
         s.draw(with: NSRect(x: r.maxX + 8, y: ((bounds.height - h) / 2).rounded(), width: max(0, bounds.width - r.maxX - 8), height: h), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        FocusRing.draw(on: self, in: r, radius: r.height / 2)
     }
 }
 
@@ -138,8 +141,7 @@ final class SoftPopUp: NSPopUpButton, Hovering {
     override var wantsUpdateLayer: Bool { false }
     override var isFlipped: Bool { true }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }
     override func mouseExited(with e: NSEvent) { hovered = false }
@@ -163,7 +165,9 @@ final class SoftPopUp: NSPopUpButton, Hovering {
 
     override func draw(_ dirty: NSRect) {
         (!isEnabled ? Theme.control.withAlphaComponent(0.5) : hovered ? Theme.controlHover : Theme.control).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill()
+        let shape = NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius)
+        shape.fill()
+        Accessibility.strokeControl(shape)
         let (title, image) = shown
         var x: CGFloat = 10
         if let image {
@@ -177,17 +181,29 @@ final class SoftPopUp: NSPopUpButton, Hovering {
         if let c = Theme.symbol(pullsDown ? "chevron.down" : "chevron.up.chevron.down", 8, isEnabled ? Theme.quiet : Theme.faint, .semibold) {
             c.draw(in: NSRect(x: bounds.width - 10 - c.size.width / 2 - 3, y: ((bounds.height - c.size.height) / 2).rounded(), width: c.size.width, height: c.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
+        FocusRing.draw(on: self, radius: Theme.controlRadius)
     }
 }
 
 /// A few choices side by side.
-final class SoftTabs: NSSegmentedControl {
+final class SoftTabs: NSSegmentedControl, TakesKeys {
     /// What the parts lie in. On the window's own ground it is a pane's color, so it shows there too.
     var tray = Theme.ground.withAlphaComponent(0.7) { didSet { needsDisplay = true } }
     override var wantsUpdateLayer: Bool { false }
     override var isFlipped: Bool { true }
     override var alignmentRectInsets: NSEdgeInsets { .init() }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
     override var selectedSegment: Int { didSet { needsDisplay = true } }
+
+    func takes(_ key: String) -> Bool { isEnabled && segmentCount > 1 && (key == "left" || key == "right") }
+    override func keyDown(with e: NSEvent) {
+        let key = Self.normalizedKey(e)
+        guard takes(key) else { return super.keyDown(with: e) }
+        let next = min(segmentCount - 1, max(0, selectedSegment + (key == "left" ? -1 : 1)))
+        guard next != selectedSegment else { return }
+        selectedSegment = next
+        sendAction(action, to: target)
+    }
 
     private func written(_ i: Int) -> NSAttributedString {
         NSAttributedString(string: label(forSegment: i) ?? "", attributes: [
@@ -202,7 +218,7 @@ final class SoftTabs: NSSegmentedControl {
     }
 
     /// Each as wide as its words need; what is left over is shared.
-    private var places: [NSRect] {
+    var places: [NSRect] {
         let need = (0..<segmentCount).map { ceil(written($0).size().width) + 20 }
         let extra = segmentCount == 0 ? 0 : (bounds.width - 4 - need.reduce(0, +)) / CGFloat(segmentCount)
         var x: CGFloat = 2
@@ -230,6 +246,7 @@ final class SoftTabs: NSSegmentedControl {
             let s = written(i), size = s.size()
             s.draw(with: NSRect(x: r.minX + max(2, (r.width - size.width) / 2), y: ((bounds.height - size.height) / 2).rounded(), width: r.width - 4, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
+        if places.indices.contains(selectedSegment) { FocusRing.draw(on: self, in: places[selectedSegment], radius: Theme.controlRadius - 1) }
     }
 }
 
@@ -287,8 +304,8 @@ class SoftField: NSTextField, Hovering {
 
     func restyle() {
         layer?.backgroundColor = (isEditingText ? Theme.ground : hovered && isEnabled ? Theme.controlHover : shy ? .clear : Theme.control).cgColor
-        layer?.borderWidth = isEditingText ? 1.5 : 0
-        layer?.borderColor = Theme.you.cgColor
+        layer?.borderWidth = isEditingText ? FocusRing.width : (shy ? 0 : Accessibility.hairlineWidth)
+        layer?.borderColor = (isEditingText ? Theme.you : Accessibility.hairline).cgColor
     }
 
     override var intrinsicContentSize: NSSize {

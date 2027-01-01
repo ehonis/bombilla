@@ -30,11 +30,10 @@ extension Palette {
 
 extension MainWindowController {
     /// The actual menu items, including submenus and responder actions.
-    /// Entry carries the clean title and arguments on both menu layouts.
-    func paletteChoices(undo: Bool, redo: Bool, keymap: Keymap? = nil) -> [Palette.Choice] {
+    func paletteChoices(keymap: Keymap? = nil) -> [Palette.Choice] {
         guard let app = NSApp.delegate as? AppDelegate else { return [] }
         var choices: [Palette.Choice] = []
-        let bindings = (keymap ?? runtime.keymap.current).bindings
+        let bindings = (keymap ?? runtime.keymap.current).working
         var offered: [(String, JSONValue)] = []
         var titles: [String: Int] = [:]
         func command(_ choice: Palette.Choice) {
@@ -58,10 +57,12 @@ extension MainWindowController {
         func reason(_ tool: String, _ args: JSONValue?) -> String? {
             if tool == "ui.place", args?["library"] == nil && args?["inspector"] == nil { return nil }
             if let needProject { return needProject }
-            if !keyCounts(tool) { return "Go to Edit first" }
-            if tool.hasPrefix("player.") || ["ui.loop", "ui.fullPicture"].contains(tool) { return hasClips ? nil : "Add a clip first" }
-            if tool == "history.undo", !undo { return "Nothing to undo" }
-            if tool == "history.redo", !redo { return "Nothing to redo" }
+            if !keyCounts(tool) {
+                return tool == "ui.addCard" || tool == "ui.moveCard" ? "Go to Plan first" : "Go to Edit first"
+            }
+            if tool.hasPrefix("player.") || ["ui.loop", "ui.followPlayhead", "ui.fullPicture"].contains(tool) { return hasClips ? nil : "Add a clip first" }
+            if tool == "history.undo", !canUndo { return "Nothing to undo" }
+            if tool == "history.redo", !canRedo { return "Nothing to redo" }
             if tool == "ui.select", args?["ids"] == .string("$all"), !hasClips { return "Add a clip first" }
             if tool == "ui.paste" { return paste }
             if ["timeline.deleteToEdge", "clip.freezeFrame", "timeline.closeGaps", "audio.applySilenceCuts", "audio.normalize"].contains(tool), !hasClips { return "Add a clip first" }
@@ -84,14 +85,27 @@ extension MainWindowController {
             guard !nameForTool.hasPrefix("post."), nameForTool != "ui.key",
                   !(nameForTool.hasPrefix("ui.") && nameForTool.hasSuffix("test")) else { return }
             let arguments = args ?? .object([:])
-            guard !offered.contains(where: { $0 == nameForTool && $1 == arguments }) else { return }
+            if item == nil, offered.contains(where: { $0 == nameForTool && $1 == arguments }) { return }
             offered.append((nameForTool, arguments))
-            let matches = bindings.filter { $0.tool == tool && ($0.args ?? .object([:])) == (args ?? .object([:])) }
+            let matches = bindings.filter { $0.tool == tool && ($0.args ?? .object([:])) == arguments }
             used.formUnion(matches.map(\.key))
-            let keys = matches.map { AppDelegate.glyphs($0.key) }.joined(separator: "  ")
-            var why = reason(tool, args)
-            if why == nil, let item, (item.target as? NSMenuItemValidation)?.validateMenuItem(item) == false { why = "Unavailable in this view" }
-            command(.init(name, group, keys, why: why) { [weak self] in self?.runBinding(tool: tool, args: args) })
+            if let item, let action = item.action {
+                let enabled = app.enabled(item)
+                let words = app.menuWords(item)
+                let why = enabled ? nil : reason(tool, args) ?? "Unavailable in this view"
+                // A menu shows one key. Keep the others searchable too,
+                // except when the command yielded its key in this place.
+                let key = KeyChord.glyphs(of: item) ?? words.hint
+                let keys = key.map { first in
+                    ([first] + matches.map { AppDelegate.glyphs($0.key) }.filter { $0 != first }).joined(separator: "  ")
+                } ?? ""
+                command(.init(words.title, group, keys, why: why) {
+                    NSApp.sendAction(action, to: item.target, from: item)
+                })
+            } else {
+                let keys = matches.map { AppDelegate.glyphs($0.key) }.joined(separator: "  ")
+                command(.init(name, group, keys, why: reason(tool, args)) { [weak self] in self?.runBinding(tool: tool, args: args) })
+            }
         }
 
         func visit(_ menu: NSMenu, _ group: String) {
@@ -105,23 +119,17 @@ extension MainWindowController {
                     continue
                 }
                 guard let action = item.action, action != #selector(AppDelegate.showPalette(_:)), !item.title.isEmpty else { continue }
-                let key = Palette.shortcut(item)
+                let key = KeyChord.glyphs(of: item) ?? ""
                 var why: String?
-                switch action {
-                case #selector(NSText.copy(_:)): add(item.title, group, "ui.copy", nil); continue
-                case #selector(NSText.paste(_:)): add(item.title, group, "ui.paste", nil); continue
-                case #selector(NSText.selectAll(_:)): add(item.title, group, "ui.select", .object(["ids": .string("$all")])); continue
-                case #selector(NSText.cut(_:)): why = needProject ?? pick ?? (keyCounts("clip.remove") ? nil : "Go to Edit first")
-                case #selector(AppDelegate.showAccounts(_:)), #selector(AppDelegate.showNotes(_:)): why = needProject
-                case #selector(AppDelegate.cancelExport(_:)): why = exportButton.progress == nil ? "No export running" : nil
-                case #selector(AppDelegate.saveFrame(_:)): why = needProject ?? (hasClips ? nil : "Add a clip first")
-                case #selector(AppDelegate.compareVersions(_:)): why = (project?.versions.count ?? 0) < 2 ? "Make a second version first" : nil
-                case #selector(AppDelegate.newProject(_:)), #selector(AppDelegate.openProject(_:)), #selector(AppDelegate.otherMacs(_:)): break
-                default:
-                    if ["File", "Footage", "Insert"].contains(group) || action == #selector(AppDelegate.showTab(_:)) || action == #selector(AppDelegate.showHistory(_:)) { why = needProject }
+                if !app.enabled(item) {
+                    switch action {
+                    case #selector(NSText.cut(_:)): why = needProject ?? pick ?? "Go to Edit first"
+                    case #selector(AppDelegate.cancelExport(_:)): why = "No export running"
+                    case #selector(AppDelegate.saveFrame(_:)): why = needProject ?? "Add a clip first"
+                    case #selector(AppDelegate.compareVersions(_:)): why = needProject ?? "Make a second version first"
+                    default: why = needProject ?? "Unavailable in this view"
+                    }
                 }
-                let target = item.target ?? NSApp.target(forAction: action, to: nil, from: item) as AnyObject?
-                if why == nil, target == nil || (target as? NSMenuItemValidation)?.validateMenuItem(item) == false { why = "Unavailable in this view" }
                 command(.init(item.title, group, key, why: why) { NSApp.sendAction(action, to: item.target, from: item) })
             }
         }
@@ -164,16 +172,5 @@ extension MainWindowController {
         if let id { timeline.select([id]); timeline.reveal([id]) }
         timeline.go(to: time)
         timeline.scrollToVisible(NSRect(x: timeline.x(time) - timeline.header, y: timeline.visibleRect.minY, width: timeline.header + 24, height: 1))
-    }
-}
-
-extension Palette {
-    static func shortcut(_ item: NSMenuItem) -> String {
-        guard !item.keyEquivalent.isEmpty else { return "" }
-        let m = item.keyEquivalentModifierMask
-        let parts = [m.contains(.control) ? "ctrl" : nil, m.contains(.option) ? "alt" : nil,
-                     m.contains(.shift) || item.keyEquivalent != item.keyEquivalent.lowercased() ? "shift" : nil,
-                     m.contains(.command) ? "cmd" : nil, item.keyEquivalent]
-        return AppDelegate.glyphs(parts.compactMap { $0 }.joined(separator: "+"))
     }
 }

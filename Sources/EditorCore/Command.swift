@@ -22,13 +22,20 @@ extension EditorCommand {
 /// What a command or query looks like from the outside: the description and
 /// parameters that become an MCP tool and, later, a menu item or key binding.
 public struct CommandSpec: Sendable {
+    /// What it did in two or three words, lowercase: "split clip". Undo in the
+    /// Edit menu and the history say it, so every command has to bring one.
+    public var short: String
+    /// The same action in the space beside the agent's playhead, e.g. "Split".
+    public var badge: String
     public var summary: String
     public var parameters: [Parameter]
     /// False for commands that only other tools create (for example
     /// `media.add`, which `media.import` makes after reading the files).
     public var exposedAsTool: Bool
 
-    public init(_ summary: String, _ parameters: [Parameter] = [], exposedAsTool: Bool = true) {
+    public init(short: String, badge: String, _ summary: String, _ parameters: [Parameter] = [], exposedAsTool: Bool = true) {
+        self.short = short
+        self.badge = badge
         self.summary = summary
         self.parameters = parameters
         self.exposedAsTool = exposedAsTool

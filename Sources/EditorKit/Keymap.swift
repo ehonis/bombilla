@@ -25,6 +25,7 @@ public struct Keymap: Codable, Equatable, Sendable {
     /// The same for the in and out marks.
     var knowsMarks: Bool?
     var knowsPlayback: Bool?
+    var knowsCards: Bool?
 
     public init(name: String, bindings: [Binding]) {
         self.name = name
@@ -72,13 +73,19 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("shift+z", "ui.zoom", .object(["to": .string("fit")])),
         Binding(",", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(-1)])),
         Binding(".", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(1)])),
-    ] + marks + places + playback)
+    ] + marks + places + playback + cards)
 
     static let playback = [
         Binding("j", "player.shuttle", .object(["action": .string("reverse")])),
         Binding("k", "player.shuttle", .object(["action": .string("stop")])),
         Binding("l", "player.shuttle", .object(["action": .string("forward")])),
         Binding("shift+cmd+f", "ui.fullPicture"),
+    ]
+
+    static let cards = [
+        Binding("cmd+n", "ui.addCard"),
+        Binding("alt+cmd+left", "ui.moveCard", .object(["by": .number(-1)])),
+        Binding("alt+cmd+right", "ui.moveCard", .object(["by": .number(1)])),
     ]
 
     static let marks = [
@@ -93,10 +100,12 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("alt+cmd+]", "ui.place", .object(["place": .string("edit"), "inspector": .string("toggle")])),
     ]
 
-    /// Keys saved before there were places, or marks, get theirs too, once, where they are free.
+    /// Add each new group to older keymaps once, only where the keys are free.
     var broughtUpToDate: Keymap {
         var k = self
-        for (knows, tool, new) in [(knowsPlaces, "ui.place", Self.places), (knowsMarks, "ui.mark", Self.marks), (knowsPlayback, "player.shuttle", Self.playback)] where knows != true && !bindings.contains(where: { $0.tool == tool }) {
+        let groups = [(knowsPlaces, "ui.place", Self.places), (knowsMarks, "ui.mark", Self.marks),
+                      (knowsPlayback, "player.shuttle", Self.playback), (knowsCards, "ui.addCard", Self.cards)]
+        for (knows, tool, new) in groups where knows != true && !bindings.contains(where: { $0.tool == tool }) {
             let taken = Set(k.bindings.map { Self.normalize($0.key) })
             k.bindings += new.filter { !taken.contains(Self.normalize($0.key)) }
         }
@@ -130,12 +139,74 @@ public struct Keymap: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: keys that work
+
+extension Keymap {
+    /// Keys of the Mac itself and of the text someone types: they stay with
+    /// their menu item, whatever a keymap says.
+    public static let reserved = [
+        "cmd+q": "Quit Bombilla", "cmd+h": "Hide Bombilla", "cmd+,": "Settings",
+        "cmd+z": "Undo", "cmd+x": "Cut", "cmd+c": "Copy", "cmd+v": "Paste", "cmd+a": "Select All",
+    ]
+
+    /// The keys that have a name; every other key is written as its character.
+    static let named = ["space", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "delete", "forwarddelete", "return", "escape"]
+
+    /// Whether pressing `key` can ever be seen: modifiers, then one named key or one character.
+    static func isKey(_ key: String) -> Bool {
+        let parts = key.lowercased().split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        let mods: Set = ["ctrl", "control", "alt", "option", "shift", "cmd", "command"]
+        guard let last = parts.last, parts.dropLast().allSatisfy(mods.contains) else { return false }
+        return named.contains(last) || (last.count == 1 && last.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil)
+    }
+
+    private static func usual(_ key: String) -> Binding? { capcut.bindings.first { $0.key == key } }
+
+    /// Why `key` cannot run `tool` (nil: be free again), or nil when it can.
+    func refusal(_ key: String, tool: String?, args: JSONValue?) -> String? {
+        let k = Self.normalize(key)
+        if tool != nil, !Self.isKey(key) {
+            return "\"\(key)\" is not a key. Write modifiers (cmd, shift, alt, ctrl), then one character or one of \(Self.named.joined(separator: ", ")): \"q\", \"shift+left\", \"cmd+b\", and \"cmd+=\" for the key with + on it"
+        }
+        guard let item = Self.reserved[k] else { return nil }
+        let usual = Self.usual(k)
+        // Taking away a binding an older version let through is fine.
+        guard let tool else { return bindings.contains { Self.normalize($0.key) == k && $0 == usual } ? "\(k) stays with \(item)" : nil }
+        return usual.map { $0.tool == tool && ($0.args ?? .object([:])) == (args ?? .object([:])) } == true ? nil : "\(k) is \(item) everywhere on the Mac, so it cannot run \(tool). Choose another key"
+    }
+
+    /// The bindings that count: a saved keymap may hold keys that cannot
+    /// work, or have lost one that has to stay.
+    public var working: [Binding] {
+        let mine = bindings.filter { Self.isKey($0.key) && (Self.reserved[Self.normalize($0.key)] == nil || refusal($0.key, tool: $0.tool, args: $0.args) == nil) }
+        let kept = Set(mine.map { Self.normalize($0.key) })
+        return mine + Self.reserved.keys.sorted().filter { !kept.contains($0) }.compactMap(Self.usual)
+    }
+
+    /// The binding a key runs.
+    public func binding(key: String) -> Binding? {
+        let k = Self.normalize(key)
+        guard Self.isKey(k) else { return nil }
+        return bindings.first { Self.normalize($0.key) == k && refusal(k, tool: $0.tool, args: $0.args) == nil }
+            ?? (Self.reserved[k] == nil ? nil : Self.usual(k))
+    }
+
+    /// The key of a tool with these arguments.
+    public func key(for tool: String, _ args: JSONValue? = nil) -> String? {
+        func matches(_ b: Binding) -> Bool { b.tool == tool && (b.args ?? .object([:])) == (args ?? .object([:])) }
+        if let b = bindings.first(where: { matches($0) && refusal($0.key, tool: tool, args: args) == nil }) { return b.key }
+        return Self.reserved.keys.sorted().compactMap(Self.usual).first(where: matches)?.key
+    }
+}
+
 /// The active keymap: the user's `keymap.json` next to the settings file if
 /// there is one, otherwise CapCut's keys.
 public final class KeymapStore: @unchecked Sendable {
     public let url: URL
     private let lock = NSLock()
     private var cached: Keymap
+    private var trial: Keymap?
+    private var watchers: [UUID: AsyncStream<Keymap>.Continuation] = [:]
 
     public init(settings: UserSettingsStore) {
         url = settings.directory.appendingPathComponent("keymap.json")
@@ -148,23 +219,77 @@ public final class KeymapStore: @unchecked Sendable {
 
     public var current: Keymap {
         lock.lock(); defer { lock.unlock() }
-        return cached
+        return trial ?? cached
+    }
+
+    /// Lends out a keymap that is never written: while there is one, changes
+    /// go to it and the person's file stays as it is. Nil gives theirs back.
+    public func lend(_ k: Keymap?) {
+        lock.withLock { trial = k }
+        notify(current)
+    }
+
+    /// True when a lent keymap took the change.
+    private func onTrial(_ k: Keymap) -> Bool {
+        let lent = lock.withLock { if trial == nil { return false }; trial = k; return true }
+        if lent { notify(k) }
+        return lent
+    }
+
+    /// Yields the new keymap whenever `save` or `reset` changes it (by the
+    /// person or by an agent over MCP).
+    public func changes() -> AsyncStream<Keymap> {
+        let id = UUID()
+        let (stream, cont) = AsyncStream<Keymap>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        lock.lock()
+        watchers[id] = cont
+        lock.unlock()
+        cont.onTermination = { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            self.watchers[id] = nil
+            self.lock.unlock()
+        }
+        return stream
+    }
+
+    private func notify(_ k: Keymap) {
+        lock.lock()
+        let list = Array(watchers.values)
+        lock.unlock()
+        for c in list { c.yield(k) }
     }
 
     public func save(_ k: Keymap) throws {
-        lock.lock(); defer { lock.unlock() }
+        if onTrial(k) { return }
         var k = k
-        (k.knowsPlaces, k.knowsMarks, k.knowsPlayback) = (true, true, true)
-        try JSON.prettyEncoder.encode(k).write(to: url, options: .atomic)
-        cached = k
+        (k.knowsPlaces, k.knowsMarks, k.knowsCards, k.knowsPlayback) = (true, true, true, true)
+        lock.lock()
+        do {
+            try JSON.prettyEncoder.encode(k).write(to: url, options: .atomic)
+            cached = k
+            lock.unlock()
+        } catch {
+            lock.unlock()
+            throw error
+        }
+        notify(k)
     }
 
     public func reset() throws {
-        lock.lock(); defer { lock.unlock() }
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        if onTrial(.capcut) { return }
+        lock.lock()
+        do {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            }
+            cached = .capcut
+            lock.unlock()
+        } catch {
+            lock.unlock()
+            throw error
         }
-        cached = .capcut
+        notify(.capcut)
     }
 
     /// Tools to read and change the keymap.
@@ -173,13 +298,14 @@ public final class KeymapStore: @unchecked Sendable {
             Tool("keymap.get", .read, "The active key bindings. Each runs a tool; $playhead, $selection, $selectedTracks, $copied (clips copied with Cmd+C) and $all fill in the playhead time, the selected clips, their tracks, the copied clips and every clip. ui.* tools act on the app window.") { [self] _, _ in
                 try JSONValue(encoding: current)
             },
-            Tool("keymap.set", .manage, "Bind a key to a tool, or remove a binding when tool is omitted. Saved to keymap.json next to the settings file.", [
+            Tool("keymap.set", .manage, "Bind a key to a tool, or remove a binding when tool is omitted. Saved to keymap.json next to the settings file. A menu item with the same key gives it up, except Quit, Hide, Settings, Undo, Cut, Copy, Paste and Select All, whose keys are refused.", [
                 Parameter("key", .string, "For example \"cmd+b\", \"q\", \"shift+left\"", required: true),
                 Parameter("tool", .string, "Tool name, for example timeline.split; omit to unbind"),
                 Parameter("args", .object, "Fixed arguments; $playhead, $selection, $selectedTracks, $copied and $all are filled in"),
             ]) { [self] _, args in
-                let key = Keymap.normalize(try args.requiredString("key"))
+                let written = try args.requiredString("key"), key = Keymap.normalize(written)
                 var k = current
+                if let no = k.refusal(written, tool: try args.string("tool"), args: args.values["args"]) { throw EditorError.invalid(no, parameter: "key") }
                 k.bindings.removeAll { Keymap.normalize($0.key) == key }
                 if let tool = try args.string("tool") {
                     let name = tool.contains(".") ? tool : tool.replacingOccurrences(of: "_", with: ".", options: [], range: tool.range(of: "_"))

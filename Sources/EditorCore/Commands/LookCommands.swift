@@ -115,7 +115,7 @@ extension Project {
 
 public struct CreateLook: EditorCommand, LookValues {
     public static let name = "look.create"
-    public static let spec = CommandSpec("Create a color look with any starting values. It changes nothing until assigned to clips or tracks.", [
+    public static let spec = CommandSpec(short: "create look", badge: "Grade", "Create a color look with any starting values. It changes nothing until assigned to clips or tracks.", [
         Parameter("name", .string, "Look name"),
         Parameter("id", .id, "Id for the new look; one is made if omitted"),
     ] + sliderParameters() + shapeParameters)
@@ -147,7 +147,7 @@ public struct CreateLook: EditorCommand, LookValues {
 
 public struct UpdateLook: EditorCommand, LookValues {
     public static let name = "look.update"
-    public static let spec = CommandSpec("Change a look's values; every clip and track using it changes with it. Omitted values stay as they are.", [
+    public static let spec = CommandSpec(short: "adjust color", badge: "Grade", "Change a look's values; every clip and track using it changes with it. Omitted values stay as they are.", [
         Parameter("id", .id, "Look id", required: true),
         Parameter("name", .string, "New name"),
         Parameter("enabled", .boolean, "Switch the whole look on or off"),
@@ -179,7 +179,7 @@ public struct UpdateLook: EditorCommand, LookValues {
 /// profile. Created by `look.loadProfile`.
 public struct PutLook: EditorCommand {
     public static let name = "look.put"
-    public static let spec = CommandSpec("Add a complete look to the project.", exposedAsTool: false)
+    public static let spec = CommandSpec(short: "add look", badge: "Grade", "Add a complete look to the project.", exposedAsTool: false)
 
     public var look: Look
 
@@ -209,7 +209,7 @@ extension Look {
 /// Created by `look.setLUT`.
 public struct PutLookLUT: EditorCommand {
     public static let name = "look.putLUT"
-    public static let spec = CommandSpec("Set or clear a look's LUT.", exposedAsTool: false)
+    public static let spec = CommandSpec(short: "set LUT", badge: "Grade", "Set or clear a look's LUT.", exposedAsTool: false)
 
     public var look: EntityID
     public var lut: LUTFile?
@@ -229,7 +229,7 @@ public struct PutLookLUT: EditorCommand {
 /// Says what a file's colors are. Created by `media.setInput`.
 public struct PutInputColor: EditorCommand {
     public static let name = "media.putInput"
-    public static let spec = CommandSpec("Set or clear how a file's colors are read.", exposedAsTool: false)
+    public static let spec = CommandSpec(short: "set color input", badge: "Color", "Set or clear how a file's colors are read.", exposedAsTool: false)
 
     public var media: [EntityID]
     public var input: InputColor?
@@ -251,7 +251,7 @@ public struct PutInputColor: EditorCommand {
 
 public struct AssignLook: EditorCommand {
     public static let name = "look.assign"
-    public static let spec = CommandSpec("Use a look on clips or whole tracks, or clear it (omit look). A clip's own look wins over its track's. Graphics tracks are left alone unless named.", [
+    public static let spec = CommandSpec(short: "apply look", badge: "Grade", "Use a look on clips or whole tracks, or clear it (omit look). A clip's own look wins over its track's. Graphics tracks are left alone unless named.", [
         Parameter("look", .id, "Look id; omit to remove looks from the given clips or tracks"),
         Parameter("clips", .array(.id), "Clip ids"),
         Parameter("tracks", .array(.id), "Track ids"),
@@ -287,7 +287,7 @@ public struct AssignLook: EditorCommand {
 
 public struct RemoveLook: EditorCommand {
     public static let name = "look.remove"
-    public static let spec = CommandSpec("Delete a look from the project; clips and tracks using it go back to no look.", [
+    public static let spec = CommandSpec(short: "delete look", badge: "Grade", "Delete a look from the project; clips and tracks using it go back to no look.", [
         Parameter("id", .id, "Look id", required: true),
     ])
 
@@ -307,7 +307,7 @@ public struct RemoveLook: EditorCommand {
 
 public struct AddPickedColor: EditorCommand {
     public static let name = "look.addPickedColor"
-    public static let spec = CommandSpec("Add a custom HSL color to a look (for example skin or eyes) and change only that color.", [
+    public static let spec = CommandSpec(short: "add HSL color", badge: "Grade", "Add a custom HSL color to a look (for example skin or eyes) and change only that color.", [
         Parameter("look", .id, "Look id", required: true),
         Parameter("color", .string, "The color as #RRGGBB, for example from color.sample", required: true),
         Parameter("range", .number, "How far in hue the change reaches, 5 to 90 degrees; default 25"),
@@ -344,7 +344,7 @@ public struct AddPickedColor: EditorCommand {
 
 public struct UpdatePickedColor: EditorCommand {
     public static let name = "look.updatePickedColor"
-    public static let spec = CommandSpec("Change a picked color or how it is adjusted.", [
+    public static let spec = CommandSpec(short: "adjust HSL color", badge: "Grade", "Change a picked color or how it is adjusted.", [
         Parameter("look", .id, "Look id", required: true),
         Parameter("id", .id, "Picked color id", required: true),
         Parameter("color", .string, "#RRGGBB"),
@@ -380,7 +380,7 @@ public struct UpdatePickedColor: EditorCommand {
 
 public struct RemovePickedColor: EditorCommand {
     public static let name = "look.removePickedColor"
-    public static let spec = CommandSpec("Remove a picked color from a look.", [
+    public static let spec = CommandSpec(short: "remove HSL color", badge: "Grade", "Remove a picked color from a look.", [
         Parameter("look", .id, "Look id", required: true),
         Parameter("id", .id, "Picked color id", required: true),
     ])

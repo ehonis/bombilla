@@ -349,7 +349,7 @@ final class ClipInspectorView: ControlPanel {
 
     @objc private func applySilence() {
         report("audio.applySilenceCuts", trackArg) { r in
-            "Removed \(Int(r["count"]?.doubleValue ?? 0)) pauses (\(String(format: "%.1f", r["removedSeconds"]?.doubleValue ?? 0)) s). Undo with ⌘Z."
+            "Removed \(Int(r["count"]?.doubleValue ?? 0)) pauses (\(String(format: "%.1f", r["removedSeconds"]?.doubleValue ?? 0)) s)." + ((NSApp.delegate as? AppDelegate)?.glyphs(tool: "history.undo", args: .object(["whole": .bool(true)])).map { " Undo with \($0)." } ?? "")
         }
     }
 

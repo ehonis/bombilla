@@ -33,7 +33,7 @@ extension MainWindowController {
         timeline.zoomToFit()
         let unnamed = CommandRegistry.all.filter { command in
             let words = HistoryList.words([command.name]) { _ in nil }
-            return words.short == "Edit" || words.short.isEmpty || words.full.isEmpty || !command.spec.summary.hasPrefix(words.full)
+            return command.spec.short.isEmpty || words.short == "Edit" || words.short.isEmpty || words.full.isEmpty || !command.spec.summary.hasPrefix(words.full)
         }.map { $0.name }
         check("every command has a short name and a description without a tool", unnamed.isEmpty, unnamed.joined(separator: ", "))
 

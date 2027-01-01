@@ -102,6 +102,7 @@ final class TimelineView: NSView {
         var y: CGFloat
         var height: CGFloat
     }
+    var spoken: [TimelineElement.What: TimelineElement] = [:]
     private(set) var rows: [Row] = []
 
     /// The time between the in and out marks (I, O, or ⌥-dragging on the
@@ -934,7 +935,7 @@ final class TimelineView: NSView {
     private func drawPlayhead() {
         let px = x(playhead).rounded()
         guard px >= visibleRect.minX + header - 1 else { return }
-        if playing, let glow = NSGradient(colors: [Theme.you.withAlphaComponent(0), Theme.you.withAlphaComponent(0.3), Theme.you.withAlphaComponent(0)]) {
+        if playing, !Accessibility.reduceMotion, let glow = NSGradient(colors: [Theme.you.withAlphaComponent(0), Theme.you.withAlphaComponent(0.3), Theme.you.withAlphaComponent(0)]) {
             glow.draw(in: NSRect(x: px - 11, y: rulerHeight, width: 22, height: bounds.height - rulerHeight), angle: 0)
         }
         NSColor.black.withAlphaComponent(0.35).setFill()
@@ -959,7 +960,8 @@ final class TimelineView: NSView {
         shape.lineWidth = 1.5
         Theme.controlHover.setStroke()
         shape.stroke()
-        let s = NSAttributedString(string: "Drop footage here, or press ⌘I to choose some", attributes: [.foregroundColor: Theme.quiet, .font: Theme.font(13, .medium)])
+        let importKey = (NSApp.delegate as? AppDelegate)?.menuItem(for: #selector(AppDelegate.importMedia(_:))).flatMap(KeyChord.glyphs)
+        let s = NSAttributedString(string: "Drop footage here, or \(importKey.map { "press \($0)" } ?? "use File › Import Media") to choose some", attributes: [.foregroundColor: Theme.quiet, .font: Theme.font(13, .medium)])
         s.draw(at: NSPoint(x: lane.midX - s.size().width / 2, y: lane.midY - s.size().height / 2))
     }
 
@@ -1156,15 +1158,8 @@ final class TimelineView: NSView {
     /// The x of a timeline time in this view.
     func xPosition(_ t: Time) -> CGFloat { x(t) }
 
-    private func rename(_ m: Marker) {
-        guard let name = Ask.text("Name of the marker", m.name) else { return }
-        Task { await owner?.runTool("marker.set", .object(["id": .string(m.id.raw), "name": .string(name)])) }
-    }
-
-    func rename(_ t: Track) {
-        guard let name = Ask.text("Rename track", t.name) else { return }
-        Task { await owner?.runTool("track.set", .object(["id": .string(t.id.raw), "name": .string(name)])) }
-    }
+    private func rename(_ m: Marker) { beginInlineRename(of: m) }
+    func rename(_ t: Track) { beginInlineRename(of: t) }
 
     // MARK: right-click menus
 
@@ -1265,7 +1260,8 @@ final class TimelineView: NSView {
     }
     @objc private func menuAnchor(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
-        Task { await owner?.runTool("clip.setAnchor", .object(["ids": .array(selection.sorted().map { .string($0.raw) }), "marker": .string(id)])) }
+        let ids = JSONValue.array(selection.sorted().map { .string($0.raw) })
+        Task { await owner?.runTool("clip.setAnchor", .object(["ids": ids, "marker": .string(id)])) }
     }
     @objc private func menuRemoveMarker(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
@@ -1285,7 +1281,8 @@ final class TimelineView: NSView {
     }
     @objc private func menuAttach(_ i: NSMenuItem) {
         guard let card = i.representedObject as? String else { return }
-        Task { await owner?.runTool("plan.attach", .object(["card": .string(card), "clips": .array(selection.sorted().map { .string($0.raw) })])) }
+        let clips = JSONValue.array(selection.sorted().map { .string($0.raw) })
+        Task { await owner?.runTool("plan.attach", .object(["card": .string(card), "clips": clips])) }
     }
     @objc private func menuRenameTrack(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String, let t = project?.tracks.first(where: { $0.id.raw == id }) else { return }
@@ -1309,17 +1306,18 @@ final class TimelineView: NSView {
     }
     @objc private func menuRemoveTrack(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String, let t = project?.tracks.first(where: { $0.id.raw == id }) else { return }
-        var force = false
-        if !t.clips.isEmpty {
-            let a = NSAlert()
-            a.messageText = "Remove the track \"\(t.name)\" and its \(t.clips.count) clips?"
-            a.informativeText = "Undo brings them back."
-            a.addButton(withTitle: "Remove")
-            a.addButton(withTitle: "Cancel")
-            guard a.runModal() == .alertFirstButtonReturn else { return }
-            force = true
+        Task {
+            // Asked again when an agent changed its clips while the question was up.
+            var asked = Set<EntityID>(), now = t
+            while Set(now.clips.map(\.id)) != asked {
+                asked = Set(now.clips.map(\.id))
+                let n = asked.count
+                guard await Sheets.sure("Remove the track \"\(now.name)\" and its \(n) clip\(n == 1 ? "" : "s")?", "Undo brings \(n == 1 ? "it" : "them") back.", "Remove", on: self.window, about: owner),
+                      let again = await owner?.runtime.editor.session?.project.tracks.first(where: { $0.id.raw == id }) else { return }
+                now = again
+            }
+            await owner?.runTool("track.remove", .object(["id": .string(id), "force": .bool(!asked.isEmpty)]))
         }
-        Task { await owner?.runTool("track.remove", .object(["id": .string(id), "force": .bool(force)])) }
     }
     @objc private func menuEditCode(_ i: NSMenuItem) {
         if let id = i.representedObject as? String { owner?.editCode(EntityID(id)) }

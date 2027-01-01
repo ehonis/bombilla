@@ -39,7 +39,13 @@ final class FootageTile: NSView {
         tick.state = grid?.ticked.contains(item.asset.path) == true ? .on : .off
         tick.setAccessibilityLabel("Import " + item.name)
         locate.isHidden = item.place != .missing
-        setAccessibilityLabel(item.name + ", " + item.about)
+        var label = [item.name, item.about]
+        if item.length > 0 { label.append("length " + MainWindowController.format(item.asset.info.duration)) }
+        if let marks = item.asset.marks {
+            label.append("in " + MainWindowController.format(marks.start))
+            label.append("out " + MainWindowController.format(marks.end))
+        }
+        setAccessibilityLabel(label.joined(separator: ", "))
         var lines = [item.asset.path, item.about]
         if item.length > 0 { lines.append("Full length " + MainWindowController.format(item.asset.info.duration)) }
         if item.source?.problem == nil {
@@ -77,6 +83,9 @@ final class FootageTile: NSView {
     }
 
     override func draw(_ dirty: NSRect) {
+        defer {
+            if let grid, grid.picked.contains(item.id) { FocusRing.draw(on: grid, in: bounds, radius: 6, onAccent: true) }
+        }
         let picked = grid?.picked.contains(item.id) == true
         let box = picture
         if picked {

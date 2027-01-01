@@ -10,16 +10,14 @@ extension MainWindowController {
         if let palette { palette.dismiss(); return }
         guard window?.attachedSheet == nil, fullPicture == nil, let content = window?.contentView else { return }
         shuttle.cancel()
+        // Read the editor's menu before the search field owns Copy and Undo.
+        guard window?.makeFirstResponder(nil) == true else { return }
+        let choices = paletteChoices()
         let view = Palette(self)
         palette = view
         content.cover(view)
         window?.makeFirstResponder(view.field)
-        Task { [weak self, weak view] in
-            guard let self, let view else { return }
-            let undo = await openSession?.canUndo ?? false, redo = await openSession?.canRedo ?? false
-            guard palette === view else { return }
-            view.show(paletteChoices(undo: undo, redo: redo))
-        }
+        view.show(choices)
     }
 }
 
@@ -49,7 +47,7 @@ final class Palette: NSView, NSTextFieldDelegate {
         body.layer?.backgroundColor = Theme.pane.cgColor
         body.layer?.cornerRadius = Theme.cardRadius
         body.layer?.borderWidth = 1
-        body.layer?.borderColor = Theme.controlHover.cgColor
+        body.layer?.borderColor = (Accessibility.increaseContrast ? Accessibility.hairline : Theme.controlHover).cgColor
         addSubview(body)
         field.isBordered = false
         field.drawsBackground = false
@@ -158,6 +156,12 @@ final class Palette: NSView, NSTextFieldDelegate {
         let count = matches.count > 1 ? "\(selected + 1) of \(matches.count)     ↑↓ Choose     " : ""
         let run = matches.indices.contains(selected) && matches[selected].why == nil ? "↩ Run     " : ""
         tip.stringValue = count + run + "Esc Close"
+        if matches.indices.contains(selected) {
+            let match = matches[selected]
+            Accessibility.announce([match.title, match.why ?? match.group, match.key].joined(separator: " "), in: window)
+        } else {
+            Accessibility.announce(empty.stringValue, in: window)
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

@@ -13,6 +13,7 @@ extension MainWindowController {
         fullPicture = picture
         picture.makeKeyAndOrderFront(nil)
         picture.reveal()
+        Accessibility.announce("Full-screen picture. Escape to return.", in: picture)
     }
 }
 
@@ -57,6 +58,7 @@ final class FullPicture: NSWindow {
         func button(_ symbol: String, _ label: String, _ action: Selector) -> SoftButton {
             let b = SoftButton(image: Theme.symbol(symbol, 16, .medium, label)!, target: self, action: action)
             b.toolTip = label
+            b.setAccessibilityLabel(label)
             b.look = .bare
             b.side = 36
             return b
@@ -167,5 +169,6 @@ final class FullPicture: NSWindow {
         orderOut(nil)
         if NSApp.isActive { owner?.window?.makeKeyAndOrderFront(nil) }
         owner?.fullPicture = nil
+        Accessibility.announce("Left full-screen picture", in: owner?.window)
     }
 }

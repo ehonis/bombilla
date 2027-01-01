@@ -69,7 +69,7 @@ final class ExportModel {
     }
 
     func saveFrame() { owner.saveStill() }
-    func presets() { (NSApp.delegate as? AppDelegate)?.saveExportPreset(nil); refresh() }
+    func presets() { (NSApp.delegate as? AppDelegate)?.saveExportPreset(nil) }
     func settings() { (NSApp.delegate as? AppDelegate)?.showSettings(nil) }
 
     /// The project the form is filled in for.
@@ -138,9 +138,11 @@ final class ExportModel {
         let panel = NSOpenPanel()
         (panel.canChooseDirectories, panel.canChooseFiles, panel.canCreateDirectories, panel.directoryURL) = (true, false, true, folder)
         (panel.message, panel.prompt) = ("Where to put the finished film", "Choose")
-        guard panel.runModal() == .OK, let u = panel.url else { return }
-        folder = u
-        owner.memory.exportFolder = u.path
+        Task {
+            guard await Sheets.run(panel, on: owner.window, about: owner) == .OK, let u = panel.url else { return }
+            folder = u
+            owner.memory.exportFolder = u.path
+        }
     }
 
     /// Start from Post with the same preset, destination and replace question as Export.
@@ -155,12 +157,10 @@ final class ExportModel {
         a.informativeText = "There is a file with this name in \(folder.lastPathComponent) already. The new film takes its place."
         a.addButton(withTitle: "Cancel")
         a.addButton(withTitle: "Replace").hasDestructiveAction = true
-        a.beginSheetModal(for: window) { [weak self] r in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                guard r == .alertSecondButtonReturn, project == self.given, to == self.file, self.ready else { return }
-                self.run(to, over: true, newDraft: newDraft)
-            }
+        Task {
+            guard await Sheets.run(a, on: window, about: owner) == .alertSecondButtonReturn,
+                  project == given, to == file, ready else { return }
+            run(to, over: true, newDraft: newDraft)
         }
     }
 

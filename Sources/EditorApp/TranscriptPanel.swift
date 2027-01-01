@@ -134,7 +134,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
         guard let id = selectedID, let owner else { return }
         shownID = id
         Task {
-            guard let r = await owner.callTool("transcript.get", .object(["id": .string(id), "limit": .number(100_000)])) else { return }
+            guard let r = await owner.callTool("transcript.get", .object(["id": .string(id), "limit": .number(100_000)])), shownID == id else { return }
             let list = r["words"]?.arrayValue ?? []
             let out = NSMutableAttributedString()
             var ws: [(Double, Double, NSRange)] = []
@@ -208,8 +208,10 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
         row.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         panel.accessoryView = row
         panel.isAccessoryViewDisclosed = true
-        guard panel.runModal() == .OK, let url = panel.url, let asset = pop.selectedItem?.representedObject as? String else { return }
-        Task { await owner?.runTool("transcript.import", .object(["asset": .string(asset), "path": .string(url.path)])) }
+        Task {
+            guard await Sheets.run(panel, on: self.window, about: owner) == .OK, let url = panel.url, let asset = pop.selectedItem?.representedObject as? String else { return }
+            await owner?.runTool("transcript.import", .object(["asset": .string(asset), "path": .string(url.path)]))
+        }
     }
 
     @objc private func remove() {

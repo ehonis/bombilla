@@ -16,6 +16,14 @@ final class Stage: Pane {
     private let bar = NSView()
     private let start = SoftButton(), back = SoftButton(), forward = SoftButton(), end = SoftButton(), full = SoftButton()
     private var tools: [ObjectIdentifier: (String, [String: JSONValue])] = [:]
+    private var tips: [(SoftButton, String, String, JSONValue)] = []
+
+    func refreshTooltips(_ app: AppDelegate) {
+        play.toolTip = app.tooltip("Play or pause", tool: "player.toggle")
+        loop.toolTip = app.tooltip("Repeat the marked range, the selected clips or everything", tool: "ui.loop")
+        for (button, label, tool, args) in tips { button.toolTip = app.tooltip(label, tool: tool, args: args) }
+    }
+
     weak var owner: MainWindowController?
 
     /// Under this the transport does not fit.
@@ -28,23 +36,23 @@ final class Stage: Pane {
         play.isBordered = false
         play.setAccessibilityLabel("Play")
         now.setAccessibilityLabel("Playhead time")
-        play.toolTip = "Play or pause (Space)"
         play.target = self
         play.action = #selector(toggle)
         func setup(_ b: SoftButton, _ symbol: String, _ tip: String, _ tool: String, _ args: [String: JSONValue]) {
             b.image = Theme.symbol(symbol, 14, .semibold, tip)
+            b.setAccessibilityLabel(tip)
             b.target = self
             b.action = #selector(pressed(_:))
             b.look = .bare
             b.side = 34
-            b.toolTip = tip
+            tips.append((b, tip, tool, .object(args)))
             tools[ObjectIdentifier(b)] = (tool, args)
         }
         loop.look = .bare
         loop.side = 34
         loop.image = Theme.symbol("repeat", 14, .semibold, "Loop")
         loop.setButtonType(.pushOnPushOff)
-        loop.toolTip = "Repeat the marked range, the selected clips or everything (⌘L)"
+        loop.toolTip = "Repeat the marked range, the selected clips or everything"
         loop.target = self
         loop.action = #selector(looped)
         now.font = Theme.digits(22, .semibold)
@@ -54,10 +62,10 @@ final class Stage: Pane {
         speed.font = Theme.digits(14, .semibold)
         speed.textColor = Theme.you
         speed.isHidden = true
-        setup(start, "backward.end.fill", "Go to the start (Home)", "player.jump", ["to": .string("start")])
-        setup(back, "chevron.backward", "Back one frame (←)", "player.step", ["frames": .number(-1)])
-        setup(forward, "chevron.forward", "Forward one frame (→)", "player.step", ["frames": .number(1)])
-        setup(end, "forward.end.fill", "Go to the end (End)", "player.jump", ["to": .string("end")])
+        setup(start, "backward.end.fill", "Go to the start", "player.jump", ["to": .string("start")])
+        setup(back, "chevron.backward", "Back one frame", "player.step", ["frames": .number(-1)])
+        setup(forward, "chevron.forward", "Forward one frame", "player.step", ["frames": .number(1)])
+        setup(end, "forward.end.fill", "Go to the end", "player.jump", ["to": .string("end")])
         setup(full, "arrow.up.left.and.arrow.down.right", "Full-screen picture", "ui.fullPicture", [:])
         for v in [now, speed, start, back, play, forward, end, loop, length, full] as [NSView] { bar.addSubview(v) }
         now.alignment = .right
@@ -188,11 +196,6 @@ final class Stage: Pane {
         guide.isHidden = !hasFilm || isBare || handles
         player.showsGuide = !isBare
         player.overlay.isHidden = isBare && !handles
-    }
-
-    func showKeys(_ bindings: [Keymap.Binding]) {
-        let key = bindings.first { $0.tool == "ui.fullPicture" }
-        full.toolTip = "Full-screen picture" + (key.map { " (\(AppDelegate.glyphs($0.key)))" } ?? "")
     }
 
     static func speedText(_ rate: Float) -> String {
