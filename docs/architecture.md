@@ -908,8 +908,11 @@ window, or when the person allowed it.
   the pill, or on the mark at the timeline's edge when the playhead is out of
   view, scrolls there. It is a view of its own over the visible part of the
   timeline that redraws only where it changed, so the timeline is not drawn
-  again for it. During a person's drag the marks wait and show when it is let
-  go; with Reduce Motion the playhead jumps and a ring appears and goes. Two
+  again for it. Measured with `ui.agentPerfTest` (debug builds): on 500 cuts
+  with 50 changes 60 ms apart the marks take 0.06 ms to draw (worst 0.5 ms),
+  and as many frames come late with them as without; those late frames, about
+  one per change, are the window following the edit. During a person's drag
+  the marks wait and show when it is let go; with Reduce Motion the playhead jumps and a ring appears and goes. Two
   agents at once get one playhead, which follows the last one that changed
   something, as the pill does. VoiceOver is told once per run.
 
