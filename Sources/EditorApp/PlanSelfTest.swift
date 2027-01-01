@@ -14,6 +14,15 @@ extension MainWindowController {
             c.sendAction(c.action, to: c.target)
         }
         go(to: .plan, tab: "Board")
+        let presets = planPlace.start.presets
+        if let template = runtime.editor.settings.current.planTemplates.first, !template.shots.isEmpty, !template.name.isEmpty {
+            presets.selectItem(at: 1)
+            presets.sendAction(presets.action, to: presets.target)
+            let made = await until { self.project?.plan.map(\.what) == template.shots }
+            if made { _ = try await call("history.undo", [:]) }
+            let empty = await until { self.planPanel.plan.rows.isEmpty }
+            check("a template adds its shots in one undo step", made && empty, template.name)
+        }
         planPanel.addCard()
         var ok = await until { self.planPanel.plan.rows.count == 1 && self.planPanel.controls["card.what"] != nil }
         check("Add card opens an empty card", ok, "\(planPanel.controls.keys.sorted())")

@@ -6,11 +6,20 @@ final class PlanStart: NSView {
     weak var owner: MainWindowController?
     var shape: CGFloat = 1 { didSet { needsDisplay = true } }
     private let choices = NSStackView()
-    private let templates: [(String, [String])] = [
-        ("Three beats", ["Opening", "Turn", "Ending"]),
-        ("A sequence", ["Establish", "Detail", "Action", "Reaction", "Reveal"]),
-        ("An interview", ["Introduction", "Question", "Answer", "Cutaway", "Follow-up", "Closing"]),
-    ]
+    let presets = SoftPopUp(frame: .zero, pullsDown: true)
+
+    func update(_ templates: [UserSettings.PlanTemplate]) {
+        presets.removeAllItems()
+        presets.addItem(withTitle: "Start from a template")
+        for template in templates where !template.name.isEmpty && !template.shots.isEmpty {
+            let shots = template.shots
+            let title = "\(template.name) · \(shots.count) " + (shots.count == 1 ? "shot" : "shots")
+            presets.addItem(withTitle: title)
+            presets.lastItem?.toolTip = shots.joined(separator: " · ")
+            presets.lastItem?.representedObject = shots
+        }
+        presets.isHidden = presets.numberOfItems == 1
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -21,18 +30,12 @@ final class PlanStart: NSView {
         new.look = .main
         new.toolTip = "New card (⌘N)"
         let prompt = SoftButton(title: "Copy prompt for an agent", target: self, action: #selector(copyPrompt))
-        let menu = SoftPopUp(frame: .zero, pullsDown: true)
-        menu.addItem(withTitle: "Start from a template")
-        for (name, shots) in templates {
-            menu.addItem(withTitle: "\(name) · \(shots.count) shots")
-            menu.lastItem?.toolTip = shots.joined(separator: " · ")
-        }
-        menu.target = self
-        menu.action = #selector(make(_:))
+        presets.target = self
+        presets.action = #selector(make(_:))
         choices.orientation = .vertical
         choices.alignment = .leading
         choices.spacing = 12
-        choices.setViews([title, new, menu, prompt], in: .top)
+        choices.setViews([title, new, presets, prompt], in: .top)
         choices.translatesAutoresizingMaskIntoConstraints = false
         addSubview(choices)
         NSLayoutConstraint.activate([
@@ -66,9 +69,8 @@ final class PlanStart: NSView {
     }
 
     @objc private func make(_ sender: NSPopUpButton) {
-        let i = sender.indexOfSelectedItem - 1
-        guard templates.indices.contains(i) else { return }
-        let commands: [JSONValue] = templates[i].1.map { .object(["name": .string("plan.add"), "args": .object(["what": .string($0)])]) }
+        guard let shots = sender.selectedItem?.representedObject as? [String] else { return }
+        let commands: [JSONValue] = shots.map { .object(["name": .string("plan.add"), "args": .object(["what": .string($0)])]) }
         owner?.planPanel.run("batch.apply", ["commands": .array(commands)])
     }
 }

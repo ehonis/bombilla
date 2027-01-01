@@ -146,13 +146,13 @@ final class PlanPanel: ControlPanel {
         presets.lastItem?.image = Theme.symbol(PlanBoard.symbol(c.shot), 12)
         presets.toolTip = "Choose a shot type or type your own"
         presets.setAccessibilityLabel("Shot types")
-        for choice in PlanBoard.shots {
+        for choice in owner?.runtime.editor.settings.current.planShotTypes ?? [] where !choice.isEmpty {
             presets.addItem(withTitle: choice)
             presets.lastItem?.image = Theme.symbol(PlanBoard.symbol(choice), 13)
         }
+        presets.isHidden = presets.numberOfItems == 1
         register(presets, "card.presets") { [weak self] b in
-            guard let k = (b as? NSPopUpButton)?.indexOfSelectedItem, k > 0 else { return }
-            let choice = PlanBoard.shots[k - 1]
+            guard let choice = (b as? NSPopUpButton)?.selectedItem?.title, !choice.isEmpty else { return }
             if choice != c.shot { self?.run("plan.update", ["id": id, "shot": .string(choice)]) }
         }
         let length = c.length.map { Self.number($0.seconds) } ?? ""

@@ -260,6 +260,10 @@ the person can change it later without you.
 - A project can start as a plan. `plan_add` makes a card: what happens, `shot`,
   `camera`, target `length`, `feel`, `notes`, `mustHave`. Send a whole plan with
   one `batch_apply`.
+- To customize the empty board, use `settings_set` on `planTemplates` with an
+  array like `[{"name":"Two beats","shots":["Opening","Ending"]}]`. The
+  inspector's `planShotTypes` setting is an array of names. An empty array
+  hides the corresponding menu.
 - Set the whole film's target with `plan_target` (`length` in seconds, 0 clears).
   `plan_compare` returns `target`, `cutLength`, the sum of explicit lengths
   (`plannedLength`) and `estimatedLength` including 3 s per open card.

@@ -2,8 +2,6 @@ import AppKit
 import EditorCore
 
 extension PlanBoard {
-    static let shots = ["Wide", "Medium", "Close-up", "Detail", "Over the shoulder", "Overhead", "Point of view", "Talking to camera", "B-roll"]
-
     static func symbol(_ shot: String) -> String {
         switch shot.lowercased() {
         case "wide": "mountain.2"

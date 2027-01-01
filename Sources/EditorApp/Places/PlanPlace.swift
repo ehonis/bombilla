@@ -12,7 +12,7 @@ final class PlanPlace: Place {
     let bar = PlanBar()
     let inspector: TabbedPane
     private let scroll = NSScrollView()
-    private let start = PlanStart()
+    let start = PlanStart()
     private let mode = SoftTabs(labels: ["Board", "On the day"], trackingMode: .selectOne, target: nil, action: nil)
     private let add = SoftButton(title: "Add card", target: nil, action: nil)
     private let list = SoftButton(title: "Shot list for your phone…", target: nil, action: nil)
@@ -141,6 +141,7 @@ final class PlanPlace: Place {
         scroll.isHidden = empty
         start.isHidden = !empty
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
+        if empty { start.update(owner.runtime.editor.settings.current.planTemplates) }
         start.shape = shape
         board.update(plan.rows, shape)
         bar.update(plan)
