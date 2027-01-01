@@ -14,7 +14,8 @@ public struct AVMediaProber: MediaProber {
         try await MediaReads.files.run { try await Self.read(url) }
     }
 
-    private static func read(_ url: URL) async throws -> MediaInfo {
+    /// For callers already on the file reading queue.
+    static func read(_ url: URL) async throws -> MediaInfo {
         if let still = Self.stillInfo(url) { return still }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let duration: CMTime

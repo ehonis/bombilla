@@ -62,6 +62,7 @@ public enum Footage {
     /// Everything in a folder and the folders in it, oldest recording first.
     public static func list(_ folder: String, progress: @escaping @Sendable (Int, Int) async throws -> Void = { _, _ in }) async throws -> Listing {
         let root = URL(fileURLWithPath: (folder as NSString).expandingTildeInPath).standardizedFileURL
+        try check(root)
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isFolder), isFolder.boolValue else {
             throw EditorError(.notFound, "no folder at \(root.path)")
@@ -84,13 +85,22 @@ public enum Footage {
         return Listing(folder: root.path, files: sorted, others: others)
     }
 
+    private static func check(_ url: URL) throws {
+        try Task.checkCancellation()
+        if Disks.isLeaving(url.path) {
+            throw EditorError(.io, "\(url.path) is on a disk that is being ejected. Wait a moment, reconnect the disk if needed, and try again.")
+        }
+    }
+
     private static func walk(_ root: URL) throws -> ([(URL, File.Kind)], [String: Int]) {
+        try check(root)
         guard FileManager.default.isReadableFile(atPath: root.path),
               let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
             throw EditorError(.io, "cannot read \(root.path)")
         }
         var found: [(URL, File.Kind)] = [], others: [String: Int] = [:]
         for case let u as URL in e where (try? u.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+            try check(root)
             if let k = kind(u) { found.append((u, k)) } else { others[u.pathExtension.uppercased(), default: 0] += 1 }
             guard found.count <= limit else { throw EditorError.invalid("\(root.path) holds more than \(limit) media files; name a folder in it", parameter: "path") }
         }
@@ -105,10 +115,17 @@ public enum Footage {
 
     /// One file's facts. A file that cannot be read says why.
     static func read(_ url: URL, _ kind: File.Kind) async throws -> File {
-        var f = try await MediaReads.files.run { details(url, kind) }
-        do { f.info = try await AVMediaProber().probe(url) } catch { f.problem = (error as? EditorError)?.message ?? error.localizedDescription }
-        if let recorded = f.info?.recorded { f.recorded = Date(timeIntervalSince1970: recorded) }
-        return f
+        try await MediaReads.files.run {
+            try check(url)
+            var f = details(url, kind)
+            try check(url)
+            do { f.info = try await AVMediaProber.read(url) }
+            catch is CancellationError { throw CancellationError() }
+            catch { f.problem = (error as? EditorError)?.message ?? error.localizedDescription }
+            try check(url)
+            if let recorded = f.info?.recorded { f.recorded = Date(timeIntervalSince1970: recorded) }
+            return f
+        }
     }
 
     /// The files named, and those in the folders named, oldest name first.

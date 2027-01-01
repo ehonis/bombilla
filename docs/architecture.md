@@ -1380,9 +1380,14 @@ adds the chosen ones where they are and makes a preview of each.
   the original, else the preview. Playing, looking, analysing and exporting go
   through it; commands store only the original's path.
 - **Taking a card out.** macOS asks running programs before it ejects a disk
-  (DiskArbitration). The app then counts the disk as gone, closes its files
-  and goes on from the previews. A lost file without a preview is
-  named, and the rest of the film still plays.
+  (DiskArbitration). The app counts the disk as gone, even through links,
+  stops listing it and plays from previews. Before agreeing to unmount,
+  it checks that its file descriptors on the disk have closed. Missing
+  thumbnails and waveforms are requested again on the switch to previews
+  and when the originals return. If another app keeps the disk, an interrupted
+  listing starts again too. Each eject has its own ID so a
+  previous attempt cannot bring them back early. A lost file without a
+  preview is named, and the rest of the film still plays.
 - `footage.copy` copies the originals that any version of the film or a card
   of its plan uses, whole, reads each copy back and compares SHA-256, and only
   then points the project at it. It checks the free space first.

@@ -36,14 +36,48 @@ public enum Previews {
 /// Disks that are being ejected: their files count as gone already, so
 /// nothing opens them again.
 public enum Disks {
-    private static let going = Mutex<Set<String>>([])
+    private struct State {
+        var volumes: [String: UUID] = [:] { didSet { links = [:] } }
+        var links: [String: Bool] = [:]
 
-    public static func leaving(_ volume: String) { _ = going.withLock { $0.insert(volume) } }
+        func contains(_ path: String) -> Bool {
+            volumes.keys.contains { path == $0 || path.hasPrefix($0 + "/") }
+        }
+    }
+    private static let going = Mutex(State())
+
+    /// A card put back and ejected again has the same path. The first
+    /// eject's fallback must not undo the second.
+    @discardableResult public static func leaving(_ volume: String) -> UUID {
+        let id = UUID()
+        going.withLock { $0.volumes[volume] = id }
+        return id
+    }
 
     /// It is out, or it was not ejected after all; whether it was leaving.
-    @discardableResult public static func stayed(_ volume: String) -> Bool { going.withLock { $0.remove(volume) != nil } }
+    @discardableResult public static func stayed(_ volume: String, attempt: UUID? = nil) -> Bool {
+        going.withLock {
+            guard let id = $0.volumes[volume], attempt == nil || attempt == id else { return false }
+            $0.volumes[volume] = nil
+            return true
+        }
+    }
 
-    public static func isLeaving(_ path: String) -> Bool { going.withLock { $0.contains { path == $0 || path.hasPrefix($0 + "/") } } }
+    public static func isLeaving(_ path: String) -> Bool {
+        let (known, volumes) = going.withLock { state -> (Bool?, [String: UUID]) in
+            if state.volumes.isEmpty { return (false, [:]) }
+            if state.contains(path) { return (true, [:]) }
+            return (state.links[path], state.volumes)
+        }
+        if let known { return known }
+        // Drawing asks repeatedly. Follow a link outside the lock, once per eject.
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        return going.withLock {
+            let answer = $0.contains(real)
+            if $0.volumes == volumes { $0.links[path] = answer }
+            return answer
+        }
+    }
 }
 
 extension MediaAsset {

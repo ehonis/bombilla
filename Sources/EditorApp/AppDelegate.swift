@@ -43,9 +43,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await posting.poster.pickUp() }
         disks = DiskWatch { [weak self] leaving in
             guard let self else { return }
-            if leaving { await runtime.player.reopen() } else { await runtime.player.rebuild() }
+            if leaving {
+                window.mediaPanel.browser.grid.letGo()
+                window.footagePlace.card.letGo()
+                await AnalysisTools.levels.letGo()
+                await runtime.player.reopen()
+            } else { await runtime.player.rebuild() }
+            window.timeline.lookAgain()
+            window.colorPlace.strip.lookAgain()
+            window.mediaPanel.browser.grid.lookAgain()
             window.mediaPanel.lookAgain()
-            if !leaving { window.footagePlace.card.reload() }
+            if leaving { window.footagePlace.card.browser.grid.lookAgain() }
+            else { window.footagePlace.card.reload() }
         }
         Task { await window.followSessions() }
         Task { await window.followLayers() }

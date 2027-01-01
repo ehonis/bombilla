@@ -23,7 +23,7 @@ PORT = 19798
 os.makedirs(OUT, exist_ok=True)
 home = tempfile.mkdtemp(prefix="bombilla-app-")
 # Made-up accounts, in a debug build only: what counts as a look at a post is checked with them.
-env = dict(os.environ, BOMBILLA_HOME=home, BOMBILLA_FAKE_PLATFORMS="connected")
+env = dict(os.environ, BOMBILLA_HOME=home, BOMBILLA_TRACE_EJECT="1", BOMBILLA_FAKE_PLATFORMS="connected")
 settings = os.path.join(home, "settings.json")
 subprocess.run([f"{APP}/Contents/Helpers/bombilla", "info"], env=env, check=True, stdout=subprocess.DEVNULL)
 with open(settings) as f:
@@ -127,10 +127,21 @@ try:
         time.sleep(1)
         before = call("player_state")
         out = subprocess.run(["diskutil", "eject", volume], capture_output=True, text=True)
+        if out.returncode:
+            # The volume can already be unmounted if the device eject failed.
+            files = subprocess.run(["/usr/sbin/lsof", "-nP", "-p", str(app.pid)], capture_output=True, text=True)
+            held = [line for line in files.stdout.splitlines() if volume + "/" in line or line.endswith(volume)]
+            print("Bombilla files on the card at refusal", "\n".join(held) or "(none)", files.stderr)
+            print("Card still mounted", os.path.ismount(volume), "diskutil", out.stdout, out.stderr)
+            with open(log.name, errors="replace") as app_log:
+                for line in app_log:
+                    if "eject:" in line:
+                        print(line.rstrip())
         time.sleep(2)
         after, where = call("player_state"), call("footage_status")["originals"]
         ok = out.returncode == 0 and after["playing"] and after["error"] is None and after["time"] > before["time"] and where["preview only"] == 1
-        subprocess.run(["hdiutil", "attach", "-quiet", disk], check=True)
+        if not out.returncode or not os.path.ismount(volume):
+            subprocess.run(["hdiutil", "attach", "-quiet", disk], check=True)
         time.sleep(1)
         back = call("footage_status")["originals"]
         if not ok or back["here"] != 1:

@@ -55,9 +55,11 @@ final class TwoUp {
         wanted = (left, right)
         guard task == nil else { return }
         task = Task { [weak self] in
-            while let self, let (left, right) = self.wanted {
+            while !Task.isCancelled, let self, let (left, right) = self.wanted {
                 self.wanted = nil
-                let a = await self.frame(left), b = await self.frame(right)
+                let a = await self.frame(left)
+                if Task.isCancelled { return }
+                let b = await self.frame(right)
                 if Task.isCancelled { return }
                 self.owner.playerView.show(pair: (a, left), (b, right))
                 self.owner.previewShown = true

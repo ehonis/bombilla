@@ -26,6 +26,10 @@ extension CardView {
                 }
             }
             if !busy, waitingForCard || (place?.volume == true && !volumes.contains(where: { $0 == place })) { firstCard() }
+            else if let place, listing?.isCancelled == true, !Disks.isLeaving(place.path) {
+                // Finder's eject was refused, or the folder's card is gone.
+                if FileManager.default.fileExists(atPath: place.path) { open(place) } else { firstCard() }
+            }
             sidebar()
             for name in macs.keys.sorted() {
                 guard let tool = mainWindow.runtime.tool("footage.cards") else { return }
