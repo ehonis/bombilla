@@ -49,6 +49,7 @@ extension MainWindowController {
         await inspector.setLUT(cube.path)
         ok = await until { self.inspector.shownLook?.lut != nil }
         check("a LUT is brought into the look", ok, "")
+        try await testGrade(check)
         await inspector.setLUT(nil)
         ok = await until { self.inspector.shownLook != nil && self.inspector.shownLook?.lut == nil }
         check("and taken out", ok, "")

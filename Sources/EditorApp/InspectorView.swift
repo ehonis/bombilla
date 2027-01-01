@@ -28,6 +28,8 @@ final class InspectorView: NSView, HoldsControls {
     private let rangeField = ScrubNumberField(value: 25, unit: "°", width: 46)
     private var rangeRow: ParameterRow!
     private let emptyNote = NSTextField(wrappingLabelWithString: "")
+    private lazy var sharing = button("", #selector(revealSource))
+    private var pendingSample: (look: String, color: EntityID)?
     private let shareNote = NSTextField(wrappingLabelWithString: "")
     private let mixedNote = NSTextField(wrappingLabelWithString: "The clips selected have different looks. This is the first one's, and changes go to it.")
     private let content = NSStackView()
@@ -87,7 +89,10 @@ final class InspectorView: NSView, HoldsControls {
         galleryModeButton.action = #selector(toggleGalleryMode)
         galleryModeButton.toolTip = "Switch between strip and grid"
 
-        let headerRight = NSStackView(views: [galleryModeButton, enabled])
+        sharing.look = .bare
+        sharing.allowsTab = true
+        sharing.toolTip = "Show the shared look in Source"
+        let headerRight = NSStackView(views: [sharing, galleryModeButton, enabled])
         headerRight.spacing = 6
         headerRight.alignment = .centerY
 
@@ -457,6 +462,7 @@ final class InspectorView: NSView, HoldsControls {
 
     func update(project p: Project?, selection: [EntityID]) {
         if selection != self.selection || p?.id != project?.id {
+            pendingSample = nil
             // These controls stay when the clip changes: a drag or a number
             // half typed was for the clip before.
             if PanelFocus.dropDrags(in: self) { InspectorEdits.cancelPreview(in: owner) }
@@ -562,6 +568,8 @@ final class InspectorView: NSView, HoldsControls {
         if input?.kind == .lut { inputPopup.addItem(withTitle: "LUT: \(input?.lut?.name ?? "")") }
         inputPopup.selectItem(at: input == nil ? 0 : input?.kind == .dlogm ? 1 : 3)
         inputRow.isHidden = clipFile == nil
+        sharing.isHidden = sharers < 2
+        sharing.title = "Changes affect \(sharers) clips"
         shareNote.stringValue = sharers > 1 ? "\(sharers) clips share this look and change together." : ""
         shareNote.isHidden = shareNote.stringValue.isEmpty
         sourceSection.isDirty = input != nil || sharers > 1
@@ -571,6 +579,11 @@ final class InspectorView: NSView, HoldsControls {
         for b in HSLBand.allCases where !(look?.band(b).isZero ?? true) { modifiedBands.insert(b) }
         bandPicker.modifiedBands = modifiedBands
         bandPicker.pickedColors = look?.picked ?? []
+        if let sample = pendingSample, look?.id.raw == sample.look,
+           bandPicker.pickedColors.contains(where: { $0.id == sample.color }) {
+            bandPicker.selection = .picked(sample.color)
+            pendingSample = nil
+        }
         refreshHSL()
 
         updateTabDirtyDots()
@@ -858,15 +871,45 @@ final class InspectorView: NSView, HoldsControls {
         InspectorEdits.commit("look.reset", args, in: owner)
     }
 
+    @objc private func revealSource() {
+        sourceSection.isOpen = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.layoutSubtreeIfNeeded()
+            self.sourceSection.scrollToVisible(self.sourceSection.bounds)
+        }
+    }
+
     @objc private func pickColor() {
         let target = targetLook
         NSColorSampler().show { [weak self] color in
-            guard let self, let c = color?.usingColorSpace(.sRGB) else { return }
-            let hex = String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
-            Task { @MainActor in
-                guard let id = await self.ensureLook(target) else { return }
-                await self.owner?.runTool("look.addPickedColor", .object(["look": .string(id), "color": .string(hex)]))
-            }
+            MainActor.assumeIsolated { self?.sample(color, target) }
+        }
+    }
+
+    func sample(_ color: NSColor?) { sample(color, targetLook) }
+
+    private func sample(_ color: NSColor?, _ target: Target) {
+        guard let c = color?.usingColorSpace(.sRGB), let session = target.session, owner?.openSession === session,
+              selection == target.clips, !selection.isEmpty, look?.id.raw == target.look else { return }
+        let hex = String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
+        let colorID = EntityID("color_" + IDGenerator.newSeed())
+        // Select by id when the edit arrives. Another edit can arrive first.
+        InspectorEdits.commit(in: owner, refused: { [weak self] in
+            if self?.pendingSample?.color == colorID { self?.pendingSample = nil }
+        }) { [weak self] p in
+            guard let self, selection == target.clips else { return nil }
+            let current = self.look(in: p, of: target.clips)
+            guard current?.id.raw == target.look else { return nil }
+            let id = target.look ?? "look_" + IDGenerator.newSeed()
+            pendingSample = (id, colorID)
+            let args: [String: JSONValue] = ["look": .string(id), "id": .string(colorID.raw), "color": .string(hex)]
+            if current != nil { return ("look.addPickedColor", args) }
+            return ("batch.apply", ["commands": .array([
+                .object(["name": .string("look.create"), "args": .object(["id": .string(id)])]),
+                .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": .array(target.clips.map { .string($0.raw) })])]),
+                .object(["name": .string("look.addPickedColor"), "args": .object(args)]),
+            ])])
         }
     }
 
