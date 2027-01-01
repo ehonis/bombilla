@@ -31,6 +31,7 @@ extension MainWindowController {
         _ = await until { self.planPanel.plan.rows.first?.card.what == "The door" }
         let field = planPanel.controls["card.length"] as? ScrubNumberField
         check("The shot length and film target scrub and can be cleared", field?.parseValue("") == 0
+              && field?.formatted(0) == "" && field?.parseValue("1,5 s") == 1.5
               && field?.step == 0.5 && planPlace.bar.target.parseValue("") == 0, "")
         type("card.length", "1.5")
         let length = await until { await plan().first?.length == Time(seconds: 1.5) }

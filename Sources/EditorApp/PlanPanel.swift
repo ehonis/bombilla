@@ -182,10 +182,11 @@ final class PlanPanel: ControlPanel {
             if choice != c.shot { self?.run("plan.update", ["id": id, "shot": .string(choice)]) }
         }
         let length = c.length?.seconds ?? 0
-        let seconds = ScrubNumberField(range: 0...PlanCard.maxLength.seconds, step: 0.5, width: 60)
-        seconds.formatValue = { $0 == 0 ? "" : Self.number($0) }
+        let seconds = ScrubNumberField(range: 0...PlanCard.maxLength.seconds, step: 0.5, width: 76)
+        seconds.formatValue = { $0 == 0 ? "" : Self.number($0) + " s" }
         seconds.parseValue = { [weak self] text in
-            guard let n = text.isEmpty ? 0 : Self.number(text), (0...PlanCard.maxLength.seconds).contains(n) else {
+            let value = text.hasSuffix("s") ? String(text.dropLast()) : text
+            guard let n = text.isEmpty ? 0 : Self.number(value), (0...PlanCard.maxLength.seconds).contains(n) else {
                 self?.owner?.show("Enter up to 86,400 seconds or clear the length.")
                 return nil
             }
@@ -214,7 +215,7 @@ final class PlanPanel: ControlPanel {
             }
         }
         return [text("what", "What", c.what, lines: 4), NSStackView(views: [fixed(label("Shot"), 54), shot, presets]), text("camera", "Camera", c.camera),
-                NSStackView(views: [fixed(label("Length"), 54), seconds, label("s"), NSView(), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 5)]
+                NSStackView(views: [fixed(label("Length"), 54), seconds, NSView(), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 5)]
     }
 
     private func take(_ t: PlanCard.Take, card: JSONValue, in p: Project) {
