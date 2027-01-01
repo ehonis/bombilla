@@ -4,7 +4,7 @@ import EditorCore
 extension PlanBoard {
     static let shots = ["Wide", "Medium", "Close-up", "Detail", "Over the shoulder", "Overhead", "Point of view", "Talking to camera", "B-roll"]
 
-    private func symbol(_ shot: String) -> String {
+    static func symbol(_ shot: String) -> String {
         switch shot.lowercased() {
         case "wide": "mountain.2"
         case "medium": "person.crop.rectangle"
@@ -70,12 +70,14 @@ extension PlanBoard {
         Theme.raised.setFill()
         r.fill()
         let picture = NSRect(x: r.minX, y: r.minY, width: r.width, height: r.height - 100)
-        if let owner, let image = images.picture(c, owner: owner) {
+        if let skim, skim.card == c.id {
+            skim.image.planFrame(in: picture)
+        } else if let owner, let image = images.picture(c, owner: owner) {
             image.planFrame(in: picture)
         } else {
             Theme.lane.setFill()
             picture.fill()
-            icon(symbol(c.shot), picture.midX, picture.midY, 29, Theme.faint)
+            icon(Self.symbol(c.shot), picture.midX, picture.midY, 29, Theme.faint)
             let path = NSBezierPath(roundedRect: picture.insetBy(dx: 5, dy: 5), xRadius: 6, yRadius: 6)
             path.setLineDash([4, 4], count: 2, phase: 0)
             Theme.controlHover.setStroke()

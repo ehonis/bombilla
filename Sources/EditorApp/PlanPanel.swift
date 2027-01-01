@@ -119,6 +119,7 @@ final class PlanPanel: ControlPanel {
         let id: JSONValue = .string(c.id.raw)
         func text(_ key: String, _ name: String, _ value: String, lines: Int = 1) -> NSView {
             let f = field("card.\(key)", value) { [weak self] s in if s != value { self?.run("plan.update", ["id": id, key: .string(s)]) } }
+            f.setAccessibilityLabel(name)
             if lines > 1 {
                 f.usesSingleLineMode = false
                 f.cell?.wraps = true
@@ -133,14 +134,27 @@ final class PlanPanel: ControlPanel {
             row.alignment = .firstBaseline
             return row
         }
-        let shot = NSComboBox()
-        shot.addItems(withObjectValues: PlanBoard.shots)
+        let shot = field("card.shot", c.shot) { [weak self] s in
+            if s != c.shot { self?.run("plan.update", ["id": id, "shot": .string(s)]) }
+        }
+        shot.placeholderString = "Shot type"
+        shot.setAccessibilityLabel("Shot type")
         shot.setContentHuggingPriority(.init(1), for: .horizontal)
         shot.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        shot.stringValue = c.shot
-        shot.completes = true
-        shot.cell?.sendsActionOnEndEditing = true
-        register(shot, "card.shot") { [weak self] s in if s.stringValue != c.shot { self?.run("plan.update", ["id": id, "shot": .string(s.stringValue)]) } }
+        let presets = SoftPopUp(frame: .zero, pullsDown: true)
+        presets.addItem(withTitle: "")
+        presets.lastItem?.image = Theme.symbol(PlanBoard.symbol(c.shot), 12)
+        presets.toolTip = "Choose a shot type or type your own"
+        presets.setAccessibilityLabel("Shot types")
+        for choice in PlanBoard.shots {
+            presets.addItem(withTitle: choice)
+            presets.lastItem?.image = Theme.symbol(PlanBoard.symbol(choice), 13)
+        }
+        register(presets, "card.presets") { [weak self] b in
+            guard let k = (b as? NSPopUpButton)?.indexOfSelectedItem, k > 0 else { return }
+            let choice = PlanBoard.shots[k - 1]
+            if choice != c.shot { self?.run("plan.update", ["id": id, "shot": .string(choice)]) }
+        }
         let length = c.length.map { Self.number($0.seconds) } ?? ""
         let seconds = field("card.length", length, width: 60) { [weak self] s in
             guard s != length else { return }
@@ -152,6 +166,14 @@ final class PlanPanel: ControlPanel {
             self?.run("plan.update", ["id": id, "length": .number(n)])
         }
         seconds.placeholderString = "Any"
+        seconds.setAccessibilityLabel("Shot length in seconds")
+        let step = NSStepper()
+        step.maxValue = PlanCard.maxLength.seconds
+        step.increment = 0.5
+        step.doubleValue = c.length?.seconds ?? 0
+        step.valueWraps = false
+        step.setAccessibilityLabel("Step shot length")
+        register(step, "card.step") { [weak self] b in self?.run("plan.update", ["id": id, "length": .number(b.doubleValue)]) }
         let must = Toggle(checkboxWithTitle: "Must have", target: nil, action: nil)
         must.state = c.mustHave ? .on : .off
         register(must, "card.mustHave") { [weak self] b in self?.run("plan.update", ["id": id, "mustHave": .bool((b as? NSButton)?.state == .on)]) }
@@ -167,8 +189,8 @@ final class PlanPanel: ControlPanel {
                 }
             }
         }
-        return [text("what", "What", c.what, lines: 6), NSStackView(views: [fixed(label("Shot"), 54), shot]), text("camera", "Camera", c.camera),
-                NSStackView(views: [fixed(label("Length"), 54), seconds, label("s"), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 12)]
+        return [text("what", "What", c.what, lines: 6), NSStackView(views: [fixed(label("Shot"), 54), shot, presets]), text("camera", "Camera", c.camera),
+                NSStackView(views: [fixed(label("Length"), 54), seconds, label("s"), step, NSView(), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 12)]
     }
 
     private func take(_ t: PlanCard.Take, card: JSONValue, in p: Project) {
@@ -190,6 +212,10 @@ final class PlanPanel: ControlPanel {
         full(line)
         guard let a, a.layer == nil else { return }
         let strip = PlanTake(t, asset: a, package: owner?.window?.representedURL)
+        strip.preview = { [weak self] image in
+            guard let self, let open else { return }
+            owner?.planPlace.board.skim = image.map { (open, $0) }
+        }
         strip.mark = { [weak self] from, to in
             self?.run("plan.attach", ["card": card, "take": .string(t.id.raw), "from": .number(from), "to": .number(to)])
         }

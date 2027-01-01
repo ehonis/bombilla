@@ -25,8 +25,8 @@ extension MainWindowController {
         let board = planPlace.board
         window?.contentView?.layoutSubtreeIfNeeded()
         board.fit()
-        func key(_ code: UInt16, _ s: String) -> NSEvent {
-            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        func key(_ code: UInt16, _ s: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                              windowNumber: window?.windowNumber ?? 0, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!
         }
         let before = await currentProject(), revision = await runtime.editor.session?.revision ?? 0
@@ -43,6 +43,12 @@ extension MainWindowController {
         _ = try await call("history.undo", [:])
         let undone = await until { self.project == before }
         check("one undo puts the card back in story order", moved && steps == 1 && undone, "\(steps) steps")
+
+        board.keyDown(with: key(123, "\u{f702}", [.option, .command]))
+        let byKey = await until { self.project?.plan.map(\.id) == ["card_hill", first] }
+        if byKey { _ = try await call("history.undo", [:]) }
+        let restored = await until { self.project == before }
+        check("the keyboard moves the same shot without changing the cut", byKey && restored, "\(board.picked as Any)")
 
         let target = planPlace.bar.target
         window?.makeFirstResponder(target)
@@ -61,6 +67,7 @@ extension MainWindowController {
         board.mouseUp(with: board.event(.leftMouseUp, at: point))
         let ticked = await until { self.project?.plan.first?.shotOnDay == true }
         _ = try await call("project.close", [:])
+        _ = await until { self.project == nil }
         _ = try await call("project.open", ["path": .string(url.path)])
         let back = await until { self.project?.plan.first?.shotOnDay == true && self.planPanel.plan.rows.count == 2 }
         let reopened = await currentProject()

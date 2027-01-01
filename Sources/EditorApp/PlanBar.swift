@@ -7,6 +7,7 @@ final class PlanBar: NSView {
     weak var owner: MainWindowController?
     let input = NSStackView()
     let target = SoftField(string: "")
+    private let step = NSStepper()
     private var plan = PlanComparison()
     override var isFlipped: Bool { true }
 
@@ -21,16 +22,28 @@ final class PlanBar: NSView {
         target.cell?.sendsActionOnEndEditing = true
         target.target = self
         target.action = #selector(setTarget)
-        input.setViews([name, target, unit], in: .leading)
+        step.controlSize = .small
+        step.maxValue = Time.maxTimelineSeconds
+        step.valueWraps = false
+        step.setAccessibilityLabel("Step film target")
+        step.target = self
+        step.action = #selector(stepTarget)
+        input.setViews([name, target, unit, step], in: .leading)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func update(_ c: PlanComparison) {
         plan = c
+        step.doubleValue = c.target?.seconds ?? 0
         if target.currentEditor() == nil { target.stringValue = c.target.map { ControlPanel.number($0.seconds) } ?? "" }
         toolTip = "Each part is one shot. Stripes allow 3 s for an open length. The white line marks the cut."
         needsDisplay = true
+    }
+
+    @objc private func stepTarget() {
+        target.stringValue = ControlPanel.number(step.doubleValue)
+        setTarget()
     }
 
     @objc private func setTarget() {

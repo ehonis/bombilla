@@ -16,6 +16,7 @@ final class PlanBoard: NSView {
     var groups: [(title: String, y: CGFloat)] = []
     var order: [Int] = []
     let images = PlanPictures()
+    var skim: (card: EntityID, image: NSImage)? { didSet { needsDisplay = true } }
     var selected: EntityID? { owner?.planPanel.open }
     var picked: Int? { rows.firstIndex { $0.card.id == selected } }
     var drop: Int? { didSet { needsDisplay = true } }
@@ -25,6 +26,8 @@ final class PlanBoard: NSView {
         var mouse: NSPoint, gap: Int?
     }
     var drag: Drag?
+    /// The neighboring cards stay parted until the command reaches the window.
+    private var pending: Drag?
     private var horizontal = Glide(), vertical = Glide()
     private var link: CADisplayLink?
     override var isFlipped: Bool { true }
@@ -48,15 +51,34 @@ final class PlanBoard: NSView {
             images.reset()
         }
         let reordered = rows.map(\.card.id) != new.map(\.card.id)
+        let was = rows, old = frames, landing = pending
         if reordered || ratio != shape {
-            cancel()
+            drag = nil
+            pending = nil
             horizontal = Glide()
             vertical = Glide()
         }
+        skim = nil
         rows = new
         shape = ratio
         fit()
-        if reordered { revealSelection() }
+        guard reordered else { return }
+        revealSelection()
+        guard !day, was.count == new.count, old.count == was.count, frames.count == new.count, window != nil,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let now = CACurrentMediaTime()
+        for i in rows.indices {
+            let id = rows[i].card.id
+            guard let j = was.firstIndex(where: { $0.card.id == id }), i != j else { continue }
+            var from = old[slot(j, landing)]
+            if let d = landing, d.source == j {
+                let p = convert(d.mouse, from: nil)
+                from = old[j].offsetBy(dx: p.x - d.down.x, dy: p.y - d.down.y)
+            }
+            horizontal.start(id, away: from.minX - frames[i].minX, now)
+            vertical.start(id, away: from.minY - frames[i].minY, now)
+        }
+        if horizontal.isMoving { animate() }
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -66,7 +88,11 @@ final class PlanBoard: NSView {
     }
 
     func fit() {
-        guard let clip = enclosingScrollView?.contentView, clip.bounds.width > 1 else { return }
+        guard let clip = enclosingScrollView?.contentView, clip.bounds.width > 1 else {
+            frames = []
+            order = []
+            return
+        }
         let w = clip.bounds.width, gap: CGFloat = 14
         columns = max(1, Int((w - 32 + gap) / ((shape < 0.9 ? (w < 540 ? 144 : 160) : 211) + gap)))
         let width = max(1, floor((w - 32 + gap) / CGFloat(columns) - gap))
@@ -114,8 +140,9 @@ final class PlanBoard: NSView {
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         window?.makeFirstResponder(self)
-        guard let i = index(at: p) else { return }
+        guard pending == nil, let i = index(at: p) else { return }
         let c = rows[i].card
+        skim = nil
         owner?.planPanel.show(card: c.id, reveal: false)
         if day {
             if p.x < frames[i].minX + 60 { tick(c) }
@@ -161,14 +188,16 @@ final class PlanBoard: NSView {
         follow()
         guard let to = drag?.gap, to != d.source else { cancel(); return }
         let id = rows[d.source].card.id
+        pending = drag
         drag = nil
         move(id, to)
     }
 
     func cancel() {
-        let old = drag
+        let old = drag ?? pending
+        pending = nil
         drag = nil
-        if old?.gap != nil { glide(from: old); needsDisplay = true }
+        if old?.gap != nil, frames.count == rows.count { glide(from: old); needsDisplay = true }
     }
 
     private func slot(_ i: Int, _ d: Drag?) -> Int {
@@ -181,7 +210,7 @@ final class PlanBoard: NSView {
 
     func position(_ i: Int, _ now: CFTimeInterval) -> NSRect {
         let id = rows[i].card.id
-        return frames[slot(i, drag)].offsetBy(dx: horizontal.offset(id, now), dy: vertical.offset(id, now))
+        return frames[slot(i, drag ?? pending)].offsetBy(dx: horizontal.offset(id, now), dy: vertical.offset(id, now))
     }
 
     private func glide(from old: Drag?) {
@@ -227,12 +256,16 @@ final class PlanBoard: NSView {
     }
 
     func move(_ by: Int) {
-        guard let i = picked, !day, rows.indices.contains(i + by) else { return }
+        guard drag == nil, let i = picked, !day, rows.indices.contains(i + by) else { return }
         move(rows[i].card.id, i + by)
     }
 
     private func move(_ id: EntityID, _ index: Int) {
-        owner?.planPanel.run("plan.move", ["id": .string(id.raw), "index": .number(Double(index))])
+        guard let owner else { return }
+        Task {
+            let result = await owner.callTool("plan.move", .object(["id": .string(id.raw), "index": .number(Double(index))]))
+            if result == nil { cancel() }
+        }
     }
 
     override func keyDown(with e: NSEvent) {

@@ -1083,6 +1083,10 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
   `Project.comparePlan` derives footage and cut status. The film target is
   optional. The board hatches the three seconds allowed for each open card,
   included only in the estimate, and omits suggestions until accepted.
+- The board draws visible shots on a single canvas. It reads the first frame
+  of a marked take off the main thread and uses the timeline's `Glide` on
+  both axes while dragging. Only a drop changes the project, via `plan.move`.
+  The camera groups on the filming list do not change story order.
 - Footage is attached as a *take*: part of a media file. A clip that shows
   mostly a take belongs to its card by itself, so splits, trims, copies and
   other versions need no bookkeeping. A clip attached by hand names its card,

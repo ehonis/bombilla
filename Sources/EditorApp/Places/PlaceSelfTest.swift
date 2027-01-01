@@ -164,9 +164,10 @@ extension MainWindowController {
         ok = rail.take("down") && here == .footage && rail.take("up") && here == .plan && !rail.take("space")
         check("the arrow keys go along the rail", ok, "\(here)")
 
-        // Old names of panels.
+        // Old names of panels. Plan now has tabs. Opening it by its old
+        // name keeps the part the person left in front.
         var lost: [String] = []
-        for (label, n, tab) in [("Media", PlaceName.edit, "Media"), ("Clip", .edit, "Clip"), ("Color", .color, "Grade"), ("Effects", .edit, "Effects"), ("Accent", .color, "Accent"), ("Words", .edit, "Words"), ("Plan", .plan, "")] {
+        for (label, n, tab) in [("Media", PlaceName.edit, "Media"), ("Clip", .edit, "Clip"), ("Color", .color, "Grade"), ("Effects", .edit, "Effects"), ("Accent", .color, "Accent"), ("Words", .edit, "Words"), ("Plan", .plan, planPlace.tab)] {
             await runTool("ui.panel", .object(["panel": .string(label)]))
             if here != n || self.place.tab != tab || panelName != label { lost.append("\(label): \(here) \(self.place.tab)") }
         }

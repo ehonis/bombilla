@@ -4,6 +4,7 @@ import EditorKit
 
 /// Shows the full source, including what lies outside the marked take.
 final class PlanTake: NSView {
+    var preview: ((NSImage?) -> Void)?
     var mark: ((Double, Double) -> Void)?
     var locate: (() -> Void)?
     private let films = Filmstrips()
@@ -49,7 +50,11 @@ final class PlanTake: NSView {
     private func time(_ e: NSEvent) -> Double { min(length, max(0, convert(e.locationInWindow, from: nil).x / max(1, bounds.width) * length)) }
 
     override func mouseMoved(with e: NSEvent) { cursor = time(e); needsDisplay = true }
-    override func mouseExited(with e: NSEvent) { cursor = nil; needsDisplay = true }
+    override func mouseExited(with e: NSEvent) { cursor = nil; preview?(nil); needsDisplay = true }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { preview?(nil) }
+    }
 
     override func mouseDown(with e: NSEvent) {
         if offline { locate?(); return }
@@ -117,7 +122,9 @@ final class PlanTake: NSView {
             let hover = cursor.map { min(count - 1, Int($0 / length * Double(count))) == i } ?? false
             let level = hover ? -3 : Filmstrips.level(length / Double(count))
             if asset.info.video != nil, let image = films.picture(url, at: hover ? cursor! : at, level: level, still: asset.isImage) {
-                NSImage(cgImage: image, size: .zero).planFrame(in: NSRect(x: CGFloat(i) * piece, y: 0, width: piece, height: h))
+                let frame = NSImage(cgImage: image, size: .zero)
+                if hover, !asset.isImage { preview?(frame) }
+                frame.planFrame(in: NSRect(x: CGFloat(i) * piece, y: 0, width: piece, height: h))
             }
         }
         films.end()

@@ -254,6 +254,9 @@ the person can change it later without you.
 
 ## Planning a film
 
+- In the window, use `ui_place` with `place: "plan"` and `tab` set to `Board`,
+  `On the day` or `Agent notes`. To open a particular card, use `ui_panel`
+  with `panel: "Plan"` and the card's id in `card`.
 - A project can start as a plan. `plan_add` makes a card: what happens, `shot`,
   `camera`, target `length`, `feel`, `notes`, `mustHave`. Send a whole plan with
   one `batch_apply`.

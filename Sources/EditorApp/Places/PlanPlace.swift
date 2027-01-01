@@ -23,6 +23,9 @@ final class PlanPlace: Place {
         self.owner = owner
         inspector = TabbedPane([("Card", owner.planPanel), ("Agent notes", notes)])
         notes.owner = owner
+        inspector.onPick = { [weak self] name in
+            if name == "Agent notes" { self?.notes.reload() }
+        }
         board.owner = owner
         start.owner = owner
         bar.owner = owner
@@ -113,7 +116,9 @@ final class PlanPlace: Place {
     func resized() { board.fit(); board.revealSelection() }
 
     func update() {
-        let p = owner.project, plan = p?.plan.isEmpty == true ? p!.comparePlan() : owner.planPanel.plan
+        let p = owner.project
+        var plan = owner.planPanel.plan
+        if let p, p.plan.isEmpty { plan = p.comparePlan() }
         let own = plan.rows.filter { $0.state != .suggested }
         let empty = plan.rows.isEmpty
         let waiting = plan.missing.filter { !$0.card.shotOnDay }.count
