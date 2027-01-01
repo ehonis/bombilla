@@ -23,6 +23,9 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
     private var dragStartPoint = CGPoint.zero
     private var dragStartMouse = NSPoint.zero
     private var lastMouse = NSPoint.zero
+    private var anchor = CGPoint.zero
+    private var modifiers: NSEvent.ModifierFlags = []
+    private var absolute = false
     private var dragged = false
     private var lockedAxis: Axis?
     /// The drag set out from clips in different places: it goes where the pointer is.
@@ -169,6 +172,9 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         fromMixed = isMixed
         dragStartPoint = point
         dragStartMouse = convert(e.locationInWindow, from: nil)
+        anchor = point
+        modifiers = e.modifierFlags.intersection([.option, .shift])
+        absolute = fromMixed && !modifiers.contains(.option)
         lastMouse = dragStartMouse
         lockedAxis = nil
         dragged = false
@@ -183,24 +189,29 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
     override func mouseUp(with e: NSEvent) {
         guard tracking else { return }
         guard dragged || convert(e.locationInWindow, from: nil) != dragStartMouse else { tracking = false; return }
-        updateFromEvent(e)
+        if !dragged { updateFromEvent(e) }
         settle()
     }
 
     private func updateFromEvent(_ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         let mods = e.modifierFlags
-        var next: CGPoint
-        if mods.contains(.option) {
-            let c = canvas
-            next = CGPoint(x: point.x + (p.x - lastMouse.x) / max(1, c.width) * 0.1, y: point.y + (p.y - lastMouse.y) / max(1, c.height) * 0.1)
-        } else {
-            let c = canvas
-            /// A place outside the pad is come back from, not jumped from.
-            func moved(_ v: CGFloat, _ by: CGFloat, _ r: ClosedRange<Double>) -> CGFloat { min(max(r.upperBound, v), max(min(r.lowerBound, v), v + by)) }
-            next = fromMixed ? valuePoint(for: p)
-                : CGPoint(x: moved(dragStartPoint.x, (p.x - dragStartMouse.x) / max(1, c.width), xRange), y: moved(dragStartPoint.y, (p.y - dragStartMouse.y) / max(1, c.height), yRange))
+        let keys = mods.intersection([.option, .shift])
+        if keys != modifiers {
+            anchor = point
+            dragStartMouse = lastMouse
+            modifiers = keys
+            lockedAxis = nil
+            absolute = false
         }
+        guard p != lastMouse else { return }
+        let c = canvas, factor: CGFloat = mods.contains(.option) ? 0.1 : 1
+        func moved(_ v: CGFloat, _ by: CGFloat, _ r: ClosedRange<Double>) -> CGFloat {
+            min(max(r.upperBound, v), max(min(r.lowerBound, v), v + by * factor))
+        }
+        var next = absolute ? valuePoint(for: p)
+            : CGPoint(x: moved(anchor.x, (p.x - dragStartMouse.x) / max(1, c.width), xRange),
+                      y: moved(anchor.y, (p.y - dragStartMouse.y) / max(1, c.height), yRange))
         lastMouse = p
 
         if mods.contains(.shift) {
@@ -208,15 +219,15 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
                 let ddx = abs(p.x - dragStartMouse.x), ddy = abs(p.y - dragStartMouse.y)
                 if max(ddx, ddy) > 3 { lockedAxis = ddx >= ddy ? .x : .y }
             }
-            if lockedAxis == .x { next.y = dragStartPoint.y }
-            if lockedAxis == .y { next.x = dragStartPoint.x }
+            if lockedAxis == .x { next.y = anchor.y }
+            if lockedAxis == .y { next.x = anchor.x }
         } else {
             lockedAxis = nil
         }
 
         if !mods.contains(.command), !mods.contains(.option) {
-            if next.x != dragStartPoint.x, abs(next.x - defaultPoint.x) * canvas.width < Self.snap { next.x = defaultPoint.x }
-            if next.y != dragStartPoint.y, abs(next.y - defaultPoint.y) * canvas.height < Self.snap { next.y = defaultPoint.y }
+            if next.x != anchor.x, abs(next.x - defaultPoint.x) * canvas.width < Self.snap { next.x = defaultPoint.x }
+            if next.y != anchor.y, abs(next.y - defaultPoint.y) * canvas.height < Self.snap { next.y = defaultPoint.y }
         }
 
         if next.x != dragStartPoint.x { next.x = CGFloat((Double(next.x) * 1000).rounded() / 1000) }

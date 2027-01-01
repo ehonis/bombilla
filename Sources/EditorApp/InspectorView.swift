@@ -688,9 +688,10 @@ final class InspectorView: NSView, HoldsControls {
         if let p = previewProject(change) { owner?.preview(p) }
     }
 
-    /// Whole numbers from a drag; a number typed is kept as it is.
+    /// A fine drag shows tenths. A number typed is kept as it is.
     private static func chosen(_ s: TrackSlider, _ f: ScrubNumberField?) -> Double {
-        f?.value == s.doubleValue ? s.doubleValue : s.doubleValue.rounded()
+        if f?.value == s.doubleValue { return s.doubleValue }
+        return s.fineDrag ? (s.doubleValue * 10).rounded() / 10 : s.doubleValue.rounded()
     }
 
     private func makeLook(_ selection: [EntityID]) async -> String? {

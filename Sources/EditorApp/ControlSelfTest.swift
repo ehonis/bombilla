@@ -124,6 +124,9 @@ extension MainWindowController {
         _ = try await call("player.seek", ["time": .number(t.seconds)])
         _ = await until { self.timeline.playhead == t }
         comeForward()
+        if let plain = await currentProject()?.tracks.first(where: { $0.kind == .main })?.clips.first(where: { $0.keyframes.isEmpty }) {
+            try await testFineDrags(plain.id, check)
+        } else { check("An unanimated clip for fine drags", false, "") }
         try await testNumbers(main, ids, check)
         try await testControlKeys(main, ids, check)
         try await testCrop(main, ids, check)

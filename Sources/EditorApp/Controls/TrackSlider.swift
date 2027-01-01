@@ -50,7 +50,10 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     private var clickWaits: Timer?
     private var grab: CGFloat?
     private var lastDragX: CGFloat = 0
-    private var fineAnchorFraction: Double?
+    private var anchorX: CGFloat = 0
+    private var anchorFraction: Double = 0
+    private var modifiers: NSEvent.ModifierFlags = []
+    private(set) var fineDrag = false
     private var hovered = false { didSet { needsDisplay = true } }
 
     var isFinal: Bool { !tracking }
@@ -160,9 +163,9 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         arrow = nil
         dropClick()
         tracking = false
-        fineAnchorFraction = nil
         needsDisplay = true
         sendAction(action, to: target)
+        fineDrag = false
     }
 
     private func dropClick() {
@@ -175,7 +178,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         guard tracking else { return }
         dropClick()
         tracking = false
-        fineAnchorFraction = nil
+        fineDrag = false
         doubleValue = dragStartValue
     }
 
@@ -204,9 +207,12 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         tracking = true
         dragStartValue = doubleValue
         dragMoved = false
-        fineAnchorFraction = nil
         grab = knobGrab(e)
         lastDragX = convert(e.locationInWindow, from: nil).x
+        modifiers = e.modifierFlags.intersection([.option, .shift])
+        fineDrag = modifiers.contains(.option)
+        anchorX = lastDragX
+        anchorFraction = fraction(for: doubleValue)
         // Beside the knob: it comes to the pointer.
         if grab == nil { follow(e) }
         needsDisplay = true
@@ -220,7 +226,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
 
     override func mouseUp(with e: NSEvent) {
         guard tracking, clickWaits == nil else { return }
-        if dragMoved { set(from: e); settle(); return }
+        if dragMoved { settle(); return }
         guard doubleValue != dragStartValue else { tracking = false; needsDisplay = true; return }
         clickWaits = Timer.scheduledTimer(withTimeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.settle() }
@@ -242,27 +248,23 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         let track = cell.barRect(flipped: isFlipped)
         let inset = knob.width / 2
         let travel = max(1, track.width - 2 * inset)
-        let mods = e.modifierFlags
-
-        var f: Double
-        if mods.contains(.option) {
-            // 0.1× incremental fine drag from current position (no jump on press).
-            let base = fineAnchorFraction ?? fraction(for: doubleValue)
-            let dx = p.x - lastDragX
-            f = min(1, max(0, base + Double(dx / travel) * 0.1))
-            fineAnchorFraction = f
-        } else {
-            fineAnchorFraction = nil
-            f = Double((p.x - (grab ?? 0) - track.minX - inset) / travel)
-            f = min(1, max(0, f))
+        let mods = e.modifierFlags.intersection([.option, .shift])
+        if mods != modifiers {
+            anchorX = lastDragX
+            anchorFraction = fraction(for: doubleValue)
+            modifiers = mods
+            grab = lastDragX - knob.midX
         }
+        if e.type == .leftMouseDragged, p.x == lastDragX { return }
+        fineDrag = mods.contains(.option)
+        let position = fineDrag ? anchorFraction + Double((p.x - anchorX) / travel) * 0.1
+            : Double((p.x - (grab ?? 0) - track.minX - inset) / travel)
+        let f = min(1, max(0, position))
         lastDragX = p.x
-
         var candidate = value(for: f)
-
         if mods.contains(.shift), coarseStep > 0 {
             candidate = (candidate / coarseStep).rounded() * coarseStep
-        } else if !mods.contains(.option), !mods.contains(.command) {
+        } else if !mods.contains(.option), !e.modifierFlags.contains(.command) {
             var allDetents = detents
             if !allDetents.contains(where: { abs($0 - neutral) < 1e-6 }) { allDetents.append(neutral) }
             let threshold = Double(Self.snap / travel)
