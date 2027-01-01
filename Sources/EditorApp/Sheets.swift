@@ -334,6 +334,9 @@ final class CommentPopover: NSViewController, NSTextFieldDelegate, NSPopoverDele
 
     static var isShown: Bool { activePopover?.isShown == true }
     static func closeActive() { activePopover?.performClose(nil) }
+    // The field editor can exist before the popover accepts clicks.
+    private(set) var didShow = false
+    func popoverDidShow(_ notification: Notification) { didShow = true }
     static var current: CommentPopover? { activeController }
 
     static func show(
@@ -348,6 +351,7 @@ final class CommentPopover: NSViewController, NSTextFieldDelegate, NSPopoverDele
         let pop = NSPopover()
         pop.contentViewController = vc
         pop.behavior = .transient
+        pop.animates = !Accessibility.reduceMotion
         pop.appearance = NSAppearance(named: .darkAqua)
         pop.delegate = vc
         vc.popover = pop

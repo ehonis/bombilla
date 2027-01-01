@@ -156,13 +156,24 @@ extension MainWindowController {
         window?.makeFirstResponder(timeline)
         let r1 = await revisionNow()
         askForComment()
-        _ = await until { CommentPopover.current?.field.currentEditor() != nil }
-        (CommentPopover.current?.field.currentEditor() as? NSTextView)?.insertText("not sent", replacementRange: NSRange(location: NSNotFound, length: 0))
-        let cancel = CommentPopover.current?.view.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Cancel" }
-        if let cancel { await Hands.click(cancel) }
+        let ready = await until {
+            guard let pop = CommentPopover.current, pop.didShow, let w = pop.view.window else { return false }
+            return w.isVisible && !w.ignoresMouseEvents && pop.field.currentEditor() != nil
+        }
+        guard ready, let pop = CommentPopover.current, let editor = pop.field.currentEditor() as? NSTextView,
+              let cancel = pop.view.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Cancel" }) else {
+            check("Cancel in the comment popover adds nothing", false, "ready \(ready), no field or Cancel button")
+            CommentPopover.closeActive()
+            return
+        }
+        editor.selectAll(nil)
+        editor.insertText("not sent", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let typed = editor.string == "not sent"
+        pop.view.window?.layoutIfNeeded()
+        await Hands.click(cancel)
         let closed = await until { !CommentPopover.isShown }
         let after = await revisionNow()
-        check("Cancel in the comment popover adds nothing", cancel != nil && closed && after == r1, "closed \(closed)")
+        check("Cancel in the comment popover adds nothing", typed && closed && after == r1, "typed \(typed), closed \(closed), revision \(r1) → \(after)")
         _ = await front(window)
     }
 
