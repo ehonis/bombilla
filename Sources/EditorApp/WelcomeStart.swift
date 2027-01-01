@@ -16,7 +16,7 @@ extension MainWindowController {
             }
             do {
                 try await WelcomeReplace.prepare(at: url, settings: settings)
-            } catch let error as EditorError {
+            } catch let error as EditorError where error.code == .invalid {
                 show(error.message)
                 return
             } catch {

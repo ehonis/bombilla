@@ -14,7 +14,7 @@ final class Stage: Pane {
     private let now = NSTextField(labelWithString: "")
     private let length = NSTextField(labelWithString: "")
     private let bar = NSView()
-    private var start, back, forward, end, full: SoftButton!
+    private let start = SoftButton(), back = SoftButton(), forward = SoftButton(), end = SoftButton(), full = SoftButton()
     private var tools: [ObjectIdentifier: (String, [String: JSONValue])] = [:]
     weak var owner: MainWindowController?
 
@@ -31,13 +31,14 @@ final class Stage: Pane {
         play.toolTip = "Play or pause (Space)"
         play.target = self
         play.action = #selector(toggle)
-        func b(_ symbol: String, _ tip: String, _ tool: String, _ args: [String: JSONValue]) -> SoftButton {
-            let b = SoftButton(image: Theme.symbol(symbol, 14, .semibold, tip)!, target: self, action: #selector(pressed(_:)))
+        func setup(_ b: SoftButton, _ symbol: String, _ tip: String, _ tool: String, _ args: [String: JSONValue]) {
+            b.image = Theme.symbol(symbol, 14, .semibold, tip)
+            b.target = self
+            b.action = #selector(pressed(_:))
             b.look = .bare
             b.side = 34
             b.toolTip = tip
             tools[ObjectIdentifier(b)] = (tool, args)
-            return b
         }
         loop.look = .bare
         loop.side = 34
@@ -53,12 +54,12 @@ final class Stage: Pane {
         speed.font = Theme.digits(14, .semibold)
         speed.textColor = Theme.you
         speed.isHidden = true
-        start = b("backward.end.fill", "Go to the start (Home)", "player.jump", ["to": .string("start")])
-        back = b("chevron.backward", "Back one frame (←)", "player.step", ["frames": .number(-1)])
-        forward = b("chevron.forward", "Forward one frame (→)", "player.step", ["frames": .number(1)])
-        end = b("forward.end.fill", "Go to the end (End)", "player.jump", ["to": .string("end")])
-        full = b("arrow.up.left.and.arrow.down.right", "Full-screen picture", "ui.fullPicture", [:])
-        for v in [now, speed, start!, back!, play, forward!, end!, loop, length, full!] as [NSView] { bar.addSubview(v) }
+        setup(start, "backward.end.fill", "Go to the start (Home)", "player.jump", ["to": .string("start")])
+        setup(back, "chevron.backward", "Back one frame (←)", "player.step", ["frames": .number(-1)])
+        setup(forward, "chevron.forward", "Forward one frame (→)", "player.step", ["frames": .number(1)])
+        setup(end, "forward.end.fill", "Go to the end (End)", "player.jump", ["to": .string("end")])
+        setup(full, "arrow.up.left.and.arrow.down.right", "Full-screen picture", "ui.fullPicture", [:])
+        for v in [now, speed, start, back, play, forward, end, loop, length, full] as [NSView] { bar.addSubview(v) }
         now.alignment = .right
         now.cell?.lineBreakMode = .byClipping
         length.alignment = .center
@@ -105,12 +106,12 @@ final class Stage: Pane {
         button(start, -80)
         button(end, 80)
         button(loop, outer + 24)
-        button(full, wide ? 234 : compact ? 128 : 192)
+        button(full, wide ? 246 : compact ? 128 : 204)
         length.isHidden = compact
         length.frame = NSRect(x: mid + outer + 42, y: 13, width: 94, height: 18)
         let room = min(mid - outer - 12, 194)
         let timeWidth = compact ? room : room - 49
-        let size: CGFloat = compact ? 14 : wide ? 21 : 17
+        let size: CGFloat = compact ? 14 : wide ? 20 : 16
         if now.font?.pointSize != size { now.font = Theme.digits(size, .semibold) }
         now.frame = NSRect(x: mid - outer - room - 6, y: compact ? 21 : 9, width: timeWidth, height: compact ? 20 : 26)
         speed.frame = NSRect(x: mid - outer - 51, y: compact ? 1 : 12, width: 48, height: 20)

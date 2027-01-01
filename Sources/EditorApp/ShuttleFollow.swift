@@ -10,12 +10,14 @@ final class TimelineScroll: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
         let before = contentView.bounds.minX
         super.scrollWheel(with: event)
-        if before != contentView.bounds.minX { byHand = true }
+        // A trackpad may deliver the movement after this event returns.
+        if event.scrollingDeltaX != 0 || before != contentView.bounds.minX { byHand = true }
     }
 
     override func reflectScrolledClipView(_ clip: NSClipView) {
         super.reflectScrolledClipView(clip)
-        if let scroller = horizontalScroller, scroller.hitPart != .noPart { byHand = true }
+        if let scroller = horizontalScroller, scroller.hitPart != .noPart,
+           let kind = NSApp.currentEvent?.type, kind == .leftMouseDown || kind == .leftMouseDragged { byHand = true }
     }
 }
 

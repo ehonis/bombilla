@@ -142,11 +142,6 @@ final class SharePlace: Place {
 
     func update() {
         form.refresh()
-        // A project was opened or closed while its export shows.
-        if view.window != nil, current == "Export", (columns.superview != nil) != (owner.project != nil) {
-            arrange()
-            owner.pictureChanged()
-        }
         count()
     }
 

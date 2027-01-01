@@ -26,6 +26,9 @@ extension MainWindowController {
         let names = commands.map { $0.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…")) }
         check("each palette command appears once", Set(names).count == names.count, "")
         check("no post, test or key forwarding in the palette", commands.allSatisfy { !excluded.contains($0.title) }, "")
+        topRow.search.performClick(nil)
+        check("Search opens the palette from the window", await until { self.palette?.ready == true }, "")
+        palette?.dismiss()
         let all = await find("select all")
         press(36, "\r", [])
         let count = project?.tracks.flatMap(\.clips).count ?? 0
@@ -54,6 +57,10 @@ extension MainWindowController {
             check("Welcome in " + place.title, !welcome.isHidden && welcome.new.window === window, "")
         }
         let commands = paletteChoices(undo: false, redo: false)
+        window?.makeFirstResponder(welcome.new)
+        press(48, "\t", [])
+        check("Tab reaches the other starts", await until { self.window?.firstResponder === self.welcome.plan }, "")
+        window?.makeFirstResponder(nil)
         for name in ["Accounts…", "Agent Notes", "Save Frame…"] {
             check(name + " needs a project", commands.first { $0.title == name }?.why == "Open a project first", "")
         }
@@ -70,9 +77,19 @@ extension MainWindowController {
         check("Replace refuses an open film", project?.id == id && toast.text.contains("is open. Close it first."), toast.text)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil }
+        let foreign = url.deletingLastPathComponent().appendingPathComponent("other-\(UUID().uuidString).bombilla")
+        let content = Data("unrelated file".utf8)
+        try content.write(to: foreign)
+        defer { try? FileManager.default.removeItem(at: foreign) }
+        await startFilm(at: foreign, preset: "reel", in: nil, files: [], card: nil)
+        check("Replace leaves other files alone", (try? Data(contentsOf: foreign)) == content && toast.text.contains("another name"), toast.text)
         let cover = WelcomeFilm(url.path)
         await cover.load()
         check("a compacted film shows a picture", cover.picture != nil, "")
+        let other = try await EditorSession.open(at: url)
+        await startFilm(at: url, preset: "reel", in: nil, files: [], card: nil)
+        check("Replace respects another editor's lock", project == nil && toast.text.contains("is open. Close it first."), toast.text)
+        try await other.close()
         let journal = url.appendingPathComponent("journal.jsonl")
         try Data("{".utf8).write(to: journal)
         await cover.load()

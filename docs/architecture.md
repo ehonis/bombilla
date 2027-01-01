@@ -1255,15 +1255,24 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 With no project, every place shows Welcome. Recent covers read the last saved
 snapshot and the first available picture on a visible video track. This takes
 no project lock, runs no code from the project and skips footage with a cover
-on it. Opening the film still uses normal journal recovery. Files dropped
+on it. Check the journal before the snapshot, since compaction writes the
+snapshot before emptying the journal. A missing, unreadable or nonempty
+journal means a placeholder. A cover may have been added since the snapshot.
+Opening the film still uses normal journal recovery. Files dropped
 on the window go through project creation and the same import and placement
 as a drop on the picture, after the new project's id reaches the window.
+
+Only the save panel can replace a project. After confirmation, take the
+existing package's exclusive lock and prepare a new film on the same volume.
+Move the old package to the Trash only once the new one is complete. If
+putting the new film in place fails, move the original back. The
+`project.create` tool still refuses an existing path.
 
 The command palette (⌘K) walks the menus and their tool entries, adds the
 remaining bindings from the active keymap, then the places' tabs, clips,
 markers and recent projects. Picking a command uses its menu action or
 the same binding as a key. The palette has no remote dispatch tool. It
-omits post tools and keys that would dispatch other keys. The Post menu
+omits test tools, post tools and keys that would dispatch other keys. The Post menu
 item still only opens the page. While the palette is up, it covers the
 window, so a post behind it cannot count as read.
 
@@ -1327,6 +1336,11 @@ while the clock still read 20. Dropping that notice left 20 showing on 21
 at 27 of 32 pauses with the numbered overlay. The player keeps the last 32
 late times for the playing composition and checks the paused frame against
 them before using the usual bounded redraw. All 32 pauses showed 21.
+
+In reverse the displayed timestamp can instead be the upper boundary of
+the frame. On a loop from frame 10 to 22 at −2× the picture was one frame
+ahead in 23 of 32 pauses. Recomputing the picture at the paused clock
+showed the correct frame in all 32 pauses each at −1× and −2×.
 
 ### Scrubbing
 

@@ -25,13 +25,13 @@ final class FullPicture: NSWindow {
     private let controls = NSStackView()
     private let play = PlayButton()
     private let time = NSTextField(labelWithString: "")
-    private let display: NSScreen
+    private let display: NSNumber?
     private var hiding: Task<Void, Never>?
     override var canBecomeKey: Bool { true }
 
     init(_ owner: MainWindowController, _ screen: NSScreen) {
         self.owner = owner
-        display = screen
+        display = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         title = "Full-screen picture"
         isReleasedWhenClosed = false
@@ -128,7 +128,9 @@ final class FullPicture: NSWindow {
     }
 
     @objc private func screensChanged() {
-        guard let screen = NSScreen.screens.first(where: { $0.deviceDescription[.init("NSScreenNumber")] as? NSNumber == display.deviceDescription[.init("NSScreenNumber")] as? NSNumber }) else { leave(); return }
+        guard let display, let screen = NSScreen.screens.first(where: {
+            $0.deviceDescription[.init("NSScreenNumber")] as? NSNumber == display
+        }) else { leave(); return }
         setFrame(screen.frame, display: true)
     }
 

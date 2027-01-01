@@ -29,6 +29,11 @@ extension MainWindowController {
             }
         }
         func rate(_ value: Float) async -> Bool { await until(1) { p.player.rate == value } }
+        _ = await until { self.timelineBar.follow.state == .on }
+        timelineBar.follow.performClick(nil)
+        check("the timeline button turns following off", await until { !self.timelineSettings.followPlayhead }, "")
+        timelineBar.follow.performClick(nil)
+        check("the timeline button turns following back on", await until { self.timelineSettings.followPlayhead }, "")
         await p.seek(Time(seconds: 4))
         for sign: Float in [1, -1] {
             for speed: Float in [1, 2, 4, 8] {
@@ -52,6 +57,17 @@ extension MainWindowController {
         check("ten quick taps advance ten frames", await until { p.currentTime == ten }, "\(p.currentTime)")
         key(38, "j")
         check("K and held J go slowly", await rate(-0.5), "")
+        let section = FoldingSection(key: "shuttle-test", title: "Test")
+        let oldSection = runtime.editor.settings.current.openSections[section.storageKey]
+        let open = section.isOpen
+        window?.contentView?.addSubview(section)
+        window?.makeFirstResponder(section.allSubviews.first { $0 is TakesKeys })
+        key(49, " ")
+        let folded = await until { section.isOpen != open }
+        check("Space folds the focused section without cancelling the chord", folded && p.player.rate == -0.5, "")
+        window?.makeFirstResponder(nil)
+        section.removeFromSuperview()
+        try runtime.editor.settings.update { $0.openSections[section.storageKey] = oldSection }
         key(38, "j", up: true)
         key(40, "k", up: true)
         check("letting go stops slow playback", await rate(0), "")
@@ -74,14 +90,21 @@ extension MainWindowController {
             check("Space starts at 1× and pages to the playhead", await until { p.player.rate == 1 && clip.bounds.minX > 0 }, "")
             timeline.zoom(by: 3, anchorX: timeline.header + 20)
             check("zoom keeps following", await until { clip.bounds.maxX > self.timeline.x(p.currentTime) }, "")
-            if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 30000, wheel3: 0),
-               let wheel = NSEvent(cgEvent: event) { timeline.scrollView?.scrollWheel(with: wheel) }
+            let followed = clip.bounds.minX
+            if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 2400, wheel3: 0),
+               let wheel = NSEvent(cgEvent: event) {
+                timeline.scrollView?.scrollWheel(with: wheel)
+                // An event made here has no window. Apply its horizontal
+                // displacement if AppKit did not move the clip view.
+                if clip.bounds.minX == followed { clip.scroll(to: .zero) }
+            }
+            let scrolled = clip.bounds.minX
             try await Task.sleep(for: .milliseconds(200))
-            check("a scroll by hand holds the page", p.isPlaying && clip.bounds.minX == 0, "")
+            check("a scroll by hand holds the page", p.isPlaying && clip.bounds.maxX < timeline.x(p.currentTime), "\(followed) → \(scrolled) → \(clip.bounds.minX)")
             key(49, " ")
             check("Space stops", await rate(0), "")
             key(49, " ")
-            check("starting again follows again", await until { clip.bounds.minX > 0 }, "")
+            check("starting again follows again", await until { clip.bounds.maxX > self.timeline.x(p.currentTime) }, "")
             p.pause()
         }
         await p.seek(Time(seconds: 4))

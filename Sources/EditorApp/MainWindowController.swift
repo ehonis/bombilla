@@ -171,8 +171,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             settled = true
             guard project == nil, place.needsProject else { return }
-            welcome.show(runtime.editor.settings.current.recentProjects.filter { FileManager.default.fileExists(atPath: $0) })
             welcome.isHidden = false
+            welcome.show(runtime.editor.settings.current.recentProjects.filter { FileManager.default.fileExists(atPath: $0) })
         }
     }
 
@@ -578,13 +578,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     return true
                 }
                 if self.palette != nil { return false }
+                if !self.welcome.isHidden, let button = self.window?.firstResponder as? NSButton,
+                   button.isDescendant(of: self.welcome), !key.contains("cmd") { return false }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
                 if escape, self.cancelHeld() || self.timeline.dragStarted && self.timeline.drag != nil && self.timeline.cancelDrag() { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
-                if self.place.showsPicture, self.project != nil, self.shuttle.take(self.binding(key), code: code, held: held) { return true }
                 if held, self.takesOnce(key) { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
                 if (self.window?.firstResponder as? TakesKeys)?.takes(key) == true { return false }
+                if self.place.showsPicture, self.project != nil, self.shuttle.take(self.binding(key), code: code, held: held) { return true }
                 if escape, self.here == .edit, self.timeline.cancelDrag() { return true }
                 if key == "delete", self.window?.firstResponder === self.playerView.overlay, self.playerView.overlay.removePicked() { return true }
                 return self.handleKey(key)

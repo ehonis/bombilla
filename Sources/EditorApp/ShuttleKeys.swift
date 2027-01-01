@@ -30,9 +30,9 @@ final class ShuttleKeys {
         direction = code
         let forward = action == .forward
         // A tap moves immediately. Holding continues in the same direction.
-        step = Task { [step, player] in
+        step = Task { [step, player, request = player.playRequest] in
             await step?.value
-            guard !Task.isCancelled else { return }
+            guard player.playRequest == request else { return }
             await player.step(frames: forward ? 1 : -1)
         }
         slow = Task { [weak self] in

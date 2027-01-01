@@ -16,10 +16,12 @@ final class WelcomeFilm: NSButton, Hovering {
     }
 
     // Compaction writes the snapshot before clearing the journal. Any
-    // uncommitted line, even a partial one, might hide a face.
+    // uncompacted edit, even a partial one, might hide a face.
     nonisolated static func compacted(_ url: URL) -> Bool {
         do {
-            let journal = try FileHandle(forReadingFrom: url.appendingPathComponent("journal.jsonl"))
+            let path = url.appendingPathComponent("journal.jsonl")
+            guard try path.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return false }
+            let journal = try FileHandle(forReadingFrom: path)
             defer { try? journal.close() }
             return try journal.read(upToCount: 1) == nil
         } catch { return false }
@@ -86,8 +88,12 @@ final class WelcomeFilm: NSButton, Hovering {
         shape.addClip()
         Theme.raised.setFill()
         rect.fill()
-        if let picture { picture.planFrame(in: rect) }
-        else if let icon = Theme.symbol("film", 28, Theme.quiet) {
+        if let picture {
+            let scale = min(rect.width / picture.size.width, rect.height / picture.size.height)
+            let width = picture.size.width * scale, height = picture.size.height * scale
+            let frame = NSRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
+            picture.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else if let icon = Theme.symbol("film", 28, Theme.quiet) {
             icon.draw(in: NSRect(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height))
         }
         NSGraphicsContext.restoreGraphicsState()

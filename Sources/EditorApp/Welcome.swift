@@ -75,6 +75,8 @@ final class Welcome: NSView {
             return film
         }
         window?.recalculateKeyViewLoop()
+        let order: [NSView] = covers + [new, plan, footage, open]
+        for (view, next) in zip(order, order.dropFirst()) { view.nextKeyView = next }
         loading = Task { [covers] in
             for cover in covers {
                 if Task.isCancelled { return }
