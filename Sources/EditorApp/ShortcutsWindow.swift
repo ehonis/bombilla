@@ -72,8 +72,8 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     }
 
     static func group(_ tool: String) -> String {
-        if ["ui.landing", "ui.snap", "ui.tool", "ui.split"].contains(tool) { return "Timeline" }
-        if ["ui.copy", "ui.paste", "ui.duplicate"].contains(tool) { return "Clips" }
+        if ["ui.landing", "ui.snap", "ui.tool", "ui.split", "ui.mark"].contains(tool) { return "Timeline" }
+        if ["ui.copy", "ui.paste", "ui.duplicate", "ui.nudge"].contains(tool) { return "Clips" }
         if tool == "ui.place" { return "Places" }
         return switch tool.split(separator: ".").first.map(String.init) ?? "" {
         case "player": "Playback"
@@ -88,8 +88,10 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     static let mouse: [(group: String, key: String, action: String)] = [
         ("Drag", "Box: select what it touches"), ("⇧ Drag", "Box: add or take out"), ("⌥ Drag", "Drag a copy of a clip"),
         ("Drag, then ⌥", "Cut in exactly at the mouse"), ("⌘ Drag", "Overwrite, or make room, for this one"), ("⌃ Drag", "Move without catching on edges"),
+        ("⌥⌘ Drag", "Slip: other footage, same place"), ("⇧⌘ Drag", "Slide: between its neighbors"),
         ("⌥ Drag edge", "Trim the other way"), ("⌘ Drag edge", "Move the cut between two clips"), ("⌥ Drag ruler", "Mark a range"),
-        ("Double-click", "Volume line: as recorded"), ("⇧ Click", "Blade: cut every track"), ("Hold B", "Blade until you let go"),
+        ("Drag a mark", "Move the in or out mark"), ("Drag a name", "Put the track elsewhere"), ("Drag under it", "Make the track taller; double-click resets"),
+        ("⌥ Scroll names", "Make all tracks taller"), ("Double-click", "Volume line: as recorded"), ("⇧ Click", "Blade: cut every track"), ("Hold B", "Blade until you let go"),
     ].map { (group: "Mouse", key: $0.0, action: $0.1) }
 
     func reload() {

@@ -146,10 +146,10 @@ extension MainWindowController {
         d.letGo()
     }
 
-    /// A key pressed in the window, through the app's own events.
-    func press(_ code: UInt16, _ text: String, _ keys: NSEvent.ModifierFlags) {
+    /// A key pressed in the window, through the app's own events; `again` as it repeats while it is held.
+    func press(_ code: UInt16, _ text: String, _ keys: NSEvent.ModifierFlags, again: Bool = false) {
         let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
-                                 context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
+                                 context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: again, keyCode: code)
         if let e { NSApp.postEvent(e, atStart: false) }
     }
 

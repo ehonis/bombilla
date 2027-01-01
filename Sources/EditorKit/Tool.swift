@@ -68,7 +68,7 @@ public struct Args: Sendable {
 
     public func int(_ k: String) throws -> Int? {
         guard has(k) else { return nil }
-        guard let i = values[k]?.intValue else { throw EditorError.invalid("\(k) must be a whole number", parameter: k) }
+        guard let i = values[k]?.intValue else { throw EditorError.invalid("\(k) must be a whole number\(values[k]?.doubleValue.map { $0 == $0.rounded() } == true ? ", and not one this large" : "")", parameter: k) }
         return i
     }
 

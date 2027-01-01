@@ -70,6 +70,29 @@ import Testing
         #expect(places(KeymapStore(settings: settings).current) == 0)
     }
 
+    /// The largest whole numbers of a request are read as no number, and do not end the app.
+    @Test func aWholeNumberThatIsTooLargeIsNone() throws {
+        for (text, n) in [("9223372036854775807", nil), ("-9223372036854775808", Int.min), ("1e300", nil), ("2.5", nil), ("-12", -12), ("9007199254740991", 9_007_199_254_740_991)] as [(String, Int?)] {
+            #expect(try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)).intValue == n ?? nil, "\(text)")
+        }
+        let args = Args(["frames": .number(9.3e18)])
+        #expect(throws: EditorError.self) { try args.int("frames") }
+    }
+
+    /// The same for the marks; a key that does something else already keeps it.
+    @Test func keysFromBeforeTheMarksGetThemOnce() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-k-\(UUID().uuidString)")
+        let settings = try UserSettingsStore(directory: dir)
+        func marks(_ k: Keymap) -> [String] { k.bindings.filter { $0.tool == "ui.mark" }.map(\.key) }
+        try Data(#"{"name":"mine","knowsPlaces":true,"bindings":[{"key":"o","tool":"player.toggle"}]}"#.utf8).write(to: dir.appendingPathComponent("keymap.json"))
+        let store = KeymapStore(settings: settings)
+        #expect(marks(store.current) == ["i", "alt+x"] && store.current.bindings.count == 3)
+        var k = store.current
+        k.bindings.removeAll { $0.tool == "ui.mark" }
+        try store.save(k)
+        #expect(marks(KeymapStore(settings: settings).current).isEmpty)
+    }
+
     @Test func allToolNamesAreValidForMCPAndUnique() throws {
         let names = try runtime().tools.map { MCPHandler.mcpName($0.name) }
         #expect(Set(names).count == names.count)

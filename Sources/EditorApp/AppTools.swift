@@ -23,11 +23,15 @@ extension MainWindowController {
                 let title = try args.string("window")
                 return try MediaTools.imageResult(try await w.value.picture(of: title), time: nil, path: path)
             },
-            Tool("ui.select", .manage, "Select clips on the timeline, as the owner would by clicking (an empty list clears). The color and effects panels then act on them.", [
+            Tool("ui.select", .manage, "Select clips on the timeline, as the owner would by clicking. An empty list clears. The color and effects panels then act on them.", [
                 Parameter("ids", .array(.id), "Clip ids", required: true),
             ]) { _, args in
                 let ids = (try args.strings("ids") ?? []).map { EntityID($0) }
-                return await MainActor.run { w.value.timeline.select(ids); return w.value.uiState() }
+                return await MainActor.run {
+                    let t = w.value.timeline
+                    t.select(ids)
+                    return w.value.uiState()
+                }
             },
             Tool("ui.zoom", .manage, "Zoom the timeline: fit the whole timeline, in or out, or to a number of pixels per second.", [
                 Parameter("to", .oneOf(["fit", "in", "out"]), "fit, in or out"),
@@ -46,20 +50,12 @@ extension MainWindowController {
                     return w.value.uiState()
                 }
             },
-            Tool("ui.deleteRange", .write, "Delete the range marked on the timeline (⌥-drag on the ruler) from every unlocked track, closing the gap; or the given range.", [
+            Tool("ui.deleteRange", .write, "Delete the range marked on the timeline (I and O, or ⌥-drag on the ruler) from every unlocked track, closing the gap; or the given range.", [
                 Parameter("start", .seconds, "Range start; default the marked range"),
                 Parameter("end", .seconds, "Range end; default the marked range"),
             ]) { _, args in
                 let given = (try args.time("start"), try args.time("end"))
-                return try await MainActor.run {
-                    let tl = w.value.timeline
-                    guard let s = given.0 ?? tl.markedRange?.start, let e = given.1 ?? tl.markedRange?.end, e > s else {
-                        throw EditorError.invalid("no range is marked; ⌥-drag on the ruler, or give start and end")
-                    }
-                    tl.markedRange = nil
-                    Task { await w.value.runTool("timeline.deleteRange", .object(["start": .number(s.seconds), "end": .number(e.seconds), "allTracks": .bool(true)])) }
-                    return .object(["start": .number(s.seconds), "end": .number(e.seconds)])
-                }
+                return try await w.value.deleteRange(given.0, given.1)
             },
             Tool("ui.loop", .manage, "Turn repeating on or off, as the loop button does: the marked range, else the selected clips, else the whole timeline. player.loop repeats any stretch.") { _, _ in
                 await MainActor.run {
@@ -691,14 +687,14 @@ extension MainWindowController {
             _ = try? await call("media.setMatte", ["id": .string(asset), "source": .string("none")])
 
             // Track header buttons.
-            for (flag, track) in [(TimelineView.TrackFlag.locked, ov), (.hidden, ov), (.muted, main)] {
+            for (flag, track) in [(TimelineView.TrackFlag.locked, ov), (.hidden, ov), (.muted, main), (.solo, main)] {
                 if let p = timeline.headerButtonPoint(track, flag) {
                     timeline.mouseDown(with: mouse(.leftMouseDown, p)); timeline.mouseUp(with: mouse(.leftMouseUp, p))
                 }
                 // As the window shows it: a click flips what is on screen.
                 func value() async -> Bool? {
                     guard let t = timeline.project?.tracks.first(where: { $0.id == track }) else { return nil }
-                    return switch flag { case .locked: t.locked; case .hidden: t.hidden; case .muted: t.muted }
+                    return TimelineView.isOn(flag, t)
                 }
                 ok = await until { await value() == true }
                 if let p = timeline.headerButtonPoint(track, flag) {
@@ -708,14 +704,14 @@ extension MainWindowController {
                 check("track header: \(flag.rawValue) button turns on and off", ok && back)
             }
 
-            // Markers: drawn in the ruler, a click snaps to one, its menu removes it.
+            // Markers: in the lane under the times, a click snaps to one, its menu removes it.
             if let mk = await currentProject()?.markers.first {
                 let px = timeline.xPosition(mk.time) + 3
-                drag(NSPoint(x: px, y: timeline.rulerY), NSPoint(x: px, y: timeline.rulerY))
+                drag(NSPoint(x: px, y: timeline.laneY), NSPoint(x: px, y: timeline.laneY))
                 ok = await until { abs(self.runtime.player.currentTime.seconds - mk.time.seconds) < frame / 2 }
-                check("a click next to a marker in the ruler goes to it", ok, "player \(runtime.player.currentTime.seconds), marker \(mk.time.seconds)")
+                check("a click on a marker goes to it", ok, "player \(runtime.player.currentTime.seconds), marker \(mk.time.seconds)")
                 let n = await currentProject()?.markers.count ?? 0
-                if let m = timeline.menu(for: mouse(.rightMouseDown, NSPoint(x: px, y: timeline.rulerY))),
+                if let m = timeline.menu(for: mouse(.rightMouseDown, NSPoint(x: px, y: timeline.laneY))),
                    let i = m.items.first(where: { $0.title == "Remove Marker" }), let a = i.action {
                     NSApp.sendAction(a, to: i.target, from: i)
                 }
@@ -975,7 +971,10 @@ extension MainWindowController {
             try await testHands(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testBlade(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testPastes(asset: EntityID(asset)) { check($0, $1, $2) }
+            try await testFine(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testLeaving(asset: EntityID(asset)) { check($0, $1, $2) }
+            try await testHeld(asset: EntityID(asset)) { check($0, $1, $2) }
+            try await testKeys(asset: EntityID(asset)) { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a color
             // set in the page and its save button (by id) set the accent, and

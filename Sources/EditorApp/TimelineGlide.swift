@@ -97,6 +97,9 @@ extension TimelineView {
     /// Something is dragged, here or from outside.
     var isCarrying: Bool { (drag != nil && dragStarted) || drop != nil }
 
+    /// It is clips that will land on others; anything else that is held has no use for the switch.
+    var isLanding: Bool { if case .move = drag { dragStarted } else { drop != nil } }
+
     // MARK: scrolling at the edges
 
     /// Points a second for a mouse `in` this far into an edge's zone.
@@ -110,8 +113,10 @@ extension TimelineView {
         var zone: CGFloat = 32, up: CGFloat = 20
         switch drag {
         // Scrubbing goes right up to the edge; only past it the view follows.
-        case .scrub, .mark: (zone, up) = (0, -.infinity)
-        case .trim, .marker: up = -.infinity
+        // What is held by a name, or stays where it is, has nowhere to scroll to.
+        case .slip, .height: return
+        case .scrub, .mark, .markEdge: (zone, up) = (0, -.infinity)
+        case .trim, .marker, .slide: up = -.infinity
         default: break
         }
         // Taken hold of near an edge, it scrolls only once it goes further out.
@@ -122,6 +127,7 @@ extension TimelineView {
             right = max(right, from + 6)
         }
         var by = CGPoint(x: Self.speed(p.x - right) - Self.speed(left - p.x), y: 0)
+        if case .track = drag { by.x = 0 }
         if up > 0, bounds.height > seen.height + 1 { by.y = Self.speed((p.y - seen.maxY + up) * 2) - Self.speed((seen.minY + up - p.y) * 2) }
         guard by != .zero else { return }
         let clip = sv.contentView, now = clip.bounds.origin

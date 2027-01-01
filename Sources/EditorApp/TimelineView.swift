@@ -9,7 +9,8 @@ import MediaEngine
 /// or removes), drag over empty space to select what the box touches, drag a
 /// clip to move it (starting with ⌥, a copy of it), drag an edge to trim or
 /// extend it, its volume line or its fades to shape its sound. The blade cuts
-/// where it is clicked. A clip that is moved, or dropped from the library or
+/// where it is clicked. ⌥⌘ from the start slips the footage under a clip, ⇧⌘
+/// slides the clip between its neighbors. A clip that is moved, or dropped from the library or
 /// Finder, makes room between the others or covers them (see `Landing`): ⌘
 /// does the one that is not set, ⌥ pressed on the way puts it in exactly at
 /// the mouse, ⌃ stops it from catching on edges. When trimming (`HandEdit`) ⌥ changes what follows and ⌘
@@ -35,10 +36,13 @@ final class TimelineView: NSView {
                     self?.setNeedsDisplay(self?.visibleRect ?? .zero)
                     self?.owner?.planStrip.needsDisplay = true
                     self?.hoverAgain()
+                    self?.placeTips()
                 }
             }
         }
     }
+    /// What the names' buttons say when the mouse rests on them, and where.
+    var tips: [(rect: NSRect, says: String, tag: NSView.ToolTipTag)] = []
     private var scrollObserver: NSObjectProtocol?
 
     private(set) var project: Project?
@@ -59,7 +63,7 @@ final class TimelineView: NSView {
     private var waveforms: [EntityID: [Float]] = [:]
     private var loading = Set<EntityID>()
     /// Open comments where they are now.
-    private var comments: [(comment: Comment, range: TimeRange)] = []
+    private(set) var comments: [(comment: Comment, range: TimeRange)] = []
     /// The render a layer's sound levels were read from.
     private var heard: [EntityID: URL] = [:]
     /// Pixels per second.
@@ -71,7 +75,8 @@ final class TimelineView: NSView {
     /// The track names' column, the plan's too.
     static let headerWidth: CGFloat = 108
     let header = TimelineView.headerWidth
-    let rulerHeight: CGFloat = 28
+    /// The times, and under them the lane of markers and comments (TimelineRuler.swift).
+    let rulerHeight: CGFloat = 40
     /// The strip along the top of a clip that holds its name.
     let nameHeight: CGFloat = 16
     private let films = Filmstrips()
@@ -98,9 +103,31 @@ final class TimelineView: NSView {
     }
     private(set) var rows: [Row] = []
 
-    /// A time range marked by ⌥-dragging on the ruler; Delete removes it
-    /// from every track (timeline.deleteRange).
-    var markedRange: (start: Time, end: Time)? { didSet { needsDisplay = true } }
+    /// The time between the in and out marks (I, O, or ⌥-dragging on the
+    /// ruler), as much of it as the film still has. It stays until it is cleared
+    /// or another film or version is shown; Delete with nothing selected and the
+    /// range in view removes it from every track (timeline.deleteRange).
+    var markedRange: (start: Time, end: Time)? {
+        get {
+            guard let m = marked, let end = project?.duration else { return nil }
+            let a = Time.max(.zero, m.start), b = Time.min(m.end, end)
+            return a < b ? (a, b) : nil
+        }
+        set { marked = newValue; needsDisplay = true }
+    }
+    private var marked: (start: Time, end: Time)?
+
+    /// The marks were places in a film that is not shown any more. What is held goes back too:
+    /// another version has clips with the same ids, and the drop would land in it.
+    func forgetVersion() {
+        (markedRange, markedBefore) = (nil, nil)
+        switch drag {
+        case nil, .scrub: break
+        default:
+            if dragStarted { _ = cancelDrag() } else { dropDrag() }
+            owner?.dropPair()
+        }
+    }
 
     /// The stretch playback repeats: a green bar on the ruler.
     var loop: TimeRange? { didSet { if loop != oldValue { needsDisplay = true } } }
@@ -114,6 +141,8 @@ final class TimelineView: NSView {
             guard playing != oldValue else { return }
             films.playing = playing
             setNeedsDisplay(stripRect(for: playhead))
+            // Stopped with an edge or a clip in the hand: its picture comes back.
+            if !playing, dragStarted, drag?.framed != nil { updatePlan() }
         }
     }
 
@@ -124,6 +153,8 @@ final class TimelineView: NSView {
     /// took hold, so nothing jumps when a drag starts.
     enum Drag {
         case mark(from: Time)
+        /// One end of the marked range; `other` is the one that stays.
+        case markEdge(other: Time, grab: CGFloat)
         case scrub
         case marker(EntityID, grab: CGFloat)
         case move(clip: EntityID, grab: CGFloat)
@@ -132,11 +163,24 @@ final class TimelineView: NSView {
         case box(from: CGPoint, kept: Set<EntityID>)
         case volume(clip: EntityID)
         case fade(clip: EntityID, edge: TrimClip.Edge, grab: CGFloat)
+        case slip(clip: EntityID)
+        case slide(clip: EntityID)
+        /// A track by its name, and the line under one.
+        case track(EntityID, grab: CGFloat)
+        case height(EntityID, from: CGFloat)
 
         /// The clip that is held: a click on it selects it.
         var clip: EntityID? {
             switch self {
-            case .move(let c, _), .volume(let c): c
+            case .move(let c, _), .volume(let c), .slip(let c), .slide(let c): c
+            default: nil
+            }
+        }
+
+        /// The clip whose frames are shown in place of the picture.
+        var framed: EntityID? {
+            switch self {
+            case .trim(let c, _, _), .slip(let c), .slide(let c): c
             default: nil
             }
         }
@@ -206,6 +250,15 @@ final class TimelineView: NSView {
     private(set) var downInWindow: NSPoint = .zero
     /// The playhead when a scrub began: Escape goes back there.
     private var scrubbedFrom: Time = .zero
+    /// The marks when a drag of them began.
+    private var markedBefore: (start: Time, end: Time)?
+    /// Track heights while they are changed, until they are saved.
+    var resizing: [String: Double]?
+    var keeping: Task<Void, Never>?
+    /// The line under a track's name that the mouse is on.
+    var litLine: EntityID?
+    /// Tracks that cannot be heard now: muted, or another one is soloed.
+    private(set) var unheard = Set<EntityID>()
     /// A move or trim starts only once the mouse has gone this far, so a
     /// click never shifts a clip by a frame or two.
     private let dragThreshold: CGFloat = 4
@@ -220,7 +273,6 @@ final class TimelineView: NSView {
 
     /// Selects clips, as a click would (ui.select, the self-test).
     func select(_ ids: [EntityID]) {
-        if ids.isEmpty { markedRange = nil }
         selection = Set(ids)
         needsDisplay = true
     }
@@ -237,8 +289,6 @@ final class TimelineView: NSView {
         guard let r = rows.first(where: { $0.track.id == track }) else { return nil }
         return NSPoint(x: x(t), y: r.y + r.height / 2)
     }
-
-    var rulerY: CGFloat { rulerHeight / 2 }
 
     /// The tracks that hold the selected clips.
     var selectedTracks: [EntityID] {
@@ -261,6 +311,7 @@ final class TimelineView: NSView {
     func setProject(_ p: Project?) {
         // Another project: what was let go over the last one is not shown here.
         if p?.id != project?.id, !isCarrying { plan = nil }
+        if p == nil { forgetVersion() }
         project = p
         if let p {
             let ids = Set(p.tracks.flatMap { $0.clips.map(\.id) })
@@ -366,7 +417,7 @@ final class TimelineView: NSView {
         }
         var y = rulerHeight + 4
         for t in ordered {
-            let h: CGFloat = t.kind == .main ? 78 : 46
+            let h = height(of: t)
             rows.append(Row(track: t, y: y, height: h))
             y += h + 3
         }
@@ -374,6 +425,7 @@ final class TimelineView: NSView {
             for r in rows { if let was = before.first(where: { $0.track.id == r.track.id }), was.y != r.y { rowGlide.start(r.track.id, away: was.y - r.y + rowGlide.offset(r.track.id, now), now) } }
         }
         resize()
+        placeTips()
     }
 
     /// The row where it is seen at `now`: tracks move over for a new one.
@@ -514,6 +566,8 @@ final class TimelineView: NSView {
     override func scrollWheel(with e: NSEvent) {
         if e.modifierFlags.contains(.command) {
             zoom(by: e.scrollingDeltaY > 0 ? 1.1 : 1 / 1.1, anchorX: convert(e.locationInWindow, from: nil).x)
+        } else if e.modifierFlags.contains(.option), headerCursor(at: convert(e.locationInWindow, from: nil)) != nil {
+            if e.scrollingDeltaY != 0 { scaleHeights(by: exp(Double(e.scrollingDeltaY) * (e.hasPreciseScrollingDeltas ? 0.006 : 0.05))) }
         } else {
             super.scrollWheel(with: e)
         }
@@ -534,25 +588,16 @@ final class TimelineView: NSView {
         mouseInWindow = e.locationInWindow
         dragStarted = false
         drag = nil
-        if p.y >= rulerHeight, p.x < visibleRect.minX + header {
-            // The track header: its lock, mute and hide buttons; a double
-            // click on the name renames the track.
-            guard let r = row(atY: p.y) else { return }
-            if let b = headerButtons(r).first(where: { $0.1.insetBy(dx: -3, dy: -3).contains(p) }) {
-                toggle(b.0, of: r.track)
-            } else if e.clickCount == 2 {
-                rename(r.track)
-            }
-            return
-        }
+        if p.y >= rulerHeight, p.x < visibleRect.minX + header { return pressHeader(at: p, e) }
         endDrag()
         modifiers = e.modifierFlags
         if tool == .blade, p.y >= rulerHeight, hit(p) != nil { return cut(at: p) }
         beginDrag()
-        scrubbedFrom = playhead
+        (scrubbedFrom, markedBefore) = (playhead, markedRange)
+        let fine = FineMove(e.modifierFlags)
         let shape = soundHandle(at: p), edge = shape?.fade == nil ? edge(at: p) : nil
         if let (r, c) = edge.map({ ($0.0, $0.1) }) ?? (p.y >= rulerHeight ? hit(p) : nil) {
-            if e.modifierFlags.contains(.shift) {
+            if fine == nil, e.modifierFlags.contains(.shift) {
                 if selection.contains(c.id) { selection.remove(c.id); needsDisplay = true; return }
                 selection.insert(c.id)
             } else if !selection.contains(c.id) {
@@ -560,6 +605,8 @@ final class TimelineView: NSView {
             }
             if let (_, _, side) = edge {
                 drag = .trim(clip: c.id, edge: side, grab: p.x - x(side == .start ? c.start : c.end))
+            } else if let fine {
+                if r.track.locked { owner?.show("\(r.track.name) is locked") } else { drag = fine == .slip ? .slip(clip: c.id) : .slide(clip: c.id) }
             } else if let shape {
                 drag = shape.fade.map { .fade(clip: c.id, edge: $0, grab: shape.grab) } ?? .volume(clip: c.id)
             } else if !r.track.locked {
@@ -571,9 +618,9 @@ final class TimelineView: NSView {
             // A click there is told from a box when the mouse comes up.
             drag = .box(from: p, kept: e.modifierFlags.contains(.shift) ? selection : [])
         } else if e.modifierFlags.contains(.option) {
-            let t = time(atX: p.x)
-            drag = .mark(from: t)
-            markedRange = nil
+            drag = .mark(from: time(atX: p.x))
+        } else if let m = markedRange, let edge = markEdge(at: p) {
+            drag = .markEdge(other: edge == .start ? m.end : m.start, grab: p.x - x(edge == .start ? m.start : m.end))
         } else {
             if !e.modifierFlags.contains(.shift) { selection = [] }
             if let c = comment(at: p) {
@@ -581,7 +628,6 @@ final class TimelineView: NSView {
                 owner?.showComment(c.comment.id)
                 return needsDisplay = true
             }
-            markedRange = nil
             if let m = marker(at: p) {
                 if e.clickCount == 2 { return rename(m) }
                 drag = .marker(m.id, grab: p.x - x(m.time))
@@ -617,13 +663,20 @@ final class TimelineView: NSView {
             dragStarted = true
             // Sideways it is the clip that is taken, not its volume.
             if case .volume(let id) = drag, abs(dragPoint.x - downPoint.x) > abs(dragPoint.y - downPoint.y), let c = clip(id) { drag = .move(clip: id, grab: downPoint.x - x(c.start)) }
+            // What changes is looked at with the film standing. Played on with the clip in the hand, it runs.
+            if let p = project, let id = drag?.framed, let (t, _) = try? p.locate(clip: id), p.tracks[t].kind != .audio, owner?.runtime.player.isPlaying == true {
+                owner?.runtime.player.pause()
+            }
         }
         switch drag {
         case .scrub: scrub(to: dragPoint.x)
-        case .mark(let from):
+        case .mark(let from) where dragStarted:
             let t = snapped(time(atX: dragPoint.x), excluding: []).time
             markedRange = t == from ? nil : (Time.min(from, t), Time.max(from, t))
-        case .move, .trim, .marker, .volume, .fade: if dragStarted { updatePlan() }
+        case .markEdge(let other, let grab): if dragStarted { followMark(other, grab) }
+        case .move, .trim, .marker, .volume, .fade, .slip, .slide, .track: if dragStarted { updatePlan() }
+        case .height(let id, let from): if dragStarted { followHeight(id, from: from) }
+        case .mark: break
         case .box(let from, let kept): if dragStarted { followBox(from, kept) }
         case nil: if drop != nil { updatePlan() }
         }
@@ -635,7 +688,7 @@ final class TimelineView: NSView {
         super.flagsChanged(with: e)
         guard drag != nil, dragStarted else { return hoverAgain(e.modifierFlags) }
         switch drag {
-        case .trim, .move, .marker, .volume, .fade:
+        case .trim, .move, .marker, .volume, .fade, .slide:
             modifiers = e.modifierFlags
             updatePlan()
             needsDisplay = true
@@ -645,9 +698,8 @@ final class TimelineView: NSView {
 
     /// Snapping or what a drop does was changed, perhaps in the middle of a drag.
     func settingsChanged() {
-        guard isCarrying else { return }
-        updatePlan()
         needsDisplay = true
+        if isCarrying { updatePlan() } else { relayoutRows() }
     }
 
     /// Escape: the drag never happened. False when there was none.
@@ -656,10 +708,12 @@ final class TimelineView: NSView {
         switch drag {
         case nil: return false
         case .scrub: scrub(to: x(scrubbedFrom))
-        case .mark: markedRange = nil
-        case .move, .trim, .marker, .box, .volume, .fade: break
+        case .mark, .markEdge: markedRange = markedBefore
+        case .height: resizing = nil
+        case .move, .trim, .marker, .box, .volume, .fade, .slip, .slide, .track: break
         }
         dropDrag()
+        owner?.dropPair()
         return true
     }
 
@@ -671,6 +725,7 @@ final class TimelineView: NSView {
             if dragStarted { _ = cancelDrag() } else { dropDrag() }
         }
         cancelDrop()
+        owner?.dropPair()
         lookedAway()
         NSCursor.arrow.set()
     }
@@ -704,6 +759,7 @@ final class TimelineView: NSView {
             followMouse()
         }
         drag = nil
+        if case .height = d { keepHeights() }
         if case .box = d { return endBox(adding: e.modifierFlags.contains(.shift)) }
         if !dragStarted, let id = d.clip, !e.modifierFlags.contains(.shift) {
             if case .volume = d, e.clickCount == 2 { return resetVolume(of: id) }
@@ -737,7 +793,10 @@ final class TimelineView: NSView {
         case .volume(let id): show(volumePlan(id, p), glides: false)
         case .fade(let id, let edge, let grab): show(fadePlan(id, edge, grab, p), glides: false)
         case nil where drop != nil: show(dropPlan(p), glides: true)
-        case .scrub, .mark, .box, nil: return
+        case .slip(let id): show(slipPlan(id, p), glides: false)
+        case .slide(let id): show(slidePlan(id, p), glides: false)
+        case .track(let id, let grab): show(trackPlan(id, grab, p), glides: true)
+        case .scrub, .mark, .markEdge, .box, .height, nil: return
         }
         if plan == nil { return dropDrag() }   // the clip is gone
         tickIfCaught(caught)
@@ -755,31 +814,6 @@ final class TimelineView: NSView {
         }
         out.snappedTo = caught
         out.label = out.limited ? "no room for the clips that move with it" : MainWindowController.format(t) + (along.isEmpty ? "" : "  with \(along.count) clip\(along.count == 1 ? "" : "s")")
-        return out
-    }
-
-    private func trimPlan(_ id: EntityID, _ edge: TrimClip.Edge, _ grab: CGFloat, _ p: Project) -> Plan? {
-        guard let (ti, ci) = try? p.locate(clip: id) else { return nil }
-        let c = p.tracks[ti].clips[ci]
-        let other = modifiers.contains(.option), roll = modifiers.contains(.command)
-        let mouse = freeTime(atX: dragPoint.x - grab)
-        guard let first = try? HandEdit.trim(id, edge, to: mouse, other: other, roll: roll, in: p) else { return nil }
-        // Clips that will follow the edge are no place to snap to.
-        let following = first.mode == .ripple ? Set(p.tracks[ti].clips[ci...].map(\.id)) : [id]
-        let (wanted, caught) = snapped(mouse, excluding: following)
-        guard let t = try? HandEdit.trim(id, edge, to: wanted, other: other, roll: roll, in: p) else { return nil }
-        let longer = edge == .end ? t.by : .zero - t.by
-        var out = Plan(project: p, clips: [id])
-        out.limited = t.limited
-        if t.by != .zero, let done = applied([TrimClip(id: id, edge: edge, by: t.by, mode: t.mode)], to: p) { (out.commands, out.project) = done }
-        if t.mode == .ripple, edge == .start, t.by > .zero { out.shift = (id, t.by) }
-        if !t.limited { out.snappedTo = caught }
-        out.label = String(format: "%+.2f s   %.2f s", longer.seconds, (c.duration + longer).seconds)
-        if t.limited, longer >= .zero, let room = try? p.room(c), longer >= (edge == .end ? room.end : room.start) {
-            out.label += edge == .end ? "   end of the file" : "   start of the file"
-        }
-        if t.mode == .roll { out.label = String(format: "cut %+.2f s", t.by.seconds) }
-        owner?.previewEdge(of: c, edge, by: t.by)
         return out
     }
 
@@ -832,6 +866,7 @@ final class TimelineView: NSView {
         let whole = dirty.contains(visible)
         if whole { films.begin() }
 
+        unheard = Set(p.tracks.filter { !p.hears($0) }.map(\.id))
         let now = CACurrentMediaTime(), reach = Time(seconds: clipGlide.reach)
         let rows = rowGlide.isMoving ? rows.map { settled($0, now) } : rows
         for r in rows where NSRect(x: dirty.minX, y: r.y, width: dirty.width, height: r.height).intersects(dirty) {
@@ -863,33 +898,18 @@ final class TimelineView: NSView {
         }
         if p.tracks.allSatisfy(\.clips.isEmpty) { drawEmpty() }
         drawHand(now, dirty)
-        drawRuler(dirty, project: p)
-        drawMarkers(dirty, project: p)
-        drawComments(dirty)
+        drawRuler(dirty)
+        drawLane(dirty, project: p)
         if let l = loop {
             let end = Time.min(l.end, Time.max(p.duration, l.start))
             Theme.you.setFill()
-            NSBezierPath(roundedRect: NSRect(x: x(l.start), y: rulerHeight - 3, width: x(end) - x(l.start), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+            NSBezierPath(roundedRect: NSRect(x: x(l.start), y: Self.timesHeight - 3, width: x(end) - x(l.start), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
         }
-        if let m = markedRange {
-            let rect = NSRect(x: x(m.start), y: 0, width: x(m.end) - x(m.start), height: bounds.height)
-            Theme.you.withAlphaComponent(0.14).setFill()
-            rect.fill()
-            Theme.you.setFill()
-            NSRect(x: rect.minX, y: 0, width: rect.width, height: 3).fill()
-        }
+        drawMarks()
         // Track names stay at the left edge while scrolling.
         Theme.pane.setFill()
         NSRect(x: visible.minX, y: dirty.minY, width: header, height: dirty.height).intersection(dirty).fill()
-        for r in rows {
-            let h = NSRect(x: visible.minX, y: r.y, width: header, height: r.height)
-            guard h.intersects(dirty) else { continue }
-            let label = NSAttributedString(string: r.track.name, attributes: [
-                .foregroundColor: r.track.hidden || r.track.muted ? Theme.faint : Theme.text, .font: Theme.font(12, .medium)])
-            label.draw(with: NSRect(x: h.minX + 14, y: h.minY + 6, width: header - 20, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-            if isCarrying, r.track.id == ids.overlay || r.track.id == ids.sound { continue }
-            for (flag, rect) in headerButtons(r) { drawHeaderButton(flag, on: r.track, in: rect) }
-        }
+        for r in rows where NSRect(x: visible.minX, y: r.y, width: header, height: r.height + 3).intersects(dirty) { drawHeader(r) }
         drawPlan()
         drawPlayhead()
         drawAim()
@@ -897,7 +917,7 @@ final class TimelineView: NSView {
         if whole { films.end() }
     }
 
-    private func faded(_ t: Track) -> CGFloat { t.hidden || (t.muted && t.kind == .audio) ? 0.4 : 1 }
+    private func faded(_ t: Track) -> CGFloat { t.hidden || t.kind == .audio && unheard.contains(t.id) ? 0.4 : 1 }
 
     /// The clips of a move or a drop, while and just after they are held.
     private var carried: Set<EntityID>? { plan?.lifted == true ? plan?.clips : nil }
@@ -958,7 +978,7 @@ final class TimelineView: NSView {
         base.setFill()
         rect.fill()
         if !sound, let asset, rect.width > 8 { drawFilm(c, asset, in: NSRect(x: rect.minX, y: rect.minY + nameHeight, width: rect.width, height: rect.height - nameHeight), dirty: dirty, made: made) }
-        drawWaveform(c, in: rect, sound: sound, light)
+        drawWaveform(c, in: rect, sound: sound, light, heard: sound || !unheard.contains(r.track.id))
         let silent = c.muted && asset?.info.audio != nil
         if asset?.info.audio != nil { drawFades(c, in: soundArea(rect, sound: sound), light) }
         if silent, sound {
@@ -1090,7 +1110,7 @@ final class TimelineView: NSView {
     /// the loudest 10 ms block it covers. Sound clips get them across their
     /// height, mirrored about the middle; picture clips in a strip along the
     /// bottom. -50 dB and below draws nothing.
-    private func drawWaveform(_ c: Clip, in rect: NSRect, sound: Bool, _ light: NSColor) {
+    private func drawWaveform(_ c: Clip, in rect: NSRect, sound: Bool, _ light: NSColor, heard: Bool) {
         guard let db = waveforms[c.asset], !db.isEmpty else { return }
         let visible = rect.intersection(visibleRect).insetBy(dx: 0, dy: 0)
         guard visible.width > 1 else { return }
@@ -1102,7 +1122,7 @@ final class TimelineView: NSView {
             // The pictures go dark behind their sound.
             NSGradient(starting: .black.withAlphaComponent(0), ending: .black.withAlphaComponent(0.6))?.draw(in: NSRect(x: visible.minX, y: area.minY - 6, width: visible.width, height: body.maxY - area.minY + 6), angle: 90)
         }
-        light.withAlphaComponent(c.muted ? 0.3 : sound ? 0.85 : 0.9).setFill()
+        light.withAlphaComponent(c.muted || !heard ? 0.3 : sound ? 0.85 : 0.9).setFill()
         let gain = Float(c.gainDB), fades = c.fadeIn > .zero || c.fadeOut > .zero
         let path = NSBezierPath()
         var x = rect.minX + floor((visible.minX - rect.minX) / (bar + gap)) * (bar + gap)
@@ -1125,111 +1145,17 @@ final class TimelineView: NSView {
         path.fill()
     }
 
-    // MARK: track header buttons
-
-    enum TrackFlag: String { case locked, muted, hidden }
-
-    /// The header's buttons, left to right: lock, then sound (main and
-    /// audio tracks), then picture (picture tracks).
-    private func headerButtons(_ r: Row) -> [(TrackFlag, NSRect)] {
-        var flags: [TrackFlag] = [.locked]
-        if r.track.kind != .overlay { flags.append(.muted) }
-        if r.track.kind != .audio { flags.append(.hidden) }
-        let size: CGFloat = 18, y = r.y + r.height - size - 3
-        return flags.enumerated().map { i, f in (f, NSRect(x: visibleRect.minX + 11 + CGFloat(i) * (size + 6), y: y, width: size, height: size)) }
-    }
-
-    /// Where a track's lock, mute or hide button is (the self-test clicks it).
-    func headerButtonPoint(_ track: EntityID, _ f: TrackFlag) -> NSPoint? {
-        guard let r = rows.first(where: { $0.track.id == track }), let b = headerButtons(r).first(where: { $0.0 == f }) else { return nil }
-        return NSPoint(x: b.1.midX, y: b.1.midY)
-    }
-
     /// The x of a timeline time in this view.
     func xPosition(_ t: Time) -> CGFloat { x(t) }
-
-    private func drawHeaderButton(_ f: TrackFlag, on t: Track, in rect: NSRect) {
-        let on: Bool = switch f { case .locked: t.locked; case .muted: t.muted; case .hidden: t.hidden }
-        let name: String = switch f {
-        case .locked: on ? "lock.fill" : "lock.open"
-        case .muted: on ? "speaker.slash.fill" : "speaker.wave.2"
-        case .hidden: on ? "eye.slash.fill" : "eye"
-        }
-        guard let i = Theme.symbol(name, 11, on ? Theme.you : Theme.faint) else { return }
-        let s = i.size
-        i.draw(in: NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-    }
-
-    /// Flips a track's lock, mute or hide through track.set.
-    func toggle(_ f: TrackFlag, of t: Track) {
-        let value: Bool = switch f { case .locked: !t.locked; case .muted: !t.muted; case .hidden: !t.hidden }
-        Task { await owner?.runTool("track.set", .object(["id": .string(t.id.raw), f.rawValue: .bool(value)])) }
-    }
 
     private func rename(_ m: Marker) {
         guard let name = Ask.text("Name of the marker", m.name) else { return }
         Task { await owner?.runTool("marker.set", .object(["id": .string(m.id.raw), "name": .string(name)])) }
     }
 
-    private func rename(_ t: Track) {
+    func rename(_ t: Track) {
         guard let name = Ask.text("Rename track", t.name) else { return }
         Task { await owner?.runTool("track.set", .object(["id": .string(t.id.raw), "name": .string(name)])) }
-    }
-
-    // MARK: markers
-
-    /// The marker drawn near `p` in the ruler, if any.
-    private func marker(at p: CGPoint) -> Marker? {
-        guard p.y < rulerHeight, let ms = project?.markers else { return nil }
-        return ms.min { abs(x($0.time) - p.x) < abs(x($1.time) - p.x) }.flatMap { abs(x($0.time) - p.x) <= 6 ? $0 : nil }
-    }
-
-    private func drawMarkers(_ dirty: NSRect, project p: Project) {
-        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.text, .font: Theme.font(10, .semibold)]
-        for m in p.markers {
-            let mx = x(m.time)
-            guard mx > dirty.minX - 120, mx < dirty.maxX + 6 else { continue }
-            Theme.text.setFill()
-            let flag = NSBezierPath()
-            flag.move(to: NSPoint(x: mx, y: rulerHeight))
-            flag.line(to: NSPoint(x: mx, y: rulerHeight - 12))
-            flag.line(to: NSPoint(x: mx + 7, y: rulerHeight - 9))
-            flag.line(to: NSPoint(x: mx, y: rulerHeight - 6))
-            flag.close()
-            flag.fill()
-            Theme.text.withAlphaComponent(0.25).setFill()
-            NSRect(x: mx, y: rulerHeight, width: 1, height: bounds.height - rulerHeight).fill()
-            if !m.name.isEmpty { NSAttributedString(string: m.name, attributes: attrs).draw(at: NSPoint(x: mx + 9, y: rulerHeight - 14)) }
-        }
-    }
-
-    // MARK: comments
-
-    private func comment(at p: CGPoint) -> (comment: Comment, range: TimeRange)? {
-        guard p.y < 13 else { return nil }
-        return comments.last { abs(x($0.range.start) - p.x) <= 8 }
-    }
-
-    /// Where a comment's bubble is (the self-test clicks it).
-    func commentPoint(_ id: EntityID) -> NSPoint? { comments.first { $0.comment.id == id }.map { NSPoint(x: x($0.range.start), y: 6) } }
-
-    private func drawComments(_ dirty: NSRect) {
-        for (c, range) in comments {
-            let a = x(range.start), b = x(range.end)
-            guard b > dirty.minX - 10, a < dirty.maxX + 10 else { continue }
-            let color = c.by == nil ? Theme.you : Theme.agent
-            color.setFill()
-            if b > a { NSRect(x: a, y: rulerHeight - 2, width: b - a, height: 2).fill() }
-            NSBezierPath(roundedRect: NSRect(x: a - 6, y: 1, width: 12, height: 9), xRadius: 2.5, yRadius: 2.5).fill()
-            let tail = NSBezierPath()
-            tail.move(to: NSPoint(x: a - 2.5, y: 9.5))
-            tail.line(to: NSPoint(x: a + 2.5, y: 9.5))
-            tail.line(to: NSPoint(x: a, y: 13))
-            tail.close()
-            tail.fill()
-            Theme.onYou.setFill()
-            for k in 0..<3 { NSBezierPath(ovalIn: NSRect(x: a - 4 + CGFloat(k) * 3, y: 4.5, width: 2, height: 2)).fill() }
-        }
     }
 
     // MARK: right-click menus
@@ -1256,18 +1182,21 @@ final class TimelineView: NSView {
         if p.y < rulerHeight {
             item("Add Marker Here", #selector(menuAddMarker(_:)))
             item("Comment Here…", #selector(menuComment(_:)))
+            m.addItem(.separator())
+            item("Mark In Here", #selector(menuMark(_:)), "in")
+            item("Mark Out Here", #selector(menuMark(_:)), "out")
+            if markedRange != nil { item("Clear Marks", #selector(menuMark(_:)), "clear") }
             return m
         }
         if p.x < visibleRect.minX + header, let r = row(atY: p.y) {
             let t = r.track
             item("Rename…", #selector(menuRenameTrack(_:)), t.id.raw)
-            item(t.locked ? "Unlock" : "Lock", #selector(menuToggleTrack(_:)), "\(t.id.raw)|locked")
-            if t.kind != .overlay { item(t.muted ? "Unmute" : "Mute", #selector(menuToggleTrack(_:)), "\(t.id.raw)|muted") }
-            if t.kind != .audio { item(t.hidden ? "Show" : "Hide", #selector(menuToggleTrack(_:)), "\(t.id.raw)|hidden") }
+            for f in Self.flags(t) { item(Self.word(f, t), #selector(menuToggleTrack(_:)), "\(t.id.raw)|\(f.rawValue)") }
             m.addItem(.separator())
             if t.kind != .main {
-                item("Move Up", #selector(menuMoveTrack(_:)), "\(t.id.raw)|up")
-                item("Move Down", #selector(menuMoveTrack(_:)), "\(t.id.raw)|down")
+                for (name, up) in [("Move Up", true), ("Move Down", false)] where project?.trackIndex(t.id, up: up) != nil {
+                    item(name, #selector(menuMoveTrack(_:)), "\(t.id.raw)|\(up ? "up" : "down")")
+                }
             }
             item("Add Overlay Track", #selector(menuAddTrack(_:)), "overlay")
             item("Add Audio Track", #selector(menuAddTrack(_:)), "audio")
@@ -1338,6 +1267,11 @@ final class TimelineView: NSView {
         let t = time(atX: menuPoint.x)
         Task { await owner?.runTool("marker.add", .object(["time": .number(t.seconds)])) }
     }
+    @objc private func menuMark(_ i: NSMenuItem) {
+        guard let what = i.representedObject as? String else { return }
+        let args: [String: JSONValue] = what == "clear" ? ["clear": .bool(true)] : [what: .number(time(atX: menuPoint.x).seconds)]
+        Task { await owner?.runTool("ui.mark", .object(args)) }
+    }
     @objc private func menuComment(_ i: NSMenuItem) {
         owner?.askForComment(at: time(atX: menuPoint.x), clip: (i.representedObject as? String).map { EntityID($0) })
     }
@@ -1354,13 +1288,7 @@ final class TimelineView: NSView {
         toggle(flag, of: t)
     }
     @objc private func menuMoveTrack(_ i: NSMenuItem) {
-        guard let (id, dir) = split(i.representedObject), let p = project, let idx = p.tracks.firstIndex(where: { $0.id == id }) else { return }
-        // Pictures stack bottom to top (higher index draws on top, shown higher);
-        // sound tracks are listed in index order downwards.
-        let visualUp = dir == "up"
-        let delta = p.tracks[idx].kind == .audio ? (visualUp ? -1 : 1) : (visualUp ? 1 : -1)
-        let to = max(0, min(p.tracks.count - 1, idx + delta))
-        guard to != idx else { return }
+        guard let (id, dir) = split(i.representedObject), let to = project?.trackIndex(id, up: dir == "up") else { return }
         Task { await owner?.runTool("track.reorder", .object(["id": .string(id.raw), "index": .number(Double(to))])) }
     }
     @objc private func menuAddTrack(_ i: NSMenuItem) {
@@ -1403,34 +1331,6 @@ final class TimelineView: NSView {
         case "paste": owner.runBinding(tool: "ui.paste", args: nil)
         case "marker": owner.runBinding(tool: "marker.add", args: .object(["time": .string("$playhead")]))
         default: break
-        }
-    }
-
-    /// A time on the ruler, no finer than the ruler shows: "0:05", "1:02.5".
-    private static func short(_ t: Double, _ step: Double) -> String {
-        let h = Int(t + 0.0001) / 3600, m = Int(t + 0.0001) / 60 % 60, s = max(0, t - Double(h * 3600 + m * 60))
-        let seconds = step >= 1 ? String(format: "%02.0f", s) : step >= 0.1 ? String(format: "%04.1f", s) : String(format: "%05.2f", s)
-        return h > 0 ? "\(h):" + String(format: "%02d", m) + ":" + seconds : "\(m):" + seconds
-    }
-
-    private func drawRuler(_ dirty: NSRect, project p: Project) {
-        let r = NSRect(x: dirty.minX, y: 0, width: dirty.width, height: rulerHeight)
-        Theme.pane.setFill()
-        r.fill()
-        // Pick a label step that keeps labels about 80 px apart.
-        let steps: [Double] = [1.0 / 60, 1.0 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400]
-        let step = steps.first { $0 * Double(pps) >= 80 } ?? 14400
-        var t = (Double((dirty.minX - header) / pps) / step).rounded(.down) * step
-        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.faint, .font: Theme.digits(10)]
-        while header + CGFloat(t) * pps < dirty.maxX {
-            if t >= 0 {
-                let px = header + CGFloat(t) * pps
-                Theme.controlHover.setFill()
-                NSRect(x: px, y: rulerHeight - 6, width: 1, height: 6).fill()
-                for k in 1..<4 { NSRect(x: px + CGFloat(step) * pps * CGFloat(k) / 4, y: rulerHeight - 3, width: 1, height: 3).fill() }
-                NSAttributedString(string: Self.short(t, step), attributes: attrs).draw(at: NSPoint(x: px + 4, y: 7))
-            }
-            t += step
         }
     }
 }

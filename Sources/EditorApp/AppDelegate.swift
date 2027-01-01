@@ -567,6 +567,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu("Timeline", [
             tool("Add Marker", "marker.add", ["time": playhead]),
             tool("Comment…", "ui.comment"),
+            .separator(),
+            tool("Mark In", "ui.mark", ["in": playhead]),
+            tool("Mark Out", "ui.mark", ["out": playhead]),
+            tool("Clear Marks", "ui.mark", ["clear": .bool(true)]),
             tool("Delete Marked Range", "ui.deleteRange"),
             .separator(),
             tool("New Version", "version.add"),

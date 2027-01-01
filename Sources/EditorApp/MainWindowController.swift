@@ -185,6 +185,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             presence.reset()
             showAgentRun(nil)
             closedRun = nil
+            timeline.forgetVersion()
             openSession = ref?.session
             revision = -1
             await runtime.player.follow()
@@ -224,6 +225,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard openSession === session, !Task.isCancelled, state.revision >= revision else { return }
         let p = state.project, prior = revision
         let run = state.run?.id == closedRun ? nil : state.run
+        // Marks are places in one version of one film, and so is what is held.
+        if prior < 0 || p.version != project?.version { timeline.forgetVersion() }
         let codeMayDiffer = p.media != project?.media || p.versions != project?.versions || !foreignCode.isEmpty
         project = p
         revision = state.revision
@@ -342,7 +345,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var followed: (session: UUID, revision: Int)?
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = {
-        var all = appTools() + timelineTools() + editTools() + [perfTool()]
+        var all = appTools() + timelineTools() + editTools() + fineTools() + [perfTool()]
         #if DEBUG
         all += [dragTool(), handTool()]
         #endif
@@ -503,6 +506,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a key binding: fills in the playhead and the selection first.
     func runBinding(tool: String, args: JSONValue?) {
+        showWhatIsCut(tool, args)
         if timelineBinding(tool, args) { return }
         let b = Keymap.Binding("", tool, args)
         // While a seek from scrubbing is on its way, the playhead as shown;
@@ -522,15 +526,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         filled = fill(filled)
         // Delete with a marked range and no clips selected removes the range.
-        if tool == "clip.remove", filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil {
-            Task { await runTool("ui.deleteRange", .object([:])) }
-            return
-        }
+        if tool == "clip.remove", filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
         // Nothing to act on: a key that needs clips does nothing without them.
         if ["clip.remove", "clip.duplicate", "clip.nudge", "clip.copyTo", "clip.detachAudio"].contains(tool), filled["ids"]?.arrayValue?.isEmpty ?? true {
             show("select clips first")
             return
         }
+        if tool == "clip.remove" { return removeClips(filled, Set((filled["ids"]?.arrayValue ?? []).compactMap { $0.stringValue.map { EntityID($0) } })) }
         Task { await runTool(tool, filled) }
     }
 
@@ -541,10 +543,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Local monitors run on the main thread; only plain values cross into the actor.
             let key = Keymap.normalize(MainWindowController.keyString(event))
-            let windowNumber = event.windowNumber, escape = event.keyCode == 53
+            let windowNumber = event.windowNumber, escape = event.keyCode == 53, held = event.isARepeat
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, windowNumber == self.window?.windowNumber,
                       !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
+                if held, self.takesOnce(key) { return true }
                 // Also with ⌘, ⌥ or ⌃ down, which change what a drag does.
                 if escape, self.timeline.cancelDrag() { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
@@ -559,9 +562,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Runs the binding of a normalized key string; false when none.
     @discardableResult
     func handleKey(_ key: String) -> Bool {
-        guard let b = runtime.keymap.current.bindings.first(where: { Keymap.normalize($0.key) == Keymap.normalize(key) }), keyCounts(b.tool) else { return false }
+        guard let b = binding(key), keyCounts(b.tool) else { return false }
+        // Escape: the selection first, then the marks, where they can be seen.
+        if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty { timeline.markedRange = nil }
         runBinding(tool: b.tool, args: b.args)
         return true
+    }
+
+    func binding(_ key: String) -> Keymap.Binding? {
+        runtime.keymap.current.bindings.first { Keymap.normalize($0.key) == Keymap.normalize(key) }
     }
 
     /// Going to another place works while something is being typed, too.
@@ -588,8 +597,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: standard edit actions (the Edit menu, when no text field takes them)
 
     @objc func copy(_ sender: Any?) { edit("ui.copy", nil) }
-    /// Cutting takes the clips out, so it counts only where taking out does.
-    @objc func cut(_ sender: Any?) { if keyCounts("clip.remove") { cutClips() } }
+    /// Cutting takes the clips out, so it counts only where taking out does. Held down it cuts once.
+    @objc func cut(_ sender: Any?) {
+        if let e = NSApp.currentEvent, e.type == .keyDown, e.isARepeat { return }
+        if keyCounts("clip.remove") { cutClips() }
+    }
     @objc func paste(_ sender: Any?) { edit("ui.paste", nil) }
     override func selectAll(_ sender: Any?) { edit("ui.select", .object(["ids": .string("$all")])) }
     private func edit(_ tool: String, _ args: JSONValue?) { if keyCounts(tool) { runBinding(tool: tool, args: args) } }
@@ -652,11 +664,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var previewTask: Task<Void, Never>?
     private var previewPending: (project: Project, fast: Bool)?
-    /// A preview lies over the player. A new one is not taken away by the end of the last.
-    var previewShown = false { didSet { if previewShown { previewEnds?.cancel() } } }
+    /// A preview lies over the player.
+    var previewShown = false
     private var previewEnds: Task<Void, Never>?
     /// The film under the blade.
     private(set) lazy var filmStill = FilmStill(self)
+    private(set) lazy var twoUp = TwoUp(self)
+
+    enum Preview { case edge, pair }
+
+    /// What is in the hand now shows its own picture: the end of the last one
+    /// does not take it away, and what was still being made for that comes too late.
+    func previewBegins(_ what: Preview) {
+        for t in [previewEnds, previewTask] { t?.cancel() }
+        (previewPending, previewTask) = (nil, nil)
+        filmStill.stop()
+        if what == .pair { stopEdge() } else { twoUp.stop() }
+    }
 
     /// Shows the frame under the playhead as `p` would draw it, without
     /// changing the project: a slider being dragged. The newest change wins
@@ -681,6 +705,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         guard !runtime.player.isPlaying else { return }
+        // The end of the last one does not take this one away.
+        previewEnds?.cancel()
         previewPending = (p, fast)
         guard previewTask == nil else { return }
         previewTask = Task { [weak self] in
@@ -689,9 +715,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 let t = self.runtime.player.currentTime
                 let width = Int(self.playerView.bounds.width * (self.window?.backingScaleFactor ?? 2))
                 let built = next.fast ? self.runtime.player.built : try? await self.runtime.media.composition(for: next.project, preview: self.runtime.player.previewMode)
-                if let built,
-                   let image = try? await FrameCapture.timelineFrame(built, at: t, maxWidth: max(320, width)),
-                   !Task.isCancelled {
+                let image = if let built { try? await FrameCapture.timelineFrame(built, at: t, maxWidth: max(320, width)) } else { CGImage?.none }
+                // What is wanted by now is for the one that came after it.
+                if Task.isCancelled { return }
+                if let image {
                     self.playerView.showStill(image)
                     self.previewShown = true
                 }
@@ -705,15 +732,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// The clip whose edge is being trimmed, by itself and as long as its file
     /// allows, so every place its edge can go is a frame of one composition.
-    private var edgeClip: (id: EntityID, source: Time, built: BuiltComposition, lead: Time)?
+    private var edgeClip: Solo?
+    typealias Solo = (id: EntityID, source: Time, built: BuiltComposition, lead: Time)
     private var edgeWanted: (clip: Clip, edge: TrimClip.Edge, by: Time)?
     private var edgeTask: Task<Void, Never>?
 
     /// Shows the frame at a clip's edge while it is trimmed: the first or last
     /// one the clip would show. The newest place wins; one frame at a time.
     func previewEdge(of c: Clip, _ edge: TrimClip.Edge, by: Time) {
-        guard let p = project, let a = try? p.asset(c.asset), a.info.video != nil, !a.isImage else { return }
-        if runtime.player.isPlaying { runtime.player.pause() }
+        guard !runtime.player.isPlaying else { return }
+        guard let p = project, let a = try? p.asset(c.asset), a.info.video != nil, !a.isImage else {
+            // Nothing of its own to show, so neither what the same drag showed before.
+            twoUp.stop()
+            return dropPair()
+        }
+        previewBegins(.edge)
         edgeWanted = (c, edge, by)
         guard edgeTask == nil else { return }
         edgeTask = Task { [weak self] in
@@ -724,7 +757,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     if Task.isCancelled { return }
                     self.edgeClip = solo
                 }
-                guard let e = self.edgeClip else { continue }
+                guard let e = self.edgeClip else { self.playerView.hidePair(); continue }
                 let frame = e.built.frameRate.frameDuration
                 let t = next.edge == .start ? e.lead + next.by : e.lead + next.clip.duration + next.by - frame
                 let width = Int(self.playerView.bounds.width * (self.window?.backingScaleFactor ?? 2))
@@ -738,8 +771,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func soloClip(_ c: Clip) async -> (id: EntityID, source: Time, built: BuiltComposition, lead: Time)? {
-        guard var p = project, let (ti, _) = try? p.locate(clip: c.id), let room = try? p.room(c),
+    func soloClip(_ c: Clip) async -> Solo? {
+        guard var p = project, let (ti, _) = try? p.locate(clip: c.id), let a = try? p.asset(c.asset),
+              // A still picture is the same everywhere.
+              let room = a.isImage ? (start: Time.zero, end: Time.zero) : try? p.room(c),
               var long = try? TrimClip.trimmed(c, .start, by: .zero - room.start, in: p) else { return nil }
         long = (try? TrimClip.trimmed(long, .end, by: room.end, in: p)) ?? long
         long.start = .zero
@@ -760,10 +795,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         previewPending = nil
         stopEdge()
         filmStill.stop()
-        guard previewShown else { return }
+        twoUp.stop()
+        guard previewShown || previewTask != nil else { return }
         previewEnds?.cancel()
         previewEnds = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
+            // The last picture may still be on its way, and would stay over the player for good.
+            await self?.previewThrough()
             guard let self, !Task.isCancelled, self.previewShown, self.previewTask == nil, self.edgeTask == nil, self.filmStill.time == nil else { return }
             self.uncover()
         }
@@ -773,6 +811,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func uncover() {
         guard previewShown else { return }
         previewShown = false
+        playerView.hidePair()
         stillFor = nil
         // On a frame the player cannot show, the preview still stays
         // until the exact still is made again; elsewhere the player shows it.
@@ -790,17 +829,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         (edgeWanted, edgeTask, edgeClip) = (nil, nil, nil)
     }
 
-    /// The film runs: nothing lies over it, nor comes to later, whatever was
-    /// shown or on its way when it started.
-    private func clearStills() {
+    /// The film runs, or the picture goes to another place: nothing lies over it,
+    /// nor comes to later, whatever was shown or on its way.
+    func clearStills() {
         for t in [previewEnds, previewTask, stillTask] { t?.cancel() }
         (previewPending, previewTask) = (nil, nil)
         stopEdge()
         filmStill.stop()
+        twoUp.stop()
         guard previewShown || stillFor != nil else { return }
         (previewShown, stillFor, stillShownAt) = (false, nil, nil)
+        playerView.hidePair()
         playerView.showStill(nil)
     }
+
+    /// What was held went back: the picture under the pair never changed.
+    func dropPair() { if playerView.showsPair { clearStills() } }
 
     /// While paused on a frame the player cannot show exactly, shows that
     /// frame decoded in order instead (FrameCapture), until play or a move.
@@ -817,7 +861,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let width = Int(playerView.bounds.width * (window?.backingScaleFactor ?? 2))
         stillTask = Task { [weak self] in
             let image = try? await FrameCapture.timelineFrame(built, at: t, maxWidth: width)
-            guard let self, !Task.isCancelled, self.stillFor == t, !self.runtime.player.isPlaying else { return }
+            guard let self, !Task.isCancelled, self.stillFor == t, !self.previewShown, !self.runtime.player.isPlaying else { return }
             self.playerView.showStill(image)
             self.stillShownAt = image == nil ? nil : t
         }
@@ -850,13 +894,16 @@ final class PlayerView: NSView {
     /// Darkens what a crop would cut off.
     private let shade = CAShapeLayer()
     let overlay = PictureOverlay()
+    /// Two frames in place of the picture, over everything here.
+    let pair = PairView()
+    var showsPair: Bool { !pair.isHidden }
 
     var guide = Guide.none { didSet { needsLayout = true } }
     var showsGuide = true { didSet { if showsGuide != oldValue { needsLayout = true } } }
     /// Told when the picture may be somewhere else in this view.
     var onLayout: (() -> Void)?
     /// The size of the project's picture.
-    var canvas = CGSize(width: 9, height: 16) { didSet { if canvas != oldValue { needsLayout = true } } }
+    var canvas = CGSize(width: 9, height: 16) { didSet { if canvas != oldValue { needsLayout = true; pair.canvas = canvas } } }
 
     /// Where the picture is in this view.
     var pictureRect: CGRect {
@@ -901,6 +948,9 @@ final class PlayerView: NSView {
         overlay.frame = bounds
         overlay.autoresizingMask = [.width, .height]
         addSubview(overlay)
+        pair.frame = bounds
+        pair.autoresizingMask = [.width, .height]
+        addSubview(pair)
     }
 
     /// Files dropped on the picture: imported and placed like File › Import.
@@ -926,7 +976,19 @@ final class PlayerView: NSView {
         stillImage = image
         still.contents = image
         still.isHidden = image == nil
+        if image != nil { hidePair() }
         CATransaction.commit()
+    }
+
+    /// The outline of what is selected has no picture to lie on meanwhile.
+    func show(pair left: (CGImage?, TwoUp.Side), _ right: (CGImage?, TwoUp.Side)) {
+        pair.show([(left.0, left.1), (right.0, right.1)])
+        overlay.covered = true
+    }
+
+    func hidePair() {
+        pair.isHidden = true
+        overlay.covered = false
     }
 
     convenience init() { self.init(frame: .zero) }

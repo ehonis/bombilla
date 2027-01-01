@@ -251,9 +251,9 @@ extension MainWindowController {
         })]))
     }
 
-    /// Asks for a comment on the playhead, the marked range or the clip under it.
+    /// Asks for a comment on the playhead, the marked range it is in or the clip under it.
     func askForComment(at time: Time? = nil, clip: EntityID? = nil) {
-        let range = time == nil ? timeline.markedRange : nil
+        let range = time == nil ? timeline.rangeAtPlayhead : nil
         guard let text = Ask.text(range == nil ? "Comment on this moment" : "Comment on the marked range", "") else { return }
         var args: [String: JSONValue] = ["text": .string(text), "time": .number((range?.start ?? time ?? timeline.playhead).seconds)]
         if let range { args["to"] = .number(range.end.seconds) }

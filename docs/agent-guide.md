@@ -436,6 +436,15 @@ in one batch take about a quarter of a second.
   the pointer or the blade. Without a `time`, `ui_paste` takes the playhead to the
   end of what it pasted, so calling it again puts the next one behind it; its
   `looksDiffer` names the looks this version has with other values.
+- `clip_slide` moves clips between their neighbors: the one before gets longer and
+  the one after shorter, or the other way round, and nothing else moves. `clip_slip`
+  keeps the place and shows another part of the file.
+- `track_set` with `solo` silences every track that is not soloed, in playback and
+  in exports; an export then says in its warnings what can be heard. Mute wins over
+  solo.
+- `ui_mark` sets the person's in and out marks (`ui_state` has them as
+  `markedRange`), and `ui_nudge` does what their , and . do. The marks go when
+  another version or project is opened; `ui_select` with no ids leaves them.
 - What happens when the person drops a clip is their setting: `ui_landing`
   (`makeRoom` or `overwrite`) and `ui_snap`, saved as `timeline.landing` and
   `timeline.snapping`. It changes nothing about your own edits.

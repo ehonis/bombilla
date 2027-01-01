@@ -74,6 +74,7 @@ public enum ExportTools {
         report.path = target.path
         var warnings: [String] = []
         if !small.isEmpty { warnings.append("a draft: made from the small previews of \(names(small))") }
+        if let solo = project.soloed { warnings.append(solo) }
         // Someone's face is being covered: say where one still shows.
         if !project.covers.isEmpty {
             try await progress(0.95, "checking for faces")

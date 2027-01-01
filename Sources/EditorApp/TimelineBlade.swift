@@ -36,24 +36,33 @@ extension TimelineView {
         if let keys { modifiers = keys }
         guard let hovering else {
             hoveredClip = nil
+            hoverLine(at: nil)
             return point(blade: nil)
         }
         let p = convert(hovering, from: nil), over = hit(p)
         hoveredClip = over?.1.id
+        hoverLine(at: p)
         point(blade: tool == .blade ? aim(at: p) : nil)
         cursor(at: p, over).set()
     }
 
     private func cursor(at p: CGPoint, _ over: (Row, Clip)?) -> NSCursor {
+        if let c = headerCursor(at: p) { return c }
+        if markEdge(at: p) != nil { return .resizeLeftRight }
         if tool == .blade { return aim != nil ? Self.scissors : over?.0.track.locked == true ? .operationNotAllowed : .arrow }
+        if let over, edge(at: p) == nil, let fine = FineMove(modifiers) { return over.0.track.locked ? .operationNotAllowed : fine == .slip ? Self.slip : Self.slide }
         if let h = soundHandle(at: p) { return h.fade == nil ? .resizeUpDown : .resizeLeftRight }
         if edge(at: p) != nil { return .resizeLeftRight }
         return modifiers.contains(.option) && over?.0.track.locked == false ? .dragCopy : .arrow
     }
 
     /// The scissors of the bar, with a dark rim so they show on any clip.
-    private static let scissors: NSCursor = {
-        guard let light = Theme.symbol("scissors", 17, .white, .semibold), let dark = Theme.symbol("scissors", 17, .black, .semibold) else { return .crosshair }
+    private static let scissors = cursor("scissors")
+    /// The film under a clip goes both ways, or the clip between two others.
+    private static let slip = cursor("arrow.left.and.right.square"), slide = cursor("arrow.left.and.right")
+
+    private static func cursor(_ symbol: String) -> NSCursor {
+        guard let light = Theme.symbol(symbol, 17, .white, .semibold), let dark = Theme.symbol(symbol, 17, .black, .semibold) else { return .crosshair }
         let size = NSSize(width: light.size.width + 4, height: light.size.height + 4)
         let image = NSImage(size: size, flipped: false) { _ in
             for (dx, dy) in [(1, 0), (3, 0), (0, 2), (4, 2), (1, 4), (3, 4), (2, 0), (2, 4)] as [(CGFloat, CGFloat)] { dark.draw(at: NSPoint(x: dx, y: dy), from: .zero, operation: .sourceOver, fraction: 0.5) }
@@ -61,7 +70,7 @@ extension TimelineView {
             return true
         }
         return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
-    }()
+    }
 
     // MARK: aiming
 

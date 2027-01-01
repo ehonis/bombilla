@@ -225,6 +225,8 @@ extension MainWindowController {
         }
         _ = await until { v.edge == .right && v.picture.alpha == 1 }
         guard let old = v.target else { return check("a reachable edge mark", false, "") }
+        let edge = v.edgeRect(v.picture) ?? .zero
+        check("the edge mark stays off the names of markers", edge.maxY <= v.picture.top + TimelineView.timesHeight, "\(edge)")
         // The window stops at the screen edge. Measure the space the timeline actually gained.
         let width = sv.contentView.bounds.width
         resize(width: 1600, height: nil)

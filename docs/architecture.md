@@ -979,7 +979,8 @@ window, or when the person allowed it.
   point away from it when it is off.
 - **Every gesture is one step or none.** Escape takes back whatever is held, and
   a gesture that ends where it began applies nothing. The code of each is a file
-  of its own (`TimelineBox`, `TimelineBlade`, `TimelineSound`, `TimelineClipboard`)
+  of its own (`TimelineBox`, `TimelineBlade`, `TimelineSound`, `TimelineClipboard`,
+  `TimelineFine`, `TimelineHeaders`, `TimelineRuler`)
   beside the view, which only passes the mouse on.
 - A drag from empty track space is a box: it lights what it touches at once and
   selects when the mouse lets go, so the panels are not filled again for every
@@ -1034,6 +1035,64 @@ window, or when the person allowed it.
   and on selected ones that are wide enough, never over the edge that trims. The
   waveform follows the volume and the fades. A fade ends at half the clip, as it
   does in playback. A muted clip is dimmed, has a mark and no line.
+- **Slip is ⌥⌘, slide is ⇧⌘, both held when the clip is taken.** They need two
+  keys because one alone already means something for a move, and they are keys and
+  not tools on the bar because nobody stays in them for long. Slip moves the
+  footage under a clip (`clip.slip`) and goes with the mouse: to the right is an
+  earlier part. Slide moves the clip, or the selected ones on its track, and what
+  touches them gives and takes the room (`clip.slide`); their own part of the file
+  stays. Each stops where the file or a neighbor ends and the label says which.
+- While footage slips, a clip slides or a cut moves, the picture is the two frames
+  that change, side by side (`TwoUp`): first and last of the clip, or the last
+  before and the first after. On the main track each comes from a composition of
+  that one clip, as with a trim. On a track over it they are frames of the film with
+  the change in it, since a title alone is on black; there, where nothing touches the
+  clip that slides, they are its own first and last. A trim keeps one frame, since
+  only one changes.
+- The two frames are up from the first move until the clip is let go, and only
+  `TwoUp` puts them there. Every gesture that shows something starts with
+  `previewBegins`, which ends what the last one left running. Playing, Escape and
+  leaving Edit take them away at once, and the outline of the selected clip is off
+  while they are up. Taking hold stops the film; Space then plays it with the clip
+  still held.
+- The label of a trim has the change in seconds and frames, the new length and how
+  much footage is left on that side.
+- `,` and `.` slide a clip of the main track that touches others: it has no room to
+  move by itself. Elsewhere they move the clip, as before.
+- **Solo** (`Track.solo`) silences every track that is not soloed, in playback and in
+  export alike. Share › Export says so before it starts and the export in its
+  warnings, by what is heard: a soloed track that is muted or has no sound is not
+  named as heard. It is kept in the project like mute, so it can be undone. Mute
+  wins over solo. The names' column offers it on main and audio tracks; a track of
+  another kind that an agent soloed shows it there too, to be turned off.
+- Track heights (`timeline.heights`, by track id) belong to the person, not to the
+  project: an agent's view and another person's are not changed, and there is no
+  step to undo. A picture track over the film is 54 points high unless changed, so
+  its pictures have room under the name.
+- A track held by its name passes another once it covers half of it, counted from
+  where the tracks were when it was taken, so tracks of unequal height do not
+  flicker. Pictures stay above sound, and the main track is not held.
+- **The marked range stays** until Escape (with nothing selected), ⌥X or a new one.
+  It used to go with any click, which is no use for a mark that is set to work
+  with. An in mark alone reaches to the end of the film. Where a mark and the
+  playhead are in one place the mouse takes the playhead, which is what comes next
+  after I. Marks belong to one version of one project and are never saved.
+- **A key never cuts what the person cannot see.** Delete takes the marked range only
+  with nothing selected and both ends in view; else it cuts nothing, says so and
+  offers to show the range. Delete on selected clips, and the keys that cut at the
+  playhead, go there first, along the film and down the tracks. Selected clips go
+  even when not all of them fit in the view, since the person chose them; then it
+  says how many were out of view. `BestView` looks for that place both ways together:
+  how many clips are in view changes only where one of them comes in or goes out, so
+  trying those places finds the most there can be. Cutting a range says what was cut.
+  Tools are not limited by the view.
+- **One press takes one thing.** Delete, Q, W, ⌘B and Escape do nothing more while
+  they are held: Delete would go on from the clip to the marked range, and Q and W
+  from clip to clip. In a text field Delete repeats as everywhere.
+- A clip or an edge that is held goes back when another version opens. Its clips
+  have the same ids there, so the drop would land in the wrong one.
+- The ruler has two rows: times, which scrub, and a lane for markers and comments,
+  so a name never covers a time. A name ends before the next thing in the lane.
 - On a paused picture the covers of the clip in the Clip panel and the selected
   clip have an outline with corners (`PictureOverlay`). Dragging works like on
   the timeline: a copy of the project is changed and shown, letting go sends
@@ -1081,9 +1140,10 @@ window, or when the person allowed it.
   layer's render, status and lint, and the track-wide sound tools (pauses,
   loudness, gaps, join fades); Words shows a transcript at its timeline
   places (click a word to go there, search). History opens from the rail.
-- Timeline: track headers have lock, mute and hide buttons (double-click
-  the name to rename); markers are flags in the ruler that edges snap to;
-  ⌥-drag on the ruler marks a range that Delete removes from every track;
+- Timeline: track headers have lock, mute, solo and hide buttons (double-click
+  the name to rename); markers are flags under the ruler's times that edges snap
+  to; I and O, or ⌥-drag on the ruler, mark a range that Delete removes from
+  every track;
   right-click menus on clips, headers, the ruler and markers. Footage
   dropped on the picture goes to the end of the main track, pictures and sound
   to a free overlay or audio track at the playhead. Return or a double-click in

@@ -126,7 +126,7 @@ final class TimelineBar: NSView {
             b("square.and.line.vertical.and.square", "Split at the playhead (⌘B)", "ui.split"),
             b("arrow.left.to.line", "Cut away what is before the playhead (Q)", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
             b("arrow.right.to.line", "Cut away what is after the playhead (W)", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
-            b("trash", "Delete the selected clips (⌫)", "clip.remove", ["ids": picked]), space(10),
+            b("trash", "Delete the selected clips, or the marked range (⌫)", "clip.remove", ["ids": picked]), space(10),
             b("bookmark", "Marker at the playhead (M)", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead (⇧M)", "ui.comment"),
             b("mic", "Record your voice at the playhead (R)", "audio.record", ["action": .string("toggle")]),
             stretch, landing, space(4), magnet, space(10),

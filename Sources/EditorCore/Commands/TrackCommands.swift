@@ -88,10 +88,11 @@ public struct ReorderTrack: EditorCommand {
 
 public struct SetTrack: EditorCommand {
     public static let name = "track.set"
-    public static let spec = CommandSpec("Rename, mute, hide, lock or unlock a track.", [
+    public static let spec = CommandSpec("Rename, mute, solo, hide, lock or unlock a track.", [
         Parameter("id", .id, "Track id", required: true),
         Parameter("name", .string, "New name"),
         Parameter("muted", .boolean, "Silence the track"),
+        Parameter("solo", .boolean, "Hear only this track and others that are soloed, in playback and export. A muted track stays silent"),
         Parameter("hidden", .boolean, "Hide the track's pictures"),
         Parameter("locked", .boolean, "Refuse edits to the track"),
     ])
@@ -99,13 +100,15 @@ public struct SetTrack: EditorCommand {
     public var id: EntityID
     public var name: String?
     public var muted: Bool?
+    public var solo: Bool?
     public var hidden: Bool?
     public var locked: Bool?
 
-    public init(id: EntityID, name: String? = nil, muted: Bool? = nil, hidden: Bool? = nil, locked: Bool? = nil) {
+    public init(id: EntityID, name: String? = nil, muted: Bool? = nil, solo: Bool? = nil, hidden: Bool? = nil, locked: Bool? = nil) {
         self.id = id
         self.name = name
         self.muted = muted
+        self.solo = solo
         self.hidden = hidden
         self.locked = locked
     }
@@ -114,6 +117,7 @@ public struct SetTrack: EditorCommand {
         let i = try p.trackIndex(id)
         if let name { p.tracks[i].name = name }
         if let muted { p.tracks[i].muted = muted }
+        if let solo { p.tracks[i].solo = solo }
         if let hidden { p.tracks[i].hidden = hidden }
         if let locked { p.tracks[i].locked = locked }
     }

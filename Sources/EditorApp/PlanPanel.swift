@@ -326,7 +326,7 @@ final class PlanPanel: ControlPanel {
         let new = field("comment.new", "") { [weak self] s in
             guard let self, !s.trimmingCharacters(in: .whitespaces).isEmpty, let owner else { return }
             var args: [String: JSONValue] = ["text": .string(s), "time": .number(owner.timeline.playhead.seconds)]
-            if let m = owner.timeline.markedRange { (args["time"], args["to"]) = (.number(m.start.seconds), .number(m.end.seconds)) }
+            if let m = owner.timeline.rangeAtPlayhead { (args["time"], args["to"]) = (.number(m.start.seconds), .number(m.end.seconds)) }
             if let card { args = ["text": .string(s), "card": .string(card.id.raw)] }
             controls["comment.new"]?.stringValue = ""
             run("comment.add", args)

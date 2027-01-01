@@ -19,7 +19,7 @@ final class AgentPresenceView: NSView {
         var live = false
         /// Where the timeline's top is in this view: it scrolls up and down.
         var top: CGFloat = 0
-        var ruler: CGFloat = 28
+        var ruler: CGFloat = 40
         var rings: [Ring] = []
 
         static let none = Picture()
@@ -89,10 +89,10 @@ final class AgentPresenceView: NSView {
         return nil
     }
 
-    /// The mark at that edge, level with the ruler.
+    /// The mark at that edge, level with the times: under them are the names of markers.
     func edgeRect(_ p: Picture) -> NSRect? {
         guard let s = side(p) else { return nil }
-        let size = NSSize(width: 22, height: 18), y = max(4, p.top + (p.ruler - size.height) / 2)
+        let size = NSSize(width: 22, height: 18), y = max(4, p.top + (TimelineView.timesHeight - size.height) / 2)
         return NSRect(x: s == .left ? header + 6 : bounds.maxX - size.width - 6, y: y, width: size.width, height: size.height)
     }
 
