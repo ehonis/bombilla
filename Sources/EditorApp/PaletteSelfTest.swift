@@ -77,6 +77,12 @@ extension MainWindowController {
         check("Replace refuses an open film", project?.id == id && toast.text.contains("is open. Close it first."), toast.text)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil }
+        _ = await until { !self.welcome.isHidden }
+        welcome.show([url.path])
+        window?.makeFirstResponder(welcome.new)
+        press(48, "\t", .shift)
+        check("Shift-Tab reaches a recent film", await until { self.window?.firstResponder is WelcomeFilm }, "")
+        window?.makeFirstResponder(nil)
         let foreign = url.deletingLastPathComponent().appendingPathComponent("other-\(UUID().uuidString).bombilla")
         let content = Data("unrelated file".utf8)
         try content.write(to: foreign)

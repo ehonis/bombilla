@@ -578,8 +578,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     return true
                 }
                 if self.palette != nil { return false }
-                if !self.welcome.isHidden, let button = self.window?.firstResponder as? NSButton,
-                   button.isDescendant(of: self.welcome), !key.contains("cmd") { return false }
+                if self.welcome.take(key, held: held) { return true }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
                 if escape, self.cancelHeld() || self.timeline.dragStarted && self.timeline.drag != nil && self.timeline.cancelDrag() { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }

@@ -74,9 +74,6 @@ final class Welcome: NSView {
             addSubview(film)
             return film
         }
-        window?.recalculateKeyViewLoop()
-        let order: [NSView] = covers + [new, plan, footage, open]
-        for (view, next) in zip(order, order.dropFirst()) { view.nextKeyView = next }
         loading = Task { [covers] in
             for cover in covers {
                 if Task.isCancelled { return }
@@ -88,6 +85,24 @@ final class Welcome: NSView {
         drop.stringValue = "Drop footage anywhere to start a film"
         needsLayout = true
         needsDisplay = true
+    }
+
+    /// Keep the starts and covers reachable even when macOS skips
+    /// buttons in the key view loop.
+    func take(_ key: String, held: Bool) -> Bool {
+        guard !isHidden, let window, !(window.firstResponder is NSText) else { return false }
+        let buttons: [NSButton] = covers + [new, plan, footage, open]
+        let index = buttons.firstIndex { $0 === window.firstResponder }
+        if key == "tab" || key == "shift+tab" {
+            let next = key == "tab" ? (index ?? -1) + 1 : (index ?? 0) - 1
+            window.makeFirstResponder(buttons[(next + buttons.count) % buttons.count])
+            return true
+        }
+        if let index, key == "space" || key == "return" {
+            if !held { buttons[index].performClick(nil) }
+            return true
+        }
+        return false
     }
 
     func findCard() {
