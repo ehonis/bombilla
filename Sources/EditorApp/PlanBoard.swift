@@ -28,6 +28,7 @@ final class PlanBoard: NSView {
     var skim: (card: EntityID, image: NSImage)? { didSet { needsDisplay = true } }
     var selected: EntityID? { owner?.planPanel.open }
     var picked: Int? { rows.firstIndex { $0.card.id == selected } }
+    var dropLabel = ""
     var drop: Int? { didSet { needsDisplay = true } }
 
     struct Drag {
@@ -37,6 +38,9 @@ final class PlanBoard: NSView {
     var drag: Drag?
     /// The neighboring cards stay parted until the command reaches the window.
     private var pending: Drag?
+    private(set) var edit: Task<Void, Never>?
+    private var queued = 0
+    private var requested: [EntityID]?
     private var horizontal = Glide(), vertical = Glide()
     private var link: CADisplayLink?
     override var isFlipped: Bool { true }
@@ -49,7 +53,7 @@ final class PlanBoard: NSView {
         images.changed = { [weak self] in self?.needsDisplay = true }
         setAccessibilityRole(.group)
         setAccessibilityLabel("Shot board")
-        toolTip = "Drag to move a shot, or use ⌥⌘← and ⌥⌘→. Drop a picture for reference or a film to attach a take."
+        toolTip = "Drag to move a shot, or use ⌥⌘← and ⌥⌘→. The photo symbol marks a reference picture."
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -113,7 +117,7 @@ final class PlanBoard: NSView {
             return
         }
         let w = clip.bounds.width, gap: CGFloat = 14
-        columns = max(1, Int((w - 32 + gap) / ((shape < 0.9 ? (w < 540 ? 144 : 160) : 211) + gap)))
+        columns = max(1, Int((w - 32 + gap) / ((shape < 0.9 ? 120 : 211) + gap)))
         let width = max(1, floor((w - 32 + gap) / CGFloat(columns) - gap))
         tile = NSSize(width: width, height: min(390, round(width / max(shape, 0.01))) + 100)
         frames = Array(repeating: .zero, count: rows.count)
@@ -159,7 +163,7 @@ final class PlanBoard: NSView {
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         window?.makeFirstResponder(self)
-        guard pending == nil, let i = index(at: p) else { return }
+        guard pending == nil, requested == nil, let i = index(at: p) else { return }
         let c = rows[i].card
         skim = nil
         owner?.planPanel.show(card: c.id, reveal: false)
@@ -188,7 +192,7 @@ final class PlanBoard: NSView {
         let p = convert(d.mouse, from: nil)
         let column = min(columns - 1, max(0, Int((p.x - 9) / (tile.width + 14))))
         let row = max(0, Int((p.y - 5) / (tile.height + 14)))
-        let gap = min(rows.count - 1, row * columns + column)
+        let gap = visibleRect.contains(p) ? min(rows.count - 1, row * columns + column) : nil
         let old = drag
         drag?.gap = gap
         if d.gap != gap { glide(from: old) }
@@ -196,20 +200,21 @@ final class PlanBoard: NSView {
     }
 
     override func mouseUp(with e: NSEvent) {
-        guard let d = drag, d.gap != nil else { drag = nil; return }
-        let p = convert(e.locationInWindow, from: nil)
-        guard visibleRect.contains(p), p.y <= (frames.last?.maxY ?? 0) + 12 else {
+        guard let d = drag else { return }
+        guard let to = d.gap, visibleRect.contains(convert(e.locationInWindow, from: nil)) else {
             cancel()
-            owner?.show("Card put back. Drop it on the board to move it.")
+            if d.gap != nil { owner?.show("Card put back. Drop it on the board to move it.") }
             return
         }
-        drag?.mouse = e.locationInWindow
-        follow()
-        guard let to = drag?.gap, to != d.source else { cancel(); return }
+        guard to != d.source else { cancel(); return }
         let id = rows[d.source].card.id
         pending = drag
         drag = nil
-        move(id, to)
+        let order = rows.map(\.card.id)
+        change(id) { p, i in
+            guard i != to, p.plan.map(\.id) == order else { return nil }
+            return MoveCard(id: id, index: to)
+        }
     }
 
     func cancel() {
@@ -274,33 +279,61 @@ final class PlanBoard: NSView {
         }
     }
 
-    func move(_ by: Int) {
-        guard drag == nil, let i = picked, !day, rows.indices.contains(i + by) else { return }
-        move(rows[i].card.id, i + by)
+    /// Keys can arrive faster than the window follows a command. Keep the
+    /// requested order for navigation and apply each edit to the latest cut.
+    private func change(_ id: EntityID, _ command: @escaping (Project, Int) -> (any EditorCommand)?) {
+        guard let owner else { return }
+        let project = owner.project?.id
+        queued += 1
+        edit = Task { [edit] in
+            await edit?.value
+            let ok = await owner.perform(in: owner.runtime.editor.session) { p in
+                guard p.id == project, let i = try? p.cardIndex(id), let change = command(p, i) else { return [] }
+                return [change]
+            }
+            queued -= 1
+            if queued == 0 {
+                requested = nil
+                if !ok || pending != nil { cancel() }
+            }
+        }
     }
 
-    private func move(_ id: EntityID, _ index: Int) {
-        guard let owner else { return }
-        Task {
-            let result = await owner.callTool("plan.move", .object(["id": .string(id.raw), "index": .number(Double(index))]))
-            if result == nil { cancel() }
+    func move(_ by: Int) {
+        guard drag == nil, !day, let id = selected else { return }
+        var ids = requested ?? rows.map(\.card.id)
+        guard let i = ids.firstIndex(of: id), ids.indices.contains(i + by) else { return }
+        ids.insert(ids.remove(at: i), at: i + by)
+        requested = ids
+        change(id) { p, i in
+            guard p.plan.indices.contains(i + by) else { return nil }
+            return MoveCard(id: id, index: i + by)
         }
     }
 
     override func keyDown(with e: NSEvent) {
         if e.keyCode == 53 { cancel(); return }
-        guard drag == nil, let i = picked, let at = order.firstIndex(of: i) else { return }
-        let c = rows[i].card
+        guard drag == nil, let id = selected else { return }
+        var ids = day ? order.map { rows[$0].card.id } : requested ?? rows.map(\.card.id)
+        guard let at = ids.firstIndex(of: id) else { return }
         switch MainWindowController.keyString(e) {
         case "alt+cmd+left": move(-1)
         case "alt+cmd+right": move(1)
         case "left", "right", "up", "down":
-            let delta = e.keyCode < 125 ? 1 : day ? 1 : columns
+            let delta = e.keyCode < 125 || day ? 1 : columns
             let j = at + ([123, 126].contains(e.keyCode) ? -delta : delta)
-            if order.indices.contains(j) { owner?.planPanel.show(card: rows[order[j]].card.id) }
-        case "return": window?.makeFirstResponder(owner?.planPanel.controls["card.what"])
-        case "space" where day: tick(c)
-        case "delete", "forwarddelete": owner?.planPanel.run("plan.remove", ["ids": .array([.string(c.id.raw)])])
+            if ids.indices.contains(j) { owner?.planPanel.show(card: ids[j]) }
+        case "return":
+            owner?.planPanel.show(card: id)
+            window?.makeFirstResponder(owner?.planPanel.controls["card.what"])
+        case "space" where day:
+            change(id) { p, i in UpdateCard(id: id, shotOnDay: !p.plan[i].shotOnDay) }
+        case "delete", "forwarddelete":
+            guard !e.isARepeat else { return }
+            ids.remove(at: at)
+            if !day { requested = ids }
+            if !ids.isEmpty { owner?.planPanel.show(card: ids[min(at, ids.count - 1)], reveal: false) }
+            change(id) { _, _ in RemoveCards(ids: [id]) }
         default: super.keyDown(with: e)
         }
     }
@@ -322,24 +355,49 @@ final class PlanBoard: NSView {
 
     @objc private func shift(_ item: NSMenuItem) { move(item.tag) }
 
+    /// The mark and the drop use the same reading of the pasteboard.
+    enum Drop {
+        case reference(URL)
+        case takes([URL], [String])
+
+        var label: String {
+            switch self {
+            case .reference: "Set reference"
+            case .takes: "Attach footage"
+            }
+        }
+    }
+
+    private func read(_ board: NSPasteboard) -> Drop? {
+        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let media = (board.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }
+        guard !urls.isEmpty || !media.isEmpty else { return nil }
+        if media.isEmpty, urls.count == 1, let url = urls.first {
+            if let file = owner?.project?.media.first(where: { $0.path == url.path }) { return .takes([], [file.id.raw]) }
+            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true { return .reference(url) }
+        }
+        return .takes(urls, media)
+    }
+
     override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
     override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
-        drop = index(at: convert(s.draggingLocation, from: nil))
+        dropLabel = read(s.draggingPasteboard)?.label ?? ""
+        drop = dropLabel.isEmpty ? nil : index(at: convert(s.draggingLocation, from: nil))
         return drop == nil ? [] : .copy
     }
     override func draggingExited(_ s: NSDraggingInfo?) { drop = nil }
 
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
         defer { drop = nil }
-        guard let i = index(at: convert(s.draggingLocation, from: nil)), let owner else { return false }
-        let urls = s.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        let media = (s.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }
+        guard let i = index(at: convert(s.draggingLocation, from: nil)), let owner, let action = read(s.draggingPasteboard) else { return false }
         let id = rows[i].card.id
-        guard !urls.isEmpty || !media.isEmpty else { return false }
         owner.planPanel.show(card: id)
-        if urls.count == 1, let url = urls.first, UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true {
+        switch action {
+        case .reference(let url):
             owner.planPanel.run("plan.update", ["id": .string(id.raw), "reference": .string(url.path)])
-        } else { Task { await owner.attach(files: urls, media: media, to: id) } }
+        case .takes(let urls, let media):
+            Task { await owner.attach(files: urls, media: media, to: id) }
+        }
         return true
     }
 }

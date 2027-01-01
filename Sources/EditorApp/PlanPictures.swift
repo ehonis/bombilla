@@ -48,20 +48,24 @@ final class PlanPictures {
         }
     }
 
-    func picture(_ card: PlanCard, owner: MainWindowController) -> NSImage? {
-        let take = card.takes.first { $0.suggested == nil } ?? (card.suggested != nil ? card.takes.first : nil)
-        let asset = take.flatMap { try? owner.project?.asset($0.asset) }
-        let frame: Frame
-        if let ref = card.reference { frame = Frame(path: ref, fingerprint: "", start: nil) }
-        else if let asset, asset.info.video != nil, asset.layer == nil {
-            frame = Frame(path: asset.path, fingerprint: asset.fingerprint, start: asset.isImage ? nil : take?.from)
-        } else { return nil }
+    func picture(_ card: PlanCard, owner: MainWindowController) -> (image: NSImage, reference: Bool)? {
+        for take in card.takes where take.suggested == nil || card.suggested != nil {
+            guard let asset = try? owner.project?.asset(take.asset), asset.info.video != nil, asset.layer == nil else { continue }
+            let frame = Frame(path: asset.path, fingerprint: asset.fingerprint, start: asset.isImage ? nil : take.from)
+            if let image = load(frame, asset, owner.window?.representedURL) { return (image, false) }
+            // Wait for this frame before trying the next one.
+            if !failed.contains(frame) { return nil }
+        }
+        guard let ref = card.reference else { return nil }
+        return load(Frame(path: ref, fingerprint: "", start: nil), nil, nil).map { ($0, true) }
+    }
+
+    private func load(_ frame: Frame, _ asset: MediaAsset?, _ package: URL?) -> NSImage? {
         if let image = pictures[frame] { return image }
         guard !failed.contains(frame), waiting.count < 4, waiting.insert(frame).inserted else { return nil }
-        let package = owner.window?.representedURL
         Task { [weak self, generation] in
             let image = await Task.detached(priority: .utility) {
-                let path = card.reference ?? asset?.here(package: package, small: true).path ?? frame.path
+                let path = asset?.here(package: package, small: true).path ?? frame.path
                 return await Self.read(path, frame.start)
             }.value
             guard let self, generation == self.generation else { return }

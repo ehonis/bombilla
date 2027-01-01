@@ -13,11 +13,12 @@ final class PlanBar: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let name = NSTextField(labelWithString: "Target"), unit = NSTextField(labelWithString: "s")
-        for l in [name, unit] { l.font = Theme.body; l.textColor = Theme.quiet }
+        let name = NSTextField(labelWithString: "Target")
+        name.font = Theme.body
+        name.textColor = Theme.quiet
         target.setAccessibilityLabel("Film target in seconds")
         target.placeholderString = "Any"
-        target.toolTip = "Film length in seconds. Clear to leave it open."
+        target.toolTip = "Enter seconds or minutes:seconds. Clear to leave it open."
         target.widthAnchor.constraint(equalToConstant: 64).isActive = true
         target.cell?.sendsActionOnEndEditing = true
         target.target = self
@@ -28,15 +29,19 @@ final class PlanBar: NSView {
         step.setAccessibilityLabel("Step film target")
         step.target = self
         step.action = #selector(stepTarget)
-        input.setViews([name, target, unit, step], in: .leading)
+        input.setViews([name, target, step], in: .leading)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func update(_ c: PlanComparison) {
         plan = c
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel("Plan and cut lengths")
+        setAccessibilityValue(c.summary)
         step.doubleValue = c.target?.seconds ?? 0
-        if target.currentEditor() == nil { target.stringValue = c.target.map { ControlPanel.number($0.seconds) } ?? "" }
+        if target.currentEditor() == nil { target.stringValue = c.target.map { Self.duration($0.seconds) } ?? "" }
         toolTip = "Each part is one shot. Stripes allow 3 s for an open length. The white line marks the cut."
         needsDisplay = true
     }
@@ -47,14 +52,30 @@ final class PlanBar: NSView {
     }
 
     @objc private func setTarget() {
-        let s = target.stringValue
-        guard let n = s.isEmpty ? 0 : ControlPanel.number(s), (0...Time.maxTimelineSeconds).contains(n) else {
-            target.stringValue = plan.target.map { ControlPanel.number($0.seconds) } ?? ""
-            owner?.show("Enter the film length in seconds or clear the target.")
+        let s = target.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let n = Self.seconds(s), (0...Time.maxTimelineSeconds).contains(n) else {
+            target.stringValue = plan.target.map { Self.duration($0.seconds) } ?? ""
+            owner?.show("Enter seconds or a time like 1:30. Clear the target to leave it open.")
             return
         }
+        target.stringValue = Self.duration(n)
         guard Time(seconds: n) != (plan.target ?? .zero) else { return }
         Task { await owner?.runTool("plan.target", .object(["length": .number(n)])) }
+    }
+
+    static func seconds(_ s: String) -> Double? {
+        if s.isEmpty { return 0 }
+        if !s.contains(":") { return ControlPanel.number(s) }
+        let parts = s.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, let minutes = Int(parts[0]), minutes >= 0,
+              let seconds = ControlPanel.number(String(parts[1])), (0..<60).contains(seconds) else { return nil }
+        return Double(minutes) * 60 + seconds
+    }
+
+    static func duration(_ value: Double) -> String {
+        guard value >= 60 else { return value == 0 ? "" : ControlPanel.number(value) }
+        let minutes = Int(value / 60), seconds = value - Double(minutes * 60)
+        return "\(minutes):" + (seconds < 10 ? "0" : "") + ControlPanel.number(seconds)
     }
 
     private var scale: CGFloat {
@@ -99,6 +120,10 @@ final class PlanBar: NSView {
                 NSRect(x: max(at, rect.minX), y: rect.minY, width: rect.maxX - max(at, rect.minX), height: rect.height).fill()
             }
             if r.card.length == nil { Self.hatch(rect) }
+            if r.card.id == owner?.planPanel.open {
+                Theme.you.setFill()
+                NSRect(x: rect.minX, y: lane.minY - 4, width: rect.width, height: 3).fill()
+            }
         }
         if let target, cut > target {
             Theme.wrong.setFill()

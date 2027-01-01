@@ -52,6 +52,12 @@ extension PlanBoard {
             let rect = position(i, now)
             guard dirty.intersects(rect.insetBy(dx: -2, dy: -2)) else { continue }
             if day { dayRow(i, rect) } else { card(i, rect) }
+            if drop == i {
+                let band = NSRect(x: rect.minX, y: rect.midY - 15, width: rect.width, height: 30)
+                Theme.ground.withAlphaComponent(0.94).setFill()
+                band.fill()
+                words(dropLabel, band.insetBy(dx: 9, dy: 7), Theme.font(12, .semibold), Theme.you)
+            }
         }
         if let held {
             let p = convert(held.mouse, from: nil)
@@ -71,7 +77,10 @@ extension PlanBoard {
         if let skim, skim.card == c.id {
             skim.image.planFrame(in: picture)
         } else if let owner, let image = images.picture(c, owner: owner) {
-            image.planFrame(in: picture)
+            image.image.planFrame(in: picture)
+            if image.reference {
+                icon("photo", picture.maxX - 17, picture.minY + 17, 14, .white)
+            }
         } else {
             Theme.lane.setFill()
             picture.fill()
@@ -81,10 +90,11 @@ extension PlanBoard {
             Theme.controlHover.setStroke()
             path.stroke()
         }
-        let x = r.minX + 11, y = picture.maxY + 9, w = r.width - 22
+        let pad: CGFloat = r.width < 150 ? 7 : 11
+        let x = r.minX + pad, y = picture.maxY + 9, w = r.width - 2 * pad
         let color = c.suggested != nil ? Theme.agent : on ? Theme.you : Theme.quiet
         words(row.number.map(String.init) ?? "", NSRect(x: x, y: y, width: 30, height: 18), Theme.digits(13, .semibold), color)
-        let indent: CGFloat = row.number.map { $0 > 99 ? 30 : 22 } ?? 0
+        let indent: CGFloat = row.number.map { $0 > 99 ? 30 : $0 > 9 ? 21 : 14 } ?? 0
         words(c.what.isEmpty ? "Untitled shot" : c.what, NSRect(x: x + indent, y: y, width: w - indent - (c.mustHave ? 18 : 0), height: 34), Theme.font(13, .semibold), wrap: true)
         if c.mustHave { icon("star.fill", r.maxX - 17, y + 8, 11, Theme.text) }
         let comments = c.comments.filter { !$0.resolved }.count

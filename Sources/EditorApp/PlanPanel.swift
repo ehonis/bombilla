@@ -1,6 +1,7 @@
 import AppKit
 import EditorCore
 import EditorKit
+import ImageIO
 import UniformTypeIdentifiers
 
 /// The selected shot in Plan, or comments on the cut in Edit.
@@ -15,6 +16,14 @@ final class PlanPanel: ControlPanel {
     private(set) var plan = PlanComparison()
     /// A card just made: its text is ready to be typed over.
     private var fresh: EntityID?
+    private var strips: [EntityID: PlanTake] = [:]
+
+    override func rebuild() {
+        let focused = window?.firstResponder as? PlanTake
+        super.rebuild()
+        strips = strips.filter { $0.value.superview != nil }
+        if let focused, focused.isDescendant(of: self) { window?.makeFirstResponder(focused) }
+    }
 
     override var subject: EntityID? { side == .cards ? open : nil }
 
@@ -29,11 +38,14 @@ final class PlanPanel: ControlPanel {
 
     func update(project p: Project?, plan c: PlanComparison) {
         guard p?.plan != project?.plan || p?.comments != project?.comments || p?.tracks != project?.tracks || p?.id != project?.id || p?.media != project?.media || c != plan else { project = p; return }
+        let previous = project?.id == p?.id ? plan.rows.firstIndex { $0.card.id == open } : nil
         project = p
         plan = c
         if side == .cards {
             if let fresh, c.rows.contains(where: { $0.card.id == fresh }) { open = fresh }
-            if !c.rows.contains(where: { $0.card.id == open }) { open = c.rows.first?.card.id }
+            if !c.rows.contains(where: { $0.card.id == open }) {
+                open = c.rows.isEmpty ? nil : c.rows[min(previous ?? 0, c.rows.count - 1)].card.id
+            }
             owner?.planStrip.selected = open
         }
         refresh()
@@ -82,11 +94,27 @@ final class PlanPanel: ControlPanel {
         for field in fields(c) { full(field) }
         if let ref = c.reference {
             let l = label((ref as NSString).lastPathComponent)
+            l.toolTip = ref
             l.lineBreakMode = .byTruncatingMiddle
             l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            full(NSStackView(views: [l, NSView(), action("card.clear", "Clear reference") { [weak self] _ in
+            let replace = action("card.replace", "Choose…") { [weak self] _ in
+                guard let self, let window else { return }
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = [.image]
+                panel.beginSheetModal(for: window) { [weak self] result in
+                    guard result == .OK, let url = panel.url else { return }
+                    self?.run("plan.update", ["id": id, "reference": .string(url.path)])
+                }
+            }
+            full(NSStackView(views: [l, NSView(), replace, action("card.clear", "Remove") { [weak self] _ in
                 self?.run("plan.update", ["id": id, "reference": .string("")])
             }]))
+            Task { [weak l] in
+                let available = await Task.detached(priority: .utility) {
+                    !Disks.isLeaving(ref) && CGImageSourceCreateWithURL(URL(fileURLWithPath: ref) as CFURL, nil) != nil
+                }.value
+                if !available { l?.stringValue = "Picture missing" }
+            }
         }
         section("Takes")
         for t in c.takes { take(t, card: id, in: p) }
@@ -118,15 +146,13 @@ final class PlanPanel: ControlPanel {
     private func fields(_ c: PlanCard) -> [NSView] {
         let id: JSONValue = .string(c.id.raw)
         func text(_ key: String, _ name: String, _ value: String, lines: Int = 1) -> NSView {
-            let f = field("card.\(key)", value) { [weak self] s in if s != value { self?.run("plan.update", ["id": id, key: .string(s)]) } }
+            let f = PlanText(string: value)
+            f.given = value
+            f.lines = lines
             f.setAccessibilityLabel(name)
-            if lines > 1 {
-                f.usesSingleLineMode = false
-                f.cell?.wraps = true
-                f.cell?.isScrollable = false
-                f.lineBreakMode = .byWordWrapping
-                f.preferredMaxLayoutWidth = 0
-                f.maximumNumberOfLines = lines
+            f.cell?.sendsActionOnEndEditing = true
+            register(f, "card.\(key)") { [weak self] field in
+                if field.stringValue != value { self?.run("plan.update", ["id": id, key: .string(field.stringValue)]) }
             }
             f.setContentHuggingPriority(.init(1), for: .horizontal)
             f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -189,8 +215,8 @@ final class PlanPanel: ControlPanel {
                 }
             }
         }
-        return [text("what", "What", c.what, lines: 6), NSStackView(views: [fixed(label("Shot"), 54), shot, presets]), text("camera", "Camera", c.camera),
-                NSStackView(views: [fixed(label("Length"), 54), seconds, label("s"), step, NSView(), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 12)]
+        return [text("what", "What", c.what, lines: 4), NSStackView(views: [fixed(label("Shot"), 54), shot, presets]), text("camera", "Camera", c.camera),
+                NSStackView(views: [fixed(label("Length"), 54), seconds, label("s"), step, NSView(), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 5)]
     }
 
     private func take(_ t: PlanCard.Take, card: JSONValue, in p: Project) {
@@ -211,13 +237,23 @@ final class PlanPanel: ControlPanel {
         })
         full(line)
         guard let a, a.layer == nil else { return }
-        let strip = PlanTake(t, asset: a, package: owner?.window?.representedURL)
+        let strip: PlanTake
+        if let previous = strips[t.id], previous.asset == a {
+            strip = previous
+            strip.update(t)
+        } else {
+            strip = PlanTake(t, asset: a, package: owner?.window?.representedURL)
+            strips[t.id] = strip
+        }
         strip.preview = { [weak self] image in
             guard let self, let open else { return }
             owner?.planPlace.board.skim = image.map { (open, $0) }
         }
         strip.mark = { [weak self] from, to in
-            self?.run("plan.attach", ["card": card, "take": .string(t.id.raw), "from": .number(from), "to": .number(to)])
+            var args = ["card": card, "take": JSONValue.string(t.id.raw)]
+            if let from { args["from"] = .number(from) }
+            if let to { args["to"] = .number(to) }
+            self?.run("plan.attach", args)
         }
         strip.locate = { [weak self] in
             guard let self, let window else { return }
@@ -354,6 +390,46 @@ final class PlanPanel: ControlPanel {
             top.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26),
         ])
         return box
+    }
+}
+
+/// Size the text at its actual column width. While editing, show every line.
+private final class PlanText: ParamField {
+    var lines = 1 {
+        didSet {
+            guard lines > 1 else { return }
+            usesSingleLineMode = false
+            cell?.isScrollable = false
+            cell?.wraps = true
+            cell?.truncatesLastVisibleLine = true
+            maximumNumberOfLines = lines
+        }
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let old = bounds.width
+        super.setFrameSize(size)
+        if lines > 1 && size.width != old { invalidateIntrinsicContentSize() }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        guard lines > 1 else { return super.intrinsicContentSize }
+        let width = max(160, bounds.width - 16), font = font ?? Theme.body
+        let text = (currentEditor()?.string ?? stringValue) as NSString
+        let rect = text.boundingRect(with: NSSize(width: width, height: 100_000), options: .usesLineFragmentOrigin, attributes: [.font: font])
+        let limit = ceil(font.ascender - font.descender + font.leading) * CGFloat(lines)
+        let height = currentEditor() == nil ? min(limit, rect.height) : rect.height
+        return NSSize(width: NSView.noIntrinsicMetric, height: max(26, ceil(height) + 10))
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        if lines > 1 { maximumNumberOfLines = 0; invalidateIntrinsicContentSize() }
+        return super.becomeFirstResponder()
+    }
+
+    override func textDidEndEditing(_ n: Notification) {
+        super.textDidEndEditing(n)
+        if lines > 1 { maximumNumberOfLines = lines; invalidateIntrinsicContentSize() }
     }
 }
 
