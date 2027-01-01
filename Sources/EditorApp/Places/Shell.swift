@@ -116,9 +116,10 @@ extension MainWindowController {
         if !isThere {
             window?.contentView?.layoutSubtreeIfNeeded()
             next.resized()
-            // Only now is the grid in the window and able to take Return.
+            // The grid can take Return now. Keep the person's place in the list.
             if name == .footage, window?.firstResponder !== rail, takesCommands() {
-                footagePlace.card.browser.grid.revealPicked()
+                let grid = footagePlace.card.browser.grid
+                if grid.items.contains(where: { grid.picked.contains($0.id) }) { window?.makeFirstResponder(grid) }
             }
         }
         pictureChanged()

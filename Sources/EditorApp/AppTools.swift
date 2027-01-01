@@ -264,6 +264,7 @@ extension MainWindowController {
     fileprivate func goAsked(_ name: PlaceName, _ tab: String?) throws {
         if name != here || (tab != nil && tab != place.tab) { try askable() }
         if name == .footage, here != name, EditContext.current.author.kind == .agent,
+           NSApp.isActive, window?.isKeyWindow == true,
            palette != nil || (window as? EditorWindow)?.typing == true {
             throw EditorError(.conflict, "Wait until the person finishes typing or closes the palette before going to Footage.")
         }
