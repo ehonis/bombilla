@@ -30,7 +30,10 @@ final class Incoming {
         }
     }
 
-    init(library: [MediaAsset]) {
+    private(set) var takes = 0
+
+    init(library: [MediaAsset], takes: Int = 0) {
+        self.takes = takes
         items = library.map { .init($0, range: $0.marks) }
     }
 
@@ -265,6 +268,8 @@ extension TimelineView {
         if landed.start == start { out.snappedTo = caught }
         let same = items.filter { $0.sound == lead.sound }
         var words = [same.count > 1 ? "\(same.count) clips" : String(format: "%.2f s", landed.duration.seconds)]
+        if !drop.unread.isEmpty { words[0] = "Reading length…" }
+        if drop.takes > 1 { words.append("Take 1 of \(drop.takes)") }
         // Pictures and sounds land on tracks of their own: say where the others go.
         if let other = items.first(where: { $0.sound != lead.sound }), let (a, b) = try? done.project.locate(clip: other.clip) {
             let to = done.project.tracks[a]
@@ -272,7 +277,6 @@ extension TimelineView {
             words.append("\(other.sound ? "Sound" : "Picture") at \(MainWindowController.format(to.clips[b].start)) on \(to.name.isEmpty ? "a new track" : to.name)")
         }
         if items.count < drop.items.count { words.append("\(drop.items.count - items.count) left out") }
-        if !drop.unread.isEmpty { words[0] = "Reading length…" }
         tell(&out, p, lead.clip, words, using: at.way)
         if isFar(at.want, from: landed.start) { out.hand = hand(on: track.id, in: done.project) }
         return out

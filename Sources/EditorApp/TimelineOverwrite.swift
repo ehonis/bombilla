@@ -28,18 +28,13 @@ extension TimelineView {
             Task {
                 await files.reading?.value
                 guard pendingOverwrite?.files === files, let project else { return }
-                guard var corrected = dropPlan(project, files, at), !corrected.commands.isEmpty else {
+                guard let corrected = dropPlan(project, files, at), !corrected.commands.isEmpty else {
                     owner?.show(files.trouble(in: project) ?? "This drop no longer fits")
                     cancelOverwrite()
                     return
                 }
                 if corrected.losses != plan.losses {
-                    pendingOverwrite?.ready = true
-                    corrected.hand = []
-                    corrected.note = "Return to apply · Escape to cancel   " + corrected.note
-                    show(corrected, glides: true)
-                    needsDisplay = true
-                    findFilms()
+                    showOverwrite(corrected)
                 } else {
                     applyDrop(files, at, corrected, session)
                 }
@@ -50,11 +45,40 @@ extension TimelineView {
         return true
     }
 
-    func cancelOverwrite() {
+    private static let changedDrop = "The timeline changed. Drop again to see what will be covered."
+
+    private func showOverwrite(_ preview: Plan) {
+        var corrected = preview
+        pendingOverwrite?.ready = true
+        corrected.hand = []
+        corrected.note = "Return to apply · Escape to cancel   " + corrected.note
+        show(corrected, glides: true)
+        needsDisplay = true
+        findFilms()
+    }
+
+    /// Both the incoming clips and the material they replace must still match.
+    /// An unrelated edit, such as a marker, belongs in the refreshed preview.
+    private func matches(_ preview: Plan, before: Project, after: Project) -> Bool {
+        guard Landing.losses(preview.clips, before, after) == preview.losses else { return false }
+        return preview.project.copied(preview.clips) == after.copied(preview.clips)
+    }
+
+    func refreshOverwrite() {
+        guard let pending = pendingOverwrite, pending.ready else { return }
+        guard let project, let plan, let next = dropPlan(project, pending.files, pending.at),
+              !next.commands.isEmpty, next.clips == plan.clips, matches(plan, before: project, after: next.project) else {
+            return cancelOverwrite(explain: true)
+        }
+        showOverwrite(next)
+    }
+
+    func cancelOverwrite(explain: Bool = false) {
         guard let pendingOverwrite else { return }
         pendingOverwrite.files.reading?.cancel()
         self.pendingOverwrite = nil
         endDrag()
+        if explain { owner?.show(Self.changedDrop) }
     }
 
     func takeOverwriteKey(_ key: String) -> Bool {
@@ -76,10 +100,10 @@ extension TimelineView {
             guard let owner else { return }
             let done = await owner.perform(in: session) { p in
                 let commands = files.commands(in: p) { at.commands($0, unread: files.unread, in: p) }
-                // Another edit between preview and commit must never increase the loss.
-                if at.way.mode == .overwrite, let result = applied(commands, to: p),
-                   Landing.losses(preview.clips, p, result.project) != preview.losses {
-                    throw EditorError.invalid("The timeline changed. Drop again to see what will be covered.")
+                if at.way.mode == .overwrite {
+                    guard let result = applied(commands, to: p), matches(preview, before: p, after: result.project) else {
+                        throw EditorError.invalid(Self.changedDrop)
+                    }
                 }
                 return commands
             }

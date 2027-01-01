@@ -1015,10 +1015,13 @@ window, or when the person allowed it.
   into the library meanwhile is used from there, and when another project was
   opened nothing is placed. If an early Finder overwrite would cut a different
   range, the corrected hatching stays until Return applies it or Escape cancels.
-  A known length or a Make room drop needs no confirmation.
-- A plan card dragged out of its strip stops reordering. Over the timeline it
-  previews its first accepted take with that take’s source marks, using the
-  same landing and undo path as a library drop. Suggestions stay in the plan.
+  Scrubbing and edits that leave the proposed clips and losses unchanged
+  keep that preview. Leaving Edit or changing the result dismisses it with
+  a message. A known length or a Make room drop needs no confirmation.
+- Over the timeline a plan card previews its first accepted take with that
+  take’s source marks, using the same landing and undo path as a library
+  drop. The label identifies the take when several are accepted. Returning
+  to the strip resumes reordering. Suggestions stay in the plan.
 - Over the top picture track or under the last sound track a new track opens. It
   stays open for the rest of the drag, so the tracks do not jump; a file on its
   way in from the library crosses the ruler, so there it opens only after 0.3 s.

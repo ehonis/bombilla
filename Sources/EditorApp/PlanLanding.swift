@@ -2,30 +2,31 @@ import AppKit
 import EditorCore
 
 extension PlanStrip {
-    /// Crossing out of the strip ends the reorder. A return trip can cancel
-    /// the drop, but can never turn it back into a plan edit.
+    /// The pointer can cross the ruler and return to the strip in one reorder.
     func followCard(_ event: NSEvent) {
         guard let d = drag, let t = owner?.timeline else { return }
         let p = convert(event.locationInWindow, from: nil)
         drag?.x = p.x
         needsDisplay = true
-        if !bounds.contains(p) { drag?.placing = true }
-        guard drag?.placing == true else { return }
         let point = t.convert(event.locationInWindow, from: nil)
-        guard t.visibleRect.contains(point), point.x >= t.visibleRect.minX + t.header else {
-            t.cancelDrop()
+        let placing = t.visibleRect.contains(point) && point.x >= t.visibleRect.minX + t.header
+        drag?.placing = placing
+        guard placing else {
+            if d.placing {
+                t.cancelDrop()
+                owner?.clearAttachmentHint()
+            }
             return
         }
         if t.drop == nil {
-            guard let card = plan.rows.first(where: { $0.card.id == d.card })?.card,
-                  let take = card.takes.first(where: { $0.suggested == nil }),
-                  var asset = try? t.project?.asset(take.asset) else {
+            let takes = plan.rows.first { $0.card.id == d.card }?.card.takes.filter { $0.suggested == nil } ?? []
+            guard let take = takes.first, var asset = try? t.project?.asset(take.asset) else {
                 if owner?.message?.0 != "Attach footage first" { owner?.show("Attach footage first") }
                 return
             }
             asset.marks = TimeRange(start: take.from, duration: take.to - take.from)
             t.beginDrag()
-            t.drop = Incoming(library: [asset])
+            t.drop = Incoming(library: [asset], takes: takes.count)
             t.findFilms()
             t.loadWaveforms()
             t.startTicking()
@@ -39,7 +40,10 @@ extension PlanStrip {
     func cancelCard() -> Bool {
         guard let drag else { return false }
         self.drag = nil
-        if drag.placing { owner?.timeline.cancelDrop() }
+        if drag.placing {
+            owner?.timeline.cancelDrop()
+            owner?.clearAttachmentHint()
+        }
         needsDisplay = true
         return true
     }

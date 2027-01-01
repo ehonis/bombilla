@@ -139,7 +139,7 @@ final class TimelineView: NSView {
     /// another version has clips with the same ids, and the drop would land in it.
     func forgetVersion() {
         owner?.planStrip.cancelCard()
-        cancelOverwrite()
+        cancelOverwrite(explain: true)
         (markedRange, markedBefore) = (nil, nil)
         switch drag {
         case nil, .scrub: break
@@ -333,8 +333,9 @@ final class TimelineView: NSView {
         // Another project: what was let go over the last one is not shown here.
         if p?.id != project?.id, !isCarrying { plan = nil }
         if p == nil { forgetVersion() }
-        if pendingOverwrite != nil, project != p { cancelOverwrite() }
+        let refresh = pendingOverwrite != nil && project != p
         project = p
+        if refresh { refreshOverwrite() }
         if let p {
             let ids = Set(p.tracks.flatMap { $0.clips.map(\.id) })
             selection = selection.intersection(ids)
@@ -612,9 +613,19 @@ final class TimelineView: NSView {
     // MARK: mouse
 
     override func mouseDown(with e: NSEvent) {
-        cancelOverwrite()
         window?.makeFirstResponder(self)
         let p = convert(e.locationInWindow, from: nil)
+        if p.y < rulerBottom, p.x < visibleRect.minX + header { return }
+        // Inspect the proposed cut without starting an edit or replacing its plan.
+        if pendingOverwrite != nil, p.y < rulerBottom {
+            scrubbedFrom = playhead
+            downPoint = p
+            dragStarted = false
+            drag = .scrub
+            scrub(to: p.x)
+            return
+        }
+        cancelOverwrite(explain: true)
         dragPoint = p
         downPoint = p
         downInWindow = e.locationInWindow
@@ -675,7 +686,7 @@ final class TimelineView: NSView {
 
     /// A drag of its own: a new count, and new ids for what it makes.
     func beginDrag() {
-        cancelOverwrite()
+        cancelOverwrite(explain: true)
         dragCount += 1
         (copying, optionCopies) = (false, false)
         ids = Landing.IDs()
@@ -760,7 +771,7 @@ final class TimelineView: NSView {
     /// The blade shows nothing in the picture any more; one that was chosen is still there later.
     func putBack() {
         owner?.planStrip.cancelCard()
-        cancelOverwrite()
+        cancelOverwrite(explain: true)
         if drag != nil {
             if dragStarted { _ = cancelDrag() } else { dropDrag() }
         }
@@ -799,6 +810,7 @@ final class TimelineView: NSView {
             followMouse()
         }
         drag = nil
+        if case .scrub = d, pendingOverwrite != nil { mouseInWindow = nil; return }
         if case .height = d { keepHeights() }
         if case .box = d { return endBox(adding: e.modifierFlags.contains(.shift)) }
         if !dragStarted, let id = d.clip, !e.modifierFlags.contains(.shift) {

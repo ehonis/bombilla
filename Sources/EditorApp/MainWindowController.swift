@@ -698,6 +698,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         refreshStatus()
     }
 
+    func clearAttachmentHint() {
+        guard message?.0 == "Attach footage first" else { return }
+        message = nil
+        refreshStatus()
+    }
+
     func refreshStatus() {
         var parts: [String] = []
         if let m = message, Date().timeIntervalSince(m.1) < 6 { parts.append(m.0) }
