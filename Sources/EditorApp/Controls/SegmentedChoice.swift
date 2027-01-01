@@ -4,7 +4,7 @@ import AppKit
 /// amber dot beside a choice that holds changes. Nothing is selected when the
 /// value is none of them, or when the clips it is about differ.
 @MainActor
-final class SegmentedChoice: NSControl, TakesKeys {
+final class SegmentedChoice: NSControl, DragControl, TakesKeys {
     struct Segment {
         var title: String?
         var symbol: String?
@@ -242,6 +242,14 @@ final class SegmentedChoice: NSControl, TakesKeys {
         guard end == start, isEnabled else { return }
         select(start)
     }
+
+    var isFinal: Bool { pressedIndex == nil }
+    func letGo() { pressedIndex = nil }
+    /// A press shows nothing before it is let go.
+    func showAgain() {}
+
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { leave() } }
+    override func viewDidHide() { super.viewDidHide(); leave() }
 
     private func select(_ index: Int) {
         guard segments.indices.contains(index) else { return }

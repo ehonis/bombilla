@@ -6,7 +6,7 @@ import EditorKit
 /// control is a tool call, the same an agent makes, and a field someone is
 /// typing in survives the building.
 @MainActor
-class ControlPanel: NSView {
+class ControlPanel: NSView, HoldsControls {
     weak var owner: MainWindowController?
     let content = NSStackView()
     var project: Project?
@@ -16,6 +16,7 @@ class ControlPanel: NSView {
     var rebuilding = false
     /// What the panel shows, for a field being typed in.
     private var builtFor: [EntityID] = []
+    private var builtIn: EntityID?
     private var settling: Timer?
     private var afterDrag: Timer?
     /// Built for an older project or selection while hidden.
@@ -84,18 +85,17 @@ class ControlPanel: NSView {
     }
 
     func rebuild() {
-        if PanelFocus.isDragging(in: content) {
-            // The control under the mouse stays until it is let go, unless
-            // its clip is no longer the one shown: then the drag ends unset.
-            guard subjects != builtFor else { return rebuildAfterDrag() }
-            PanelFocus.dropDrags(in: content)
-            InspectorEdits.cancelPreview(in: owner)
-        }
+        let same = subjects == builtFor && project?.id == builtIn
+        // The control under the mouse stays until it is let go, unless
+        // its clip is no longer the one shown: then the drag is given up.
+        if same, PanelFocus.held(in: content) != nil { return rebuildAfterDrag() }
+        if PanelFocus.dropDrags(in: content) { InspectorEdits.cancelPreview(in: owner) }
+        afterDrag?.invalidate()
+        afterDrag = nil
         // Someone may be typing in a field while an agent edits: the field
         // that takes its place goes on with the same text. What was typed for
         // another clip goes with that clip's field.
         let focus = PanelFocus.take(from: content)
-        let same = subjects == builtFor
         rebuilding = true
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
         controls = [:]
@@ -103,7 +103,15 @@ class ControlPanel: NSView {
         build()
         rebuilding = false
         builtFor = subjects
+        builtIn = project?.id
         if same { focus?.give(to: content) }
+    }
+
+    func cancelDrags() {
+        guard PanelFocus.dropDrags(in: content) else { return }
+        InspectorEdits.cancelPreview(in: owner)
+        // Not at once: this also runs while AppKit takes the panel out of the window.
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
     }
 
     private func rebuildAfterDrag() {
@@ -111,7 +119,7 @@ class ControlPanel: NSView {
         afterDrag = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] t in
             guard let self else { return t.invalidate() }
             MainActor.assumeIsolated {
-                guard !PanelFocus.isDragging(in: self.content) else { return }
+                guard PanelFocus.held(in: self.content) == nil else { return }
                 self.afterDrag?.invalidate()
                 self.afterDrag = nil
                 self.refresh()

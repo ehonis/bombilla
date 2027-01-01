@@ -19,6 +19,8 @@ final class ColorSwatchField: NSView, InspectorControl {
 
     private var settling: Timer?
     private var panelTracking = false
+    /// Given up while the mouse is still down in the color panel: the rest of that drag is nobody's.
+    private var dropped = false
 
     var isFinal: Bool { !panelTracking }
     var isDefault: Bool {
@@ -119,6 +121,8 @@ final class ColorSwatchField: NSView, InspectorControl {
 
     @objc private func panelColorChanged(_ panel: NSColorPanel) {
         guard Self.activeColorPanelOwner === self else { return }
+        if dropped, let e = NSApp.currentEvent, e.type == .leftMouseDragged || e.type == .leftMouseUp { return }
+        dropped = false
         guard let c = panel.color.usingColorSpace(.sRGB) else { return }
         let next = RGBA(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent), a: showsAlpha ? Double(c.alphaComponent) : 1)
         rgba = next
@@ -126,13 +130,19 @@ final class ColorSwatchField: NSView, InspectorControl {
         onChange?(hex, false)
         settling?.invalidate()
         settling = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.panelTracking = false
-                self.onChange?(self.hex, true)
-            }
+            MainActor.assumeIsolated { self?.settle() }
         }
     }
+
+    private func settle() {
+        settling?.invalidate()
+        settling = nil
+        panelTracking = false
+        onChange?(hex, true)
+    }
+
+    /// The color panel says nothing when the mouse lets go; a pause ends the change.
+    func settleNow() { if panelTracking, NSEvent.pressedMouseButtons & 1 == 0 { settle() } }
 
     @objc private func sampleScreen() {
         guard isEnabled else { return }
@@ -150,8 +160,14 @@ final class ColorSwatchField: NSView, InspectorControl {
     func letGo() {
         settling?.invalidate()
         settling = nil
+        dropped = panelTracking
         panelTracking = false
     }
+
+    func showAgain() { if panelTracking { onChange?(hex, false) } }
+
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { leave() } }
+    override func viewDidHide() { super.viewDidHide(); leave() }
 
     private func applyHexText() {
         let raw = hexField.stringValue.trimmingCharacters(in: .whitespaces)

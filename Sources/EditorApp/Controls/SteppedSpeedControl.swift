@@ -29,6 +29,9 @@ final class SteppedSpeedControl: NSView, InspectorControl {
         numberField.letGo()
     }
 
+    /// Its slider and its number do.
+    func showAgain() {}
+
     /// Source duration in seconds, used to show resulting duration (`"3.0s → 1.5s"`).
     var sourceDuration: Double? {
         didSet { syncUI() }

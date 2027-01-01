@@ -1,16 +1,59 @@
 import AppKit
 import EditorCore
 
-/// What every control of the kit has in common. While it is dragged `isFinal`
-/// is false and its changes are only a preview; the last one sets the value.
+/// A control the mouse takes hold of. That ends in exactly one of two ways: the
+/// mouse lets go and the value is set, or it is given up with `cancelDrag` and
+/// nothing is sent. While it is dragged `isFinal` is false and its changes are
+/// only a preview.
 @MainActor
-protocol InspectorControl: NSView {
+protocol DragControl: NSView {
     var isFinal: Bool { get }
+    /// The mouse is down on it, moved or not.
+    var isHeld: Bool { get }
+    /// Forgets the drag and sends nothing. Only `cancelDrag` and the panel it is in call this.
+    func letGo()
+    /// Sends the value under the mouse once more, when the drag has changed it.
+    func showAgain()
+    /// Sets a value the mouse has let go of already, when it still waits for more to come.
+    func settleNow()
+}
+
+/// What controls are in: it knows what the project has, and shows that once a drag is given up.
+@MainActor
+protocol HoldsControls: NSView {
+    /// Gives up whatever is held in it, ends the preview and shows the latest project.
+    func cancelDrags()
+}
+
+extension DragControl {
+    var isHeld: Bool { !isFinal }
+    func settleNow() {}
+
+    /// It is going out of sight: nobody sees what it would set.
+    func leave() {
+        settleNow()
+        cancelDrag()
+    }
+
+    /// The one way to give a drag up, for Escape, another place, another clip and
+    /// a control that goes out of sight. A release that comes later does nothing.
+    func cancelDrag() {
+        guard isHeld else { return }
+        var v = superview
+        while let up = v {
+            if let panel = up as? any HoldsControls { return panel.cancelDrags() }
+            v = up.superview
+        }
+        letGo()
+    }
+}
+
+/// What every control of the kit that sets a value has in common.
+@MainActor
+protocol InspectorControl: DragControl {
     var isDefault: Bool { get }
     var onReset: (() -> Void)? { get set }
     var isEnabled: Bool { get set }
-    /// Ends a drag without setting anything: the clip it was for is gone, or Esc.
-    func letGo()
 }
 
 /// Shared drawing and color helpers for the inspector control kit.

@@ -11,7 +11,7 @@ import WebKit
 /// (on the frame, a cinematic scene, a full-screen cutaway). Saving runs
 /// project.setAccent, like an agent's call; agents read it with accent.get.
 @MainActor
-final class AccentPanel: NSView {
+final class AccentPanel: NSView, HoldsControls {
     weak var owner: MainWindowController?
     private var project: Project?
     /// The working pick: always three stops, the mode says how many are used.
@@ -19,6 +19,8 @@ final class AccentPanel: NSView {
     /// The hand-picked light color, kept while the mix is on.
     private var handHi = "#FFFFFF"
     private var saved: Accent?
+    /// The working pick as it was when a drag began: it is not in the project.
+    private var before: (accent: Accent, handHi: String)?
 
     private let mode = SegmentedChoice(labels: ["Solid", "Gradient", "Three colors"], selected: 0, height: 26)
     let colorFields = [
@@ -87,7 +89,7 @@ final class AccentPanel: NSView {
         mode.setAccessibilityLabel("Accent mode")
 
         for i in 0..<3 {
-            colorFields[i].onChange = { [weak self] hex, _ in self?.set(i, hex) }
+            colorFields[i].onChange = { [weak self] hex, final in self?.changing(final); self?.set(i, hex) }
             let l = label("Color \(i + 1)")
             rowLabels.append(l)
             let r = NSStackView(views: [l, colorFields[i], NSView()])
@@ -101,8 +103,9 @@ final class AccentPanel: NSView {
         angleDial.setAccessibilityLabel("Gradient angle")
         angleField.shy = false
         angleField.defaultValue = 135
-        angleField.onValueChange = { [weak self] v, _ in
+        angleField.onValueChange = { [weak self] v, final in
             guard let self else { return }
+            self.changing(final)
             self.accent.angle = v.rounded()
             self.angleDial.angle = self.accent.angle
             self.refresh()
@@ -138,7 +141,7 @@ final class AccentPanel: NSView {
             self.refresh()
         }
 
-        hiColorField.onChange = { [weak self] hex, _ in self?.set(3, hex) }
+        hiColorField.onChange = { [weak self] hex, final in self?.changing(final); self?.set(3, hex) }
         hiManualRow = NSStackView(views: [label("Light color"), hiColorField, NSView()])
 
         blank.target = self; blank.action = #selector(blankChanged)
@@ -220,6 +223,7 @@ final class AccentPanel: NSView {
         project = p
         if p?.accent != saved {
             saved = p?.accent
+            before = nil
             if let a = saved {
                 var stops = accent.stops
                 for (i, s) in a.used.enumerated() { stops[i] = s }
@@ -282,13 +286,28 @@ final class AccentPanel: NSView {
 
     // MARK: actions
 
+    /// Comes before every change of a control that can be dragged.
+    private func changing(_ final: Bool) {
+        if final { before = nil } else if before == nil { before = (accent, handHi) }
+    }
+
+    func cancelDrags() {
+        guard PanelFocus.dropDrags(in: self) else { return }
+        if let before { (accent, handHi) = before }
+        before = nil
+        // Not at once: this also runs while AppKit takes the panel out of the window.
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.show() } }
+    }
+
     @objc private func angleChanged() {
+        changing(angleDial.isFinal)
         accent.angle = angleDial.angle.rounded()
         angleField.value = accent.angle
         refresh()
     }
 
     @objc private func hiSliderChanged() {
+        changing(hiSlider.isFinal)
         accent.hiPercent = hiSlider.doubleValue.rounded()
         hiField.value = accent.hiPercent
         refresh()

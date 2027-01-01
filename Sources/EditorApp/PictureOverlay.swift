@@ -13,6 +13,8 @@ final class PictureOverlay: NSView, TakesKeys {
     weak var owner: MainWindowController?
     /// Called when the mode changes, or whether one could be entered.
     var onModeChange: (() -> Void)?
+    /// Called only when the mode changes: a pane that lies over the picture makes room.
+    var onMode: (() -> Void)?
 
     enum Mode: Equatable { case transform, crop, mask }
     /// A mode the clip cannot be in is not entered.
@@ -34,6 +36,7 @@ final class PictureOverlay: NSView, TakesKeys {
             update()
             window?.invalidateCursorRects(for: self)
             onModeChange?()
+            onMode?()
         }
     }
     /// The clip crop or mask mode is about: another one leaves the mode.
@@ -377,6 +380,11 @@ final class PictureOverlay: NSView, TakesKeys {
         guard let drag, !drag.isSet else { return }
         dropDrag()
         InspectorEdits.cancelPreview(in: owner)
+    }
+
+    /// A drag that is held shows once more on the picture.
+    func showAgain() {
+        if let drag, !drag.isSet, let (tool, args) = drag.command { InspectorEdits.preview(tool, args, in: owner) }
     }
 
     private func dropDrag() {

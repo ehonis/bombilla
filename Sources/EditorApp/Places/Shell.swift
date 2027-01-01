@@ -201,7 +201,11 @@ extension MainWindowController {
             // Also after a quick tap, with the picture without them still on its way:
             // the end waits for it, and leaves alone a drag that has begun by then.
             preview(p)
-            endPreview()
+            let count = previewCount
+            // What is held shows again as it is under the mouse, and its own end comes.
+            window?.contentView.flatMap { PanelFocus.held(in: $0) }?.showAgain()
+            playerView.overlay.showAgain()
+            if previewCount == count { endPreview() }
             return
         }
         var plain = p

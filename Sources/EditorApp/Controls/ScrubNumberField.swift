@@ -54,6 +54,7 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
     }
 
     var isFinal: Bool { !scrubbing }
+    var isHeld: Bool { pressed || scrubbing }
     var isDefault: Bool {
         guard let d = defaultValue else { return true }
         return abs(value - d) <= max(fineStep * 0.25, 1e-6)
@@ -162,14 +163,36 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
 
     // MARK: dragging
 
+    /// A window gives the keyboard to what is pressed before the press arrives, and
+    /// a text field with the keyboard is already being typed in. Until it is known
+    /// whether this is a click or a drag, a view that never takes it is pressed.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit == nil || isEditingText || !isEnabled ? hit : grip
+    }
+
+    private lazy var grip: NSView = {
+        let g = Grip()
+        addSubview(g)
+        return g
+    }()
+
+    /// Takes no room; passes the mouse on to its number.
+    private final class Grip: NSView {
+        override func mouseDown(with e: NSEvent) { superview?.mouseDown(with: e) }
+        override func mouseDragged(with e: NSEvent) { superview?.mouseDragged(with: e) }
+        override func mouseUp(with e: NSEvent) { superview?.mouseUp(with: e) }
+        override func menu(for e: NSEvent) -> NSMenu? { superview?.menu(for: e) }
+    }
+
     override func mouseDown(with e: NSEvent) {
         guard isEnabled else { return }
         if isEditingText { super.mouseDown(with: e); return }
         pressed = true
+        // What is typed elsewhere is done with, as with a press on any other control.
+        if window?.firstResponder is NSText { window?.makeFirstResponder(nil) }
         dragStart = convert(e.locationInWindow, from: nil).x
         lastX = dragStart
-        dragStartValue = value
-        reached = value
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -178,6 +201,9 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         if !scrubbing {
             guard abs(x - dragStart) > 3 else { return }
             scrubbing = true
+            // Only now: what was typed elsewhere can have changed it since the press.
+            dragStartValue = value
+            reached = value
             NSCursor.resizeLeftRight.set()
         }
         let mods = e.modifierFlags, span = range.upperBound - range.lowerBound
@@ -214,9 +240,15 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         pressed = false
         guard scrubbing else { return }
         scrubbing = false
+        NSCursor.arrow.set()
         value = dragStartValue
         slider?.letGo()
     }
+
+    func showAgain() { if scrubbing, value != dragStartValue { emit(final: false) } }
+
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { leave() } }
+    override func viewDidHide() { super.viewDidHide(); leave() }
 
     // MARK: typing
 

@@ -175,6 +175,16 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         doubleValue = dragStartValue
     }
 
+    func showAgain() {
+        if tracking, dragMoved || doubleValue != dragStartValue { sendAction(action, to: target) }
+    }
+
+    /// A click waits for a second one.
+    func settleNow() { if clickWaits != nil { settle() } }
+
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { leave() } }
+    override func viewDidHide() { super.viewDidHide(); leave() }
+
     // MARK: mouse tracking (plain events so AVPlayer redraws live)
 
     override func mouseDown(with e: NSEvent) {
@@ -272,7 +282,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     // MARK: keyboard
 
     func takes(_ key: String) -> Bool {
-        isEnabled && (ControlKeys.isArrow(key) || key == "escape" && tracking)
+        isEnabled && ControlKeys.isArrow(key)
     }
 
     override func keyDown(with e: NSEvent) {
@@ -280,9 +290,6 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         switch e.keyCode {
         case 123, 125: nudge(-1, e.modifierFlags)
         case 124, 126: nudge(1, e.modifierFlags)
-        case 53 where tracking:
-            doubleValue = dragStartValue
-            settle()
         default: super.keyDown(with: e)
         }
     }

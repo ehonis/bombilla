@@ -335,6 +335,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Called by the timeline when the selected clips change.
     func selectionChanged() {
         let target = inspectorTarget()
+        if target != lastPanelTarget, let p = project, lastPanelTarget.allSatisfy({ (try? p.locate(clip: $0)) != nil }) {
+            for panel in [inspector, effectsPanel, clipPanel] as [NSView] { PanelFocus.settle(in: panel) }
+        }
         lastPanelTarget = target
         inspector.update(project: project, selection: target)
         effectsPanel.update(project: project, selection: target)
@@ -558,8 +561,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 guard let self, windowNumber == self.window?.windowNumber else { return false }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
                 // Also with ⌘, ⌥ or ⌃ down, which change what a drag does. First: a
-                // drag on the timeline is put back whatever has the keyboard, text too.
-                if escape, self.timeline.cancelDrag() { return true }
+                // drag on the timeline is put back whatever has the keyboard, text too,
+                // and so is a control the mouse holds.
+                if escape, self.timeline.cancelDrag() || self.cancelHeld() { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
                 if held, self.takesOnce(key) { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
@@ -569,6 +573,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             return handled ? nil : event
         }
+    }
+
+    /// Escape: gives up the control the mouse holds. False when it holds none.
+    private func cancelHeld() -> Bool {
+        guard let held = window?.contentView.flatMap({ PanelFocus.held(in: $0) }) else { return false }
+        held.cancelDrag()
+        return true
     }
 
     /// Runs the binding of a normalized key string; false when none.

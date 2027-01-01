@@ -150,6 +150,11 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         point = dragStartPoint
     }
 
+    func showAgain() { if tracking, dragged { sendAction(action, to: target) } }
+
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { leave() } }
+    override func viewDidHide() { super.viewDidHide(); leave() }
+
     override func mouseDown(with e: NSEvent) {
         guard isEnabled else { return }
         window?.makeFirstResponder(self)
@@ -227,7 +232,7 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
     // MARK: keyboard
 
     func takes(_ key: String) -> Bool {
-        isEnabled && (ControlKeys.isArrow(key) || key == "escape" && tracking)
+        isEnabled && ControlKeys.isArrow(key)
     }
 
     override func keyDown(with e: NSEvent) {
@@ -239,10 +244,6 @@ final class XYPad: NSControl, InspectorControl, Hovering, TakesKeys {
         case 124: nudge(step, 0)
         case 126: nudge(0, -step)
         case 125: nudge(0, step)
-        case 53 where tracking:
-            point = dragStartPoint
-            moves = (true, true)
-            settle()
         default: super.keyDown(with: e)
         }
     }

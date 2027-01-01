@@ -47,13 +47,20 @@ struct PanelFocus {
         return "\(type(of: view)) \(id)"
     }
 
-    /// Whether a control in `panel` is being dragged.
-    static func isDragging(in panel: NSView) -> Bool {
-        panel.allSubviews.contains { ($0 as? InspectorControl)?.isFinal == false }
+    /// The control in `panel` the mouse holds.
+    static func held(in panel: NSView) -> (any DragControl)? {
+        panel.allSubviews.lazy.compactMap { $0 as? any DragControl }.first(where: \.isHeld)
     }
 
-    /// Lets go of every control being dragged, without setting anything.
-    static func dropDrags(in panel: NSView) {
-        for v in panel.allSubviews { if let c = v as? InspectorControl, !c.isFinal { c.letGo() } }
+    /// Lets go of every control that is held, without setting anything. False when there was none.
+    static func dropDrags(in panel: NSView) -> Bool {
+        let held = panel.allSubviews.compactMap { $0 as? any DragControl }.filter(\.isHeld)
+        held.forEach { $0.letGo() }
+        return !held.isEmpty
+    }
+
+    /// Sets what was let go already and only waits for more, before the panel is about other clips.
+    static func settle(in panel: NSView) {
+        for v in panel.allSubviews { (v as? any DragControl)?.settleNow() }
     }
 }

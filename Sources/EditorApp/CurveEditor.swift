@@ -5,7 +5,7 @@ import EditorCore
 /// point selection, keyboard nudging / deletion, ⌥ fine drag, ⇧ diagonal snap,
 /// and an inline `In · Out` coordinate readout.
 @MainActor
-final class CurveEditor: NSView, TakesKeys {
+final class CurveEditor: NSView, DragControl, TakesKeys {
     /// The curve being edited, and every curve of the look (the others are drawn faintly).
     var channel = ToneCurve.all { didSet { selected = nil; needsDisplay = true } }
     var curves: [String: [[Double]]] = [:] { didSet { if held == nil { needsDisplay = true } } }
@@ -28,6 +28,7 @@ final class CurveEditor: NSView, TakesKeys {
     private static let straight = [[0.0, 0.0], [1.0, 1.0]]
     var shown: [[Double]] { held != nil ? points : curves[channel.rawValue] ?? Self.straight }
     var isDragging: Bool { held != nil }
+    var isFinal: Bool { held == nil }
 
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
@@ -296,7 +297,6 @@ final class CurveEditor: NSView, TakesKeys {
         changed?(points, false)
     }
 
-    /// Ends a drag without setting anything.
     func letGo() {
         guard held != nil else { return }
         held = nil
@@ -306,19 +306,18 @@ final class CurveEditor: NSView, TakesKeys {
         needsDisplay = true
     }
 
+    func showAgain() { if held != nil { changed?(points, false) } }
+
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { leave() } }
+    override func viewDidHide() { super.viewDidHide(); leave() }
+
     /// The keys of a picked point. Without one Delete stays the clip's.
     func takes(_ key: String) -> Bool {
-        if key == "escape" { return held != nil }
         guard let i = selected, shown.indices.contains(i) else { return false }
         return key == "delete" || key == "forwarddelete" || ControlKeys.isArrow(key)
     }
 
     override func keyDown(with e: NSEvent) {
-        if e.keyCode == 53, held != nil {
-            letGo()
-            changed?(before, true)
-            return
-        }
         let pts = shown
         guard let i = selected, pts.indices.contains(i) else { super.keyDown(with: e); return }
         if e.keyCode == 51 || e.keyCode == 117 { // Backspace / Delete

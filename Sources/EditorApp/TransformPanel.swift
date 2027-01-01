@@ -170,7 +170,7 @@ extension EffectsInspectorView {
 
     /// Shows the values at the playhead. A control being dragged is left alone.
     func refreshTransform() {
-        guard let c = place, !clips.isEmpty, !PanelFocus.isDragging(in: content) else { return }
+        guard let c = place, !clips.isEmpty, PanelFocus.held(in: content) == nil else { return }
         let now = clips.map { $0.animated(at: moment($0)) }
         for p in KeyframeProperty.allCases {
             let values = now.map { Self.value(p, $0) }

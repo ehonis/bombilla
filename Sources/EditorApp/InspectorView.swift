@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Curves tabs with dirty indicators, domain color-ramp sliders, 8-dot HSL
 /// picker, live-histogram curve editor, and collapsible Source settings.
 @MainActor
-final class InspectorView: NSView {
+final class InspectorView: NSView, HoldsControls {
     weak var owner: MainWindowController?
 
     private let lookPopup = SoftPopUp(frame: .zero, pullsDown: false)
@@ -455,20 +455,23 @@ final class InspectorView: NSView {
     // MARK: state
 
     func update(project p: Project?, selection: [EntityID]) {
-        if selection != self.selection {
+        if selection != self.selection || p?.id != project?.id {
             // These controls stay when the clip changes: a drag or a number
             // half typed was for the clip before.
-            if PanelFocus.isDragging(in: self) || curveEditor.isDragging {
-                PanelFocus.dropDrags(in: self)
-                curveEditor.letGo()
-                InspectorEdits.cancelPreview(in: owner)
-            }
+            if PanelFocus.dropDrags(in: self) { InspectorEdits.cancelPreview(in: owner) }
             _ = PanelFocus.take(from: self)
         }
         project = p
         self.selection = selection
         if !presetsLoaded { refreshPresets() }
         refresh()
+    }
+
+    func cancelDrags() {
+        guard PanelFocus.dropDrags(in: self) else { return }
+        InspectorEdits.cancelPreview(in: owner)
+        // Not at once: this also runs while AppKit takes the panel out of the window.
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
     }
 
     /// True when the first selected clip is a visual clip (not audio-only).
@@ -628,8 +631,10 @@ final class InspectorView: NSView {
         // Hide Reach completely unless a picked color is active.
         rangeRow.isHidden = picked == nil
         if let picked {
-            if rangeSlider.isFinal { rangeSlider.doubleValue = picked.range }
-            rangeField.value = picked.range
+            if rangeSlider.isFinal {
+                rangeSlider.doubleValue = picked.range
+                rangeField.value = picked.range
+            }
             rangeRow.isModified = abs(picked.range - 25) > 0.001
         }
     }
