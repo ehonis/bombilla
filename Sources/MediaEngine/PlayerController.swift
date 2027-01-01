@@ -49,6 +49,7 @@ public final class PlayerController {
             ahead.removeAll()
             player.replaceCurrentItem(with: nil)
             built = nil
+            frameRate = .fps60
             playbackError = nil
             revision = -1
             return
@@ -66,6 +67,7 @@ public final class PlayerController {
         loopRate = 0
         ahead.removeAll()
         watcher?.cancel()
+        frameRate = await session.project.settings.frameRate
         await rebuild()
         let changes = await session.changes()
         watcher = Task { [weak self] in
@@ -170,7 +172,7 @@ public final class PlayerController {
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
         // asked for that time last.
-        let kept = wanted ?? restartTime ?? rawTime
+        let kept = (wanted ?? restartTime ?? rawTime).snapped(to: built.frameRate)
         restartTime = nil
         wanted = kept
         let item = AVPlayerItem(asset: built.composition)
