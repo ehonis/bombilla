@@ -130,7 +130,7 @@ extension CardView {
     private func chooseMac(_ name: String) {
         if asleep.contains(name) { showOffline(name); return }
         Task {
-            guard let path = await Sheets.askText("Folder on \(name)", info: "Enter the folder path on the other Mac.", okTitle: "Look", on: mainWindow?.window, about: mainWindow) else { return }
+            guard let path = Sheets.name(await Sheets.askText("Folder on \(name)", info: "Enter the folder path on the other Mac.", okTitle: "Look", on: mainWindow?.window, about: mainWindow)) else { return }
             open(Source(title: (path as NSString).lastPathComponent, path: path, mac: name, symbol: "desktopcomputer"))
         }
     }

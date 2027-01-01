@@ -8,6 +8,8 @@ import MediaEngine
 extension MainWindowController {
     func testMacCitizen(_ check: (String, Bool, String) -> Void) async throws {
         guard let app = NSApp.delegate as? AppDelegate else { return }
+        check("Source and look names trim spaces and reject blank answers",
+              Sheets.name(" \t\n") == nil && Sheets.name("") == nil && Sheets.name("  Night sky  ") == "Night sky", "")
         // 1. Real key equivalents for ⌘/⌃/⌥ bindings; right-aligned hint for single keys.
         let splitItem = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.split" }
         check(

@@ -964,7 +964,7 @@ final class InspectorView: NSView, HoldsControls {
     @objc func saveProfile() {
         guard let look else { owner?.show("Change the clip's color first, then save it as a look"); return }
         Task {
-            guard let name = await Sheets.askText("Name this look", value: look.name, on: window, about: owner) else { return }
+            guard let name = Sheets.name(await Sheets.askText("Name this look", value: look.name, on: window, about: owner)) else { return }
             await savePreset(name, replace: false, source: look)
         }
     }
@@ -987,7 +987,7 @@ final class InspectorView: NSView, HoldsControls {
 
     private func renameProfile(_ name: String) {
         Task {
-            guard let owner, let new = await Sheets.askText("Rename the look", value: name, on: window, about: owner), new != name else { return }
+            guard let owner, let new = Sheets.name(await Sheets.askText("Rename the look", value: name, on: window, about: owner)), new != name else { return }
             guard await owner.callTool("look.renameProfile", .object(["name": .string(name), "newName": .string(new)])) != nil else { return }
             remember(new)
             refreshPresets(select: new)
