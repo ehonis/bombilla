@@ -12,7 +12,8 @@ public final class PlayerController {
     public let player = AVPlayer()
     public private(set) var built: BuiltComposition?
     public private(set) var revision = -1
-    public private(set) var lastError: String?
+    public private(set) var playbackError: Error?
+    public var lastError: String? { playbackError.map { String(describing: $0) } }
     /// Called on the main actor after each rebuild.
     public var onRebuild: (() -> Void)?
     /// A new run of playback, even if no window tick saw the pause.
@@ -48,6 +49,7 @@ public final class PlayerController {
             ahead.removeAll()
             player.replaceCurrentItem(with: nil)
             built = nil
+            playbackError = nil
             revision = -1
             return
         }
@@ -133,20 +135,20 @@ public final class PlayerController {
         let mode = previewMode
         builtMode = mode
         do {
-            var built: BuiltComposition, missing: String?
+            var built: BuiltComposition, missing: BuildError?
             do { built = try await media.composition(preview: mode) } catch let e as BuildError {
                 // One lost file is no reason to show nothing: the rest plays.
                 guard case .missingFile = e else { throw e }
-                missing = "\(e)"
+                missing = e
                 var rest = mode
                 rest.partial = true
                 built = try await media.composition(preview: rest)
             }
             await install(built, from: from)
             revision = from
-            lastError = missing
+            playbackError = missing
         } catch {
-            lastError = "\(error)"
+            playbackError = error
             await settleEnd(from: from)
         }
         onRebuild?()

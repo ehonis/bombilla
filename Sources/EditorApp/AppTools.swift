@@ -1058,6 +1058,9 @@ extension MainWindowController {
             await runtime.player.reopen()
             check("a lost file is named and the rest still plays", runtime.player.built?.duration == (await currentProject()?.duration) && runtime.player.lastError?.contains(png.lastPathComponent) == true,
                   runtime.player.lastError ?? "")
+            refreshStatus()
+            check("A missing file gives a name and a way to find it", toast.text.contains("Can’t find \(png.lastPathComponent).")
+                  && toast.text.contains("Find Missing Files") && !toast.text.contains(png.path) && !toast.text.contains("media.relink"), toast.text)
             try await testDrags(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testAgentPresence { check($0, $1, $2) }
             try await testHands(asset: EntityID(asset)) { check($0, $1, $2) }

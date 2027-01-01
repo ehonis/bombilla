@@ -696,7 +696,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func refreshStatus() {
         var parts: [String] = []
         if let m = message, Date().timeIntervalSince(m.1) < 6 { parts.append(m.0) }
-        if project != nil, let e = runtime.player.lastError { parts.append("Cannot play this: \(e)") }
+        if project != nil, let error = runtime.player.playbackError {
+            if case let BuildError.missingFile(_, path) = error {
+                parts.append("Can’t find \((path as NSString).lastPathComponent). Connect its drive or choose File › Footage › Find Missing Files.")
+            } else {
+                parts.append("Couldn’t play this film. Check that its files open and try again.")
+            }
+        }
         toast.text = parts.joined(separator: "\n")
     }
 
