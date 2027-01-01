@@ -357,6 +357,17 @@ public struct UserSettings: Codable, Equatable, Sendable {
         }
     }
 
+    public struct PlanTemplate: Codable, Equatable, Sendable {
+        public var name: String
+        public var shots: [String]
+    }
+
+    public var planTemplates: [PlanTemplate] = [
+        .init(name: "Three beats", shots: ["Opening", "Turn", "Ending"]),
+        .init(name: "A sequence", shots: ["Establish", "Detail", "Action", "Reaction", "Reveal"]),
+        .init(name: "An interview", shots: ["Introduction", "Question", "Answer", "Cutaway", "Follow-up", "Closing"]),
+    ]
+    public var planShotTypes = ["Wide", "Medium", "Close-up", "Detail", "Over the shoulder", "Overhead", "Point of view", "Talking to camera", "B-roll"]
     public var mcp: MCP
     public var undoDepth: Int
     public var recentProjects: [String]
@@ -396,6 +407,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
         undoDepth = try c.decodeIfPresent(Int.self, forKey: .undoDepth) ?? d.undoDepth
         recentProjects = try c.decodeIfPresent([String].self, forKey: .recentProjects) ?? []
         projectPresets = try c.decodeIfPresent([String: ProjectSettings].self, forKey: .projectPresets) ?? d.projectPresets
+        planTemplates = try c.decodeIfPresent([PlanTemplate].self, forKey: .planTemplates) ?? d.planTemplates
+        planShotTypes = try c.decodeIfPresent([String].self, forKey: .planShotTypes) ?? d.planShotTypes
         cutRules = try c.decodeIfPresent(CutRules.self, forKey: .cutRules) ?? d.cutRules
         exportPresets = try c.decodeIfPresent([String: ExportPreset].self, forKey: .exportPresets) ?? d.exportPresets
         // Came later than many settings files, and posting asks for it.

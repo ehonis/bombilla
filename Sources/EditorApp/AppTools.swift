@@ -160,7 +160,7 @@ extension MainWindowController {
                     case "project": me.projectPopup.isShown
                     case "agent": me.agentPopup.isShown
                     case "shortcuts": app.shortcutsWindow?.window?.isVisible == true
-                    case "notes": me.here == .plan
+                    case "notes": me.here == .plan && me.planPlace.tab == "Agent notes"
                     case "accounts": me.here == .share && me.sharePlace.tab == "Accounts"
                     default: app.settingsWindow?.window?.isVisible == true
                     }
@@ -909,7 +909,7 @@ extension MainWindowController {
                                                "from": .number(1)])
             if let app = NSApp.delegate as? AppDelegate {
                 app.showNotes(nil)
-                ok = await until(4) { self.here == .plan && self.planPlace.notes.notes.count >= 1 }
+                ok = await until(4) { self.here == .plan && self.planPlace.tab == "Agent notes" && self.planPlace.notes.notes.count >= 1 }
                 await planPlace.notes.open("spec")
                 let shownText = planPlace.notes.text.string
                 check("Agent Notes lists and shows a note as text", ok && shownText.contains("The edit") && shownText.contains("cut the pauses") && !shownText.contains("**"),

@@ -420,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcutsWindow?.showWindow(nil)
     }
 
-    @objc func showNotes(_ sender: Any?) { window.go(to: .plan) }
+    @objc func showNotes(_ sender: Any?) { window.go(to: .plan, tab: "Agent notes") }
 
     func showSettings(keys: Bool) {
         showSettings(nil)

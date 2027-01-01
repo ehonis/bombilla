@@ -1135,12 +1135,24 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 ### Plan and comments
 
 - A card (`PlanCard`) says what happens, the shot, the camera, a target length,
-  the feel, notes and whether the film needs it. Only the text is stored; what
-  a card has is worked out (`Project.comparePlan`), so it cannot go stale.
+  the feel, notes and whether the film needs it. A filming tick is independent
+  of attached footage. A reference is a path to a picture, never a take.
+  The system type of the extension is checked when preparing the command,
+  so replay never needs the file or a type lookup. The first usable take
+  picture wins, followed by the reference and then the shot symbol.
+  `Project.comparePlan` numbers accepted shots and derives footage and cut
+  status. Only unticked shots without footage are left to film. The film target is
+  optional. The board hatches the three seconds allowed for each open card,
+  included only in the estimate, and omits suggestions until accepted.
+- The board draws visible shots on a single canvas. It reads the first frame
+  of a marked take off the main thread and uses the timeline's `Glide` on
+  both axes while dragging. Only a drop changes the project, via `plan.move`.
+  The camera groups on the filming list do not change story order.
 - Footage is attached as a *take*: part of a media file. A clip that shows
   mostly a take belongs to its card by itself, so splits, trims, copies and
   other versions need no bookkeeping. A clip attached by hand names its card,
-  which wins, for footage used in two places.
+  which wins, for footage used in two places. Removing a take clears this
+  link across versions for clips of that file no remaining take covers.
 - The plan belongs to the project and every version is held against it.
 - What an agent proposes is stored as a suggestion with its reason (a take on a
   card, or a whole card) and counts for nothing until `plan.accept`.
@@ -1150,7 +1162,8 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
   run that is in order, so one moved shot marks one card, not all after it.
 - A comment stores the media file and file time shown where it was put, and its
   place is found again from the clips (`Project.place(of:)`). When that moment
-  is cut out, it stays listed as cut out. Comments belong to a version.
+  is cut out, it stays listed as cut out. Cut comments belong to a version.
+  A card holds its own discussion shared by every version, with no timeline pin.
 - `by` on cards, takes and comments is filled in by the session from the
   connection that made the edit (`SignedCommand`), never by the caller.
 - Writing the plan or a comment builds no new composition and exports nothing

@@ -28,6 +28,22 @@ func manyClips(_ n: Int) -> [any EditorCommand] {
 }
 
 @Suite struct SessionTests {
+    @Test func detachAndUndoAcrossPlanVersions() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try EditorSession.create(at: dir.appendingPathComponent("p.bombilla"), project: seededProject())
+        try await s.apply([AddClip(track: "main", asset: "cam", sourceDuration: Time(seconds: 3), id: "a"),
+                           AddCard(what: "Start", id: "card"), AttachToCard(card: "card", clips: ["a"]), AddVersion()])
+        let id = await s.project.plan[0].takes[0].id
+        try await s.apply([AttachToCard(card: "card", take: id, from: Time(seconds: 5), to: Time(seconds: 8))])
+        let before = await s.project
+        try await s.apply([DetachFromCard(card: "card", takes: [id])])
+        #expect(await s.project.comparePlan().missing.count == 1)
+        try await s.undo()
+        #expect(await s.project == before)
+        try await s.close()
+    }
+
     @Test func undoRedoAndRevision() async throws {
         let url = tempDir().appendingPathComponent("p.bombilla")
         let s = try EditorSession.create(at: url, project: seededProject())

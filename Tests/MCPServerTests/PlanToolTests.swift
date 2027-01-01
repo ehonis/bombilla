@@ -40,6 +40,24 @@ import Testing
         #expect(html.contains("<b>1. Shoes &amp; laces</b>") && html.contains("Morning &lt;run&gt;") && !html.contains("<run>"))
         #expect(html.components(separatedBy: "type=\"checkbox\"").count == 4 && !html.contains("http"))
         await #expect(throws: EditorError.self) { try await call(e, "plan.checklist", ["path": .string(dir.appendingPathComponent("x.pdf").path)]) }
+        _ = try await call(e, "plan.target", ["length": .number(6)])
+        let id = JSONValue.string(p.plan[0].id.raw)
+        _ = try await call(e, "plan.update", ["id": id, "shotOnDay": .bool(true)])
+        _ = try await call(e, "comment.add", ["card": id, "text": .string("Can we shoot this earlier?")])
+        let comparison = try await call(e, "plan.compare")
+        #expect(comparison["target"] == .number(6) && comparison["cards"]?.arrayValue?.first?["shotOnDay"] == .bool(true))
+        #expect(try await call(e, "comment.list")["comments"]?.arrayValue?.last?["card"] == id)
+        #expect(try await call(e, "plan.checklist")["text"]?.stringValue?.contains("[x] 1.") == true)
+        _ = try await call(e, "plan.add", ["what": .string("Maybe"), "suggest": .string("A cutaway"), "index": .number(1)])
+        let after = try await call(e, "plan.get")["cards"]?.arrayValue ?? []
+        #expect(after.map { $0["number"] } == [.number(1), nil, .number(2), .number(3)])
+        #expect(after[2]["index"] == .number(2))
+        let open = try #require(try await call(e, "plan.checklist", ["open": .bool(true)])["text"]?.stringValue)
+        #expect(!open.contains("Shoes") && !open.contains("Maybe") && open.contains("2. The hill"))
+        #expect(try await call(e, "plan.compare")["missing"]?.arrayValue?.count == 2)
+        _ = try await call(e, "plan.checklist", ["path": .string(page.path)])
+        let updated = try String(contentsOf: page, encoding: .utf8)
+        #expect(updated.contains("2 of 3 to film") && updated.contains("<b>2. The hill</b>"))
         try await e.closeProject()
     }
 }

@@ -467,6 +467,7 @@ public struct Project: Codable, Equatable, Sendable {
     public var covers: [Cover] = []
     /// The shots the film needs, in order; every version is held against them.
     public var plan: [PlanCard] = []
+    public var planTarget: Time?
     /// Remarks pinned to moments of this version.
     public var comments: [Comment] = []
     /// The owner's accent color for motion graphics, when picked.
@@ -501,6 +502,7 @@ public struct Project: Codable, Equatable, Sendable {
         looks = try c.decodeIfPresent([Look].self, forKey: .looks) ?? []
         covers = try c.decodeIfPresent([Cover].self, forKey: .covers) ?? []
         plan = try c.decodeIfPresent([PlanCard].self, forKey: .plan) ?? []
+        planTarget = try c.decodeIfPresent(Time.self, forKey: .planTarget)
         comments = try c.decodeIfPresent([Comment].self, forKey: .comments) ?? []
         accent = try c.decodeIfPresent(Accent.self, forKey: .accent)
         versions = try c.decodeIfPresent([Version].self, forKey: .versions) ?? []
@@ -569,6 +571,7 @@ public struct Project: Codable, Equatable, Sendable {
             try a.input?.validate()
         }
         for c in covers { try c.validate() }
+        if let planTarget { try check(planTarget > .zero && planTarget.seconds <= Time.maxTimelineSeconds, "impossible film target") }
         for c in plan { try c.validate() }
         for s in states {
             for c in s.comments {
@@ -618,6 +621,7 @@ public struct Project: Codable, Equatable, Sendable {
     public func differsOnlyLive(from p: Project) -> Bool {
         guard media.count == p.media.count else { return false }
         var same = self
+        same.planTarget = p.planTarget
         (same.looks, same.covers, same.plan, same.comments) = (p.looks, p.covers, p.plan, p.comments)
         for t in same.tracks.indices where same.tracks.count == p.tracks.count && same.tracks[t].clips.count == p.tracks[t].clips.count {
             for c in same.tracks[t].clips.indices where same.tracks[t].clips[c].card != p.tracks[t].clips[c].card {
@@ -633,7 +637,7 @@ public struct Project: Codable, Equatable, Sendable {
         if id == x { return true }
         if versions.contains(where: { $0.id == x }) { return true }
         if covers.contains(where: { $0.id == x }) || comments.contains(where: { $0.id == x }) { return true }
-        if plan.contains(where: { $0.id == x || $0.takes.contains { $0.id == x } }) { return true }
+        if plan.contains(where: { $0.id == x || $0.takes.contains { $0.id == x } || $0.comments.contains { $0.id == x } }) { return true }
         for s in otherStates where s.markers.contains(where: { $0.id == x }) || s.comments.contains(where: { $0.id == x }) || s.layers.contains(where: { $0.id == x })
             || s.looks.contains(where: { $0.id == x || $0.picked.contains { $0.id == x } })
             || s.tracks.contains(where: { $0.id == x || $0.clips.contains { $0.id == x || $0.effects.contains { $0.id == x } } }) { return true }
@@ -651,7 +655,7 @@ public struct Project: Codable, Equatable, Sendable {
         for m in markers { s.insert(m.id) }
         for c in covers { s.insert(c.id) }
         for c in comments { s.insert(c.id) }
-        for c in plan { s.insert(c.id); for t in c.takes { s.insert(t.id) } }
+        for c in plan { s.insert(c.id); for t in c.takes { s.insert(t.id) }; for note in c.comments { s.insert(note.id) } }
         for t in transcripts { s.insert(t.id) }
         for l in looks { s.insert(l.id); for c in l.picked { s.insert(c.id) } }
         return s

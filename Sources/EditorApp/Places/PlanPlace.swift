@@ -1,61 +1,166 @@
 import AppKit
 import EditorCore
+import EditorKit
 
-/// Where the film is planned: the cards, and what the agents wrote down beside them.
 @MainActor
 final class PlanPlace: Place {
     let name = PlaceName.plan
     let view = NSView()
-    let notes = NotesView()
     let heading: PageHeading? = PageHeading("Plan")
+    let notes = NotesView()
+    let board = PlanBoard()
+    let bar = PlanBar()
+    let inspector: TabbedPane
+    private let scroll = NSScrollView()
+    let start = PlanStart()
+    private let mode = SoftTabs(labels: ["Board", "On the day"], trackingMode: .selectOne, target: nil, action: nil)
+    private let add = SoftButton(title: "Add card", target: nil, action: nil)
+    private let list = SoftButton(title: "Shot list for your phone…", target: nil, action: nil)
     private unowned let owner: MainWindowController
-    private let add = SoftButton(title: "Add card", target: nil, action: nil), list = SoftButton(title: "Checklist…", target: nil, action: nil)
+    private var keys: Any?
 
     init(_ owner: MainWindowController) {
         self.owner = owner
+        inspector = TabbedPane([("Card", owner.planPanel), ("Agent notes", notes)])
         notes.owner = owner
-        let cards = Pane()
-        cards.fill(owner.planPanel)
-        for v in [heading!, cards, notes] as [NSView] {
+        inspector.onPick = { [weak self] name in
+            if name == "Agent notes" { self?.notes.reload() }
+        }
+        board.owner = owner
+        start.owner = owner
+        bar.owner = owner
+        mode.selectedSegment = 0
+        mode.target = self
+        mode.action = #selector(pick)
+        add.look = .main
+        add.target = self
+        add.action = #selector(addCard)
+        add.toolTip = "Add a shot after this one (⌘N)"
+        list.target = self
+        list.action = #selector(checklist)
+        list.toolTip = "Save a copy of the checklist as a web page or plain text"
+
+        let pane = Pane(), tools = NSStackView(views: [mode, add, NSView(), bar.input])
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.documentView = board
+        board.autoresizingMask = [.width]
+        for v in [heading!, pane, inspector] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
-        let share = notes.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.34)
+        for v in [tools, bar, scroll, start] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            pane.addSubview(v)
+        }
+        let share = inspector.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.31)
         share.priority = .init(490)
         NSLayoutConstraint.activate([
-            heading!.leadingAnchor.constraint(equalTo: view.leadingAnchor), heading!.trailingAnchor.constraint(equalTo: view.trailingAnchor), heading!.topAnchor.constraint(equalTo: view.topAnchor),
-            cards.leadingAnchor.constraint(equalTo: view.leadingAnchor), cards.topAnchor.constraint(equalTo: heading!.bottomAnchor), cards.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            notes.leadingAnchor.constraint(equalTo: cards.trailingAnchor, constant: Theme.gap), notes.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            notes.topAnchor.constraint(equalTo: cards.topAnchor), notes.bottomAnchor.constraint(equalTo: cards.bottomAnchor),
-            share, notes.widthAnchor.constraint(greaterThanOrEqualToConstant: 300), notes.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
+            heading!.leadingAnchor.constraint(equalTo: view.leadingAnchor), heading!.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            heading!.topAnchor.constraint(equalTo: view.topAnchor),
+            pane.leadingAnchor.constraint(equalTo: view.leadingAnchor), pane.topAnchor.constraint(equalTo: heading!.bottomAnchor),
+            pane.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            inspector.leadingAnchor.constraint(equalTo: pane.trailingAnchor, constant: Theme.gap), inspector.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            inspector.topAnchor.constraint(equalTo: pane.topAnchor), inspector.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+            share, inspector.widthAnchor.constraint(greaterThanOrEqualToConstant: 312), inspector.widthAnchor.constraint(lessThanOrEqualToConstant: 370),
+            tools.topAnchor.constraint(equalTo: pane.topAnchor, constant: 12), tools.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 16),
+            tools.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -16),
+            bar.leadingAnchor.constraint(equalTo: tools.leadingAnchor), bar.trailingAnchor.constraint(equalTo: tools.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 10), bar.heightAnchor.constraint(equalToConstant: 44),
+            scroll.topAnchor.constraint(equalTo: bar.bottomAnchor), scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: pane.trailingAnchor), scroll.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+            start.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), start.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            start.topAnchor.constraint(equalTo: scroll.topAnchor), start.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
         ])
-        add.look = .main
-        for (b, action, tip) in [(add, #selector(addCard), "A card for one more shot"), (list, #selector(checklist), "The plan as a page with ticks for the phone")] {
-            b.target = self
-            b.action = action
-            b.toolTip = tip
+    }
+
+    var actions: [NSView] { [list] }
+    var tabs: [String] { ["Board", "On the day", "Agent notes"] }
+    var tab: String {
+        get { inspector.tab == "Agent notes" ? inspector.tab : board.day ? "On the day" : "Board" }
+        set {
+            guard tabs.contains(newValue) else { return }
+            inspector.tab = newValue == "Agent notes" ? newValue : "Card"
+            if newValue == "Agent notes" { notes.reload(); return }
+            board.day = newValue == "On the day"
+            mode.selectedSegment = board.day ? 1 : 0
+            update()
+            board.revealSelection()
         }
     }
 
-    var actions: [NSView] { [list, add] }
+    func willShow() {
+        notes.reload()
+        update()
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            let key = MainWindowController.keyString(e), number = e.windowNumber
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, number == self.view.window?.windowNumber, self.owner.window?.attachedSheet == nil, self.owner.project != nil else { return false }
+                if key == "cmd+n" { self.addCard(); return true }
+                if key == "escape", self.board.drag != nil { self.board.cancel(); return true }
+                if !(self.view.window?.firstResponder is NSText), key == "alt+cmd+left" || key == "alt+cmd+right" {
+                    self.board.move(key.hasSuffix("left") ? -1 : 1)
+                    return true
+                }
+                return false
+            }
+            return handled ? nil : e
+        }
+    }
 
-    func willShow() { notes.reload() }
+    func didHide() {
+        board.cancel()
+        if let keys { NSEvent.removeMonitor(keys); self.keys = nil }
+    }
+
+    func resized() { board.fit(); board.revealSelection() }
 
     func update() {
-        let p = owner.project, c = owner.planPanel.plan, shot = c.rows.filter { $0.state == .inCut || $0.state == .footage }.count, missing = c.missing.count
-        let planned = c.rows.filter { $0.state != .suggested }.compactMap(\.card.length).map(\.seconds).reduce(0, +)
-        var parts: [String] = []
-        if !c.rows.isEmpty {
-            parts = ["\(c.rows.count) card\(c.rows.count == 1 ? "" : "s")", "\(shot) with footage"]
-            if missing > 0 { parts.append("\(missing) to shoot") }
-            if planned > 0 { parts.append("\(MainWindowController.short(planned)) planned") }
+        let p = owner.project
+        var plan = owner.planPanel.plan
+        if let p, p.plan.isEmpty { plan = p.comparePlan() }
+        let own = plan.rows.filter { $0.state != .suggested }
+        let empty = plan.rows.isEmpty
+        let waiting = plan.missing.count
+        let count = own.count
+        var parts = ["\(count) card\(count == 1 ? "" : "s")"]
+        if board.day {
+            parts.append("\(waiting) to shoot")
+        } else {
+            let cut = own.filter { $0.state == .inCut }.count
+            if cut > 0 { parts.append("\(cut) in the cut") }
+            let shot = own.count - cut - waiting
+            if shot > 0 { parts.append("\(shot) filmed") }
+            if waiting > 0 { parts.append("\(waiting) to shoot") }
+            if own.count < plan.rows.count { parts.append("\(plan.rows.count - own.count) suggested") }
         }
-        heading!.numbers = parts.isEmpty ? (p == nil ? "No project open" : "No cards yet") : parts.joined(separator: " · ")
-        for b in [add, list] { b.isEnabled = p != nil }
-        list.isEnabled = !c.rows.isEmpty
-        if view.window != nil { notes.reload() }
+        heading!.numbers = empty ? (p == nil ? "No project open" : "Plan the shots before you film.") : parts.joined(separator: " · ")
+        list.isEnabled = !own.isEmpty
+        mode.isEnabled = !empty
+        add.isHidden = empty
+        scroll.isHidden = empty
+        start.isHidden = !empty
+        let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
+        if empty { start.update(owner.runtime.editor.settings.current.planTemplates) }
+        start.shape = shape
+        board.update(plan.rows, shape)
+        bar.update(plan)
+        if empty, board.day { tab = "Board" }
     }
 
-    @objc private func addCard() { owner.planPanel.addCard() }
+    func picked(reveal: Bool) {
+        inspector.tab = "Card"
+        board.needsDisplay = true
+        NSAccessibility.post(element: board, notification: .selectedChildrenChanged)
+        bar.needsDisplay = true
+        if reveal { board.revealSelection() }
+    }
+
+    @objc private func pick() { tab = tabs[mode.selectedSegment] }
+    @objc func addCard() {
+        view.window?.makeFirstResponder(board)
+        tab = "Board"
+        owner.planPanel.addCard()
+    }
     @objc private func checklist() { owner.planPanel.saveChecklist() }
 }

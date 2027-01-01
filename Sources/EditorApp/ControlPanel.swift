@@ -221,7 +221,7 @@ class ControlPanel: NSView {
 }
 
 /// A text field that also tells what is in it while someone types.
-final class ParamField: SoftField {
+class ParamField: SoftField {
     /// What it showed when it was made.
     var given = ""
     var onType: ((String) -> Void)?
