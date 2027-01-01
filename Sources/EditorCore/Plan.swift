@@ -30,6 +30,10 @@ public struct PlanCard: Codable, Equatable, Sendable, Identifiable {
     public var feel = ""
     public var notes = ""
     public var mustHave = false
+    public var shotOnDay = false
+    /// A reference picture is independent of footage and never claims a clip.
+    public var reference: String?
+    public var comments: [Comment] = []
     public var takes: [Take] = []
     /// Why this card should join the plan, while an agent only proposes it.
     public var suggested: String?
@@ -50,6 +54,9 @@ public struct PlanCard: Codable, Equatable, Sendable, Identifiable {
         feel = try c.decodeIfPresent(String.self, forKey: .feel) ?? ""
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         mustHave = try c.decodeIfPresent(Bool.self, forKey: .mustHave) ?? false
+        shotOnDay = try c.decodeIfPresent(Bool.self, forKey: .shotOnDay) ?? false
+        reference = try c.decodeIfPresent(String.self, forKey: .reference)
+        comments = try c.decodeIfPresent([Comment].self, forKey: .comments) ?? []
         takes = try c.decodeIfPresent([Take].self, forKey: .takes) ?? []
         suggested = try c.decodeIfPresent(String.self, forKey: .suggested)
         by = try c.decodeIfPresent(String.self, forKey: .by)
@@ -106,6 +113,9 @@ public struct PlanComparison: Equatable, Sendable {
     /// Clips on the main track that belong to no card.
     public var unplanned: [EntityID] = []
     public var plannedLength: Time = .zero
+    /// Includes the allowance for open cards. plannedLength only sums explicit lengths.
+    public var estimatedLength: Time = .zero
+    public var target: Time?
     public var cutLength: Time = .zero
 
     public init() {}
@@ -175,6 +185,8 @@ extension Project {
             }
             out.rows.append(row)
         }
+        out.target = planTarget
+        out.estimatedLength = at
         out.cutLength = duration
         // The longest run of cards that are in the planned order stays; the
         // rest moved.

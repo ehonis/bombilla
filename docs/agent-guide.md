@@ -257,11 +257,18 @@ the person can change it later without you.
 - A project can start as a plan. `plan_add` makes a card: what happens, `shot`,
   `camera`, target `length`, `feel`, `notes`, `mustHave`. Send a whole plan with
   one `batch_apply`.
+- Set the whole film's target with `plan_target` (`length` in seconds, 0 clears).
+  `plan_compare` returns `target`, `cutLength`, the sum of explicit lengths
+  (`plannedLength`) and `estimatedLength` including 3 s per open card.
+- `plan_update` sets `shotOnDay` independently of attached footage. Set
+  `reference` to the full path of a picture for the board, or "" to clear it.
+  A reference does not count as footage. `plan_move` changes story order only.
 - `plan_get` shows what each card has; `missing` are the cards still without
   footage. `plan_checklist` writes the plan as a page with ticks for a phone.
 - `plan_attach` puts footage on a card: `clips` on the timeline, or part of a
   `media` file. Clips cut from attached footage belong to the card by
-  themselves.
+  themselves. To change just the range on an existing take, give `card`,
+  `take` and `from` or `to` in file seconds. The cut stays as it was.
 - When you are not sure, give `suggest` with your reason: it waits for the
   person's yes. For a good clip nobody planned, `plan_add` with `suggest`, then
   attach the clip to that card. `plan_match` finds candidates by words; look at
@@ -275,7 +282,9 @@ the person can change it later without you.
 `comment_list` gives the open comments with where each is now. "Hold this
 longer" from the person is a request: do it, answer with `comment_reply` what
 you did, and `resolve` it. Ask your own questions the same way with
-`comment_add`, on the moment they are about.
+`comment_add`, on the moment they are about. To discuss a planned shot even
+before filming, give `card` instead of `time`. These comments belong to the
+card across cuts. Reply, resolve and remove them with the same tools.
 
 ## Versions, loops, stills and credits
 

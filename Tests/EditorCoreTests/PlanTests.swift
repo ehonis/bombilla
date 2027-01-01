@@ -131,6 +131,43 @@ import Testing
         #expect(back.plan.isEmpty && back.versions.count == 2)
     }
 
+    @Test func aPlanTravelsAcrossCuts() throws {
+        var p = project()
+        try cards(&p, 2)
+        let old = try JSONDecoder().decode(PlanCard.self, from: Data(#"{"id":"old","what":"Start"}"#.utf8))
+        #expect(!old.shotOnDay && old.comments.isEmpty && old.reference == nil)
+        p.plan.append(old)
+        let before = p
+        try run(&p, SetPlanTarget(length: Time(seconds: 6)))
+        try run(&p, UpdateCard(id: "c1", shotOnDay: true, reference: "/frame.png"))
+        try run(&p, AddComment(text: "Which lens?", card: "c1", id: "n"))
+        try run(&p, ReplyToComment(id: "n", text: "Wide", resolve: true))
+        try run(&p, MoveCard(id: "c1", index: 1))
+        let r = p.comparePlan()
+        #expect(r.target?.seconds == 6 && r.estimatedLength.seconds == 7 && r.plannedLength.seconds == 4)
+        #expect(r.missing.count == 3 && p.comments.isEmpty && p.containsID("n"))
+        #expect(p.differsOnlyLive(from: before) && p.tracks == before.tracks)
+        try run(&p, AddVersion())
+        let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        #expect(back == p && back.plan[1].shotOnDay && back.plan[1].comments.first?.resolved == true)
+        #expect(throws: EditorError.self) { try run(&p, AddComment(text: "Again", card: "c1", time: .zero)) }
+        #expect(throws: EditorError.self) { try run(&p, SetPlanTarget(length: Time(seconds: -1))) }
+        try run(&p, SetPlanTarget(length: .zero))
+        try run(&p, RemoveComments(ids: ["n"]))
+        #expect(p.planTarget == nil && !p.containsID("n"))
+    }
+
+    @Test func markingATakeKeepsItsIdentityAndTheCut() throws {
+        var p = project()
+        try cards(&p, 1)
+        p.tracks[0].clips = [clip("a", at: 0, from: 0, 5)]
+        try run(&p, AttachToCard(card: "c1", clips: ["a"]))
+        let before = p.tracks, t = p.plan[0].takes[0]
+        try run(&p, AttachToCard(card: "c1", take: t.id, from: Time(seconds: 1), to: Time(seconds: 4)))
+        #expect(p.tracks == before && p.plan[0].takes == [.init(id: t.id, asset: t.asset, from: Time(seconds: 1), to: Time(seconds: 4))])
+        #expect(throws: EditorError.self) { try run(&p, AttachToCard(card: "c1", take: t.id, to: .zero)) }
+    }
+
     @Test func writingThePlanMakesNoNewPicture() throws {
         var p = project()
         p.tracks[0].clips = [clip("a", at: 0, from: 0, 5)]

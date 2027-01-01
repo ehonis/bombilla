@@ -1078,8 +1078,11 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 ### Plan and comments
 
 - A card (`PlanCard`) says what happens, the shot, the camera, a target length,
-  the feel, notes and whether the film needs it. Only the text is stored; what
-  a card has is worked out (`Project.comparePlan`), so it cannot go stale.
+  the feel, notes and whether the film needs it. A filming tick is independent
+  of attached footage. A reference is a path to a picture, never a take.
+  `Project.comparePlan` derives footage and cut status. The film target is
+  optional. The board hatches the three seconds allowed for each open card,
+  included only in the estimate, and omits suggestions until accepted.
 - Footage is attached as a *take*: part of a media file. A clip that shows
   mostly a take belongs to its card by itself, so splits, trims, copies and
   other versions need no bookkeeping. A clip attached by hand names its card,
@@ -1093,7 +1096,8 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
   run that is in order, so one moved shot marks one card, not all after it.
 - A comment stores the media file and file time shown where it was put, and its
   place is found again from the clips (`Project.place(of:)`). When that moment
-  is cut out, it stays listed as cut out. Comments belong to a version.
+  is cut out, it stays listed as cut out. Cut comments belong to a version.
+  A card holds its own discussion shared by every version, with no timeline pin.
 - `by` on cards, takes and comments is filled in by the session from the
   connection that made the edit (`SignedCommand`), never by the caller.
 - Writing the plan or a comment builds no new composition and exports nothing

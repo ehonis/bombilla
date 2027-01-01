@@ -50,11 +50,30 @@ public struct AddCard: SignedCommand {
     }
 }
 
+public struct SetPlanTarget: EditorCommand {
+    public static let name = "plan.target"
+    public static let spec = CommandSpec("Set the target duration for the whole film. The cut and card lengths stay as they are.", [
+        Parameter("length", .seconds, "Target in seconds, or 0 to clear it", required: true),
+    ])
+
+    public var length: Time
+    public init(length: Time) { self.length = length }
+
+    public func apply(to p: inout Project) throws {
+        guard length >= .zero, length.seconds <= Time.maxTimelineSeconds else {
+            throw EditorError.invalid("give a positive film length in seconds or 0 to clear it", parameter: "length")
+        }
+        p.planTarget = length == .zero ? nil : length
+    }
+}
+
 public struct UpdateCard: EditorCommand {
     public static let name = "plan.update"
     public static let spec = CommandSpec("Change a card of the plan. Only the given fields change.", [
         Parameter("id", .id, "Card id", required: true),
         Parameter("what", .string, "What happens in the shot"),
+        Parameter("shotOnDay", .boolean, "Tick or untick this shot on the filming checklist, independently of footage"),
+        Parameter("reference", .string, "Absolute path to a storyboard picture, or an empty string to clear it"),
     ] + cardFields)
 
     public var id: EntityID
@@ -66,8 +85,12 @@ public struct UpdateCard: EditorCommand {
     public var notes: String?
     public var mustHave: Bool?
 
+    public var shotOnDay: Bool?
+    public var reference: String?
+
     public init(id: EntityID, what: String? = nil, shot: String? = nil, camera: String? = nil, length: Time? = nil, feel: String? = nil,
-                notes: String? = nil, mustHave: Bool? = nil) {
+                notes: String? = nil, mustHave: Bool? = nil, shotOnDay: Bool? = nil, reference: String? = nil) {
+        (self.shotOnDay, self.reference) = (shotOnDay, reference)
         (self.id, self.what, self.shot, self.camera) = (id, what, shot, camera)
         (self.length, self.feel, self.notes, self.mustHave) = (length, feel, notes, mustHave)
     }
@@ -82,6 +105,13 @@ public struct UpdateCard: EditorCommand {
         if let feel { c.feel = feel }
         if let notes { c.notes = notes }
         if let mustHave { c.mustHave = mustHave }
+        if let shotOnDay { c.shotOnDay = shotOnDay }
+        if let reference {
+            guard reference.isEmpty || reference.hasPrefix("/") else {
+                throw EditorError.invalid("give the full path to a picture or an empty string", parameter: "reference")
+            }
+            c.reference = reference.isEmpty ? nil : reference
+        }
         try c.validate()
         p.plan[i] = c
     }
@@ -136,6 +166,7 @@ public struct AttachToCard: SignedCommand {
         Parameter("card", .id, "Card id", required: true),
         Parameter("clips", .array(.id), "Timeline clips"),
         Parameter("media", .id, "A media file"),
+        Parameter("take", .id, "Change the range of an existing take instead of attaching new footage. Give from and/or to."),
         Parameter("from", .seconds, "Where the part of the media file starts, in file time; default its start"),
         Parameter("to", .seconds, "Where it ends; default its end"),
         Parameter("suggest", .string, "Only propose it: why it fits"),
@@ -145,13 +176,15 @@ public struct AttachToCard: SignedCommand {
     public var card: EntityID
     public var clips: [EntityID]?
     public var media: EntityID?
+    public var take: EntityID?
     public var from: Time?
     public var to: Time?
     public var suggest: String?
     public var by: String?
     public var idSeed: String?
 
-    public init(card: EntityID, clips: [EntityID]? = nil, media: EntityID? = nil, from: Time? = nil, to: Time? = nil, suggest: String? = nil, by: String? = nil) {
+    public init(card: EntityID, clips: [EntityID]? = nil, media: EntityID? = nil, take: EntityID? = nil, from: Time? = nil, to: Time? = nil, suggest: String? = nil, by: String? = nil) {
+        self.take = take
         (self.card, self.clips, self.media, self.from, self.to, self.suggest, self.by) = (card, clips, media, from, to, suggest, by)
     }
 
@@ -159,7 +192,22 @@ public struct AttachToCard: SignedCommand {
 
     public func apply(to p: inout Project) throws {
         let i = try p.cardIndex(card)
-        guard clips?.isEmpty == false || media != nil else { throw EditorError.invalid("give clips, or media", parameter: "clips") }
+        if let id = self.take {
+            guard clips == nil, media == nil, suggest == nil, from != nil || to != nil else {
+                throw EditorError.invalid("give take with from or to alone to change its range", parameter: "take")
+            }
+            guard let j = p.plan[i].takes.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("take on card \(card)", id) }
+            var t = p.plan[i].takes[j]
+            t.from = from ?? t.from
+            t.to = to ?? t.to
+            let length = try p.asset(t.asset).info.duration
+            guard t.from >= .zero, t.from < t.to, t.to <= length + Time(ticks: 1) else {
+                throw EditorError.invalid("give an in before the out, between 0 and \(length.seconds) s", parameter: "to")
+            }
+            p.plan[i].takes[j] = t
+            return
+        }
+        guard clips?.isEmpty == false || media != nil else { throw EditorError.invalid("give clips, media or take", parameter: "clips") }
         var gen = IDGenerator(seed: idSeed!)
         func take(_ asset: EntityID, _ from: Time, _ to: Time) {
             var takes = p.plan[i].takes

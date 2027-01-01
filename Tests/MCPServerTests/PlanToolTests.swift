@@ -40,6 +40,14 @@ import Testing
         #expect(html.contains("<b>1. Shoes &amp; laces</b>") && html.contains("Morning &lt;run&gt;") && !html.contains("<run>"))
         #expect(html.components(separatedBy: "type=\"checkbox\"").count == 4 && !html.contains("http"))
         await #expect(throws: EditorError.self) { try await call(e, "plan.checklist", ["path": .string(dir.appendingPathComponent("x.pdf").path)]) }
+        _ = try await call(e, "plan.target", ["length": .number(6)])
+        let id = JSONValue.string(p.plan[0].id.raw)
+        _ = try await call(e, "plan.update", ["id": id, "shotOnDay": .bool(true)])
+        _ = try await call(e, "comment.add", ["card": id, "text": .string("Can we shoot this earlier?")])
+        let comparison = try await call(e, "plan.compare")
+        #expect(comparison["target"] == .number(6) && comparison["cards"]?.arrayValue?.first?["shotOnDay"] == .bool(true))
+        #expect(try await call(e, "comment.list")["comments"]?.arrayValue?.last?["card"] == id)
+        #expect(try await call(e, "plan.checklist")["text"]?.stringValue?.contains("[x] 1.") == true)
         try await e.closeProject()
     }
 }
