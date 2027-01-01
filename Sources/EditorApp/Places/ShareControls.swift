@@ -75,8 +75,14 @@ struct ShareProblem: Equatable {
         case .network: self.init("Couldn’t reach the service. Check your network and try again.", reason)
         case .busy: self.init("The service is busy. Try again later.", reason)
         case .permission: self.init("A permission is missing. Reconnect and allow posting.", reason)
-        case .spent, .signIn, .refused, .cancelled: self.init(Self.explanation(reason), "")
+        case .signIn: self.init(Self.postingReason(reason), "")
+        case .spent, .refused, .cancelled: self.init(Self.explanation(reason), "")
         }
+    }
+
+    static func postingReason(_ reason: String) -> String {
+        explanation(reason).replacingOccurrences(of: "ended the sign-in. Connect again", with: "ended the sign-in. Reconnect")
+            .replacingOccurrences(of: "The sign-in ended. Connect again", with: "The sign-in ended. Reconnect")
     }
 
     static func explanation(_ text: String) -> String {
@@ -90,11 +96,12 @@ struct ShareProblem: Equatable {
 
 struct ShareFailure: View {
     let problem: ShareProblem
+    var icon = true
     @State private var showing = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(Color(Theme.wrong))
+            if icon { Image(systemName: "exclamationmark.triangle").foregroundStyle(Color(Theme.wrong)) }
             Text(problem.remedy).fixedSize(horizontal: false, vertical: true)
             if !problem.detail.isEmpty {
                 Button("Details") { showing = true }.soft(.bare)

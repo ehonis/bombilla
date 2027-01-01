@@ -120,6 +120,20 @@ extension MainWindowController {
         let privateVideo = Part(platform: .youtube, file: film)
         check("a private video names its audience", privateVideo.shortAudience == "Only you", privateVideo.shortAudience)
 
+        let path = "/Workspace/New Folder/Spacewalk.mov"
+        let missing = ShareProblem.export("the originals of \(path) are not on this Mac")
+        let color = ShareProblem.export("Color space Rec.2020 is unsupported")
+        let remote = ShareProblem.export("cannot reach the other Mac: not connected")
+        check("export diagnoses ignore file names and color spaces", missing.remedy.contains("originals") && color.remedy == "Export failed." && remote.remedy.contains("other Mac"), "\(missing) \(color) \(remote)")
+        let error = EditorError(.notFound, "no file at \(path)")
+        check("queue errors keep the file’s explanation", ShareProblem.text(for: error) == error.message, ShareProblem.text(for: error))
+        var failed = privateVideo
+        failed.passes = true
+        failed.message = "YouTube ended the sign-in. Connect again"
+        let expired = failed.failure
+        failed.message = "You’ve used today’s allowance. It starts again at midnight Pacific time"
+        check("retryable uploads keep their different remedies", expired.remedy.contains("Reconnect") && failed.failure.remedy.contains("midnight"), "\(expired) \(failed.failure)")
+
         // Each send needs a distinct film. The fake platforms see copies of the
         // sample with a different length of padding in a QuickTime free box.
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -142,13 +156,13 @@ extension MainWindowController {
             let id = try await ask("post.prepare", ["title": .string(event), "platforms": .array([.object(["platform": .string("youtube"), "file": .string(url.path)])])])["id"]?.stringValue ?? ""
             drafts.append(id)
             _ = try await ask("ui.post", ["id": .string(id)])
-            _ = await until { posting.files.first?.path == url.path && posting.draftWords?.page == id }
+            _ = await until { posting.files.first?.path == url.path && posting.words(on: id) != nil }
             let end = PostModel.Edge(page: id, end: true)
             if index == 0 {
                 await posting.add([folder.appendingPathComponent("missing.mov").path])
                 try await Task.sleep(for: .milliseconds(400))
                 // Leave the last line behind the failure row, regardless of font metrics.
-                if let words = posting.draftWords, let scroll = words.enclosingScrollView {
+                if let words = posting.words(on: id), let scroll = words.enclosingScrollView {
                     resize(width: nil, height: window.frame.height + words.bounds.height - scroll.contentSize.height)
                 }
             }

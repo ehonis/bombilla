@@ -106,8 +106,7 @@ extension Part {
         // Saved parts retain the platform’s explanation. Several unrelated
         // failures allow a retry, including a full quota and an expired sign-in.
         guard let message, !message.isEmpty else { return ShareProblem("The upload to \(platform.name) failed.", "") }
-        let reason = ShareProblem.explanation(message)
-        return ShareProblem(reason.replacingOccurrences(of: "Connect again", with: "Reconnect"), "")
+        return ShareProblem(ShareProblem.postingReason(message), "")
     }
 }
 

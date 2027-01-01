@@ -60,7 +60,9 @@ final class ExportModel {
     }
 
     func verify(_ path: String) async throws -> String {
-        let project = given
+        guard let project = given, recent.contains(where: { $0.path == path && $0.project == project }) else {
+            throw EditorError(.conflict, "Choose an export of the open project.")
+        }
         let facts = try await owner.call("export.verify", ["path": .string(path)])
         guard project == given else { throw EditorError(.conflict, "The open project changed. Verify again.") }
         return try ShareExport.answer(facts)
