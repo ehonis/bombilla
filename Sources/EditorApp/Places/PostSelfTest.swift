@@ -105,6 +105,37 @@ extension MainWindowController {
         posting.confirming = nil
         _ = await until { window.attachedSheet == nil }
 
+        // The public post comes last. Measure its own audience, not the count above the queue.
+        var missingAudiences: [String] = []
+        for long in [false, true] {
+            let account = long ? "Lantern Street Films and Photography Collective (@lanternstreet.work)" : "Lantern Street (@lantern.street)"
+            let rows = [Platform.youtube, .youtube, .instagram].enumerated().map { i, platform in
+                var video = file
+                video.path = long && i == 0 ? String(repeating: "Ridge at sunset from the valley ", count: 6) + "final.mp4" : "Ridge.mp4"
+                let part = Part(platform: platform, file: video.path)
+                let post = Post(title: "Post \(i + 1)", caption: "First line\nSecond line\nThird line", parts: [part])
+                return LastSight.Row(post: post, part: part, account: account, file: video, picture: nil)
+            }
+            let queue = LastSight(posts: rows.map(\.post), rows: rows)
+            let expected = rows.map(\.part.audience).sorted()
+            posting.confirming = queue
+            let visible = await until {
+                guard let scroll = posting.words(on: queue.id)?.enclosingScrollView, scroll.window === window.attachedSheet,
+                      posting.inSight.contains(.init(page: queue.id, end: false)) else { return false }
+                let clip = scroll.contentView
+                let labels = scroll.allSubviews.compactMap { view -> String? in
+                    guard let label = view as? NSTextField, expected.contains(label.stringValue), !label.isHiddenOrHasHiddenAncestor else { return nil }
+                    let frame = label.convert(label.bounds, to: clip)
+                    return !frame.isEmpty && clip.bounds.contains(frame) ? label.stringValue : nil
+                }
+                return labels.sorted() == expected
+            }
+            if !visible { missingAudiences.append(long ? "long names" : "short names") }
+            posting.confirming = nil
+            _ = await until { window.attachedSheet == nil }
+        }
+        check("the queue shows all three audiences before scrolling with short and long names", missingAudiences.isEmpty, missingAudiences.joined(separator: ", "))
+
         // The warning after an export, over a draft that is all in sight.
         warnAfterExport(["a face is cut off at 0:03"], film)
         await look()

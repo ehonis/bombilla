@@ -996,7 +996,7 @@ private struct ConfirmView: View {
                     .textSelection(.enabled)
                 }
             }
-            ShareReview(sight: sight, model: model)
+            ShareReview(sight: sight, model: model).frame(height: 340)
             HStack {
                 Spacer()
                 Button("Go back") { model.confirming = nil }.soft().keyboardShortcut(.cancelAction)

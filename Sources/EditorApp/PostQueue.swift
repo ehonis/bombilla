@@ -207,7 +207,7 @@ struct ConfirmAllView: View {
                 Text("Post these \(sight.posts.count)?").font(.system(size: 15, weight: .semibold))
                 HStack(spacing: 12) { ForEach(sums, id: \.text) { Text($0.text).foregroundStyle($0.color) } }
             }
-            ShareReview(sight: sight, model: model)
+            ShareReview(sight: sight, model: model).frame(height: 400)
             HStack {
                 Text("They go up one after the other. Keep Bombilla open until they are through.").quiet(11)
                 Spacer()
@@ -231,6 +231,7 @@ struct ShareReview: View {
     var model: PostModel
 
     var body: some View {
+        let queue = sight.posts.count > 1
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(sight.rows.enumerated()), id: \.offset) { _, row in
@@ -241,10 +242,14 @@ struct ShareReview: View {
                             Text(row.post.title(p)).fontWeight(.semibold)
                             HStack(spacing: 6) {
                                 Text(row.file.kind(p.platform)).fontWeight(.medium)
-                                Text(row.account)
+                                Text(row.account).lineLimit(queue ? 1 : nil)
                             }
                             Text(p.audience).foregroundStyle(p.audienceColor)
-                            Text("\(row.file.name), \(row.file.facts)").quiet(11)
+                                #if DEBUG
+                                // Expose the laid-out label to the window self-test.
+                                .textSelection(.enabled)
+                                #endif
+                            Text("\(row.file.name), \(row.file.facts)").quiet(11).lineLimit(queue ? 2 : nil).truncationMode(.middle)
                             if let l = LastLook.length(caption) { Text(l).font(.system(size: 11)).foregroundStyle(Color(Theme.text)) }
                             Text(caption.isEmpty ? "No caption" : LastLook.shown(caption)).foregroundStyle(Color(caption.isEmpty ? Theme.quiet : Theme.text)).textSelection(.enabled).padding(.top, 4)
                         }
@@ -257,6 +262,5 @@ struct ShareReview: View {
             }
             .edges(of: sight.id, model)
         }
-        .frame(height: 340)
     }
 }
