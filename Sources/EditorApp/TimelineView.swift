@@ -890,9 +890,10 @@ final class TimelineView: NSView {
         }
         NSGraphicsContext.restoreGraphicsState()
 
-        if picked || agent {
+        // An agent's clips keep their name strip; the ring is a moment's (`AgentPresence`).
+        if picked {
             let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: max(0, radius - 1), yRadius: max(0, radius - 1))
-            (picked ? Theme.you : Theme.agent).setStroke()
+            Theme.you.setStroke()
             ring.lineWidth = 2
             ring.stroke()
         }

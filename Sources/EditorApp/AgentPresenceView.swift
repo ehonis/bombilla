@@ -1,0 +1,148 @@
+import AppKit
+
+/// What `AgentPresence` draws over the timeline: the agent's playhead, the
+/// rings of the clips it just touched, and the mark at an edge when its
+/// playhead is out of view. It lies over the visible part of the timeline
+/// and redraws only where something changed, so the timeline under it is
+/// never drawn again for it. It lets every click through, but the mark's.
+@MainActor
+final class AgentPresenceView: NSView {
+    struct Picture: Equatable {
+        struct Ring: Equatable {
+            var rect: NSRect
+            var radius: CGFloat
+            var alpha: CGFloat
+        }
+        /// The agent's playhead across this view, nil when there is none.
+        var head: CGFloat?
+        var alpha: CGFloat = 0
+        /// Where the timeline's top is in this view: it scrolls up and down.
+        var top: CGFloat = 0
+        var ruler: CGFloat = 28
+        var rings: [Ring] = []
+
+        static let none = Picture()
+    }
+
+    enum Side { case left, right }
+
+    var onClick: (() -> Void)?
+    private(set) var picture = Picture.none
+    /// The track names' column: nothing is drawn over it.
+    private let header = TimelineView.headerWidth
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ p: Picture) {
+        guard p != picture else { return }
+        let oldEdge = edgeRect(picture)
+        for r in areas(picture) + areas(p) { setNeedsDisplay(r) }
+        picture = p
+        let edge = edgeRect(p)
+        if edge != oldEdge {
+            removeAllToolTips()
+            if let edge { addToolTip(edge, owner: "Go to where the agent is working" as NSString, userData: nil) }
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    /// Where a picture draws: what has to be drawn again when it changes.
+    private func areas(_ p: Picture) -> [NSRect] {
+        var out = p.rings.map { $0.rect.insetBy(dx: -3, dy: -3) }
+        if let e = edgeRect(p) {
+            out.append(e.insetBy(dx: -2, dy: -2))
+        } else if let x = p.head {
+            out.append(NSRect(x: x.rounded() - 9, y: 0, width: 18, height: bounds.height))
+        }
+        return out
+    }
+
+    /// Which edge the agent's playhead is past, when it is out of view.
+    func side(_ p: Picture) -> Side? {
+        guard let x = p.head, p.alpha > 0 else { return nil }
+        if x < header - 1 { return .left }
+        if x > bounds.maxX + 1 { return .right }
+        return nil
+    }
+
+    /// The mark at that edge, level with the ruler.
+    func edgeRect(_ p: Picture) -> NSRect? {
+        guard let s = side(p) else { return nil }
+        let size = NSSize(width: 22, height: 18), y = max(4, p.top + (p.ruler - size.height) / 2)
+        return NSRect(x: s == .left ? header + 6 : bounds.maxX - size.width - 6, y: y, width: size.width, height: size.height)
+    }
+
+    var edge: Side? { side(picture) }
+
+    override func draw(_ dirty: NSRect) {
+        let p = picture
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSRect(x: header, y: 0, width: max(0, bounds.width - header), height: bounds.height).clip()
+        for r in p.rings {
+            let ring = NSBezierPath(roundedRect: r.rect.insetBy(dx: 1, dy: 1), xRadius: max(0, r.radius - 1), yRadius: max(0, r.radius - 1))
+            ring.lineWidth = 2
+            Theme.agent.withAlphaComponent(r.alpha).setStroke()
+            ring.stroke()
+        }
+        guard let x = p.head?.rounded(), p.alpha > 0 else { return }
+        if let e = edgeRect(p), let s = side(p) { drawEdge(e, s, p.alpha) } else { drawHead(x, p) }
+    }
+
+    /// The agent's playhead: the person's shape in daylight, with a hollow
+    /// head, so where the two meet the person's still shows.
+    private func drawHead(_ x: CGFloat, _ p: Picture) {
+        let a = p.alpha, top = p.top
+        NSColor.black.withAlphaComponent(0.35 * a).setFill()
+        NSRect(x: x - 2, y: top + p.ruler, width: 4, height: max(0, bounds.height - top - p.ruler)).fill()
+        Theme.agent.withAlphaComponent(a).setFill()
+        NSRect(x: x - 1, y: top + 19, width: 2, height: max(0, bounds.height - top - 19)).fill()
+        let l = x - 5.5, r = x + 5.5, t = top + 3.75, side = top + 11, tip = top + 18.5, round: CGFloat = 3
+        let head = NSBezierPath()
+        head.move(to: NSPoint(x: l, y: side))
+        head.line(to: NSPoint(x: l, y: t + round))
+        head.appendArc(from: NSPoint(x: l, y: t), to: NSPoint(x: l + round, y: t), radius: round)
+        head.line(to: NSPoint(x: r - round, y: t))
+        head.appendArc(from: NSPoint(x: r, y: t), to: NSPoint(x: r, y: t + round), radius: round)
+        head.line(to: NSPoint(x: r, y: side))
+        head.line(to: NSPoint(x: x, y: tip))
+        head.close()
+        head.lineWidth = 1.5
+        head.lineJoinStyle = .round
+        head.stroke()
+    }
+
+    /// Out of view: a mark at that edge says which way, and a click goes there.
+    private func drawEdge(_ rect: NSRect, _ s: Side, _ a: CGFloat) {
+        let box = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        Theme.pane.withAlphaComponent(a).setFill()
+        box.fill()
+        Theme.agent.withAlphaComponent(a).setStroke()
+        box.lineWidth = 1
+        box.stroke()
+        guard let c = Theme.symbol(s == .left ? "chevron.left" : "chevron.right", 10, Theme.agent, .bold) else { return }
+        let at = NSRect(x: (rect.midX - c.size.width / 2).rounded(), y: (rect.midY - c.size.height / 2).rounded(), width: c.size.width, height: c.size.height)
+        c.draw(in: at, from: .zero, operation: .sourceOver, fraction: a, respectFlipped: true, hints: nil)
+    }
+
+    // MARK: the mark is the one thing here that takes a click
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let e = edgeRect(picture), picture.alpha > 0.5, let superview else { return nil }
+        return e.insetBy(dx: -4, dy: -4).contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func resetCursorRects() {
+        if let e = edgeRect(picture) { addCursorRect(e, cursor: .pointingHand) }
+    }
+
+    override func mouseDown(with e: NSEvent) { onClick?() }
+}

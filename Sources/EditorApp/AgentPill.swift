@@ -3,12 +3,20 @@ import EditorKit
 
 /// The strip next to the clock while an agent's edits are the latest thing
 /// that happened: who, what, how much, and a button that takes all of it back.
+/// While the run is in flight it is the label of the agent's playhead
+/// (`AgentPresence`): it names the last change, and a click goes there.
 @MainActor
 final class AgentPill: NSView {
     var onUndo: (() -> Void)?
     var onClose: (() -> Void)?
     /// A click on the text: bring the clips into view.
     var onShow: (() -> Void)?
+    /// A click on the text while the run is in flight: true when it went to
+    /// the agent's playhead, so the clips are not looked for as well.
+    var onShowLive: (() -> Bool)?
+    /// The last change of a run in flight, in the words History uses.
+    private(set) var doing: String?
+    private var run: AgentRun?
     private let text = NSButton(title: "", target: nil, action: nil)
     let undo = NSButton(title: "Undo", target: nil, action: nil)
     let close = NSButton(title: "", target: nil, action: nil)
@@ -50,11 +58,33 @@ final class AgentPill: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ run: AgentRun?) {
+        self.run = run
         isHidden = run == nil
         guard let run else { return }
-        text.attributedTitle = NSAttributedString(string: "✦ " + Self.describe(run), attributes: [
+        // The last change is the news: it stands out, the rest of the line stays as it was.
+        let line = NSMutableAttributedString(string: "✦ " + (run.agent ?? "Agent"), attributes: [
             .foregroundColor: Theme.agent, .font: Theme.font(12, .medium)])
+        if let doing {
+            line.append(NSAttributedString(string: "  ·  " + doing, attributes: [.foregroundColor: Theme.agent, .font: Theme.font(12, .semibold)]))
+        }
+        let rest = Self.describe(run).dropFirst((run.agent ?? "Agent").count)
+        line.append(NSAttributedString(string: String(rest), attributes: [.foregroundColor: Theme.agent, .font: Theme.font(12, .medium)]))
+        text.attributedTitle = line
+        text.toolTip = doing == nil ? "Show the clips on the timeline" : "Show where it is working on the timeline"
     }
+
+    /// Names the last change while the run is in flight; nil when it is over.
+    func live(_ doing: String?) {
+        guard doing != self.doing else { return }
+        self.doing = doing
+        show(run)
+    }
+
+    /// The words on it, as a person reads them.
+    var said: String { text.attributedTitle.string }
+
+    /// A click on the words, as a person's (the self-test).
+    func clickWords() { text.performClick(nil) }
 
     static func describe(_ run: AgentRun) -> String {
         var parts = [run.agent ?? "Agent"]

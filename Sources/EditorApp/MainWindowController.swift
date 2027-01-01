@@ -66,6 +66,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// What an agent just did, with a button that takes it back.
     let agentPill = AgentPill()
     private(set) var agentRun: AgentRun?
+    /// Where that agent is working while its run is in flight.
+    private(set) lazy var presence = AgentPresence(owner: self)
     /// The run whose marks were closed by hand.
     private var closedRun: Int?
     let versionTabs = VersionTabs()
@@ -216,6 +218,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func load(_ session: EditorSession) async {
         let (p, rev, run) = await (session.project, session.revision, session.agentRun())
+        let last = await session.history(limit: 1).last
         openSession = session
         let codeMayDiffer = p.media != project?.media || p.versions != project?.versions || !foreignCode.isEmpty
         project = p
@@ -233,6 +236,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         showPlan(p)
         timeline.setProject(p)
         showAgentRun(run?.id == closedRun ? nil : run)
+        presence.saw(p, revision: rev, last: last, run: run?.id == closedRun ? nil : run)
         selectionChanged()
         for p in places { p.update() }
         if historyPopup.isShown { await historyList.reload() }
@@ -255,6 +259,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func showAgentRun(_ run: AgentRun?) {
         agentRun = run
+        if run == nil { presence.finish() }
         timeline.highlight = run?.clips ?? []
         agentPill.show(run)
         topRow.needsLayout = true
