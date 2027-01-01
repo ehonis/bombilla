@@ -23,14 +23,12 @@ extension MainWindowController {
                 let title = try args.string("window")
                 return try MediaTools.imageResult(try await w.value.picture(of: title), time: nil, path: path)
             },
-            Tool("ui.select", .manage, "Select clips on the timeline, as the owner would by clicking. An empty list clears, and when nothing is selected it clears the in and out marks. The color and effects panels then act on them.", [
+            Tool("ui.select", .manage, "Select clips on the timeline, as the owner would by clicking. An empty list clears. The color and effects panels then act on them.", [
                 Parameter("ids", .array(.id), "Clip ids", required: true),
             ]) { _, args in
                 let ids = (try args.strings("ids") ?? []).map { EntityID($0) }
                 return await MainActor.run {
                     let t = w.value.timeline
-                    // Escape: the selection first, then the marks.
-                    if ids.isEmpty, t.selection.isEmpty { t.markedRange = nil }
                     t.select(ids)
                     return w.value.uiState()
                 }
@@ -57,15 +55,7 @@ extension MainWindowController {
                 Parameter("end", .seconds, "Range end; default the marked range"),
             ]) { _, args in
                 let given = (try args.time("start"), try args.time("end"))
-                return try await MainActor.run {
-                    let tl = w.value.timeline
-                    guard let s = given.0 ?? tl.markedRange?.start, let e = given.1 ?? tl.markedRange?.end, e > s else {
-                        throw EditorError.invalid("no range is marked: press I and O, or give start and end")
-                    }
-                    tl.markedRange = nil
-                    Task { await w.value.runTool("timeline.deleteRange", .object(["start": .number(s.seconds), "end": .number(e.seconds), "allTracks": .bool(true)])) }
-                    return .object(["start": .number(s.seconds), "end": .number(e.seconds)])
-                }
+                return try await w.value.deleteRange(given.0, given.1)
             },
             Tool("ui.loop", .manage, "Turn repeating on or off, as the loop button does: the marked range, else the selected clips, else the whole timeline. player.loop repeats any stretch.") { _, _ in
                 await MainActor.run {
@@ -983,6 +973,7 @@ extension MainWindowController {
             try await testPastes(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testFine(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testLeaving(asset: EntityID(asset)) { check($0, $1, $2) }
+            try await testHeld(asset: EntityID(asset)) { check($0, $1, $2) }
 
             // The skill's own picker page, when the setting names it: a color
             // set in the page and its save button (by id) set the accent, and

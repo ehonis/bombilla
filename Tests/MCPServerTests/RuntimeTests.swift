@@ -70,6 +70,20 @@ import Testing
         #expect(places(KeymapStore(settings: settings).current) == 0)
     }
 
+    /// The same for the marks; a key that does something else already keeps it.
+    @Test func keysFromBeforeTheMarksGetThemOnce() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-k-\(UUID().uuidString)")
+        let settings = try UserSettingsStore(directory: dir)
+        func marks(_ k: Keymap) -> [String] { k.bindings.filter { $0.tool == "ui.mark" }.map(\.key) }
+        try Data(#"{"name":"mine","knowsPlaces":true,"bindings":[{"key":"o","tool":"player.toggle"}]}"#.utf8).write(to: dir.appendingPathComponent("keymap.json"))
+        let store = KeymapStore(settings: settings)
+        #expect(marks(store.current) == ["i", "alt+x"] && store.current.bindings.count == 3)
+        var k = store.current
+        k.bindings.removeAll { $0.tool == "ui.mark" }
+        try store.save(k)
+        #expect(marks(KeymapStore(settings: settings).current).isEmpty)
+    }
+
     @Test func allToolNamesAreValidForMCPAndUnique() throws {
         let names = try runtime().tools.map { MCPHandler.mcpName($0.name) }
         #expect(Set(names).count == names.count)

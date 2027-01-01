@@ -28,7 +28,7 @@ public struct SlideClips: EditorCommand {
                 var n = c
                 if held.contains(c.id) {
                     n.start = c.start + by
-                    guard n.start >= .zero else { throw EditorError.invalid("clip \(c.id) would start before 0 s", parameter: "by") }
+                    guard n.start >= .zero else { throw EditorError.invalid("\(Landing.name(c, in: p)) would start before 0 s", parameter: "by") }
                 } else {
                     // The end first when it grows, so the clip never runs out on the way.
                     let end = i + 1 < old.count && held.contains(old[i + 1].id) && old[i + 1].start == c.end
@@ -41,7 +41,8 @@ public struct SlideClips: EditorCommand {
             }
             let now = q.tracks[ti].clips
             for (a, b) in zip(now, now.dropFirst()) where a.end > b.start {
-                throw EditorError(.conflict, "clip \(held.contains(a.id) ? a.id : b.id) would run into clip \(held.contains(a.id) ? b.id : a.id)")
+                let (mover, other) = held.contains(a.id) ? (a, b) : (b, a)
+                throw EditorError(.conflict, "\(Landing.name(mover, in: p)) would run into \(Landing.name(other, in: p))")
             }
         }
         p = q

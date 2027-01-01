@@ -20,12 +20,29 @@ extension TimelineView {
     /// Sets one mark or both. One alone reaches to the end of the film, or from its start.
     func mark(in a: Time?, out b: Time?) throws {
         guard let p = project else { throw EditorError.invalid("Open or create a project first") }
-        let rate = p.settings.frameRate
-        var from = (a ?? markedRange?.start ?? .zero).snapped(to: rate), to = (b ?? markedRange?.end ?? p.duration).snapped(to: rate)
-        if from >= to, b == nil { to = p.duration }
+        let end = p.duration
+        guard end > .zero else { throw EditorError.invalid("There is nothing to mark yet: the film is empty") }
+        if let a, let b, a >= b { throw EditorError.invalid("in must be before out") }
+        func inFilm(_ t: Time) -> Time { Time.max(.zero, Time.min(t, end)).snapped(to: p.settings.frameRate) }
+        var from = inFilm(a ?? markedRange?.start ?? .zero), to = Time.min(inFilm(b ?? markedRange?.end ?? end), end)
+        if from >= to, b == nil { to = end }
         if from >= to, a == nil { from = .zero }
-        guard from < to else { throw EditorError.invalid(a != nil && b != nil ? "in must be before out" : a != nil ? "The film ends here, so there is nothing to mark" : "The film starts here, so there is nothing to mark") }
+        guard from < to else { throw EditorError.invalid(from >= end ? "The film ends here, so there is nothing to mark" : to <= .zero ? "The film starts here, so there is nothing to mark" : "in and out are in the same frame") }
         markedRange = (from, to)
+    }
+
+    /// Both ends are in view, so the person sees all that a key does to it.
+    func sees(_ m: (start: Time, end: Time)) -> Bool {
+        window != nil && x(m.start) >= visibleRect.minX + header - 0.5 && x(m.end) <= visibleRect.maxX + 0.5
+    }
+
+    /// Scrolls to the range, and out when it is longer than the view.
+    func bring(_ m: (start: Time, end: Time)) {
+        guard let sv = scrollView else { return }
+        let room = sv.contentSize.width - header - 60, wide = CGFloat((m.end - m.start).seconds) * pps
+        if wide > room { zoom(by: room / wide) }
+        sv.contentView.scroll(to: NSPoint(x: max(0, x(m.start) - header - 30), y: sv.contentView.bounds.origin.y))
+        sv.reflectScrolledClipView(sv.contentView)
     }
 
     /// The tabs at the top of the ruler that move a mark. They lie inside the

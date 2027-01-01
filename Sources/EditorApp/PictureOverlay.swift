@@ -28,6 +28,8 @@ final class PictureOverlay: NSView {
     private(set) var clip: Clip?
     private var movable = false
     private(set) var outlines: [Outline] = []
+    /// Something else is in place of the picture, so there is nothing to outline.
+    var covered = false { didSet { if covered != oldValue { update() } } }
     /// The cover last touched: Delete removes it.
     var picked: EntityID? { didSet { if picked != oldValue { needsDisplay = true } } }
 
@@ -59,7 +61,7 @@ final class PictureOverlay: NSView {
         outlines = []
         clip = nil
         defer { if had || !outlines.isEmpty { needsDisplay = true } }
-        guard let p, let owner, !owner.runtime.player.isPlaying, let id = owner.lastPanelTarget.first, let (ti, ci) = try? p.locate(clip: id) else { return }
+        guard !covered, let p, let owner, !owner.runtime.player.isPlaying, let id = owner.lastPanelTarget.first, let (ti, ci) = try? p.locate(clip: id) else { return }
         let c = p.tracks[ti].clips[ci]
         guard p.tracks[ti].kind != .audio, !p.tracks[ti].hidden, t >= c.start, t < c.end, let place = place(c, p, at: t) else { return }
         clip = c
@@ -149,7 +151,7 @@ final class PictureOverlay: NSView {
     /// Black bars and a playing picture leave the mouse alone.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let v = convert(point, from: superview)
-        return drag != nil || part(at: v) != nil || clip(under: v) != nil ? self : nil
+        return drag != nil || !covered && (part(at: v) != nil || clip(under: v) != nil) ? self : nil
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

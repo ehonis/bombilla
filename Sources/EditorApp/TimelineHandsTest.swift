@@ -237,6 +237,8 @@ extension MainWindowController {
         if wants("hands") { try await testHands(asset: asset, check) }
         if wants("blade") { try await testBlade(asset: asset, check) }
         if wants("pastes") { try await testPastes(asset: asset, check) }
+        if wants("fine") { try await testFine(asset: asset, check) }
+        if wants("held") { try await testHeld(asset: asset, check) }
         if wants("leaving") { try await testLeaving(asset: asset, check) }
         return .object(["checks": .array(out)])
     }
@@ -245,11 +247,11 @@ extension MainWindowController {
     func handTool() -> Tool {
         let w = AppBox(value: self)
         return Tool("ui.handTest", .manage, "Move and press the mouse on the timeline like a person, to look at a gesture half way with ui.screenshot. The place is a time on a track, or a part of a clip. `check` runs this part of ui.selfTest alone, on the open project: it empties its timeline first.", [
-            Parameter("do", .oneOf(["move", "down", "drag", "up", "cancel", "leave", "check"]), "One event"),
+            Parameter("do", .oneOf(["move", "down", "drag", "up", "cancel", "leave", "state", "check"]), "One event; state only looks"),
             Parameter("asset", .string, "A video with sound of 20 s or more, for check"), 
             Parameter("time", .number, "Seconds"), Parameter("track", .string, "A track"),
             Parameter("height", .number, "0 the top of the track, 1 its bottom, beyond that outside it; default 0.5"),
-            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "name", "line", "markIn", "markOut", "lane", "hands", "blade", "pastes", "leaving"]), "For check, which checks. Else a handle of the clip, the track's name or the line under it, a mark, or the lane of markers"),
+            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "name", "line", "markIn", "markOut", "lane", "hands", "blade", "pastes", "fine", "held", "leaving"]), "For check, which checks. Else a handle of the clip, the track's name or the line under it, a mark, or the lane of markers"),
             Parameter("dx", .number, "Points from there"), Parameter("dy", .number, "Points from there"),
             Parameter("keys", .array(.string), "Held keys: cmd, alt, ctrl, shift"),
         ]) { _, args in
@@ -282,10 +284,11 @@ extension MainWindowController {
                 case "drag": me.held?.go(p, flags)
                 case "up": me.held?.letGo(); me.held = nil
                 case "cancel": me.held?.cancel(); me.held = nil
+                case "state": break
                 case "leave": t.mouseExited(with: me.mouse(.mouseMoved, p))
                 default: t.mouseMoved(with: me.mouse(.mouseMoved, p, flags))
                 }
-                return .object(["says": .string([t.plan?.label, t.plan?.note, t.plan?.cost].compactMap { $0 }.joined(separator: "  ")), "box": .array((t.boxed ?? []).sorted().map { .string($0.raw) }), "blade": t.aim.map { .number($0.time.seconds) } ?? .null, "pair": me.playerView.pair.says.map { .array($0.map { .string($0) }) } ?? .null])
+                return .object(["says": .string([t.plan?.label, t.plan?.note, t.plan?.cost].compactMap { $0 }.joined(separator: "  ")), "box": .array((t.boxed ?? []).sorted().map { .string($0.raw) }), "blade": t.aim.map { .number($0.time.seconds) } ?? .null, "message": .string(me.message?.0 ?? ""), "pair": me.playerView.pair.says.map { .array($0.map { .string($0) }) } ?? .null])
             }
         }
     }

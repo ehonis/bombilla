@@ -397,7 +397,7 @@ extension MainWindowController {
     }
 
     /// How far two pictures are apart, 0 to 255, looked at small.
-    private static func difference(_ a: CGImage?, _ b: CGImage?) -> Double {
+    static func difference(_ a: CGImage?, _ b: CGImage?) -> Double {
         func small(_ i: CGImage?) -> [UInt8] {
             var out = [UInt8](repeating: 0, count: 48 * 48 * 4)
             guard let i, let c = CGContext(data: &out, width: 48, height: 48, bitsPerComponent: 8, bytesPerRow: 48 * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }

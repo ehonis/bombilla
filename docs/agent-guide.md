@@ -440,9 +440,11 @@ in one batch take about a quarter of a second.
   the one after shorter, or the other way round, and nothing else moves. `clip_slip`
   keeps the place and shows another part of the file.
 - `track_set` with `solo` silences every track that is not soloed, in playback and
-  in exports; an export then says so in its warnings. Mute wins over solo.
+  in exports; an export then says in its warnings what can be heard. Mute wins over
+  solo.
 - `ui_mark` sets the person's in and out marks (`ui_state` has them as
-  `markedRange`), and `ui_nudge` does what their , and . do.
+  `markedRange`), and `ui_nudge` does what their , and . do. The marks go when
+  another version or project is opened; `ui_select` with no ids leaves them.
 - What happens when the person drops a clip is their setting: `ui_landing`
   (`makeRoom` or `overwrite`) and `ui_snap`, saved as `timeline.landing` and
   `timeline.snapping`. It changes nothing about your own edits.

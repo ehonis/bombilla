@@ -36,10 +36,13 @@ final class TimelineView: NSView {
                     self?.setNeedsDisplay(self?.visibleRect ?? .zero)
                     self?.owner?.planStrip.needsDisplay = true
                     self?.hoverAgain()
+                    self?.placeTips()
                 }
             }
         }
     }
+    /// What the names' buttons say when the mouse rests on them, and where.
+    var tips: [(rect: NSRect, says: String, tag: NSView.ToolTipTag)] = []
     private var scrollObserver: NSObjectProtocol?
 
     private(set) var project: Project?
@@ -101,9 +104,27 @@ final class TimelineView: NSView {
     private(set) var rows: [Row] = []
 
     /// The time between the in and out marks (I, O, or ⌥-dragging on the
-    /// ruler). It stays until it is cleared; Delete with nothing selected
-    /// removes it from every track (timeline.deleteRange).
-    var markedRange: (start: Time, end: Time)? { didSet { needsDisplay = true } }
+    /// ruler), as much of it as the film still has. It stays until it is cleared
+    /// or another film or version is shown; Delete with nothing selected and the
+    /// range in view removes it from every track (timeline.deleteRange).
+    var markedRange: (start: Time, end: Time)? {
+        get {
+            guard let m = marked, let end = project?.duration else { return nil }
+            let a = Time.max(.zero, m.start), b = Time.min(m.end, end)
+            return a < b ? (a, b) : nil
+        }
+        set { marked = newValue; needsDisplay = true }
+    }
+    private var marked: (start: Time, end: Time)?
+
+    /// They were places in a film that is not shown any more.
+    func forgetMarks() {
+        (markedRange, markedBefore) = (nil, nil)
+        switch drag {
+        case .mark, .markEdge: dropDrag()
+        default: break
+        }
+    }
 
     /// The stretch playback repeats: a green bar on the ruler.
     var loop: TimeRange? { didSet { if loop != oldValue { needsDisplay = true } } }
@@ -117,6 +138,8 @@ final class TimelineView: NSView {
             guard playing != oldValue else { return }
             films.playing = playing
             setNeedsDisplay(stripRect(for: playhead))
+            // Stopped with an edge or a clip in the hand: its picture comes back.
+            if !playing, dragStarted, drag?.framed != nil { updatePlan() }
         }
     }
 
@@ -147,6 +170,14 @@ final class TimelineView: NSView {
         var clip: EntityID? {
             switch self {
             case .move(let c, _), .volume(let c), .slip(let c), .slide(let c): c
+            default: nil
+            }
+        }
+
+        /// The clip whose frames are shown in place of the picture.
+        var framed: EntityID? {
+            switch self {
+            case .trim(let c, _, _), .slip(let c), .slide(let c): c
             default: nil
             }
         }
@@ -277,6 +308,7 @@ final class TimelineView: NSView {
     func setProject(_ p: Project?) {
         // Another project: what was let go over the last one is not shown here.
         if p?.id != project?.id, !isCarrying { plan = nil }
+        if p == nil { forgetMarks() }
         project = p
         if let p {
             let ids = Set(p.tracks.flatMap { $0.clips.map(\.id) })
@@ -390,6 +422,7 @@ final class TimelineView: NSView {
             for r in rows { if let was = before.first(where: { $0.track.id == r.track.id }), was.y != r.y { rowGlide.start(r.track.id, away: was.y - r.y + rowGlide.offset(r.track.id, now), now) } }
         }
         resize()
+        placeTips()
     }
 
     /// The row where it is seen at `now`: tracks move over for a new one.
@@ -627,6 +660,10 @@ final class TimelineView: NSView {
             dragStarted = true
             // Sideways it is the clip that is taken, not its volume.
             if case .volume(let id) = drag, abs(dragPoint.x - downPoint.x) > abs(dragPoint.y - downPoint.y), let c = clip(id) { drag = .move(clip: id, grab: downPoint.x - x(c.start)) }
+            // What changes is looked at with the film standing. Played on with the clip in the hand, it runs.
+            if let p = project, let id = drag?.framed, let (t, _) = try? p.locate(clip: id), p.tracks[t].kind != .audio, owner?.runtime.player.isPlaying == true {
+                owner?.runtime.player.pause()
+            }
         }
         switch drag {
         case .scrub: scrub(to: dragPoint.x)
@@ -673,6 +710,7 @@ final class TimelineView: NSView {
         case .move, .trim, .marker, .box, .volume, .fade, .slip, .slide, .track: break
         }
         dropDrag()
+        owner?.dropPair()
         return true
     }
 
@@ -684,6 +722,7 @@ final class TimelineView: NSView {
             if dragStarted { _ = cancelDrag() } else { dropDrag() }
         }
         cancelDrop()
+        owner?.dropPair()
         lookedAway()
         NSCursor.arrow.set()
     }
@@ -1149,16 +1188,12 @@ final class TimelineView: NSView {
         if p.x < visibleRect.minX + header, let r = row(atY: p.y) {
             let t = r.track
             item("Rename…", #selector(menuRenameTrack(_:)), t.id.raw)
-            item(t.locked ? "Unlock" : "Lock", #selector(menuToggleTrack(_:)), "\(t.id.raw)|locked")
-            if t.kind != .overlay {
-                item(t.muted ? "Unmute" : "Mute", #selector(menuToggleTrack(_:)), "\(t.id.raw)|muted")
-                item(t.solo ? "Stop Solo" : "Solo", #selector(menuToggleTrack(_:)), "\(t.id.raw)|solo")
-            }
-            if t.kind != .audio { item(t.hidden ? "Show" : "Hide", #selector(menuToggleTrack(_:)), "\(t.id.raw)|hidden") }
+            for f in Self.flags(t) { item(Self.word(f, t), #selector(menuToggleTrack(_:)), "\(t.id.raw)|\(f.rawValue)") }
             m.addItem(.separator())
             if t.kind != .main {
-                item("Move Up", #selector(menuMoveTrack(_:)), "\(t.id.raw)|up")
-                item("Move Down", #selector(menuMoveTrack(_:)), "\(t.id.raw)|down")
+                for (name, up) in [("Move Up", true), ("Move Down", false)] where project?.trackIndex(t.id, up: up) != nil {
+                    item(name, #selector(menuMoveTrack(_:)), "\(t.id.raw)|\(up ? "up" : "down")")
+                }
             }
             item("Add Overlay Track", #selector(menuAddTrack(_:)), "overlay")
             item("Add Audio Track", #selector(menuAddTrack(_:)), "audio")
@@ -1250,13 +1285,7 @@ final class TimelineView: NSView {
         toggle(flag, of: t)
     }
     @objc private func menuMoveTrack(_ i: NSMenuItem) {
-        guard let (id, dir) = split(i.representedObject), let p = project, let idx = p.tracks.firstIndex(where: { $0.id == id }) else { return }
-        // Pictures stack bottom to top (higher index draws on top, shown higher);
-        // sound tracks are listed in index order downwards.
-        let visualUp = dir == "up"
-        let delta = p.tracks[idx].kind == .audio ? (visualUp ? -1 : 1) : (visualUp ? 1 : -1)
-        let to = max(0, min(p.tracks.count - 1, idx + delta))
-        guard to != idx else { return }
+        guard let (id, dir) = split(i.representedObject), let to = project?.trackIndex(id, up: dir == "up") else { return }
         Task { await owner?.runTool("track.reorder", .object(["id": .string(id.raw), "index": .number(Double(to))])) }
     }
     @objc private func menuAddTrack(_ i: NSMenuItem) {

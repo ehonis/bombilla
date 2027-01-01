@@ -64,9 +64,11 @@ public enum HandEdit {
 
     /// Moving clips by whole frames (`,` and `.`). On the main track a clip
     /// that touches another has no free space to go to, so it slides between
-    /// them; everything else moves by itself. Empty when the first cannot.
+    /// them; everything else moves by itself. Empty, with the reason, when one cannot go.
     public static func nudge(_ ids: Set<EntityID>, frames: Int, in p: Project) throws -> (commands: [any EditorCommand], why: String?) {
-        let by = Time(ticks: p.settings.frameRate.frameDuration.ticks * Int64(frames))
+        let by = try NudgeClips.distance(frames, in: p)
+        for id in ids { _ = try p.locate(clip: id) }
+        if let t = p.tracks.first(where: { t in t.locked && t.clips.contains { ids.contains($0.id) } }) { return ([], "\(t.name) is locked") }
         var sliding = Set<EntityID>()
         if let t = p.tracks.first(where: { $0.kind == .main }) {
             let touches = zip(t.clips, t.clips.dropFirst()).contains { a, b in a.end == b.start && ids.contains(a.id) != ids.contains(b.id) }
@@ -79,6 +81,14 @@ public enum HandEdit {
             guard s.by == by else { return ([], s.why) }
             out.insert(SlideClips(ids: sliding.sorted(), by: by), at: 0)
         }
+        // The commands know their limits: whether they can is asked of them.
+        do {
+            var q = p
+            for var c in out {
+                try c.prepare(in: q)
+                try c.apply(to: &q)
+            }
+        } catch let e as EditorError { return ([], e.message) }
         return (out, nil)
     }
 
@@ -94,6 +104,10 @@ public enum HandEdit {
     public static func slip(_ id: EntityID, by wanted: Time, in p: Project) throws -> (shift: Shift, source: Time) {
         let (t, k) = try p.locate(clip: id), c = p.tracks[t].clips[k], a = try p.asset(c.asset)
         guard !a.isImage else { return (Shift(by: .zero, why: "A still picture is the same everywhere"), .zero) }
+        // One frame of the file, held for longer.
+        if let rate = a.info.video?.frameRate, rate > 0, c.speed < 1, c.sourceDuration.seconds * rate < 1.01 {
+            return (Shift(by: .zero, why: "A frozen frame is the same everywhere"), .zero)
+        }
         let delta = wanted.snapped(to: p.settings.frameRate), room = try p.room(c)
         let by = Time.max(.zero - Time.max(.zero, room.end), Time.min(delta, Time.max(.zero, room.start)))
         // `room` allows a tick too much.

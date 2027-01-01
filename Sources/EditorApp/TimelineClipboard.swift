@@ -97,6 +97,9 @@ extension MainWindowController {
         case "timeline.split" where args?["tracks"] == .string("$selectedTracks"): own = "ui.split"
         case "clip.copyTo" where args?["ids"] == .string("$copied"): own = "ui.paste"
         case "clip.duplicate" where args?["ids"] == .string("$selection"): own = "ui.duplicate"
+        case "ui.deleteRange" where args == nil:
+            cutMarked()
+            return true
         case "ui.tool":
             if let e = NSApp.currentEvent, e.type == .keyDown {
                 // Held down it repeats, also after Escape put the blade away.

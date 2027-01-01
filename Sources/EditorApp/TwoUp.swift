@@ -4,30 +4,54 @@ import EditorCore
 import MediaEngine
 
 /// Two frames side by side in place of the picture while a clip is slipped or
-/// slid or a cut is moved: the two that change. Each comes from a composition
-/// of its clip alone, as long as its file (`soloClip`), which is kept for the
-/// whole drag, so nothing is built while the mouse moves.
+/// slid or a cut is moved: the two that change. On the main track each comes
+/// from a composition of its clip alone, as long as its file (`soloClip`), which
+/// is kept for the whole drag, so nothing is built while the mouse moves. What
+/// lies over other pictures is nothing by itself: there they are frames of the
+/// film with the change in it.
+///
+/// It is up from the first move until the clip is let go, and the one place that
+/// puts it there. Any other picture, and the film when it runs, takes it away.
 @MainActor
 final class TwoUp {
     /// A frame of a clip, counted from where the clip starts now; no clip is
     /// the empty side of a cut.
     struct Side {
         var clip: Clip?
+        /// The film instead, with the change; `at` is a time of it then.
+        var film: Project?
         var at: Time = .zero
         var title: String
         var note = ""
+    }
+
+    /// As much of the film as is seen at these times, without its sound, so that it is
+    /// put together while the mouse moves. The track that is worked on shows, hidden or not.
+    static func film(_ p: Project, at times: [Time], track: EntityID) -> Project {
+        let near = Time(seconds: 2)   // clips that go over into one another
+        var p = p
+        p.tracks = p.tracks.filter { $0.kind != .audio }.map { t in
+            var t = t
+            if t.id == track { t.hidden = false }
+            t.clips = t.hidden ? [] : t.clips.filter { c in times.contains { c.start <= $0 + near && $0 <= c.end + near } }
+            return t
+        }
+        return p
     }
 
     private unowned let owner: MainWindowController
     private var wanted: (Side, Side)?
     private var task: Task<Void, Never>?
     private var solos: [EntityID: (source: Time, solo: MainWindowController.Solo)] = [:]
+    private var film: (of: Project, built: BuiltComposition)?
 
     init(_ owner: MainWindowController) { self.owner = owner }
 
     /// Shows these two; the newest pair wins and one is made at a time.
     func show(_ left: Side, _ right: Side) {
-        if owner.runtime.player.isPlaying { owner.runtime.player.pause() }
+        // Started with the clip in the hand, the film goes on; the pair is back when it stops.
+        guard !owner.runtime.player.isPlaying else { return }
+        owner.previewBegins(.pair)
         wanted = (left, right)
         guard task == nil else { return }
         task = Task { [weak self] in
@@ -46,11 +70,20 @@ final class TwoUp {
     func stop() {
         wanted = nil
         task?.cancel()
-        task = nil
+        (task, film) = (nil, nil)
         solos = [:]
     }
 
     private func frame(_ s: Side) async -> CGImage? {
+        let width = max(240, min(Int(owner.playerView.bounds.width * (owner.window?.backingScaleFactor ?? 2) / 2), 960))
+        if let p = s.film {
+            if film?.of != p {
+                guard let built = try? await owner.runtime.media.composition(for: p, preview: owner.runtime.player.previewMode), !Task.isCancelled else { return nil }
+                film = (p, built)
+            }
+            guard let b = film?.built else { return nil }
+            return try? await FrameCapture.timelineFrame(b, at: Time.max(.zero, Time.min(s.at, b.duration - b.frameRate.frameDuration)), maxWidth: width)
+        }
         guard let c = s.clip else { return nil }
         if solos[c.id]?.source != c.sourceStart {
             guard let solo = await owner.soloClip(c), !Task.isCancelled else { return nil }
@@ -58,8 +91,7 @@ final class TwoUp {
         }
         guard let e = solos[c.id]?.solo else { return nil }
         let t = Time.min(Time.max(.zero, e.lead + s.at), e.built.duration - e.built.frameRate.frameDuration)
-        let width = Int(owner.playerView.bounds.width * (owner.window?.backingScaleFactor ?? 2) / 2)
-        return try? await FrameCapture.timelineFrame(e.built, at: t, maxWidth: max(240, min(width, 960)))
+        return try? await FrameCapture.timelineFrame(e.built, at: t, maxWidth: width)
     }
 }
 
@@ -96,6 +128,7 @@ final class PairView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// What is written under the two frames, for the self-test; nil when they are not shown.
+    var shown: [CGImage?] { pictures.map { $0.contents.map { $0 as! CGImage } } }
     var says: [String]? { isHidden ? nil : words.map(\.stringValue) }
 
     func show(_ sides: [(image: CGImage?, side: TwoUp.Side)]) {
@@ -105,9 +138,11 @@ final class PairView: NSView {
             pictures[i].contents = s.image
             let text = NSMutableAttributedString(string: s.side.title, attributes: [.foregroundColor: Theme.text, .font: Theme.font(12, .medium)])
             if !s.side.note.isEmpty { text.append(NSAttributedString(string: "  " + s.side.note, attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(12)])) }
+            // The field's own alignment does not reach a text that brings its look along.
+            let line = NSMutableParagraphStyle()
+            (line.alignment, line.lineBreakMode) = (.center, .byTruncatingMiddle)
+            text.addAttribute(.paragraphStyle, value: line, range: NSRange(location: 0, length: text.length))
             words[i].attributedStringValue = text
-            words[i].alignment = .center
-            words[i].lineBreakMode = .byTruncatingMiddle
         }
         isHidden = false
         CATransaction.commit()

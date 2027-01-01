@@ -48,9 +48,11 @@ extension TimelineView {
         let left = t.left.map { String(format: "%.2f s of footage left", $0.seconds) }
         if t.mode == .roll {
             let (a, b) = edge == .end ? (c, clips[ci + 1]) : (clips[ci - 1], c)
+            // Nowhere yet, what is left is that of the clip in the hand.
+            let whose = t.by == .zero ? c : t.by < .zero ? b : a
             out.label = "Cut " + Self.amount(t.by, rate)
-            out.note = t.why ?? left.map { "\(name(t.by < .zero ? b : a, p)) has \($0)" } ?? ""
-            showCut(a, b, by: t.by, p)
+            out.note = t.why ?? left.map { "\(name(whose, p)) has \($0)" } ?? ""
+            showCut(a, b, by: t.by, p, in: out.project, track: p.tracks[ti])
         } else {
             out.label = Self.amount(longer, rate)
             out.note = [String(format: "%.2f s long", (c.duration + longer).seconds), t.why ?? left].compactMap { $0 }.joined(separator: "  ")
@@ -59,10 +61,19 @@ extension TimelineView {
         return out
     }
 
-    /// Both sides of a cut that is `by` later, each clip read on from what it shows now.
-    private func showCut(_ a: Clip?, _ b: Clip?, by: Time, _ p: Project) {
-        guard [a, b].contains(where: { $0.flatMap { try? p.asset($0.asset) }?.info.video != nil }) else { return }
+    /// Two frames of the film with the change in it, for what lies over other
+    /// pictures: a title says nothing on black.
+    private func showFilm(_ q: Project, _ track: Track, _ left: (at: Time, title: String, note: String), _ right: (at: Time, title: String, note: String)) {
+        let film = TwoUp.film(q, at: [left.at, right.at], track: track.id)
+        owner?.twoUp.show(.init(film: film, at: left.at, title: left.title, note: left.note), .init(film: film, at: right.at, title: right.title, note: right.note))
+    }
+
+    /// Both sides of a cut that is `by` later, each clip read on from what it
+    /// shows now; `q` is the film with that done.
+    private func showCut(_ a: Clip?, _ b: Clip?, by: Time, _ p: Project, in q: Project, track: Track) {
         let frame = p.settings.frameRate.frameDuration
+        if track.kind == .overlay, let a, let b { return showFilm(q, track, (a.end + by - frame, name(a, p), "last frame"), (b.start + by, name(b, p), "first frame")) }
+        guard [a, b].contains(where: { $0.flatMap { try? p.asset($0.asset) }?.info.video != nil }) else { return }
         owner?.twoUp.show(.init(clip: a, at: (a?.duration ?? .zero) + by - frame, title: a.map { name($0, p) } ?? "Nothing before it", note: a == nil ? "" : "last frame"),
                           .init(clip: b, at: by, title: b.map { name($0, p) } ?? "Nothing after it", note: b == nil ? "" : "first frame"))
     }
@@ -80,7 +91,9 @@ extension TimelineView {
         out.label = "Slip " + Self.amount(s.shift.by, rate)
         let from = c.sourceStart + (out.commands.isEmpty ? .zero : s.source), to = from + c.sourceDuration
         out.note = s.shift.why ?? "from \(MainWindowController.format(from)) in the file"
-        if p.tracks[t].kind != .audio {
+        if p.tracks[t].kind == .overlay {
+            showFilm(out.project, p.tracks[t], (c.start, "First frame", MainWindowController.format(from)), (c.end - rate.frameDuration, "Last frame", MainWindowController.format(to)))
+        } else if p.tracks[t].kind == .main {
             owner?.twoUp.show(.init(clip: c, at: .zero - s.shift.by, title: "First frame", note: MainWindowController.format(from)),
                               .init(clip: c, at: c.duration - s.shift.by - rate.frameDuration, title: "Last frame", note: MainWindowController.format(to)))
         }
@@ -108,7 +121,12 @@ extension TimelineView {
         if s.why == nil { out.snappedTo = caught }
         out.label = "Slide " + Self.amount(s.by, rate)
         out.note = s.why ?? "to \(MainWindowController.format(c.start + s.by))"
-        if p.tracks[t].kind != .audio { showCut(before, after, by: s.by, p) }
+        if p.tracks[t].kind == .overlay {
+            // Where nothing touches it, its own first and last frame on what is under them now.
+            let (first, last) = (clips[a], clips[b]), frame = rate.frameDuration
+            showFilm(out.project, p.tracks[t], before.map { ($0.end + s.by - frame, name($0, p), "last frame") } ?? (first.start + s.by, name(first, p), "first frame"),
+                     after.map { ($0.start + s.by, name($0, p), "first frame") } ?? (last.end + s.by - frame, name(last, p), "last frame"))
+        } else if p.tracks[t].kind == .main { showCut(before, after, by: s.by, p, in: out.project, track: p.tracks[t]) }
         return out
     }
 }

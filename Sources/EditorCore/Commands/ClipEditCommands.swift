@@ -72,24 +72,35 @@ public struct NudgeClips: EditorCommand {
         p = p2
     }
 
-    private func nudge(_ p: inout Project) throws {
+    /// How far that many frames are, if a clip can be that far at all.
+    static func distance(_ frames: Int, in p: Project) throws -> Time {
         let (byTicks, overflow) = p.settings.frameRate.frameDuration.ticks.multipliedReportingOverflow(by: Int64(frames))
         guard !overflow, Double(abs(byTicks)) <= Time.maxSeconds * Double(Time.ticksPerSecond) else {
             throw EditorError.invalid("frames is too large; a nudge moves clips by whole frames, for example 1 or -10", parameter: "frames")
         }
-        let by = Time(ticks: byTicks)
-        let moving = Set(ids)
+        return Time(ticks: byTicks)
+    }
+
+    private func short(_ t: Time) -> Double { (t.seconds * 100).rounded() / 100 }
+
+    private func nudge(_ p: inout Project) throws {
+        let by = try Self.distance(frames, in: p), moving = Set(ids)
         var placed: [(Int, Clip)] = []
         for id in ids {
             let (t, c) = try p.locate(clip: id)
             try p.tracks[t].ensureUnlocked()
             var clip = p.tracks[t].clips[c]
             clip.start = clip.start + by
-            guard clip.start.ticks >= 0 else { throw EditorError.invalid("clip \(id) would start before 0 s", parameter: "frames") }
+            guard clip.start.ticks >= 0 else { throw EditorError.invalid("\(Landing.name(clip, in: p)) would start before 0 s", parameter: "frames") }
             placed.append((t, clip))
         }
         for t in Set(placed.map(\.0)) { p.tracks[t].clips.removeAll { moving.contains($0.id) } }
-        for (t, clip) in placed.sorted(by: { $0.1.start < $1.1.start }) { try p.tracks[t].place(clip) }
+        for (t, clip) in placed.sorted(by: { $0.1.start < $1.1.start }) {
+            if let other = p.tracks[t].overlapping(clip.range).first {
+                throw EditorError(.conflict, "\(Landing.name(other, in: p)) is in the way on \(p.tracks[t].name), at \(short(other.start)) to \(short(other.end)) s")
+            }
+            try p.tracks[t].place(clip)
+        }
     }
 }
 

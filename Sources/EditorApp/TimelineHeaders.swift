@@ -13,7 +13,8 @@ extension TimelineView {
     /// has room for its frames under its name.
     func height(of t: Track) -> CGFloat {
         let own = (resizing ?? owner?.timelineSettings.heights)?[t.id.raw]
-        return CGFloat(own ?? Self.usual(t.kind)).rounded()
+        // The settings are a file that can say anything.
+        return CGFloat(own.map { min(Self.tallest, max(Self.lowest, $0)) } ?? Self.usual(t.kind)).rounded()
     }
 
     private static func usual(_ k: TrackKind) -> Double { switch k { case .main: 78; case .overlay: 54; case .audio: 46 } }
@@ -117,7 +118,9 @@ extension TimelineView {
             if passed ? bottom > middle : top > middle { place += 1 }
         }
         var out = Plan(project: p, clips: [])
-        if let to = try? p.trackIndex(id, listed: place), to != i, let done = applied([ReorderTrack(id: id, index: to)], to: p) { (out.commands, out.project) = done }
+        // The rows are what is moved: the same rows are no change, whatever their places in the file.
+        if let to = try? p.trackIndex(id, listed: place), to != i, let done = applied([ReorderTrack(id: id, index: to)], to: p),
+           done.1.tracksShown.map(\.id) != p.tracksShown.map(\.id) { (out.commands, out.project) = done }
         return out
     }
 
@@ -155,14 +158,33 @@ extension TimelineView {
 
     enum TrackFlag: String { case locked, muted, solo, hidden }
 
-    /// The header's buttons, left to right: lock, then sound (main and
-    /// audio tracks), then picture (picture tracks).
+    /// What a track's header and menu switch: lock, then sound (main and audio
+    /// tracks), then picture (picture tracks). What is on is always there, so
+    /// that it can be turned off where an agent turned it on.
+    static func flags(_ t: Track) -> [TrackFlag] {
+        [.locked, .muted, .solo, .hidden].filter { f in
+            switch f {
+            case .locked: true
+            case .muted, .solo: t.kind != .overlay || isOn(f, t)
+            case .hidden: t.kind != .audio || isOn(f, t)
+            }
+        }
+    }
+
+    static func word(_ f: TrackFlag, _ t: Track) -> String {
+        let on = isOn(f, t)
+        return switch f {
+        case .locked: on ? "Unlock" : "Lock"
+        case .muted: on ? "Unmute" : "Mute"
+        case .solo: on ? "Stop Solo" : "Solo"
+        case .hidden: on ? "Show" : "Hide"
+        }
+    }
+
+    /// The header's buttons, left to right.
     func headerButtons(_ r: Row) -> [(TrackFlag, NSRect)] {
-        var flags: [TrackFlag] = [.locked]
-        if r.track.kind != .overlay { flags += [.muted, .solo] }
-        if r.track.kind != .audio { flags.append(.hidden) }
         let size: CGFloat = 18, y = r.y + r.height - size - 3
-        return flags.enumerated().map { i, f in (f, NSRect(x: visibleRect.minX + 11 + CGFloat(i) * (size + 4), y: y, width: size, height: size)) }
+        return Self.flags(r.track).enumerated().map { i, f in (f, NSRect(x: visibleRect.minX + 11 + CGFloat(i) * (size + 4), y: y, width: size, height: size)) }
     }
 
     /// Where a track's lock, mute, solo or hide button is (the self-test clicks it).
@@ -188,8 +210,24 @@ extension TimelineView {
         i.draw(in: NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
+    /// Tells the system where the buttons are and what they say, when that changed.
+    func placeTips() {
+        let now = rows.flatMap { r in
+            headerButtons(r).map { f, rect in (rect, Self.word(f, r.track) + (f == .solo && !r.track.solo ? ": hear only this track" : f == .locked && !r.track.locked ? ": nothing on it changes" : "")) }
+        }
+        guard now.count != tips.count || zip(now, tips).contains(where: { $0.0 != $1.rect || $0.1 != $1.says }) else { return }
+        for t in tips { removeToolTip(t.tag) }
+        tips = now.map { ($0.0, $0.1, addToolTip($0.0, owner: self, userData: nil)) }
+    }
+
     /// Flips a track's lock, mute, solo or hide through track.set.
     func toggle(_ f: TrackFlag, of t: Track) {
         Task { await owner?.runTool("track.set", .object(["id": .string(t.id.raw), f.rawValue: .bool(!Self.isOn(f, t))])) }
+    }
+}
+
+extension TimelineView: NSViewToolTipOwner {
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        tips.first { $0.tag == tag }?.says ?? ""
     }
 }

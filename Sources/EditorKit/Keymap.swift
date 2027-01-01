@@ -22,6 +22,8 @@ public struct Keymap: Codable, Equatable, Sendable {
     public var bindings: [Binding]
     /// Its file was written since there are places, so one that is not in it was taken out.
     var knowsPlaces: Bool?
+    /// The same for the in and out marks.
+    var knowsMarks: Bool?
 
     public init(name: String, bindings: [Binding]) {
         self.name = name
@@ -60,9 +62,6 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("escape", "ui.select", .object(["ids": .array([])])),
         Binding("m", "marker.add", .object(["time": .string("$playhead")])),
         Binding("shift+m", "ui.comment"),
-        Binding("i", "ui.mark", .object(["in": .string("$playhead")])),
-        Binding("o", "ui.mark", .object(["out": .string("$playhead")])),
-        Binding("alt+x", "ui.mark", .object(["clear": .bool(true)])),
         Binding("cmd+l", "ui.loop"),
         Binding("n", "ui.snap"),
         Binding("g", "ui.landing"),
@@ -72,7 +71,13 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("shift+z", "ui.zoom", .object(["to": .string("fit")])),
         Binding(",", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(-1)])),
         Binding(".", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(1)])),
-    ] + places)
+    ] + marks + places)
+
+    static let marks = [
+        Binding("i", "ui.mark", .object(["in": .string("$playhead")])),
+        Binding("o", "ui.mark", .object(["out": .string("$playhead")])),
+        Binding("alt+x", "ui.mark", .object(["clear": .bool(true)])),
+    ]
 
     /// The way to the places of the window, and Edit's side panes.
     static let places = ["plan", "footage", "edit", "color", "share"].enumerated().map { Binding("cmd+\($0.offset + 1)", "ui.place", .object(["place": .string($0.element)])) } + [
@@ -80,11 +85,14 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("alt+cmd+]", "ui.place", .object(["place": .string("edit"), "inspector": .string("toggle")])),
     ]
 
-    /// Keys saved before there were places get theirs too, once, where they are free.
-    var knowingPlaces: Keymap {
-        guard knowsPlaces != true, !bindings.contains(where: { $0.tool == "ui.place" }) else { return self }
-        let taken = Set(bindings.map { Self.normalize($0.key) })
-        return Keymap(name: name, bindings: bindings + Self.places.filter { !taken.contains(Self.normalize($0.key)) })
+    /// Keys saved before there were places, or marks, get theirs too, once, where they are free.
+    var broughtUpToDate: Keymap {
+        var k = self
+        for (knows, tool, new) in [(knowsPlaces, "ui.place", Self.places), (knowsMarks, "ui.mark", Self.marks)] where knows != true && !bindings.contains(where: { $0.tool == tool }) {
+            let taken = Set(k.bindings.map { Self.normalize($0.key) })
+            k.bindings += new.filter { !taken.contains(Self.normalize($0.key)) }
+        }
+        return k
     }
 
     /// Puts the playhead and selection into a binding's arguments.
@@ -124,7 +132,7 @@ public final class KeymapStore: @unchecked Sendable {
     public init(settings: UserSettingsStore) {
         url = settings.directory.appendingPathComponent("keymap.json")
         if let d = try? Data(contentsOf: url), let k = try? JSONDecoder().decode(Keymap.self, from: d) {
-            cached = k.knowingPlaces
+            cached = k.broughtUpToDate
         } else {
             cached = .capcut
         }
@@ -138,7 +146,7 @@ public final class KeymapStore: @unchecked Sendable {
     public func save(_ k: Keymap) throws {
         lock.lock(); defer { lock.unlock() }
         var k = k
-        k.knowsPlaces = true
+        (k.knowsPlaces, k.knowsMarks) = (true, true)
         try JSON.prettyEncoder.encode(k).write(to: url, options: .atomic)
         cached = k
     }

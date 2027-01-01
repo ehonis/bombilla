@@ -20,6 +20,8 @@ final class ExportModel {
     private(set) var missing = 0
     /// Files of which there is nothing here.
     private(set) var gone = 0
+    /// Tracks that are left out because another one is soloed.
+    private(set) var solo: String?
     private(set) var preset = ""
     var name = ""
     private(set) var folder: URL
@@ -75,6 +77,8 @@ final class ExportModel {
         let lost = owner.mediaPanel.places.values.filter { $0 == .missing }.count
         if lost != gone { gone = lost }
         if away == 0 { draft = false }
+        let only = p?.soloed?.capitalizedFirst
+        if only != solo { solo = only }
     }
 
     /// Any export, this form's or an agent's.
@@ -132,6 +136,11 @@ final class ExportModel {
     var goesInto: String? { posting?.waiting.map { $0.title.isEmpty ? "your draft" : "the draft “\($0.title)”" } }
 
     func stop() { owner.cancelExport() }
+    /// Solo off on every track, as one step.
+    func hearAll() {
+        guard let p = owner.project else { return }
+        Task { await owner.perform(p.tracks.filter(\.solo).map { SetTrack(id: $0.id, solo: false) }, in: owner.openSession) }
+    }
     func find() { (NSApp.delegate as? AppDelegate)?.findFootage(nil) }
     func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
     /// A draft with the film in it. Nothing goes out before the person looks it over.
@@ -185,6 +194,12 @@ struct ExportForm: View {
                     VStack(alignment: .leading, spacing: 4) {
                         SwiftUI.Toggle("Draft from previews", isOn: $model.draft)
                         Text("\(model.missing) original\(model.missing == 1 ? " is" : "s are") not connected. A draft uses the small previews in \(model.missing == 1 ? "its" : "their") place.").quiet(11).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let solo = model.solo {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\(solo).").fixedSize(horizontal: false, vertical: true)
+                        Button("Turn solo off") { model.hearAll() }.soft()
                     }
                 }
                 go

@@ -110,12 +110,24 @@ import Testing
 
     @Test func soloSilencesTheOthers() throws {
         var p = try project()
-        p.tracks.append(Track(id: "music", kind: .audio, name: "Music"))
+        p.media[0].info.audio = AudioInfo(sampleRate: 48000, channels: 2, codec: "aac")
+        p.tracks.append(Track(id: "music", kind: .audio, name: "Music", clips: [Clip(id: "m", asset: "cam", start: .zero, duration: s(4), sourceStart: .zero, sourceDuration: s(4))]))
         #expect(p.tracks.allSatisfy(p.hears) && p.soloed == nil)
         p = try run(p, SetTrack(id: "music", solo: true))
         #expect(p.tracks.map(p.hears) == [false, false, true] && p.soloed?.contains("only Music") == true)
         p = try run(p, SetTrack(id: "music", muted: true))
         #expect(!p.tracks.contains(where: p.hears))
+        #expect(p.soloed == "nothing can be heard: Music is soloed and muted")
+        // Two soloed: only the one that is heard is named.
+        p = try run(p, SetTrack(id: "main", solo: true))
+        #expect(p.soloed == "only Main can be heard: it is soloed")
+        p = try run(p, SetTrack(id: "music", muted: false))
+        #expect(p.soloed == "only Main and Music can be heard: they are soloed")
+        // One with nothing to hear on it.
+        p.tracks[2].clips = []
+        #expect(p.soloed == "only Main can be heard: it is soloed")
+        p = try run(p, SetTrack(id: "main", solo: false))
+        #expect(p.soloed == "nothing can be heard: Music is soloed and has no sound")
         // A project from before there was solo.
         let old = #"{"id":"t","kind":"audio","name":"T","clips":[]}"#
         #expect(try JSONDecoder().decode(Track.self, from: Data(old.utf8)).solo == false)
@@ -136,5 +148,37 @@ import Testing
         #expect(try listed("s2", 0) == ["o2", "o1", "main", "s2", "s1"])
         #expect(try listed("s1", 1) == ["o2", "o1", "main", "s2", "s1"])
         #expect(try listed("o1", 1) == ["o2", "o1", "main", "s1", "s2"])
+        // One row up or down goes past a neighbor of its kind, whatever lies between them in the file.
+        func moved(_ id: EntityID, up: Bool) throws -> [String]? { try p.trackIndex(id, up: up).map { try run(p, ReorderTrack(id: id, index: $0)).tracksShown.map(\.id.raw) } }
+        #expect(try moved("o1", up: true) == ["o1", "o2", "main", "s1", "s2"])
+        #expect(try moved("s1", up: false) == ["o2", "o1", "main", "s2", "s1"])
+        #expect(try moved("o2", up: true) == nil && moved("s1", up: true) == nil && moved("s2", up: false) == nil)
+    }
+
+    @Test func aNudgeThatCannotBeSaysWhyInNames() throws {
+        var p = try project()
+        for n in [Int.max, Int.min, Int.max / 2, Int.min + 1] {
+            #expect(throws: EditorError.self) { _ = try HandEdit.nudge(["o"], frames: n, in: p) }
+            #expect(throws: EditorError.self) { try run(p, NudgeClips(ids: ["o"], frames: n)) }
+        }
+        func why(_ ids: Set<EntityID>, _ n: Int) throws -> String {
+            let plan = try HandEdit.nudge(ids, frames: n, in: p)
+            #expect(plan.commands.isEmpty)
+            return plan.why ?? ""
+        }
+        #expect(try why(["o"], -1000).contains("cam would start before 0"))
+        p.tracks[1].clips.append(Clip(id: "o2", asset: "cam", start: s(5), duration: s(2), sourceStart: .zero, sourceDuration: s(2)))
+        p.tracks[1].clips.append(Clip(id: "o3", asset: "cam", start: s(9), duration: s(2), sourceStart: .zero, sourceDuration: s(2)))
+        let blocked = try why(["o3"], -150)
+        #expect(blocked.contains("is in the way on Over") && !blocked.contains("o2"), "\(blocked)")
+        p.tracks[1].locked = true
+        #expect(try why(["o"], 1).contains("Over is locked"))
+    }
+
+    @Test func aFrozenFrameHasNothingToSlip() throws {
+        var p = try project()
+        p.tracks[0].clips[1].sourceDuration = p.media[0].info.video.map { _ in Time(seconds: 1.0 / 60) } ?? Time(seconds: 1.0 / 60)
+        let none = try HandEdit.slip("b", by: s(1), in: p)
+        #expect(none.source == .zero && none.shift.by == .zero && none.shift.why == "A frozen frame is the same everywhere")
     }
 }

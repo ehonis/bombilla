@@ -40,7 +40,7 @@ extension Track {
     }
 
     public func ensureUnlocked() throws {
-        if locked { throw EditorError(.locked, "track \(id) is locked") }
+        if locked { throw EditorError(.locked, "\(name.isEmpty ? "track \(id)" : name) is locked") }
     }
 
     /// Places a clip where there is free space.

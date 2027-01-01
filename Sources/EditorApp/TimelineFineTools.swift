@@ -36,9 +36,70 @@ extension MainWindowController {
         let held = given ?? timeline.selection
         guard !held.isEmpty else { throw EditorError.invalid("Select clips first") }
         guard frames != 0 else { throw EditorError.invalid("frames must not be 0", parameter: "frames") }
-        let plan = try HandEdit.nudge(held, frames: frames, in: await session.project)
-        if let why = plan.why { throw EditorError.invalid(why) }
-        let done = await perform(plan.commands, in: session)
-        return .object(["moved": .bool(done)])
+        try await edit(in: session) { p in
+            let plan = try HandEdit.nudge(held, frames: frames, in: p)
+            if let why = plan.why { throw EditorError.invalid(why) }
+            return plan.commands
+        }
+        return .object(["moved": .bool(true)])
     }
+
+    // MARK: what a key takes away
+
+    /// Delete with nothing selected: the marked range, where the person sees all of it.
+    func cutMarked() {
+        guard let m = timeline.markedRange else { return show("No range is marked: press I and O") }
+        guard timeline.sees(m) else {
+            show("Nothing was cut: \(Self.span(m.start, m.end)) is marked, and not in view", button: ("Show it", { [weak self] in
+                guard let self, let m = timeline.markedRange else { return }
+                timeline.bring(m)
+            }))
+            return NSSound.beep()
+        }
+        Task {
+            do { _ = try await deleteRange(m.start, m.end) } catch {
+                show((error as? EditorError)?.message ?? "\(error)")
+                NSSound.beep()
+            }
+        }
+    }
+
+    /// Cuts the marked range, or the given one, out of every open track in one step and says so.
+    func deleteRange(_ a: Time?, _ b: Time?) async throws -> JSONValue {
+        guard let session = openSession, let version = project?.version ?? project?.id else { throw EditorError.invalid("Open or create a project first") }
+        let marks = timeline.markedRange
+        guard let from = a ?? marks?.start, let until = b ?? marks?.end, from < until else {
+            throw EditorError.invalid("No range is marked: press I and O, or give start and end")
+        }
+        var to = until, closed = false
+        try await edit(in: session) { p in
+            guard p.version ?? p.id == version else { throw EditorError.invalid("Another version is open now, so nothing was cut") }
+            to = Time.min(until, p.duration)
+            guard from < to else { throw EditorError.invalid("The film ends before \(Self.short(from)), so nothing was cut") }
+            closed = p.tracks.contains(where: \.locked)
+            guard p.tracks.contains(where: { !$0.locked }) else { throw EditorError.invalid("Every track is locked, so nothing was cut") }
+            return [DeleteRange(start: from, end: to, allTracks: true)]
+        }
+        // What was marked is gone, or lies elsewhere now.
+        timeline.markedRange = nil
+        show("Cut \(Self.span(from, to)) from every track\(closed ? " that is not locked" : "")")
+        return .object(["start": .number(from.seconds), "end": .number(to.seconds)])
+    }
+
+    /// Keys that cut at the playhead or take clips away: what they do is in view when they do it.
+    func showWhatIsCut(_ tool: String, _ args: JSONValue?) {
+        switch tool {
+        case "clip.remove": if !timeline.selection.isEmpty { timeline.reveal(timeline.selection) }
+        case "ui.split", "timeline.split", "timeline.deleteToEdge": timeline.reveal([], upTo: timeline.playhead)
+        default: break
+        }
+    }
+
+    /// "5.00", "1:05.00"
+    private static func short(_ t: Time) -> String {
+        let s = (t.seconds * 100).rounded() / 100, m = Int(s) / 60
+        return m == 0 ? String(format: "%.2f", s) : String(format: "%d:%05.2f", m, s - Double(m * 60))
+    }
+
+    private static func span(_ a: Time, _ b: Time) -> String { "\(short(a)) to \(short(b))" }
 }

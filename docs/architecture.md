@@ -1044,16 +1044,27 @@ window, or when the person allowed it.
   stays. Each stops where the file or a neighbor ends and the label says which.
 - While footage slips, a clip slides or a cut moves, the picture is the two frames
   that change, side by side (`TwoUp`): first and last of the clip, or the last
-  before and the first after. Each comes from a composition of that one clip, as
-  with a trim. A trim keeps one frame, since only one changes.
+  before and the first after. On the main track each comes from a composition of
+  that one clip, as with a trim. On a track over it they are frames of the film with
+  the change in it, since a title alone is on black; there, where nothing touches the
+  clip that slides, they are its own first and last. A trim keeps one frame, since
+  only one changes.
+- The two frames are up from the first move until the clip is let go, and only
+  `TwoUp` puts them there. Every gesture that shows something starts with
+  `previewBegins`, which ends what the last one left running. Playing, Escape and
+  leaving Edit take them away at once, and the outline of the selected clip is off
+  while they are up. Taking hold stops the film; Space then plays it with the clip
+  still held.
 - The label of a trim has the change in seconds and frames, the new length and how
   much footage is left on that side.
 - `,` and `.` slide a clip of the main track that touches others: it has no room to
   move by itself. Elsewhere they move the clip, as before.
-- **Solo** (`Track.solo`, on tracks that can be heard as their own: main and audio)
-  silences every track that is not soloed, in playback and in export alike, and an
-  export says so. It is kept in the project like mute, so it can be undone. Mute
-  wins over solo.
+- **Solo** (`Track.solo`) silences every track that is not soloed, in playback and in
+  export alike. Share › Export says so before it starts and the export in its
+  warnings, by what is heard: a soloed track that is muted or has no sound is not
+  named as heard. It is kept in the project like mute, so it can be undone. Mute
+  wins over solo. The names' column offers it on main and audio tracks; a track of
+  another kind that an agent soloed shows it there too, to be turned off.
 - Track heights (`timeline.heights`, by track id) belong to the person, not to the
   project: an agent's view and another person's are not changed, and there is no
   step to undo. A picture track over the film is 54 points high unless changed, so
@@ -1065,7 +1076,12 @@ window, or when the person allowed it.
   It used to go with any click, which is no use for a mark that is set to work
   with. An in mark alone reaches to the end of the film. Where a mark and the
   playhead are in one place the mouse takes the playhead, which is what comes next
-  after I.
+  after I. Marks belong to one version of one project and are never saved.
+- **A key never cuts what the person cannot see.** Delete takes the marked range only
+  with nothing selected and both ends in view; else it cuts nothing, says so and
+  offers to show the range. Delete on a selected clip, and the keys that cut at the
+  playhead, scroll there first. Cutting a range says what was cut. Tools are not
+  limited by the view.
 - The ruler has two rows: times, which scrub, and a lane for markers and comments,
   so a name never covers a time. A name ends before the next thing in the lane.
 - On a paused picture the covers of the clip in the Clip panel and the selected
