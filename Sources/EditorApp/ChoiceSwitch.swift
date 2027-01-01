@@ -130,7 +130,7 @@ final class LandingSwitch: ChoiceSwitch {
 final class ToolSwitch: ChoiceSwitch {
     init() {
         super.init([
-            .init(value: HandTool.select.rawValue, title: "Pointer", symbol: "cursorarrow", tip: "Pick up, trim and select clips%@", written: false),
+            .init(value: HandTool.select.rawValue, title: "Pointer", symbol: "cursorarrow", tip: "Pick up, trim and select clips%@.\n⌥⌘-drag slips the footage under a clip, ⇧⌘-drag slides the clip between its neighbors", written: false),
             .init(value: HandTool.blade.rawValue, title: "Blade", symbol: "scissors", tip: "Cut a clip where you click it%@.\nHold ⇧ to cut every track. Hold the key to cut once", written: false),
         ], label: "What the mouse does on the timeline")
     }

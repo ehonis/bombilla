@@ -72,6 +72,29 @@ import Testing
         #expect(try run(q, SlideClips(ids: ["b"], by: none.by)).tracks[0].clips[0].sourceEnd == s(20))
     }
 
+    @Test func aTrimSaysWhatIsLeft() throws {
+        let p = try project()
+        let longer = try HandEdit.trim("a", .end, to: s(5), in: p)
+        #expect(longer.by == s(1) && longer.left == s(10) && longer.why == nil)
+        #expect(try HandEdit.trim("a", .end, to: s(30), in: p).why == "End of the file")
+        #expect(try HandEdit.trim("a", .end, to: s(-5), in: p).why == "One frame has to stay")
+        // The cut between two: what is left of the one that gets longer.
+        let later = try HandEdit.trim("a", .end, to: s(5), roll: true, in: p), earlier = try HandEdit.trim("a", .end, to: s(3), roll: true, in: p)
+        #expect(later.left == s(10) && earlier.left == s(4))
+        #expect(try HandEdit.trim("a", .end, to: s(30), roll: true, in: p).why == "Nothing would be left of cam")
+    }
+
+    @Test func aNudgedClipSlidesWhereItTouches() throws {
+        let p = try project(), frame = p.settings.frameRate.frameDuration
+        let b = try HandEdit.nudge(["b", "o"], frames: 1, in: p)
+        #expect(b.commands.count == 2)
+        var q = p
+        for c in b.commands { q = try run(q, c) }
+        #expect(q.tracks[0].clips.map(\.start) == [.zero, s(4) + frame, s(8) + frame] && q.tracks[1].clips[0].start == s(2) + frame)
+        let stuck = try HandEdit.nudge(["a", "o"], frames: 1, in: p)
+        #expect(stuck.commands.isEmpty && stuck.why == "Nothing before it can fill the gap")
+    }
+
     @Test func aSlipStopsAtTheEndsOfTheFile() throws {
         var p = try project()
         #expect(try HandEdit.slip("b", by: s(2), in: p).source == s(-2))

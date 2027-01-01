@@ -23,10 +23,12 @@ import Testing
         return e
     }
 
+    private func same(_ t: HandEdit.Trim, _ by: Time, _ mode: TrimMode) -> Bool { t.by == by && t.mode == mode && !t.limited }
+
     @Test func extendingPastTheCutRevealsMoreAndPushesTheRest() throws {
         var p = try project()
         let e = try drag(&p, "a", .end, to: 6)
-        #expect(e == .init(by: s(2), mode: .ripple, limited: false))
+        #expect(same(e, s(2), .ripple))
         #expect(starts(p) == [0, 6, 10])
         #expect(p.tracks[0].clips[0].sourceStart == s(5) && p.tracks[0].clips[0].sourceEnd == s(11))
     }
@@ -63,7 +65,7 @@ import Testing
         // Not touching any more: stops at the neighbor.
         #expect(try drag(&p, "x", .end, to: 5).limited)
         #expect(p.tracks[2].clips[0].end == s(4))
-        #expect(try drag(&p, "x", .end, to: 5) == .init(by: s(1), mode: .roll, limited: false))
+        #expect(same(try drag(&p, "x", .end, to: 5), s(1), .roll))
         #expect(starts(p, 2) == [2, 5] && p.tracks[2].clips[1].end == s(6) && p.tracks[2].clips[1].sourceStart == s(31))
         // ⌥ ripples.
         #expect(try drag(&p, "x", .end, to: 6, other: true).mode == .ripple)

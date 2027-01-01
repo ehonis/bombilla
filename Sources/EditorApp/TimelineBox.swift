@@ -32,7 +32,6 @@ extension TimelineView {
         // An agent may have taken one away in the meantime.
         if let picked { return select(picked.filter { clip($0) != nil }.sorted()) }
         if !adding { select([]) }
-        markedRange = nil
         scrub(to: downPoint.x)
     }
 

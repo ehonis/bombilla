@@ -342,7 +342,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var followed: (session: UUID, revision: Int)?
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = {
-        var all = appTools() + timelineTools() + editTools() + [perfTool()]
+        var all = appTools() + timelineTools() + editTools() + fineTools() + [perfTool()]
         #if DEBUG
         all += [dragTool(), handTool()]
         #endif
@@ -657,6 +657,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var previewEnds: Task<Void, Never>?
     /// The film under the blade.
     private(set) lazy var filmStill = FilmStill(self)
+    private(set) lazy var twoUp = TwoUp(self)
 
     /// Shows the frame under the playhead as `p` would draw it, without
     /// changing the project: a slider being dragged. The newest change wins
@@ -705,7 +706,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// The clip whose edge is being trimmed, by itself and as long as its file
     /// allows, so every place its edge can go is a frame of one composition.
-    private var edgeClip: (id: EntityID, source: Time, built: BuiltComposition, lead: Time)?
+    private var edgeClip: Solo?
+    typealias Solo = (id: EntityID, source: Time, built: BuiltComposition, lead: Time)
     private var edgeWanted: (clip: Clip, edge: TrimClip.Edge, by: Time)?
     private var edgeTask: Task<Void, Never>?
 
@@ -714,6 +716,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func previewEdge(of c: Clip, _ edge: TrimClip.Edge, by: Time) {
         guard let p = project, let a = try? p.asset(c.asset), a.info.video != nil, !a.isImage else { return }
         if runtime.player.isPlaying { runtime.player.pause() }
+        twoUp.stop()
         edgeWanted = (c, edge, by)
         guard edgeTask == nil else { return }
         edgeTask = Task { [weak self] in
@@ -738,8 +741,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func soloClip(_ c: Clip) async -> (id: EntityID, source: Time, built: BuiltComposition, lead: Time)? {
-        guard var p = project, let (ti, _) = try? p.locate(clip: c.id), let room = try? p.room(c),
+    func soloClip(_ c: Clip) async -> Solo? {
+        guard var p = project, let (ti, _) = try? p.locate(clip: c.id), let a = try? p.asset(c.asset),
+              // A still picture is the same everywhere.
+              let room = a.isImage ? (start: Time.zero, end: Time.zero) : try? p.room(c),
               var long = try? TrimClip.trimmed(c, .start, by: .zero - room.start, in: p) else { return nil }
         long = (try? TrimClip.trimmed(long, .end, by: room.end, in: p)) ?? long
         long.start = .zero
@@ -760,6 +765,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         previewPending = nil
         stopEdge()
         filmStill.stop()
+        twoUp.stop()
         guard previewShown else { return }
         previewEnds?.cancel()
         previewEnds = Task { [weak self] in
@@ -773,6 +779,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func uncover() {
         guard previewShown else { return }
         previewShown = false
+        playerView.pair.isHidden = true
         stillFor = nil
         // On a frame the player cannot show, the preview still stays
         // until the exact still is made again; elsewhere the player shows it.
@@ -797,8 +804,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         (previewPending, previewTask) = (nil, nil)
         stopEdge()
         filmStill.stop()
+        twoUp.stop()
         guard previewShown || stillFor != nil else { return }
         (previewShown, stillFor, stillShownAt) = (false, nil, nil)
+        playerView.pair.isHidden = true
         playerView.showStill(nil)
     }
 
@@ -850,13 +859,15 @@ final class PlayerView: NSView {
     /// Darkens what a crop would cut off.
     private let shade = CAShapeLayer()
     let overlay = PictureOverlay()
+    /// Two frames in place of the picture, over everything here.
+    let pair = PairView()
 
     var guide = Guide.none { didSet { needsLayout = true } }
     var showsGuide = true { didSet { if showsGuide != oldValue { needsLayout = true } } }
     /// Told when the picture may be somewhere else in this view.
     var onLayout: (() -> Void)?
     /// The size of the project's picture.
-    var canvas = CGSize(width: 9, height: 16) { didSet { if canvas != oldValue { needsLayout = true } } }
+    var canvas = CGSize(width: 9, height: 16) { didSet { if canvas != oldValue { needsLayout = true; pair.canvas = canvas } } }
 
     /// Where the picture is in this view.
     var pictureRect: CGRect {
@@ -901,6 +912,9 @@ final class PlayerView: NSView {
         overlay.frame = bounds
         overlay.autoresizingMask = [.width, .height]
         addSubview(overlay)
+        pair.frame = bounds
+        pair.autoresizingMask = [.width, .height]
+        addSubview(pair)
     }
 
     /// Files dropped on the picture: imported and placed like File › Import.
@@ -926,8 +940,11 @@ final class PlayerView: NSView {
         stillImage = image
         still.contents = image
         still.isHidden = image == nil
+        if image != nil { pair.isHidden = true }
         CATransaction.commit()
     }
+
+    func show(pair left: (CGImage?, TwoUp.Side), _ right: (CGImage?, TwoUp.Side)) { pair.show([(left.0, left.1), (right.0, right.1)]) }
 
     convenience init() { self.init(frame: .zero) }
 

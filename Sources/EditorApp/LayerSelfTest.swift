@@ -93,11 +93,11 @@ extension MainWindowController {
         check("a time follows a marker, and the clip moves with it", ok && anchored, "")
         _ = await until { self.clip(self.project, clipID)?.anchor != nil }
 
-        // The marker dragged on the ruler takes the clip along.
+        // The marker dragged in its lane takes the clip along.
         timeline.pixelsPerSecond = 60
         timeline.reveal([clipID])
         if let m = await currentProject()?.markers.first(where: { $0.name == "hit" }) {
-            let a = NSPoint(x: timeline.xPosition(m.time) + 1, y: timeline.rulerY)
+            let a = NSPoint(x: timeline.xPosition(m.time) + 1, y: timeline.laneY)
             drag(a, NSPoint(x: a.x + 30, y: a.y))
             ok = await until { abs((self.clip(await self.currentProject(), clipID)?.start.seconds ?? 0) - at - 1) < 0.05 }
             let p = await currentProject()
@@ -157,7 +157,7 @@ extension MainWindowController {
         setGuide(.grid)
         check("the crop guide shows and hides", playerView.guide == .grid, "")
         setGuide(.none)
-        let picked = timeline.menu(for: mouse(.rightMouseDown, NSPoint(x: timeline.xPosition(Time(seconds: at + 1.5)), y: timeline.rulerY)))
+        let picked = timeline.menu(for: mouse(.rightMouseDown, NSPoint(x: timeline.xPosition(Time(seconds: at + 1.5)), y: timeline.laneY)))
         check("marker menu: rename and take clips along", picked?.items.contains { $0.title == "Move Selected Clips With It" } == true, picked?.items.map(\.title).joined(separator: ", ") ?? "")
         choose(picked, "Remove Marker")
         timeline.select([])

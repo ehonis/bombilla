@@ -9,6 +9,10 @@ public enum HandEdit {
         public var mode: TrimMode
         /// The mouse is further than the edge can go.
         public var limited: Bool
+        /// Why it goes no further then.
+        public var why: String?
+        /// The longer clip has this much more of its file on that side; nil for a still picture.
+        public var left: Time?
     }
 
     /// Dragging the edge of a clip to `wanted`.
@@ -36,20 +40,46 @@ public enum HandEdit {
 
         // How far out the edge can go, and how far in.
         let room = try p.room(c)
-        var out = ends ? room.end : room.start
-        var inward = c.duration - frame
+        var out = (ends ? room.end : room.start, ends ? "End of the file" : "Start of the file")
+        var inward = (c.duration - frame, "One frame has to stay")
+        func less(_ limit: inout (Time, String), _ t: Time, _ why: String) { if t < limit.0 { limit = (t, why) } }
+        var far: Time?   // how far the clip on the other side of the cut can come over
         if let next, mode == .roll {
-            out = Time.min(out, next.duration - frame)
+            less(&out, next.duration - frame, "Nothing would be left of \(Landing.name(next, in: p))")
             let r = try p.room(next)
-            inward = Time.min(inward, ends ? r.start : r.end)
+            far = Time.max(.zero, ends ? r.start : r.end)
+            less(&inward, far!, "\(Landing.name(next, in: p)) has no more footage")
         } else if mode == .place {
-            if let next { out = Time.min(out, ends ? next.start - c.end : c.start - next.end) }
-            else if !ends { out = Time.min(out, c.start) }
+            if let next { less(&out, ends ? next.start - c.end : c.start - next.end, "\(Landing.name(next, in: p)) is in the way") }
+            else if !ends { less(&out, c.start, "Start of the timeline") }
         }
-        out = Time.max(out, .zero)
-        inward = Time.max(inward, .zero)
-        let by = ends ? Time.min(Time.max(delta, .zero - inward), out) : Time.max(Time.min(delta, inward), .zero - out)
-        return Trim(by: by, mode: mode, limited: by != delta)
+        out.0 = Time.max(out.0, .zero)
+        inward.0 = Time.max(inward.0, .zero)
+        let by = ends ? Time.min(Time.max(delta, .zero - inward.0), out.0) : Time.max(Time.min(delta, inward.0), .zero - out.0)
+        let longer = ends ? by : .zero - by, other = mode == .roll && longer < .zero
+        let still = try p.asset((other ? next! : c).asset).isImage
+        return Trim(by: by, mode: mode, limited: by != delta, why: by == delta ? nil : grows ? out.1 : inward.1,
+                    left: still ? nil : Time.max(.zero, other ? far! + longer : (ends ? room.end : room.start) - longer))
+    }
+
+    /// Moving clips by whole frames (`,` and `.`). On the main track a clip
+    /// that touches another has no free space to go to, so it slides between
+    /// them; everything else moves by itself. Empty when the first cannot.
+    public static func nudge(_ ids: Set<EntityID>, frames: Int, in p: Project) throws -> (commands: [any EditorCommand], why: String?) {
+        let by = Time(ticks: p.settings.frameRate.frameDuration.ticks * Int64(frames))
+        var sliding = Set<EntityID>()
+        if let t = p.tracks.first(where: { $0.kind == .main }) {
+            let touches = zip(t.clips, t.clips.dropFirst()).contains { a, b in a.end == b.start && ids.contains(a.id) != ids.contains(b.id) }
+            if touches { sliding = ids.intersection(t.clips.map(\.id)) }
+        }
+        let rest = ids.subtracting(sliding).sorted()
+        var out: [any EditorCommand] = rest.isEmpty ? [] : [NudgeClips(ids: rest, frames: frames)]
+        if !sliding.isEmpty {
+            let s = try slide(sliding, by: by, in: p)
+            guard s.by == by else { return ([], s.why) }
+            out.insert(SlideClips(ids: sliding.sorted(), by: by), at: 0)
+        }
+        return (out, nil)
     }
 
     public struct Shift: Equatable, Sendable {

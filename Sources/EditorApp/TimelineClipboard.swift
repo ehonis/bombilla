@@ -90,7 +90,10 @@ extension MainWindowController {
     /// tools were there name the commands under them.
     func timelineBinding(_ tool: String, _ args: JSONValue?) -> Bool {
         let own: String
+        var given = JSONValue.object([:])
         switch tool {
+        case "clip.nudge" where args?["ids"] == .string("$selection"): (own, given) = ("ui.nudge", .object(["frames": args?["frames"] ?? .number(1)]))
+        case "ui.nudge": (own, given) = (tool, args ?? given)
         case "timeline.split" where args?["tracks"] == .string("$selectedTracks"): own = "ui.split"
         case "clip.copyTo" where args?["ids"] == .string("$copied"): own = "ui.paste"
         case "clip.duplicate" where args?["ids"] == .string("$selection"): own = "ui.duplicate"
@@ -108,9 +111,9 @@ extension MainWindowController {
         case "ui.split", "ui.paste", "ui.duplicate": own = tool
         default: return false
         }
-        Task {
+        Task { [given] in
             // What it says when nothing happens is for a person, without the tool's name.
-            do { _ = try await uiTools.first { $0.name == own }?.call(runtime.editor, arguments: .object([:])) } catch {
+            do { _ = try await uiTools.first { $0.name == own }?.call(runtime.editor, arguments: given) } catch {
                 show((error as? EditorError)?.message ?? "\(error)")
                 NSSound.beep()
             }
