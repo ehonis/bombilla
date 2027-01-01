@@ -161,7 +161,8 @@ final class FootageTile: NSView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    // A tile scrolling under a still pointer also gets mouseEntered. Only
+    // movement or a click on the picture gives it I and O.
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if picture.contains(point) { grid?.skim(self, fraction: (point.x - picture.minX) / picture.width, listen: item.sound || event.modifierFlags.contains(.option)) }
@@ -170,6 +171,7 @@ final class FootageTile: NSView {
     override func mouseExited(with event: NSEvent) { grid?.leave(self) }
     override func mouseDown(with event: NSEvent) {
         guard let grid else { return }
+        mouseMoved(with: event)
         press = event.locationInWindow
         // A press on the group can still turn into a drag of every selected file.
         selectOnRelease = event.clickCount == 1 && event.modifierFlags.isDisjoint(with: [.command, .shift])

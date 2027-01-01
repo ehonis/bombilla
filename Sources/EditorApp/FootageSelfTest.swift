@@ -267,6 +267,23 @@ extension MainWindowController {
             press(code, key, flags, up: true)
         }
 
+        let start = await steps()
+        let r = tile.picture
+        let down = footageMouse(tile, .leftMouseDown, r.midX, r.midY)
+        skim(tile, 0.5)
+        _ = pressed("", down)
+        tile.mouseDown(with: down)
+        tile.mouseUp(with: footageMouse(tile, .leftMouseUp, r.midX, r.midY))
+        for key in ["i", "o"] {
+            check("A click leaves \(key.uppercased()) with the skim line", library.take(key), "")
+        }
+        _ = await until { self.project != before }
+        _ = await until { tile.item.asset.marks != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        try await undo(await steps() - start)
+        library.leave(tile)
+        tile.mouseEntered(with: footageMouse(tile, .mouseMoved, r.midX, r.midY))
+        check("Scrolling a file under a still pointer leaves I and O alone", !library.take("i") && !library.take("o"), "")
         let range = timeline.markedRange
         timeline.markedRange = nil
         window?.makeFirstResponder(timeline)
