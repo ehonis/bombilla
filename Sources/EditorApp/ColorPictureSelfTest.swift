@@ -15,6 +15,15 @@ extension MainWindowController {
         let fitted = fittedPicture(CGSize(width: 540, height: 960), in: CGRect(x: 0, y: 0, width: 96, height: 54))
         check("Portrait thumbnails keep the whole frame", fitted.height == 54 && fitted.midX == 48 && fitted.width < 31, "")
         let items = strip.accessibilityChildren() as? [ChoiceElement] ?? []
+        let shapes = zip(clips, items).allSatisfy { clip, item in
+            guard let video = project?.media.first(where: { $0.id == clip.asset })?.info.video else { return true }
+            let r = item.accessibilityFrame()
+            return abs(r.width - r.height * CGFloat(video.width) / CGFloat(video.height)) < 1
+        }
+        check("VoiceOver follows each clip’s own aspect ratio", !items.isEmpty && shapes, "")
+        if let settings = project?.settings, settings.height > settings.width {
+            check("Portrait looks have room for a full-height picture and its name", gallery.tile(0).height >= 88 && gallery.tile(0).width >= 60, "\(gallery.tile(0))")
+        }
         let looks = gallery.accessibilityChildren() as? [ChoiceElement] ?? []
         check("Every clip and look has a named VoiceOver action with a frame",
               items.count == clips.count && looks.count == gallery.names.count + 1
