@@ -27,7 +27,7 @@ extension MainWindowController {
                     let clip = start.tracks.first { $0.id == main }!.clips[1]
                     _ = try await call("clip.remove", ["ids": .array([.string(clip.id.raw)])])
                 } else { go(to: .color) }
-                let cancelled = await until(1) { self.timeline.pendingOverwrite == nil && self.message?.0.hasPrefix("The timeline changed") == true }
+                let cancelled = await until(1) { self.timeline.pendingOverwrite == nil && self.message?.0.hasPrefix("Drop canceled.") == true }
                 check("\(action) cancels a changed or hidden overwrite with a reason", cancelled, message?.0 ?? "")
                 if action == "edit" { _ = try await call("history.undo", [:]) }
                 else { go(to: .edit) }

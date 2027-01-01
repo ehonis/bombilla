@@ -45,7 +45,7 @@ extension TimelineView {
         return true
     }
 
-    private static let changedDrop = "The timeline changed. Drop again to see what will be covered."
+    private static let changedDrop = "Drop canceled. Drop again to see what will be covered."
 
     private func showOverwrite(_ preview: Plan) {
         var corrected = preview
