@@ -40,7 +40,7 @@ final class InspectorView: NSView, HoldsControls {
     private var sourceSection: FoldingSection!
     let curveEditor = CurveEditor()
     let curveChannel = SegmentedChoice(segments: [
-        SegmentedChoice.Segment("All", swatch: CurveEditor.color(.all)),
+        SegmentedChoice.Segment("All"),
         SegmentedChoice.Segment("R", swatch: CurveEditor.color(.red)),
         SegmentedChoice.Segment("G", swatch: CurveEditor.color(.green)),
         SegmentedChoice.Segment("B", swatch: CurveEditor.color(.blue)),

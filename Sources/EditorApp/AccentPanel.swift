@@ -188,7 +188,7 @@ final class AccentPanel: NSView, HoldsControls {
         scroll.documentView = doc
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
-        previewHeight = preview.heightAnchor.constraint(equalToConstant: 600)
+        previewHeight = preview.heightConstraint()
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -202,17 +202,12 @@ final class AccentPanel: NSView, HoldsControls {
             angleRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             hiAutoRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             frameRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
+            preview.widthAnchor.constraint(equalTo: frameRow.widthAnchor, constant: -164),
             metrics.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             hint.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
             previewHeight,
         ])
         show()
-    }
-
-    override func layout() {
-        super.layout()
-        let h = preview.height(forWidth: preview.bounds.width)
-        if preview.bounds.width > 0, abs(previewHeight.constant - h) > 0.5 { previewHeight.constant = h }
     }
 
     // MARK: state
@@ -345,7 +340,9 @@ final class AccentPanel: NSView, HoldsControls {
     private func updatePreview() {
         preview.hideKit = blank.state == .on
         preview.showExamples = examples.state == .on
-        needsLayout = true
+        previewHeight.isActive = false
+        previewHeight = preview.heightConstraint()
+        previewHeight.isActive = true
     }
 
     private func set(_ target: Int, _ hex: String) {
@@ -428,12 +425,10 @@ final class AccentPreview: NSView, WKNavigationDelegate {
     private var pending: [String] = []
     private var frameURL: String?
 
-    /// The main stage at most this wide; the other two share a row below it.
-    static let mainWidth: CGFloat = 340, gap: CGFloat = 10
-
-    func height(forWidth w: CGFloat) -> CGFloat {
-        let main = min(w, Self.mainWidth), small = (w - Self.gap) / 2
-        return (main * 16 / 9 + (showExamples ? Self.gap + small * 16 / 9 : 0)).rounded(.up)
+    /// Match the page's 9:16 frame and, when open, the two examples
+    /// below it (10 pt between the rows and between the two pictures).
+    func heightConstraint() -> NSLayoutConstraint {
+        heightAnchor.constraint(equalTo: widthAnchor, multiplier: showExamples ? 24 / 9 : 16 / 9, constant: showExamples ? 2 : 1)
     }
 
     override init(frame: NSRect) {
@@ -598,7 +593,7 @@ final class AccentPreview: NSView, WKNavigationDelegate {
     function examples(on) { document.body.classList.toggle("examples", on); }
     function hideKit(on) { document.getElementById("stMain").classList.toggle("hide-k", on); }
     function fit() {
-      const W = document.documentElement.clientWidth, main = Math.min(W, 340), small = (W - 10) / 2;
+      const W = document.documentElement.clientWidth, main = W, small = (W - 10) / 2;
       const size = (id, w) => { const vp = document.getElementById(id); vp.style.width = w + "px"; vp.style.height = w * 16 / 9 + "px"; vp.querySelector(".stage").style.transform = "scale(" + (w / 1080) + ")"; };
       size("vpMain", main); size("vpCine", small); size("vpCut", small);
     }
