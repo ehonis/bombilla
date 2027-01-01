@@ -102,7 +102,7 @@ public struct MoveClip: EditorCommand {
         Parameter("start", .seconds, "New timeline start", required: true),
         Parameter("track", .id, "Target track; default the clip's own track"),
         Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),
-        Parameter("along", .array(.id), "More clips that keep their distance to it. In push mode the group takes the nearest common gap. Those on its track go to the target track with it, the others stay on theirs"),
+        Parameter("along", .array(.id), "More clips that keep their distance to it. In push mode the group takes the nearest common gap. On Main the clips go side by side at a cut, and other tracks make room if necessary. Those on its track go to the target track with it, the others stay on theirs"),
         Parameter("starts", .array(.seconds), "Starts of their own for the clips in along, in the same order, instead of keeping the distance"),
         Parameter("ripple", .boolean, "Close the gap the clip leaves behind; default true when it leaves the main track for another, else false. With along, only the main track closes. To change the order of clips use clip.reorder"),
     ])

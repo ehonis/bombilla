@@ -993,14 +993,15 @@ window, or when the person allowed it.
   the label names it. Neither touches another track, except that clips held by a
   marker follow it as always. Only the main track closes behind a clip that
   leaves, and only when making room.
-- **Selected clips move together**, on whatever track they are, and keep their
-  distance to the one that is held. If another track blocks the landing, search
-  both ways from the lead's landing for the nearest shift that works for all
-  tracks, earlier on a tie. No clip starts before zero. A group copy uses the
-  same search. For `clip.move` with `push` and `along`, `prepare` records the
-  starts unless supplied. Replay uses the saved times without searching.
-  Several clips of the main track go side by side when making room, since a hole
-  there is black film; the label says that too.
+- **Selected clips move together.** On each destination track, touching clips
+  push as one block. Search in both directions from the requested position for
+  the nearest shift that fits the group, earlier on a tie. A copy uses the
+  same rule. Main takes a block side by side at a cut, from zero through the
+  last clip's end. A drop at either end stays there. If no cut fits all tracks,
+  Main decides and the other tracks make room at the same offset. The label
+  says when separated clips on Main will be packed together. For `clip.move`
+  with `push` and `along`, `prepare` records the starts unless supplied.
+  Replay uses the saved times without searching.
 - While something is held only that is lit, at the place where it lands. At the
   mouse is a lighter copy, small for a file from outside, and an arrow at the
   edge of the track when the place is out of sight. The label stands beside the

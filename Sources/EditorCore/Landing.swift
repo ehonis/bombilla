@@ -200,12 +200,14 @@ public enum Landing {
             }
             for b in block { places[b.clip.id] = at; at = at + b.clip.duration }
             closesUp = apart(block.map(\.clip))
-            by = places[c.id]! - c.start
+            // Packing separated clips changes the later clips’ offsets. Keep
+            // other tracks in sync with the start of the packed block.
+            by = places[block[0].clip.id]! - block[0].clip.start
         } else if ripple, let m = p.tracks.firstIndex(where: { $0.kind == .main }) {
             others[m].clips = closing(p.tracks[m].clips, held)
         }
 
-        if places.isEmpty, let a = arrivals.first(where: { $0.clip.id == id }) {
+        if arrivals.count == 1, places.isEmpty, let a = arrivals.first(where: { $0.clip.id == id }) {
             let c = a.clip
             by = room(c.start + by, c.duration, mouse: mouse, among: others[a.to].clips, closed: false).start - c.start
         }
