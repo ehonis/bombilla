@@ -18,7 +18,19 @@ extension MainWindowController {
             _ = await until { self.timeline.pendingSeek == nil && panel.playhead == t && Set(panel.selection) == Set(ids) }
         }
         func diamond() async {
-            if let button = await steady({ panel.place?.keys[.scale] }) { await Hands.click(button) }
+            // On a fresh panel the Scale diamond can start below the scroll view.
+            // Bring it into view before waiting for the controls to settle.
+            guard let window, await front(window), let button = await steady({
+                window.layoutIfNeeded()
+                let key = panel.place?.keys[.scale]
+                if let key { key.scrollToVisible(key.bounds) }
+                return key
+            }) else { return check("Scale diamond ready for a click", false, "No active window or button") }
+            let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            guard window.contentView?.superview?.hitTest(point) === button else {
+                return check("Scale diamond ready for a click", false, "Miss at \(point), visible \(button.visibleRect)")
+            }
+            await Hands.click(button)
         }
         func zoom(_ c: Clip) -> [Keyframe] {
             [Keyframe(time: c.sourceStart, value: 0.6, easing: .linear), Keyframe(time: c.sourceEnd, value: 0.812345, easing: .linear)]
