@@ -29,6 +29,9 @@ extension MainWindowController {
         type("card.what", "The door")
         ok = await until { await plan().first?.what == "The door" }
         _ = await until { self.planPanel.plan.rows.first?.card.what == "The door" }
+        let field = planPanel.controls["card.length"] as? ScrubNumberField
+        check("The shot length and film target scrub and can be cleared", field?.parseValue("") == 0
+              && field?.step == 0.5 && planPlace.bar.target.parseValue("") == 0, "")
         type("card.length", "1.5")
         let length = await until { await plan().first?.length == Time(seconds: 1.5) }
         check("a card is filled in by hand", ok && length, "\(await plan())")

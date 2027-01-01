@@ -181,25 +181,23 @@ final class PlanPanel: ControlPanel {
             guard let choice = (b as? NSPopUpButton)?.selectedItem?.title, !choice.isEmpty else { return }
             if choice != c.shot { self?.run("plan.update", ["id": id, "shot": .string(choice)]) }
         }
-        let length = c.length.map { Self.number($0.seconds) } ?? ""
-        let seconds = field("card.length", length, width: 60) { [weak self] s in
-            guard s != length else { return }
-            guard let n = s.isEmpty ? 0 : Self.number(s), (0...PlanCard.maxLength.seconds).contains(n) else {
+        let length = c.length?.seconds ?? 0
+        let seconds = ScrubNumberField(range: 0...PlanCard.maxLength.seconds, step: 0.5, width: 60)
+        seconds.formatValue = { $0 == 0 ? "" : Self.number($0) }
+        seconds.parseValue = { [weak self] text in
+            guard let n = text.isEmpty ? 0 : Self.number(text), (0...PlanCard.maxLength.seconds).contains(n) else {
                 self?.owner?.show("Enter up to 86,400 seconds or clear the length.")
-                self?.refresh()
-                return
+                return nil
             }
-            self?.run("plan.update", ["id": id, "length": .number(n)])
+            return n
         }
+        seconds.value = length
         seconds.placeholderString = "Any"
         seconds.setAccessibilityLabel("Shot length in seconds")
-        let step = NSStepper()
-        step.maxValue = PlanCard.maxLength.seconds
-        step.increment = 0.5
-        step.doubleValue = c.length?.seconds ?? 0
-        step.valueWraps = false
-        step.setAccessibilityLabel("Step shot length")
-        register(step, "card.step") { [weak self] b in self?.run("plan.update", ["id": id, "length": .number(b.doubleValue)]) }
+        register(seconds, "card.length") { [weak self] n, final in
+            guard final, n != length else { return }
+            self?.run("plan.update", ["id": id, "length": .number(n)])
+        }
         let must = Toggle(checkboxWithTitle: "Must have", target: nil, action: nil)
         must.state = c.mustHave ? .on : .off
         register(must, "card.mustHave") { [weak self] b in self?.run("plan.update", ["id": id, "mustHave": .bool((b as? NSButton)?.state == .on)]) }
@@ -216,7 +214,7 @@ final class PlanPanel: ControlPanel {
             }
         }
         return [text("what", "What", c.what, lines: 4), NSStackView(views: [fixed(label("Shot"), 54), shot, presets]), text("camera", "Camera", c.camera),
-                NSStackView(views: [fixed(label("Length"), 54), seconds, label("s"), step, NSView(), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 5)]
+                NSStackView(views: [fixed(label("Length"), 54), seconds, label("s"), NSView(), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 5)]
     }
 
     private func take(_ t: PlanCard.Take, card: JSONValue, in p: Project) {
