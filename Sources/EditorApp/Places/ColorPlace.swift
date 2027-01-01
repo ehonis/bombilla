@@ -86,15 +86,16 @@ final class ColorPlace: Place {
 /// The clips of the cut in their order, one picture each. A click picks the
 /// clip and goes to it.
 @MainActor
-final class ClipStrip: NSView {
+final class ClipStrip: NSView, TakesKeys {
     static let height: CGFloat = 82
     private static let size = CGSize(width: 96, height: 54), space: CGFloat = 6, edge: CGFloat = 14
     let scroll = NSScrollView()
     private unowned let owner: MainWindowController
     private let films = Filmstrips()
     /// `middle` is a time in the file.
-    private struct Shot { var id: String, start: Double, end: Double, middle: Double, url: URL?, still: Bool }
+    private struct Shot { var id: String, label: String, start: Double, end: Double, middle: Double, url: URL?, still: Bool }
     private var clips: [Shot] = []
+    private var cursor = 0 { didSet { needsDisplay = true } }
 
     init(_ owner: MainWindowController) {
         self.owner = owner
@@ -104,6 +105,7 @@ final class ClipStrip: NSView {
         scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false
         films.onNew = { [weak self] in self?.needsDisplay = true }
+        setAccessibilityElement(true)
         setAccessibilityLabel("Clips of the cut")
         setAccessibilityRole(.list)
     }
@@ -118,13 +120,18 @@ final class ClipStrip: NSView {
 
     func update() {
         let p = owner.project, package = owner.window?.representedURL
-        let main = p?.tracks.first { $0.kind == .main }?.clips ?? []
+        let track = p?.tracks.first { $0.kind == .main }
+        let main = track?.clips ?? []
         clips = main.map { (c: Clip) -> Shot in
             let a = p?.media.first { $0.id == c.asset }
             let here = a?.info.video == nil ? nil : a?.here(package: package, small: true)
             let middle = c.sourceTime(at: c.start + Time(seconds: c.duration.seconds / 2))
-            return Shot(id: c.id.raw, start: c.start.seconds, end: c.end.seconds, middle: middle.seconds, url: here.map { URL(fileURLWithPath: $0.path) }, still: a?.isImage == true)
+            let look = p?.looks.first { $0.id == (c.look ?? track?.look) }
+            let grade = look.map { $0.name + ($0.enabled ? "" : ", bypassed") } ?? "Original"
+            let label = "\(a?.name ?? "Clip"), \(MainWindowController.format(c.start)), \(grade)"
+            return Shot(id: c.id.raw, label: label, start: c.start.seconds, end: c.end.seconds, middle: middle.seconds, url: here.map { URL(fileURLWithPath: $0.path) }, still: a?.isImage == true)
         }
+        cursor = min(cursor, max(0, clips.count - 1))
         frame.size = NSSize(width: max(scroll.contentSize.width, 2 * Self.edge + CGFloat(clips.count) * (Self.size.width + Self.space) - Self.space), height: Self.height)
         needsDisplay = true
         moved()
@@ -153,24 +160,26 @@ final class ClipStrip: NSView {
             let r = rect(i), shape = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()
-            Theme.footage.setFill()
+            var picture = r
+            Theme.raised.setFill()
             r.fill()
             if let url = c.url, let image = films.picture(url, at: c.middle, level: 0, still: c.still), let g = NSGraphicsContext.current?.cgContext {
-                let scale = max(r.width / CGFloat(image.width), r.height / CGFloat(image.height)), w = CGFloat(image.width) * scale, h = CGFloat(image.height) * scale
+                picture = fittedPicture(CGSize(width: image.width, height: image.height), in: r)
                 g.saveGState()
                 g.translateBy(x: 0, y: 2 * r.midY)
                 g.scaleBy(x: 1, y: -1)
-                g.draw(image, in: CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h))
+                g.draw(image, in: picture)
                 g.restoreGState()
             }
             if t >= c.start, t < c.end {
                 Theme.you.setFill()
                 let part = CGFloat((t - c.start) / max(0.001, c.end - c.start))
-                NSRect(x: r.minX + r.width * part - 1, y: r.minY, width: 2, height: r.height).fill()
+                NSRect(x: picture.minX + picture.width * part - 1, y: picture.minY, width: 2, height: picture.height).fill()
             }
             NSGraphicsContext.restoreGraphicsState()
+            if cursor == i { FocusRing.draw(on: self, in: picture.insetBy(dx: -6, dy: -6), radius: 7) }
             if was?.1.contains(c.id) == true {
-                let o = NSBezierPath(roundedRect: r.insetBy(dx: -2, dy: -2), xRadius: 6, yRadius: 6)
+                let o = NSBezierPath(roundedRect: picture.insetBy(dx: -2, dy: -2), xRadius: 4, yRadius: 4)
                 o.lineWidth = 2
                 Theme.you.setStroke()
                 o.stroke()
@@ -188,9 +197,55 @@ final class ClipStrip: NSView {
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         guard let i = clips.indices.first(where: { rect($0).contains(p) }) else { return owner.timeline.select([]) }
+        choose(i, start: false)
+    }
+
+    private func choose(_ i: Int, start: Bool) {
+        guard clips.indices.contains(i) else { return }
+        cursor = i
+        scrollToVisible(rect(i))
         let c = clips[i], t = owner.timeline.playhead.seconds
         owner.timeline.select([.init(c.id)])
-        // Within the clip already: the frame that is being looked at stays.
-        if t < c.start || t >= c.end { Task { await owner.runTool("player.seek", .object(["time": .number(c.start)])) } }
+        // A click in the current clip keeps the frame under inspection.
+        if start || t < c.start || t >= c.end { Task { await owner.runTool("player.seek", .object(["time": .number(c.start)])) } }
+    }
+
+    override var acceptsFirstResponder: Bool { !clips.isEmpty }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
+    override func becomeFirstResponder() -> Bool {
+        cursor = clips.firstIndex { was?.1.contains($0.id) == true } ?? 0
+        scrollToVisible(rect(cursor))
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        needsDisplay = true
+        return super.resignFirstResponder()
+    }
+
+    func takes(_ key: String) -> Bool { !clips.isEmpty && ["left", "right", "return"].contains(key) }
+
+    override func keyDown(with e: NSEvent) {
+        let key = Self.normalizedKey(e)
+        guard takes(key) else { return super.keyDown(with: e) }
+        if key == "return" { return choose(cursor, start: true) }
+        cursor = min(clips.count - 1, max(0, cursor + (key == "left" ? -1 : 1)))
+        scrollToVisible(rect(cursor).insetBy(dx: -4, dy: 0))
+        NSAccessibility.post(element: self, notification: .valueChanged)
+    }
+
+    override func accessibilityValue() -> Any? { clips.indices.contains(cursor) ? clips[cursor].label : nil }
+
+    override func accessibilityChildren() -> [Any]? {
+        clips.enumerated().map { i, c in
+            ChoiceElement.picture(c.label, selected: was?.1.contains(c.id) == true, frame: rect(i), in: self) { [weak self] in
+                guard let self, let index = clips.firstIndex(where: { $0.id == c.id }) else { return }
+                choose(index, start: true)
+            }
+        }
+    }
+
+    override func accessibilitySelectedChildren() -> [Any]? {
+        (accessibilityChildren() as? [ChoiceElement])?.filter { $0.isAccessibilitySelected() }
     }
 }

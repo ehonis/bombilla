@@ -10,16 +10,18 @@ final class LookGallery: NSView, TakesKeys {
     /// The one the keyboard is on, while the gallery has it.
     private(set) var cursor = 0 { didSet { canvas.needsDisplay = true } }
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-    override var canBecomeKeyView: Bool { true }
+    override var acceptsFirstResponder: Bool { frame_ != nil }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
 
     override func becomeFirstResponder() -> Bool {
         cursor = chosen.flatMap { names.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        canvas.scrollToVisible(canvas.tile(cursor))
         return super.becomeFirstResponder()
     }
 
     override func resignFirstResponder() -> Bool {
         canvas.hovered = nil
+        canvas.needsDisplay = true
         return super.resignFirstResponder()
     }
 
@@ -34,6 +36,7 @@ final class LookGallery: NSView, TakesKeys {
         cursor += step
         canvas.hovered = cursor
         canvas.scrollToVisible(canvas.tile(cursor))
+        NSAccessibility.post(element: self, notification: .valueChanged)
     }
 
     func tile(_ i: Int) -> NSRect { convert(canvas.tile(i), from: canvas) }
@@ -77,6 +80,8 @@ final class LookGallery: NSView, TakesKeys {
 
     private let scroll = NSScrollView()
     private let canvas = LookGalleryCanvas()
+    private let more = GalleryArrow()
+    private lazy var rightEdge = scroll.trailingAnchor.constraint(equalTo: trailingAnchor)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -91,10 +96,18 @@ final class LookGallery: NSView, TakesKeys {
         addSubview(scroll)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rightEdge,
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        more.target = self
+        more.action = #selector(page)
+        more.isBordered = false
+        more.imagePosition = .imageOnly
+        more.contentTintColor = Theme.quiet
+        addSubview(more)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateArrow), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         canvas.owner = self
         updateScrollMode()
     }
@@ -126,12 +139,35 @@ final class LookGallery: NSView, TakesKeys {
         canvas.needsDisplay = true
     }
 
+    private var columns: Int { max(3, Int(bounds.width / 90)) }
+
+    @objc private func page() {
+        let last = max(0, canvas.frame.width - scroll.contentSize.width)
+        let x = scroll.contentView.bounds.minX
+        let page = CGFloat(columns) * (canvas.stripTileWidth + LookGalleryCanvas.space)
+        canvas.scroll(NSPoint(x: x >= last - 1 ? 0 : min(last, x + page), y: 0))
+    }
+
+    @objc private func updateArrow() {
+        guard !more.isHidden else { return }
+        let atEnd = scroll.contentView.bounds.maxX >= canvas.frame.width - 1
+        let tip = atEnd ? "First looks" : "More looks"
+        guard more.toolTip != tip else { return }
+        more.toolTip = tip
+        more.image = Theme.symbol(atEnd ? "chevron.left" : "chevron.right", 12, .semibold, tip)
+    }
+
     private func updateCanvasFrame() {
         let count = names.count + 1
-        let viewW = max(240, bounds.width)
+        more.isHidden = layoutMode != .strip || count <= columns
+        rightEdge.constant = more.isHidden ? 0 : -24
+        more.frame = NSRect(x: bounds.width - 22, y: 1, width: 22, height: LookGalleryCanvas.pictureHeight)
+        let viewW = max(200, bounds.width + rightEdge.constant)
         switch layoutMode {
         case .strip:
-            let w = max(viewW, CGFloat(count) * (LookGalleryCanvas.stripTileWidth + LookGalleryCanvas.space) - LookGalleryCanvas.space)
+            let gap = LookGalleryCanvas.space
+            canvas.stripTileWidth = (viewW + gap) / CGFloat(columns) - gap
+            let w = max(viewW, CGFloat(count) * (canvas.stripTileWidth + gap) - gap)
             canvas.frame = NSRect(x: 0, y: 0, width: w, height: LookGalleryCanvas.tileHeight + 2)
         case .grid:
             let cols = 4
@@ -139,12 +175,38 @@ final class LookGallery: NSView, TakesKeys {
             let h = CGFloat(lines) * (LookGalleryCanvas.tileHeight + LookGalleryCanvas.space) - LookGalleryCanvas.space + 2
             canvas.frame = NSRect(x: 0, y: 0, width: viewW, height: max(bounds.height, h))
         }
+        updateArrow()
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .list }
+    override func accessibilityLabel() -> String? { "Looks" }
+    override func accessibilityValue() -> Any? {
+        if window?.firstResponder === self { return cursor == 0 ? "Original" : names[cursor - 1] }
+        return chosen ?? "Original"
+    }
+    override func accessibilityChildren() -> [Any]? {
+        guard hasFrame else { return [] }
+        return (0...names.count).map { i in
+            let name = i == 0 ? nil : names[i - 1]
+            return ChoiceElement.picture(name ?? "Original", selected: name == chosen, frame: tile(i), in: self) { [weak self] in
+                guard let self, hasFrame, (name == nil || names.contains(name ?? "")) else { return }
+                let index = name.flatMap { names.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+                cursor = index
+                canvas.scrollToVisible(canvas.tile(index))
+                canvas.use(index)
+            }
+        }
+    }
+    override func accessibilitySelectedChildren() -> [Any]? {
+        (accessibilityChildren() as? [ChoiceElement])?.filter { $0.isAccessibilitySelected() }
     }
 
     /// The looks there are, and how to read one.
     func set(own mine: [String], builtIn: [String], _ read: (String) -> Look?) {
         own = Set(mine)
         names = mine + builtIn
+        cursor = min(cursor, names.count)
         looks = Dictionary(names.compactMap { n in read(n).map { (n, $0) } }, uniquingKeysWith: { a, _ in a })
         if let s = selected, !names.contains(s) { selected = nil }
         pictures = pictures.filter { $0.key.isEmpty }
@@ -230,7 +292,7 @@ final class LookGallery: NSView, TakesKeys {
 @MainActor
 private final class LookGalleryCanvas: NSView {
     static let space: CGFloat = 8
-    static let stripTileWidth: CGFloat = 76
+    var stripTileWidth: CGFloat = 76
     static let pictureHeight: CGFloat = 44
     static let wordsHeight: CGFloat = 16
     static var tileHeight: CGFloat { pictureHeight + wordsHeight }
@@ -259,7 +321,7 @@ private final class LookGalleryCanvas: NSView {
         guard let owner else { return .zero }
         switch owner.layoutMode {
         case .strip:
-            return NSRect(x: CGFloat(i) * (Self.stripTileWidth + Self.space), y: 1, width: Self.stripTileWidth, height: Self.tileHeight)
+            return NSRect(x: CGFloat(i) * (stripTileWidth + Self.space), y: 1, width: stripTileWidth, height: Self.tileHeight)
         case .grid:
             let cols = 4
             let w = (max(240, bounds.width) - Self.space * CGFloat(cols - 1)) / CGFloat(cols)
@@ -282,28 +344,29 @@ private final class LookGalleryCanvas: NSView {
             let shape = NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7)
             Theme.raised.setFill()
             shape.fill()
+            var picture = box
             if let image = owner.imageFor(name), let c = NSGraphicsContext.current?.cgContext {
                 c.saveGState()
                 shape.addClip()
                 c.translateBy(x: box.midX, y: box.midY)
                 c.scaleBy(x: 1, y: -1)
-                let ownAspect = CGFloat(image.width) / CGFloat(max(1, image.height))
-                let fit = ownAspect > box.width / box.height
-                    ? NSSize(width: box.height * ownAspect, height: box.height)
-                    : NSSize(width: box.width, height: box.width / ownAspect)
+                picture = fittedPicture(CGSize(width: image.width, height: image.height), in: box)
                 c.interpolationQuality = .high
-                c.draw(image, in: CGRect(x: -fit.width / 2, y: -fit.height / 2, width: fit.width, height: fit.height))
+                c.draw(image, in: CGRect(x: -picture.width / 2, y: -picture.height / 2, width: picture.width, height: picture.height))
                 c.restoreGState()
             }
             if owner.cursor == i { FocusRing.draw(on: owner, in: box, radius: 7, onAccent: true) }
             if on || hovered == i {
-                let ring = NSBezierPath(roundedRect: box.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+                let ring = NSBezierPath(roundedRect: picture.insetBy(dx: 1, dy: 1), xRadius: 3, yRadius: 3)
                 (on ? Theme.you : Theme.quiet).setStroke()
                 ring.lineWidth = 2
                 ring.stroke()
             }
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byTruncatingTail
             let says = NSAttributedString(string: i == 0 ? "Original" : name,
-                                          attributes: [.font: Theme.font(11, on ? .semibold : .medium),
+                                          attributes: [.paragraphStyle: paragraph, .font: Theme.font(11, on ? .semibold : .medium),
                                                        .foregroundColor: on ? Theme.text : Theme.quiet])
             says.draw(with: NSRect(x: r.minX + 1, y: box.maxY + 3, width: r.width, height: 15),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
@@ -346,4 +409,11 @@ private final class LookGalleryCanvas: NSView {
     @objc private func rename(_ i: NSMenuItem) { if let n = i.representedObject as? String { owner?.onRename?(n) } }
     @objc private func replace(_ i: NSMenuItem) { if let n = i.representedObject as? String { owner?.onReplace?(n) } }
     @objc private func remove(_ i: NSMenuItem) { if let n = i.representedObject as? String { owner?.onDelete?(n) } }
+}
+
+
+/// Paging is also available with the arrow keys on the gallery itself.
+private final class GalleryArrow: NSButton {
+    override var acceptsFirstResponder: Bool { false }
+    override var canBecomeKeyView: Bool { false }
 }

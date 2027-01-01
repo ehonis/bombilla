@@ -77,6 +77,7 @@ extension MainWindowController {
         check("log2 TrackSlider centers 1.0 at 50% of the track", abs(logTest.fraction(for: 1) - 0.5) < 0.001 && abs(logTest.value(for: 0.5) - 1) < 0.001, "\(logTest.fraction(for: 1))")
 
         _ = try await call("look.remove", ["id": .string("look_selftest")])
+        try await testColorPictures(check)
         inspector.showTab("Adjust")
     }
 
