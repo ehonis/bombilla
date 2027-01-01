@@ -137,7 +137,7 @@ extension TimelineView {
             Theme.you.setFill()
             NSBezierPath(roundedRect: NSRect(x: left + 4, y: r.y + 8, width: 3, height: r.height - 16), xRadius: 1.5, yRadius: 1.5).fill()
         }
-        let off = r.track.hidden || r.track.muted || unheard.contains(r.track.id)
+        let off = r.track.hidden || r.track.muted || r.track.kind != .overlay && unheard.contains(r.track.id)
         NSAttributedString(string: r.track.name, attributes: [.foregroundColor: off ? Theme.faint : Theme.text, .font: Theme.font(12, .medium)])
             .draw(with: NSRect(x: box.minX + 14, y: box.minY + min(6, r.height - 37), width: header - 20, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         (sized ? Theme.you : Theme.line).setFill()

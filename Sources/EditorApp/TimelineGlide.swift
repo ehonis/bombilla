@@ -97,6 +97,9 @@ extension TimelineView {
     /// Something is dragged, here or from outside.
     var isCarrying: Bool { (drag != nil && dragStarted) || drop != nil }
 
+    /// It is clips that will land on others; anything else that is held has no use for the switch.
+    var isLanding: Bool { if case .move = drag { dragStarted } else { drop != nil } }
+
     // MARK: scrolling at the edges
 
     /// Points a second for a mouse `in` this far into an edge's zone.

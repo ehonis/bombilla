@@ -63,7 +63,11 @@ extension TimelineView {
         NSRect(x: a, y: 0, width: b - a, height: 2.5).fill()
         for (px, end) in [(a, false), (b, true)] {
             Theme.you.setFill()
-            NSRect(x: end ? px - 1.5 : px, y: 0, width: 1.5, height: bounds.height).fill()
+            NSRect(x: end ? px - 1.5 : px, y: 0, width: 1.5, height: Self.timesHeight).fill()
+            // Thin over the tracks, where only the playhead is a full line.
+            Theme.you.withAlphaComponent(0.45).setFill()
+            NSRect(x: end ? px - 1 : px, y: Self.timesHeight, width: 1, height: bounds.height - Self.timesHeight).fill()
+            Theme.you.setFill()
             let tab = end ? tabs(m).end : tabs(m).start
             NSBezierPath(roundedRect: tab, xRadius: 3, yRadius: 3).fill()
             Theme.onYou.withAlphaComponent(0.7).setFill()
@@ -95,7 +99,7 @@ extension TimelineView {
         guard !all.isEmpty else { return [] }
         // Markers first where both are at one time.
         let order = all.indices.sorted { (all[$0].x, $0 < markers ? 0 : 1, $0) < (all[$1].x, $1 < markers ? 0 : 1, $1) }
-        var out: [LaneItem] = [], i = 0
+        var out: [LaneItem] = [], i = 0, taken = -CGFloat.infinity
         while i < order.count {
             let at = all[order[i]]
             i += 1
@@ -104,18 +108,21 @@ extension TimelineView {
                 let next = i < order.count && order[i] < markers ? all[order[i]].x : .infinity
                 let from = next < at.x + bubble + 1 && at.x - bubble >= header ? at.x - bubble : at.x
                 out.append(LaneItem(what: at.what, from: from, to: from + bubble, x: at.x))
+                taken = from + bubble + 3
                 continue
             }
-            var free = at.x + 10, beside: [LaneItem] = []
-            while i < order.count, order[i] >= markers, all[order[i]].x < free {
+            var free = max(at.x + 10, taken), beside: [LaneItem] = []
+            while i < order.count, order[i] >= markers, all[order[i]].x < at.x + 10 {
                 beside.append(LaneItem(what: all[order[i]].what, from: free, to: free + bubble, x: all[order[i]].x))
                 free += bubble + 3
                 i += 1
             }
             var item = LaneItem(what: at.what, from: at.x - 2, to: at.x + 9, x: at.x)
             let room = (i < order.count ? all[order[i]].x : .infinity) - 6 - free
-            if !m.name.isEmpty, room > 12 {
-                let size = NSAttributedString(string: m.name, attributes: Self.markerText).size()
+            taken = free
+            let size = NSAttributedString(string: m.name, attributes: Self.markerText).size()
+            // A letter and three dots say nothing.
+            if !m.name.isEmpty, room >= min(ceil(size.width) + 1, 32) {
                 item.name = NSRect(x: free, y: laneY - size.height / 2, width: min(ceil(size.width) + 1, widest, room), height: ceil(size.height))
             }
             out.append(item)
