@@ -142,6 +142,9 @@ public final class PlayerController {
         }
         rebuildChain = task
         await task.value
+        #if DEBUG
+        await afterRebuild?()
+        #endif
     }
 
     private func rebuildNow() async {
@@ -171,9 +174,6 @@ public final class PlayerController {
             await settleEnd(from: from)
         }
         onRebuild?()
-        #if DEBUG
-        await afterRebuild?()
-        #endif
     }
 
     /// Installs a composition that may already be behind the latest edit.
@@ -463,7 +463,8 @@ public final class PlayerController {
             readyToSeek?()
             #endif
             return {
-                if let t = target() { self.aim(t, behind: from != self.revision || self.built == nil) }
+                // A newer build may already have landed while this move waited.
+                if let t = target() { self.aim(t, behind: from > self.revision || self.built == nil) }
             }
         }
     }

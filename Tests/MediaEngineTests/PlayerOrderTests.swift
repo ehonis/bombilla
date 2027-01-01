@@ -78,6 +78,26 @@ extension PlayerTests {
         try await r.editor.closeProject()
     }
 
+    @Test func aQueuedSeekClampsToTheNewerBuild() async throws {
+        let r = try await rig(follow: false)
+        let release = Gate(), ready = Gate()
+        let first = try await holdRebuild(r, .seek(20), until: release)
+        r.player.readyToSeek = { ready.signal() }
+        let pastEnd = Task { try await Move.seek(90).run(r) }
+        await ready.wait()
+        // The second seek was prepared against the previous revision.
+        try await r.session.undo()
+        await r.player.rebuild()
+        release.signal()
+        _ = try await first.value
+        let landed = try await pastEnd.value
+        #expect(landed == f(53))
+        #expect(r.player.currentTime == f(53))
+        await r.player.step(frames: -1)
+        #expect(r.player.currentTime == f(52))
+        try await r.editor.closeProject()
+    }
+
     @Test func cancelledScrubDoesNotHoldTheNextSeek() async throws {
         let r = try await rig(follow: false)
         await r.player.seek(f(5))
