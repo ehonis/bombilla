@@ -9,7 +9,16 @@ final class PlanBoard: NSView {
     private var package: URL?
     var rows: [PlanComparison.Row] = []
     var shape: CGFloat = 1
-    var day = false { didSet { if day != oldValue { cancel(); fit() } } }
+    var spoken: [PlanElement.Key: PlanElement] = [:]
+    var day = false {
+        didSet {
+            if day != oldValue {
+                cancel()
+                fit()
+                NSAccessibility.post(element: self, notification: .layoutChanged)
+            }
+        }
+    }
     var columns = 1
     var tile = NSSize.zero
     var frames: [NSRect] = []
@@ -62,6 +71,16 @@ final class PlanBoard: NSView {
         rows = new
         shape = ratio
         fit()
+        if !spoken.isEmpty && was != new {
+            NSAccessibility.post(element: self, notification: .layoutChanged)
+            for row in new {
+                let id = row.card.id
+                if let box = spoken[.init(id: id, check: true)],
+                   was.first(where: { $0.card.id == id })?.card.shotOnDay != row.card.shotOnDay {
+                    NSAccessibility.post(element: box, notification: .valueChanged)
+                }
+            }
+        }
         guard reordered else { return }
         revealSelection()
         guard !day, was.count == new.count, old.count == was.count, frames.count == new.count, window != nil,
@@ -151,7 +170,7 @@ final class PlanBoard: NSView {
         }
     }
 
-    private func tick(_ c: PlanCard) {
+    func tick(_ c: PlanCard) {
         owner?.planPanel.run("plan.update", ["id": .string(c.id.raw), "shotOnDay": .bool(!c.shotOnDay)])
     }
 

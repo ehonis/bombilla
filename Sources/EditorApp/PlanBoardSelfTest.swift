@@ -46,6 +46,12 @@ extension MainWindowController {
                              windowNumber: window?.windowNumber ?? 0, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!
         }
         let before = await currentProject(), revision = await runtime.editor.session?.revision ?? 0
+        let cards = board.accessibilityChildren() as? [PlanElement] ?? []
+        let hill = cards.last
+        check("each shot can be read and selected with VoiceOver",
+              cards.count == 2 && hill?.accessibilityRole() == .button && hill?.accessibilityLabel()?.contains("The hill") == true
+                && hill?.accessibilityFrame().isEmpty == false && hill?.accessibilityPerformPress() == true
+                && hill?.isAccessibilitySelected() == true && board.selected == "card_hill", "\(cards.count) shots")
         guard let to = board.liftSecondCard() else { return check("two cards on the board", false, "") }
         let parted = board.drag?.gap == 0 && board.position(0, CACurrentMediaTime() + Glide.seconds) == board.frames[1]
         board.keyDown(with: key(53, "\u{1b}"))
@@ -55,6 +61,8 @@ extension MainWindowController {
         _ = board.liftSecondCard()
         board.mouseUp(with: board.event(.leftMouseUp, at: to))
         let moved = await until { self.project?.plan.map(\.id) == ["card_hill", first] }
+        let reordered = board.accessibilityChildren() as? [PlanElement]
+        check("VoiceOver follows a shot when it moves", reordered?.first === hill && hill?.accessibilityLabel()?.hasPrefix("Shot 1,") == true, hill?.accessibilityLabel() ?? "")
         let steps = (await runtime.editor.session?.revision ?? 0) - revision
         _ = try await call("history.undo", [:])
         let undone = await until { self.project == before }
@@ -78,6 +86,13 @@ extension MainWindowController {
         go(to: .plan, tab: "On the day")
         window?.contentView?.layoutSubtreeIfNeeded()
         guard let rect = board.frames.first, let url = await runtime.editor.session?.url else { return check("a filming list", false, "") }
+        let boxes = (board.accessibilityChildren() as? [PlanElement] ?? []).filter { $0.accessibilityRole() == .checkBox }
+        let box = boxes.first
+        let pressed = box?.accessibilityPerformPress() == true
+        let checked = await until { (box?.accessibilityValue() as? NSNumber)?.boolValue == true }
+        if checked { _ = box?.accessibilityPerformPress() }
+        let cleared = await until { self.project?.plan.first?.shotOnDay == false }
+        check("VoiceOver can check and uncheck each filming row", boxes.count == 2 && pressed && checked && cleared, "\(boxes.count) checkboxes")
         let point = NSPoint(x: rect.minX + 27, y: rect.midY)
         board.mouseDown(with: board.event(.leftMouseDown, at: point))
         board.mouseUp(with: board.event(.leftMouseUp, at: point))

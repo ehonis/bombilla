@@ -151,6 +151,7 @@ final class PlanPlace: Place {
     func picked(reveal: Bool) {
         inspector.tab = "Card"
         board.needsDisplay = true
+        NSAccessibility.post(element: board, notification: .selectedChildrenChanged)
         bar.needsDisplay = true
         if reveal { board.revealSelection() }
     }
