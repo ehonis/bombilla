@@ -1171,6 +1171,9 @@ window, or when the person allowed it.
   launches (a per-viewer UI preference in user defaults).
 - The notes agents write are beside the plan, as formatted Markdown, with
   search and a way to the clips and time a note is about.
+- On the timeline a text layer shows its words once and a counter shows its
+  endpoints and unit, pinned inside the visible part of the clip. Mauve stays
+  on the name strip. Other picture layers keep their filmstrip.
 - The timeline zooms from 6000 px a
   second (a 60 fps frame 100 px wide) to 0.02 px a second (hours on one
   screen); times show hours from an hour on. Sound shows as CapCut-style

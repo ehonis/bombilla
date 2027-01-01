@@ -1019,7 +1019,12 @@ final class TimelineView: NSView {
         path.addClip()
         base.setFill()
         rect.fill()
-        if !sound, let asset, rect.width > 8 { drawFilm(c, asset, in: NSRect(x: rect.minX, y: rect.minY + nameHeight, width: rect.width, height: rect.height - nameHeight), dirty: dirty, made: made) }
+        if !sound, let asset {
+            let body = NSRect(x: rect.minX, y: rect.minY + nameHeight, width: rect.width, height: rect.height - nameHeight)
+            if !(made && drawLayerBody(asset, in: p, rect: body)), rect.width > 8 {
+                drawFilm(c, asset, in: body, dirty: dirty, made: made)
+            }
+        }
         drawWaveform(c, in: rect, sound: sound, light, heard: sound || !unheard.contains(r.track.id))
         let silent = c.muted && asset?.info.audio != nil
         if asset?.info.audio != nil { drawFades(c, in: soundArea(rect, sound: sound), light) }
