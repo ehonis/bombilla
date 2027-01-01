@@ -75,7 +75,7 @@ public struct NudgeClips: EditorCommand {
     /// How far that many frames are, if a clip can be that far at all.
     static func distance(_ frames: Int, in p: Project) throws -> Time {
         let (byTicks, overflow) = p.settings.frameRate.frameDuration.ticks.multipliedReportingOverflow(by: Int64(frames))
-        guard !overflow, Double(abs(byTicks)) <= Time.maxSeconds * Double(Time.ticksPerSecond) else {
+        guard !overflow, Double(byTicks.magnitude) <= Time.maxSeconds * Double(Time.ticksPerSecond) else {
             throw EditorError.invalid("frames is too large; a nudge moves clips by whole frames, for example 1 or -10", parameter: "frames")
         }
         return Time(ticks: byTicks)

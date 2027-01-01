@@ -70,6 +70,15 @@ import Testing
         #expect(places(KeymapStore(settings: settings).current) == 0)
     }
 
+    /// The largest whole numbers of a request are read as no number, and do not end the app.
+    @Test func aWholeNumberThatIsTooLargeIsNone() throws {
+        for (text, n) in [("9223372036854775807", nil), ("-9223372036854775808", Int.min), ("1e300", nil), ("2.5", nil), ("-12", -12), ("9007199254740991", 9_007_199_254_740_991)] as [(String, Int?)] {
+            #expect(try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)).intValue == n ?? nil, "\(text)")
+        }
+        let args = Args(["frames": .number(9.3e18)])
+        #expect(throws: EditorError.self) { try args.int("frames") }
+    }
+
     /// The same for the marks; a key that does something else already keeps it.
     @Test func keysFromBeforeTheMarksGetThemOnce() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-k-\(UUID().uuidString)")
