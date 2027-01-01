@@ -84,13 +84,25 @@ import Testing
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-k-\(UUID().uuidString)")
         let settings = try UserSettingsStore(directory: dir)
         func marks(_ k: Keymap) -> [String] { k.bindings.filter { $0.tool == "ui.mark" }.map(\.key) }
-        try Data(#"{"name":"mine","knowsPlaces":true,"bindings":[{"key":"o","tool":"player.toggle"}]}"#.utf8).write(to: dir.appendingPathComponent("keymap.json"))
+        try Data(#"{"name":"mine","knowsPlaces":true,"knowsPlayback":true,"bindings":[{"key":"o","tool":"player.toggle"}]}"#.utf8).write(to: dir.appendingPathComponent("keymap.json"))
         let store = KeymapStore(settings: settings)
         #expect(marks(store.current) == ["i", "alt+x"] && store.current.bindings.count == 3)
         var k = store.current
         k.bindings.removeAll { $0.tool == "ui.mark" }
         try store.save(k)
         #expect(marks(KeymapStore(settings: settings).current).isEmpty)
+    }
+
+    @Test func oldKeysGetPlaybackOnlyWhereFreeAndOnlyOnce() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-k-\(UUID().uuidString)")
+        let settings = try UserSettingsStore(directory: dir)
+        try Data(#"{"name":"mine","bindings":[{"key":"J","tool":"player.toggle"}]}"#.utf8).write(to: dir.appendingPathComponent("keymap.json"))
+        let store = KeymapStore(settings: settings)
+        var k = store.current
+        #expect(k.bindings.filter { $0.tool == "player.shuttle" }.map(\.key) == ["k", "l"])
+        k.bindings.removeAll { $0.tool == "player.shuttle" }
+        try store.save(k)
+        #expect(!KeymapStore(settings: settings).current.bindings.contains { $0.tool == "player.shuttle" })
     }
 
     @Test func allToolNamesAreValidForMCPAndUnique() throws {

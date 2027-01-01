@@ -1296,6 +1296,21 @@ refuse seeks early. A one-second black video made once into the cache
 compositor never draws it. A seek made while an edit's rebuild is pending
 is kept and clamped to the new length, not the old one.
 
+### Shuttling and pausing
+
+The composed item played natively backward at ½, 1, 2, 4 and 8× on macOS 27.
+Both directions use the player clock. Only 1× and 2× forward have sound.
+The two edges of a loop are watched, each in its own direction. The full-screen
+picture uses another layer of the same player on the editor display. The
+timeline pages in either direction, leaving a manual scroll alone until
+the playhead catches up or playback starts over (`timeline.followPlayhead`).
+
+Playback draws ahead. After a loop the notice for a late frame 21 arrived
+while the clock still read 20. Dropping that notice left 20 showing on 21
+at 27 of 32 pauses with the numbered overlay. The player keeps the last 32
+late times for the playing composition and checks the paused frame against
+them before using the usual bounded redraw. All 32 pauses showed 21.
+
 ### Scrubbing
 
 Seeks are exact (zero tolerance) and one runs at a time: a seek asked for

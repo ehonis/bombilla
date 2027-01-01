@@ -122,6 +122,12 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   frames over a range. Use them to check every visual change.
 - `frame_captureSource` shows a media file before any editing.
 - `player_seek`, `player_play`, `player_jump` move the playhead the person sees.
+- `player_shuttle` takes `action` of `forward`, `reverse`, `stop`, `slowForward` or
+  `slowReverse`. Repeat a direction for 2×, 4× and 8×. Slow is half speed.
+  `player_state.rate` is signed and zero when paused. `player_toggle` resumes at 1×.
+- `ui_fullPicture` fills the editor display with the film in Edit, Color or
+  Share › Export. `ui_followPlayhead` sets whether the timeline pages during
+  playback. Both take `on` or toggle when omitted.
 
 ## Footage from a card or another Mac
 

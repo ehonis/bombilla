@@ -11,7 +11,7 @@ import Posting
 extension MainWindowController {
     func appTools() -> [Tool] {
         let w = AppBox(value: self)
-        return footageTestTools() + [
+        return playbackTools() + footageTestTools() + [
             Tool("ui.state", .read, "What the person is looking at: the open project, the playhead, the clips they selected, the clip under the playhead, the part of the timeline in view, a range they marked and the place of the window they are in. Start here when they say \"this\" or \"here\".") { _, _ in
                 await MainActor.run { w.value.uiState() }
             },
@@ -400,6 +400,7 @@ extension MainWindowController {
             let o1 = try await add(ov, 10, 30, 3)
             _ = await until { self.project?.tracks.count == 2 && self.project?.tracks.last?.clips.count == 1 }
             if let project { try await testCardReaders(project, in: dir, check) }
+            try await testShuttle { check($0, $1, $2) }
             timeline.pixelsPerSecond = 60
             timeline.scrollView?.contentView.scroll(to: .zero)
             let pps = Double(timeline.pixelsPerSecond)

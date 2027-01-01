@@ -122,6 +122,7 @@ extension MainWindowController {
 
     /// The film came into sight or went out of it. It never plays unseen.
     func pictureChanged() {
+        if !place.showsPicture { shuttle.cancel(); fullPicture?.leave() }
         if !place.showsPicture, runtime.player.isPlaying { runtime.player.pause() }
         NSLayoutConstraint.deactivate(toastPlace)
         if !place.showsPicture, let h = place.heading, h.window != nil {
@@ -178,6 +179,7 @@ extension MainWindowController {
 
     /// The shortcuts as they are now, in the tooltips.
     func showKeys() {
+        stage.showKeys(runtime.keymap.current.bindings)
         rail.tips { p in
             let b = self.runtime.keymap.current.bindings.first { $0.tool == "ui.place" && $0.args == .object(["place": .string(p.rawValue)]) }
             return b.map { " (\(AppDelegate.glyphs($0.key)))" } ?? ""
@@ -270,6 +272,7 @@ extension MainWindowController {
 
     /// Whoever lets go of the key now is not heard here.
     func windowDidResignKey(_ n: Notification) {
+        shuttle.cancel()
         look(without: false)
         timeline.lookedAway()
     }

@@ -61,7 +61,7 @@ struct PlayerTests {
     }
 
     /// The source frame number in the picture the player has at its playhead.
-    func shown(_ r: Rig, at want: Time) async throws -> Int? {
+    func shown(_ r: Rig, at want: Time, duringFrame: Bool = false) async throws -> Int? {
         guard let item = r.player.player.currentItem else { return nil }
         if !item.outputs.contains(r.output) { item.add(r.output) }
         let t = item.currentTime()
@@ -71,7 +71,8 @@ struct PlayerTests {
             // One that is to be drawn again (`LateFrames`) is replaced within
             // milliseconds; the one the player settles on is never marked.
             if let pb = r.output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: &shownAt),
-               shownAt.isNumeric, abs(shownAt.seconds - want.seconds) < 0.5 / 30, !LateFrames.isMarked(pb) {
+               shownAt.isNumeric, !LateFrames.isMarked(pb),
+               duringFrame ? (want.seconds..<(want + f(1)).seconds).contains(shownAt.seconds) : abs(shownAt.seconds - want.seconds) < 0.5 / 30 {
                 CVPixelBufferLockBaseAddress(pb, .readOnly)
                 defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
                 let row = CVPixelBufferGetBytesPerRow(pb)

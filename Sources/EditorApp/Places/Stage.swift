@@ -10,6 +10,7 @@ final class Stage: Pane {
     let guide = SoftPopUp(frame: .zero, pullsDown: true)
     let loop = SoftButton()
     let play = PlayButton()
+    let speed = NSTextField(labelWithString: "")
     private let now = NSTextField(labelWithString: "")
     private let length = NSTextField(labelWithString: "")
     private let bar = NSStackView()
@@ -46,17 +47,22 @@ final class Stage: Pane {
         now.textColor = Theme.text
         length.font = Theme.digits(12)
         length.textColor = Theme.faint
+        speed.font = Theme.digits(14, .semibold)
+        speed.textColor = Theme.you
+        speed.isHidden = true
         bar.setViews([
-            now,
+            now, speed,
             b("backward.end.fill", "Go to the start (Home)", "player.jump", ["to": .string("start")]),
             b("chevron.backward", "Back one frame (←)", "player.step", ["frames": .number(-1)]),
             play,
             b("chevron.forward", "Forward one frame (→)", "player.step", ["frames": .number(1)]),
             b("forward.end.fill", "Go to the end (End)", "player.jump", ["to": .string("end")]),
-            loop, length], in: .leading)
+            loop, length,
+            b("arrow.up.left.and.arrow.down.right", "Full-screen picture", "ui.fullPicture", [:])], in: .leading)
         bar.spacing = 4
-        bar.setCustomSpacing(12, after: now)
-        bar.setCustomSpacing(10, after: bar.arrangedSubviews[2])
+        bar.setCustomSpacing(8, after: now)
+        for i in [2, 6] { bar.setVisibilityPriority(.init(400), for: bar.arrangedSubviews[i]) }
+        bar.setCustomSpacing(10, after: bar.arrangedSubviews[3])
         bar.setCustomSpacing(10, after: play)
         bar.setCustomSpacing(10, after: loop)
         bar.setVisibilityPriority(.init(300), for: length)
@@ -109,7 +115,23 @@ final class Stage: Pane {
         player.overlay.isHidden = isBare && !handles
     }
 
-    func show(time: String, of duration: String) {
+    func showKeys(_ bindings: [Keymap.Binding]) {
+        for case let b as SoftButton in bar.arrangedSubviews where tools[ObjectIdentifier(b)]?.0 == "ui.fullPicture" {
+            let key = bindings.first { $0.tool == "ui.fullPicture" }
+            b.toolTip = "Full-screen picture" + (key.map { " (\(AppDelegate.glyphs($0.key)))" } ?? "")
+        }
+    }
+
+    static func speedText(_ rate: Float) -> String {
+        rate == 0 || rate == 1 ? "" : String(format: "%g×", rate)
+    }
+
+    func show(time: String, of duration: String, rate: Float) {
+        let value = Self.speedText(rate)
+        if speed.stringValue != value {
+            speed.stringValue = value
+            speed.isHidden = value.isEmpty
+        }
         if now.stringValue != time { now.stringValue = time }
         if length.stringValue != duration { length.stringValue = duration }
     }

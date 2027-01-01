@@ -234,6 +234,7 @@ extension MainWindowController {
         var out: [JSONValue] = []
         func check(_ name: String, _ ok: Bool, _ note: String) { out.append(.string((ok ? "ok    " : "FAIL  ") + name + (ok || note.isEmpty ? "" : ": " + note))) }
         func wants(_ p: String) -> Bool { part == nil || part == p }
+        if wants("shuttle") { try await testShuttle(check) }
         if wants("hands") { try await testHands(asset: asset, check) }
         if wants("blade") { try await testBlade(asset: asset, check) }
         if wants("pastes") { try await testPastes(asset: asset, check) }
@@ -252,7 +253,7 @@ extension MainWindowController {
             Parameter("asset", .string, "A video with sound of 20 s or more, for check"), 
             Parameter("time", .number, "Seconds"), Parameter("track", .string, "A track"),
             Parameter("height", .number, "0 the top of the track, 1 its bottom, beyond that outside it; default 0.5"),
-            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "name", "line", "markIn", "markOut", "lane", "hands", "blade", "pastes", "fine", "held", "keys", "leaving"]), "For check, which checks. Else a handle of the clip, the track's name or the line under it, a mark, or the lane of markers"),
+            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "name", "line", "markIn", "markOut", "lane", "hands", "blade", "pastes", "fine", "held", "keys", "leaving", "shuttle"]), "For check, which checks. Else a handle of the clip, the track's name or the line under it, a mark, or the lane of markers"),
             Parameter("dx", .number, "Points from there"), Parameter("dy", .number, "Points from there"),
             Parameter("keys", .array(.string), "Held keys: cmd, alt, ctrl, shift"),
         ]) { _, args in

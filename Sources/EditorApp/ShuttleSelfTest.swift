@@ -1,0 +1,79 @@
+import AppKit
+import AVFoundation
+import EditorCore
+import MediaEngine
+
+extension MainWindowController {
+    func testShuttle(_ check: (String, Bool, String) -> Void) async throws {
+        let p = runtime.player, old = timelineSettings, start = p.currentTime
+        let zoom = timeline.pixelsPerSecond, loop = p.loop
+        go(to: .edit)
+        window?.makeFirstResponder(nil)
+        await p.follow()
+        p.setLoop(nil)
+        try runtime.editor.settings.update { $0.timeline.followPlayhead = true }
+        defer {
+            fullPicture?.leave()
+            shuttle.cancel()
+            p.pause()
+            p.setLoop(loop)
+            try? runtime.editor.settings.update { $0.timeline = old }
+            timeline.pixelsPerSecond = zoom
+            timeline.scrollView?.contentView.scroll(to: .zero)
+        }
+        func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = [], up: Bool = false) {
+            let number = fullPicture?.windowNumber ?? window?.windowNumber ?? 0
+            if let e = NSEvent.keyEvent(with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: number, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) {
+                NSApp.postEvent(e, atStart: false)
+            }
+        }
+        func rate(_ value: Float) async -> Bool { await until(1) { p.player.rate == value } }
+        await p.seek(Time(seconds: 4))
+        for sign: Float in [1, -1] {
+            for speed: Float in [1, 2, 4, 8] {
+                if sign > 0 { key(37, "l") } else { key(38, "j") }
+                check("shuttle at \(sign * speed)×", await rate(sign * speed), "\(p.player.rate)")
+            }
+        }
+        key(40, "k")
+        check("K stops", await rate(0), "")
+        await p.seek(Time(seconds: 3))
+        key(37, "l")
+        key(37, "l", up: true)
+        let next = Time(seconds: 3) + (p.built?.frameRate ?? .fps30).frameDuration
+        check("K and a tap step one frame", await until { p.currentTime == next && !p.isPlaying }, "\(p.currentTime)")
+        key(38, "j")
+        check("K and held J go slowly", await rate(-0.5), "")
+        key(38, "j", up: true)
+        key(40, "k", up: true)
+        check("letting go stops slow playback", await rate(0), "")
+
+        if let clip = timeline.scrollView?.contentView {
+            timeline.pixelsPerSecond = 600
+            clip.scroll(to: .zero)
+            await p.seek(Time(seconds: 5))
+            key(49, " ")
+            check("Space starts at 1× and pages to the playhead", await until { p.player.rate == 1 && clip.bounds.minX > 0 }, "")
+            clip.scroll(to: .zero)
+            try await Task.sleep(for: .milliseconds(200))
+            check("a scroll by hand holds the page", p.isPlaying && clip.bounds.minX == 0, "")
+            key(49, " ")
+            check("Space stops", await rate(0), "")
+            key(49, " ")
+            check("starting again follows again", await until { clip.bounds.minX > 0 }, "")
+            p.pause()
+        }
+        await p.seek(Time(seconds: 4))
+        key(3, "f", [.shift, .command])
+        check("full picture by key", await until { self.fullPicture?.isVisible == true }, "")
+        key(38, "j")
+        check("J in full picture", await rate(-1), "")
+        key(49, " ")
+        check("Space in full picture", await rate(0), "")
+        let paused = p.currentTime
+        key(53, "\u{1b}")
+        check("Escape keeps the place and time", await until { self.fullPicture == nil && self.here == .edit && p.currentTime == paused }, "")
+        await p.seek(start)
+    }
+}

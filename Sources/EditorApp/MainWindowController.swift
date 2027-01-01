@@ -11,6 +11,9 @@ import MediaEngine
 final class MainWindowController: NSWindowController, NSWindowDelegate {
     let runtime: EditorRuntime
     let stage = Stage()
+    lazy var shuttle = ShuttleKeys(runtime.player)
+    private var follow = ShuttleFollow()
+    var fullPicture: FullPicture?
     var playerView: PlayerView { stage.player }
     let timeline = TimelineView()
     let inspector = InspectorView()
@@ -191,6 +194,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// whoever made it (the owner here or an agent over MCP).
     func followSessions() async {
         for await ref in await runtime.editor.sessions() {
+            fullPicture?.leave()
             projectWatch?.cancel()
             presence.reset()
             showAgentRun(nil)
@@ -557,12 +561,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let down = event.type == .keyDown
             let key = down ? Keymap.normalize(MainWindowController.keyString(event)) : ""
             let windowNumber = event.windowNumber, escape = down && event.keyCode == 53
-            let held = down && event.isARepeat
+            let held = down && event.isARepeat, code = down ? event.keyCode : 0
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, windowNumber == self.window?.windowNumber else { return false }
+                guard let self else { return false }
+                if let picture = self.fullPicture, windowNumber == picture.windowNumber {
+                    return down && picture.take(key, code: code, held: held)
+                }
+                guard windowNumber == self.window?.windowNumber else { return false }
                 if self.mediaPanel.takeFootageKey(key, held: held) { return true }
                 if escape, self.cancelHeld() || self.timeline.dragStarted && self.timeline.drag != nil && self.timeline.cancelDrag() { return true }
                 guard !key.isEmpty, !(self.window?.firstResponder is NSText) || self.isPlaceKey(key) else { return false }
+                if self.place.showsPicture, self.project != nil, self.shuttle.take(self.binding(key), code: code, held: held) { return true }
                 if held, self.takesOnce(key) { return true }
                 if self.window?.firstResponder === self.rail, self.rail.take(key) { return true }
                 if (self.window?.firstResponder as? TakesKeys)?.takes(key) == true { return false }
@@ -651,7 +660,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             loopButton.state = p.loop == nil ? .off : .on
         }
         timeline.loop = p.loop
-        stage.show(time: Self.format(t), of: "of " + Self.format(p.duration))
+        stage.show(time: Self.format(t), of: "of " + Self.format(p.duration), rate: p.player.rate)
+        fullPicture?.updatePicture()
         timeline.playing = p.isPlaying
         timelineBar.show(timeline.pixelsPerSecond)
         // An agent may have changed them through settings.set, also while something is held still.
@@ -671,7 +681,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             outlined = (timeline.playhead, p.isPlaying)
             playerView.overlay.update()
         }
-        if p.isPlaying { timeline.keepPlayheadVisible() }
+        follow.update(timeline, enabled: timelineSettings.followPlayhead)
         if let m = message, Date().timeIntervalSince(m.1) >= 6 { message = nil; refreshStatus() }
     }
 

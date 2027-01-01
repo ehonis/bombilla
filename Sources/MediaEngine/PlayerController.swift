@@ -42,6 +42,8 @@ public final class PlayerController {
             observedSession = nil
             forgetSeek()
             late = nil
+            loopRate = 0
+            ahead.removeAll()
             player.replaceCurrentItem(with: nil)
             built = nil
             revision = -1
@@ -57,6 +59,8 @@ public final class PlayerController {
         observedSession = id
         forgetSeek()
         late = nil
+        loopRate = 0
+        ahead.removeAll()
         watcher?.cancel()
         await rebuild()
         let changes = await session.changes()
@@ -202,11 +206,22 @@ public final class PlayerController {
     /// The frame whose last picture was drawn from another moment's frame
     /// (see `LateFrames`), until it is drawn again.
     private var late: Time?
+    // Playback draws ahead of its clock. Keep a bounded history of late
+    // notices for this run, including ones for frames not on screen yet.
+    private var ahead: [Time] = []
+    private weak var drawing: LateFrames?
 
     private func drewLate(at t: Time, by composition: LateFrames?) {
         // A notice can come after its composition was replaced, and frame
         // captures draw with this one, anywhere.
-        guard composition === built?.late, isFrame(t, at: currentTime) else { return }
+        guard let composition, composition === built?.late else { return }
+        if isPlaying {
+            if drawing !== composition { ahead.removeAll(); drawing = composition }
+            if ahead.count == 32 { ahead.removeFirst() }
+            ahead.append(t)
+            return
+        }
+        guard isFrame(t, at: currentTime) else { return }
         late = t
         redrawLate()
     }
@@ -273,27 +288,35 @@ public final class PlayerController {
         if let l = loop, duration.ticks > 0, l.start >= duration { loop = nil }
         guard let loop else { return }
         NotificationCenter.default.addObserver(self, selector: #selector(playedToEnd(_:)), name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
-        guard loop.end < duration else { return }
-        loopWatch = [player.addBoundaryTimeObserver(forTimes: [NSValue(time: cm(loop.end))], queue: .main) { [weak self] in
-            MainActor.assumeIsolated { self?.again() }
-        }]
+        for edge in [loop.start, loop.end] where edge > .zero && edge < duration {
+            let reverse = edge == loop.start
+            loopWatch.append(player.addBoundaryTimeObserver(forTimes: [NSValue(time: cm(edge))], queue: .main) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.isPlaying, (self.player.rate < 0) == reverse else { return }
+                    self.again()
+                }
+            })
+        }
     }
+
+    private var loopRate: Float = 0
 
     @objc private func playedToEnd(_ n: Notification) {
         if n.object as? AVPlayerItem === player.currentItem { again() }
     }
 
     private func again() {
-        guard let loop else { return }
-        let rate = player.rate == 0 ? 1 : player.rate
-        restartPlayback(at: Time.min(loop.start, duration))
-        player.rate = rate
+        guard let loop, loopRate != 0 else { return }
+        restart(loop, at: loopRate)
+        player.rate = loopRate
     }
 
     /// Replacing the item can cancel a jump before the player reports its new time.
     private var restartTime: Time?
 
-    private func restartPlayback(at t: Time) {
+    private func restart(_ range: TimeRange, at rate: Float) {
+        let end = Time.min(range.end, duration)
+        let t = rate < 0 ? end : Time.min(range.start, end)
         forgetSeek()
         restartTime = t
         player.seek(to: cm(t), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, asks] _ in
@@ -304,16 +327,29 @@ public final class PlayerController {
     }
 
     public func play(rate: Float = 1) {
-        let t = currentTime
-        if let loop, !(loop.start <= t && t < loop.end - Time(seconds: 0.02)) {
-            restartPlayback(at: loop.start)
-        } else if t >= duration - Time(seconds: 0.05) {
-            restartPlayback(at: .zero)
+        guard rate.isFinite, rate != 0 else { return pause() }
+        let range = loop ?? TimeRange(start: .zero, duration: duration)
+        let t = currentTime, end = Time.min(range.end, duration)
+        if rate < 0 ? t <= range.start || t > end : t < range.start || t >= end {
+            restart(range, at: rate)
         }
+        if !isPlaying { ahead.removeAll() }
+        loopRate = rate
+        // A rebuild resumes with AVPlayer.play(), which uses defaultRate.
+        player.defaultRate = rate
+        player.isMuted = rate != 1 && rate != 2
         player.rate = rate
     }
 
-    public func pause() { player.pause() }
+    public func pause() {
+        loopRate = 0
+        player.pause()
+        if drawing === built?.late, let frame = ahead.last(where: { isFrame($0, at: currentTime) }) {
+            late = frame
+        }
+        ahead.removeAll()
+        redrawLate()
+    }
 
     public func togglePlay() { isPlaying ? pause() : play() }
 
@@ -423,6 +459,7 @@ public final class PlayerController {
     }
 
     public func step(frames: Int) async {
+        if isPlaying { pause() }
         let rate = built?.frameRate ?? .fps60
         await seek(currentTime + Time(ticks: rate.frameDuration.ticks * Int64(frames)))
     }
@@ -466,6 +503,7 @@ extension MediaTools {
                 .object([
                     "time": .number(player.currentTime.seconds),
                     "playing": .bool(player.isPlaying),
+                    "rate": .number(Double(player.player.rate)),
                     "loop": player.loop.map { .object(["start": .number($0.start.seconds), "end": .number(Time.min($0.end, player.duration).seconds)]) } ?? .null,
                     "duration": .number(player.duration.seconds),
                     "revision": .number(Double(player.revision)),
@@ -487,6 +525,16 @@ extension MediaTools {
                 await player.follow()
                 let rate = Float(try args.double("rate") ?? 1)
                 await player.play(rate: rate)
+                return await state()
+            },
+            Tool("player.shuttle", .read, "Play forward or backward, doubling with each press up to 8×. Stop, or play at half speed.", [
+                Parameter("action", .oneOf(PlayerController.Shuttle.allCases.map(\.rawValue)), "forward, reverse, stop, slowForward or slowReverse", required: true),
+            ]) { _, args in
+                guard let action = PlayerController.Shuttle(rawValue: try args.requiredString("action")) else {
+                    throw EditorError.invalid("Choose forward, reverse, stop, slowForward or slowReverse", parameter: "action")
+                }
+                await player.follow()
+                await player.shuttle(action)
                 return await state()
             },
             Tool("player.pause", .read, "Pause playback.") { _, _ in

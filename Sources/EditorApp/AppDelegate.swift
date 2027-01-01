@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if runtime == nil { openAtLaunch = url.path } else { run("project.open", ["path": .string(url.path)]) }
     }
 
-    func applicationDidResignActive(_ notification: Notification) { window?.look(without: false) }
+    func applicationDidResignActive(_ notification: Notification) { window?.fullPicture?.leave(); window?.look(without: false) }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         // An agent may have changed the keymap meanwhile.
@@ -610,6 +610,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu("Playback", [
             tool("Play / Pause", "player.toggle"),
+            tool("Play backward", "player.shuttle", ["action": .string("reverse")]),
+            tool("Stop playback", "player.shuttle", ["action": .string("stop")]),
+            tool("Play forward", "player.shuttle", ["action": .string("forward")]),
+            tool("Follow playhead", "ui.followPlayhead"),
+            tool("Full-screen picture", "ui.fullPicture"),
             tool("Loop", "ui.loop"),
             .separator(),
             tool("Back One Frame", "player.step", ["frames": .number(-1)]),
@@ -621,7 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("End of Clip (Next Edit)", "player.jump", ["to": .string("nextEdge")]),
             tool("Go to Start", "player.jump", ["to": .string("start")]),
             tool("Go to End", "player.jump", ["to": .string("end")]),
-        ])
+        ]).delegate = self
 
         var view: [NSMenuItem] = PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
             .separator(),
@@ -670,6 +675,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     /// Open Recent lists the recent projects each time it opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in menu.items where (item.representedObject as? Entry)?.tool == "ui.followPlayhead" {
+            item.state = runtime.editor.settings.current.timeline.followPlayhead ? .on : .off
+        }
         guard menu === recentMenu else { return }
         menu.removeAllItems()
         for p in runtime.editor.settings.current.recentProjects where FileManager.default.fileExists(atPath: p) {

@@ -32,7 +32,7 @@ enum Keys {
     /// A tool nobody has thought of here changes the film.
     init(tool t: String) {
         self = if t.hasPrefix("history.") || ["ui.place", "ui.panel", "ui.window", "ui.footage", "ui.post"].contains(t) { .window }
-        else if t.hasPrefix("player.") || t == "ui.loop" { .play }
+        else if t.hasPrefix("player.") || ["ui.loop", "ui.fullPicture", "ui.followPlayhead"].contains(t) { .play }
         else if ["ui.select", "ui.copy", "ui.zoom", "ui.comment"].contains(t) { .pick }
         else { .cut }
     }
