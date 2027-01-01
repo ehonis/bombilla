@@ -610,6 +610,7 @@ final class TimelineView: NSView {
     // MARK: mouse
 
     override func mouseDown(with e: NSEvent) {
+        cancelOverwrite()
         window?.makeFirstResponder(self)
         let p = convert(e.locationInWindow, from: nil)
         dragPoint = p

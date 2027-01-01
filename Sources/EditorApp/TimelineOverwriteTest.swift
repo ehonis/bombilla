@@ -19,6 +19,8 @@ extension MainWindowController {
             let same = await currentProject()?.tracks == start.tracks
             check("a longer overwrite waits with the corrected cuts visible", waiting && same && preview?.losses != guess && preview?.losses.count == 3, preview?.cost ?? "")
             guard waiting else { return }
+            dragSettingsChanged(updating: false)
+            check("the bar keeps showing Overwrite after the keys come up", timelineBar.landing.mode == .overwrite, "")
             if accept {
                 press(36, "\r", [])
                 let placed = await until { self.timeline.plan == nil && self.timeline.project?.tracks == preview?.project.tracks }

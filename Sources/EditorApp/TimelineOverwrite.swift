@@ -23,6 +23,7 @@ extension TimelineView {
         openLanes = []
         if at.way.mode == .overwrite, !files.unread.isEmpty {
             pendingOverwrite = PendingOverwrite(files: files, at: at, session: session)
+            owner?.dragSettingsChanged(updating: false)
             window?.makeFirstResponder(self)
             Task {
                 await files.reading?.value
@@ -35,7 +36,7 @@ extension TimelineView {
                 if corrected.losses != plan.losses {
                     pendingOverwrite?.ready = true
                     corrected.hand = []
-                    corrected.cost += "   Return to apply · Escape to cancel"
+                    corrected.note = "Return to apply · Escape to cancel   " + corrected.note
                     show(corrected, glides: true)
                     needsDisplay = true
                     findFilms()
