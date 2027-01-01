@@ -136,7 +136,9 @@ final class Welcome: NSView {
         let rows: CGFloat = covers.count > 4 ? 2 : 1
         let columns = max(1, min(4, covers.count))
         let w = floor((span + 16) / CGFloat(columns)) - 16
-        let h = min(258, floor((bounds.height - 164) / rows) - 12)
+        let single = covers.count == 1 ? covers.first : nil
+        let height = single.map { min(394, (w - 4) / max(0.01, $0.aspect) + 54) } ?? 258
+        let h = min(height, floor((bounds.height - 164) / rows) - 12)
         let top = (bounds.midY - (rows * (h + 12) + 110) / 2).rounded()
         let y = covers.isEmpty ? bounds.midY - 145 : top
         title.frame = NSRect(x: right, y: y, width: buttonWidth, height: 34)
@@ -145,7 +147,8 @@ final class Welcome: NSView {
         }
         recent.frame = NSRect(x: x, y: top, width: span, height: 34)
         for (i, film) in covers.enumerated() {
-            film.frame = NSRect(x: x + CGFloat(i % columns) * (w + 16), y: top + 48 + CGFloat(i / columns) * (h + 12), width: w, height: h)
+            let width = single == nil ? w : min(w, ceil((h - 54) * film.aspect) + 4)
+            film.frame = NSRect(x: x + CGFloat(i % columns) * (w + 16), y: top + 48 + CGFloat(i / columns) * (h + 12), width: width, height: h)
         }
         well = covers.isEmpty ? NSRect(x: x, y: y - 8, width: span, height: 292) :
             NSRect(x: x, y: top + 56 + rows * (h + 12), width: span, height: 54)

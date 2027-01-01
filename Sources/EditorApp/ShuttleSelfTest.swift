@@ -5,6 +5,7 @@ import MediaEngine
 
 extension MainWindowController {
     func testShuttle(_ check: (String, Bool, String) -> Void) async throws {
+        Stage.checkTransport(check)
         let p = runtime.player, old = timelineSettings, start = p.currentTime
         let zoom = timeline.pixelsPerSecond, loop = p.loop
         go(to: .edit)
@@ -32,6 +33,7 @@ extension MainWindowController {
         }
         func rate(_ value: Float) async -> Bool { await until(1) { p.player.rate == value } }
         _ = await until { self.timelineBar.follow.state == .on }
+        check("Follow has a playhead symbol", timelineBar.follow.image != nil, "")
         timelineBar.follow.performClick(nil)
         check("the timeline button turns following off", await until { !self.timelineSettings.followPlayhead && self.timelineBar.follow.state == .off }, "")
         timelineBar.follow.performClick(nil)
@@ -84,7 +86,8 @@ extension MainWindowController {
         check("letting go keeps another play request", p.player.rate == 0.5, "")
         p.pause()
 
-        if let clip = timeline.scrollView?.contentView {
+        if let scroll = timeline.scrollView as? TimelineScroll {
+            let clip = scroll.contentView
             timeline.pixelsPerSecond = 600
             clip.scroll(to: .zero)
             await p.seek(Time(seconds: 5))
@@ -92,6 +95,18 @@ extension MainWindowController {
             check("Space starts at 1× and pages to the playhead", await until { p.player.rate == 1 && clip.bounds.minX > 0 }, "")
             timeline.zoom(by: 3, anchorX: timeline.header + 20)
             check("zoom keeps following", await until { clip.bounds.maxX > self.timeline.x(p.currentTime) }, "")
+            for flags: CGEventFlags in [[], .maskCommand, .maskAlternate] {
+                clip.scroll(to: .zero)
+                let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                    wheel1: 30, wheel2: flags.isEmpty ? 1 : 90, wheel3: 0)
+                event?.flags = flags
+                if let event, let wheel = NSEvent(cgEvent: event) {
+                    scroll.scrollWheel(with: wheel)
+                    let held = scroll.byHand
+                    scroll.follow(timeline, enabled: true)
+                    check("vertical scrolling and zoom keep paging", !held && clip.bounds.minX > 0, "flags \(flags.rawValue)")
+                } else { check("make a wheel event", false, "") }
+            }
             func scrollAway() {
                 let followed = clip.bounds.minX
                 if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 2400, wheel3: 0),
@@ -121,6 +136,12 @@ extension MainWindowController {
         await p.seek(Time(seconds: 4))
         key(3, "f", [.shift, .command])
         check("full picture by key", await until { self.fullPicture?.isVisible == true }, "")
+        if let picture = fullPicture {
+            picture.reveal()
+            picture.resignKey()
+            picture.makeKey()
+            check("controls hide again after returning to full picture", await until(6) { picture.controlsHidden }, "")
+        }
         let before = revision
         key(17, "t", .command)
         key(26, "7", [.command, .option])

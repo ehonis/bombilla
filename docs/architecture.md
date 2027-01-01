@@ -1262,8 +1262,9 @@ Opening the film still uses normal journal recovery. Files dropped
 on the window go through project creation and the same import and placement
 as a drop on the picture, after the new project's id reaches the window.
 
-Only the save panel can replace a project. After confirmation, take the
-existing package's exclusive lock and prepare a new film on the same volume.
+Only the save panel can replace a project. After confirmation, check for a
+real project directory and its snapshot before creating a missing lock file.
+Take the package's exclusive lock and prepare a new film on the same volume.
 Move the old package to the Trash only once the new one is complete. If
 putting the new film in place fails, move the original back. The
 `project.create` tool still refuses an existing path.
@@ -1274,7 +1275,9 @@ markers and recent projects. Picking a command uses its menu action or
 the same binding as a key. The palette has no remote dispatch tool. It
 omits test tools, post tools and keys that would dispatch other keys. The Post menu
 item still only opens the page. While the palette is up, it covers the
-window, so a post behind it cannot count as read.
+window, so a post behind it cannot count as read. The palette and full-screen
+picture pass only Quit, Hide, Hide Others and Minimize to the app menus.
+The palette sends text editing shortcuts to its search field.
 
 ### Plan and comments
 
@@ -1343,6 +1346,10 @@ ahead in 23 of 32 pauses. Recomputing the picture at the paused clock
 showed the correct frame in all 32 pauses each at −1× and −2×.
 
 ### Scrubbing
+
+When the player reopens its files, the old item is gone before the new
+one exists. Keep the frame rate and the latest requested time through
+that gap. The replacement item lands the seek using its own duration.
 
 Seeks are exact (zero tolerance) and one runs at a time: a seek asked for
 while another decodes does not cancel it; the running one goes on to the

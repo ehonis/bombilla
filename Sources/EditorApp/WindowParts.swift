@@ -88,8 +88,8 @@ final class TimelineBar: NSView, HoldsControls {
     let zoom = CommitSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
-    /// Snapping as the button shows it.
     let follow = SoftButton()
+    /// Snapping as the button shows it.
     private var caught: Bool?
 
     init() {
@@ -124,7 +124,10 @@ final class TimelineBar: NSView, HoldsControls {
         magnet.setButtonType(.pushOnPushOff)
         magnet.target = self
         magnet.action = #selector(magnetPressed)
-        follow.image = Theme.symbol("scope", 15, .medium, "Follow playhead")
+        follow.image = Theme.symbol("play.rectangle", 15, .medium, "Follow playhead")
+        follow.imagePosition = .imageLeading
+        follow.title = "Follow"
+        follow.setAccessibilityLabel("Follow playhead")
         follow.side = 30
         follow.setButtonType(.pushOnPushOff)
         follow.target = self
@@ -139,7 +142,7 @@ final class TimelineBar: NSView, HoldsControls {
             b("trash", "Delete the selected clips, or the marked range (⌫)", "clip.remove", ["ids": picked]), space(10),
             b("bookmark", "Marker at the playhead (M)", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead (⇧M)", "ui.comment"),
             b("mic", "Record your voice at the playhead (R)", "audio.record", ["action": .string("toggle")]),
-            stretch, landing, space(4), magnet, follow, space(10),
+            stretch, landing, space(4), magnet, space(4), follow, space(4),
             b("minus.magnifyingglass", "Zoom out (⌘−)", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in (⌘=)", "ui.zoom", ["to": .string("in")]),
             b("arrow.left.and.right", "Show the whole film (⇧Z)", "ui.zoom", ["to": .string("fit")])])
         row.spacing = 2
@@ -157,6 +160,12 @@ final class TimelineBar: NSView, HoldsControls {
     }
 
     @objc private func followPressed() { owner?.runBinding(tool: "ui.followPlayhead", args: .object(["on": .bool(follow.state == .on)])) }
+
+    override func layout() {
+        let side: CGFloat? = bounds.width >= 1000 ? nil : 30
+        if follow.side != side { follow.side = side }
+        super.layout()
+    }
 
     func showFollow(_ on: Bool) {
         let state: NSControl.StateValue = on ? .on : .off

@@ -92,29 +92,79 @@ final class Stage: Pane {
     /// previous size of the window decides which buttons are present.
     override func layout() {
         super.layout()
-        let width = bar.bounds.width, mid = bar.bounds.midX
-        let wide = width >= 540, compact = width < 446
-        let outer: CGFloat = wide ? 94 : 58
+        layoutTransport(bar.bounds.width)
+    }
+
+    private func layoutTransport(_ width: CGFloat) {
+        let mid = width / 2, wide = width >= 540, compact = width < 446
         func button(_ view: NSView, _ offset: CGFloat, _ side: CGFloat = 34) {
             view.frame = NSRect(x: mid + offset - side / 2, y: (44 - side) / 2, width: side, height: side)
         }
         button(play, 0, 42)
-        button(back, -44)
-        button(forward, 44)
+        button(back, compact ? -39 : -44, compact ? 30 : 34)
+        button(forward, compact ? 39 : 44, compact ? 30 : 34)
         start.isHidden = !wide
         end.isHidden = !wide
         button(start, -80)
         button(end, 80)
-        button(loop, outer + 24)
-        button(full, wide ? 246 : compact ? 128 : 204)
+        button(loop, wide ? 116 : 78, wide ? 34 : 30)
+        button(full, min(mid - 17, wide ? 257 : compact ? 128 : 216))
         length.isHidden = compact
-        length.frame = NSRect(x: mid + outer + 42, y: 13, width: 94, height: 18)
-        let room = min(mid - outer - 12, 194)
-        let timeWidth = compact ? room : room - 49
-        let size: CGFloat = compact ? 14 : wide ? 20 : 16
+
+        // Measure the end time, not the running clock. Crossing an hour
+        // must not move a label or change its type size.
+        let speedWidth: CGFloat = compact ? 36 : 44
+        let speedX = (wide ? start : back).frame.minX - speedWidth - 2
+        let timeWidth = min(146, speedX - 8)
+        let endTime = String(length.stringValue.dropFirst(3)) as NSString
+        let sizes: [CGFloat] = wide ? [20, 16, 14] : compact ? [14, 12] : [16, 14]
+        let size = sizes.first { endTime.size(withAttributes: [.font: Theme.digits($0, .semibold)]).width + 5 <= timeWidth } ?? 11
         if now.font?.pointSize != size { now.font = Theme.digits(size, .semibold) }
-        now.frame = NSRect(x: mid - outer - room - 6, y: compact ? 21 : 9, width: timeWidth, height: compact ? 20 : 26)
-        speed.frame = NSRect(x: mid - outer - 51, y: compact ? 1 : 12, width: 48, height: 20)
+        let speedSize: CGFloat = compact ? 12 : 14
+        if speed.font?.pointSize != speedSize { speed.font = Theme.digits(speedSize, .semibold) }
+        let baseline = 22 - ((now.font?.capHeight ?? 12) / 2).rounded()
+        func label(_ field: NSTextField, _ x: CGFloat, _ width: CGFloat) {
+            field.setFrameSize(NSSize(width: width, height: field.intrinsicContentSize.height))
+            field.setFrameOrigin(NSPoint(x: x, y: baseline - field.lastBaselineOffsetFromBottom))
+        }
+        label(now, speedX - 3 - timeWidth, timeWidth)
+        label(speed, speedX, speedWidth)
+        if !compact {
+            let x = loop.frame.maxX + 2, room = full.frame.minX - 8 - x
+            let needed = (length.stringValue as NSString).size(withAttributes: [.font: Theme.digits(12)]).width + 5
+            let lengthSize: CGFloat = needed <= room ? 12 : 10
+            if length.font?.pointSize != lengthSize { length.font = Theme.digits(lengthSize) }
+            label(length, x, room)
+        }
+    }
+
+    /// Exercise the same placement code off screen without resizing the editor.
+    static func checkTransport(_ check: (String, Bool, String) -> Void) {
+        let stage = Stage()
+        for duration in ["00:09.00", "1:30:00.00", "12:00:00.00"] {
+            var problem = ""
+            for width in 360...900 {
+                for rate: Float in [0, 2, -0.5] {
+                    stage.show(time: rate == 0 ? "00:00.00" : duration, of: "of " + duration, rate: rate)
+                    stage.layoutTransport(CGFloat(width))
+                    let labels = [stage.now, stage.speed, stage.length].filter { !$0.isHidden }
+                    let baseline = stage.now.frame.minY + stage.now.lastBaselineOffsetFromBottom
+                    let fits = labels.allSatisfy {
+                        $0.intrinsicContentSize.width <= $0.frame.width &&
+                        $0.frame.minY + $0.lastBaselineOffsetFromBottom == baseline
+                    }
+                    let views = stage.bar.subviews.filter { !$0.isHidden }.sorted { $0.frame.minX < $1.frame.minX }
+                    let clear = zip(views, views.dropFirst()).allSatisfy { $0.frame.maxX <= $1.frame.minX }
+                    if !fits || !clear || stage.play.frame.midX != CGFloat(width) / 2 ||
+                        (width >= 446 && stage.length.frame.maxX + 8 > stage.full.frame.minX) {
+                        problem = "\(width) pt, \(rate)×, \(labels.map { ($0.frame, $0.intrinsicContentSize.width) })"
+                        break
+                    }
+                }
+                if !problem.isEmpty { break }
+            }
+            check("the transport fits on one line for " + duration, problem.isEmpty, problem)
+        }
     }
 
     private func placeGuide() {
@@ -154,9 +204,10 @@ final class Stage: Pane {
         if speed.stringValue != value {
             speed.stringValue = value
             speed.isHidden = value.isEmpty
+            needsLayout = true
         }
         if now.stringValue != time { now.stringValue = time }
-        if length.stringValue != duration { length.stringValue = duration }
+        if length.stringValue != duration { length.stringValue = duration; needsLayout = true }
     }
 
     func show(_ g: Guide) {

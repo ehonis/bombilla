@@ -8,7 +8,7 @@ import MediaEngine
 @MainActor
 final class WelcomeFilm: NSButton, Hovering {
     private struct Snapshot: Decodable { let project: Project }
-    private var aspect: CGFloat = 1
+    private(set) var aspect: CGFloat = 1
     nonisolated static func snapshot(_ url: URL) throws -> Project {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -59,6 +59,7 @@ final class WelcomeFilm: NSButton, Hovering {
             return (safe, try Self.snapshot(url))
         }), !Task.isCancelled else { return }
         aspect = CGFloat(project.settings.width) / CGFloat(max(1, project.settings.height))
+        superview?.needsLayout = true
         title = project.name
         length = MainWindowController.short(project.duration.seconds)
         setAccessibilityLabel(title + ", " + length)
