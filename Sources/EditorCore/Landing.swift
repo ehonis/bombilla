@@ -269,8 +269,15 @@ public enum Landing {
     public struct Item: Sendable {
         public var asset: MediaAsset
         public var clip: EntityID
+        public var range: TimeRange?
 
-        public init(_ asset: MediaAsset, clip: EntityID = .random("clip")) { (self.asset, self.clip) = (asset, clip) }
+        public init(_ asset: MediaAsset, clip: EntityID = .random("clip"), range: TimeRange? = nil) {
+            (self.asset, self.clip, self.range) = (asset, clip, range)
+        }
+
+        public func length(in p: Project) -> Time {
+            range?.duration.snapped(to: p.settings.frameRate) ?? p.usualLength(of: asset)
+        }
         public var sound: Bool { asset.info.video == nil }
         /// It lies over the film: a title, a still.
         public var over: Bool { asset.isImage || asset.layer != nil }
@@ -285,7 +292,7 @@ public enum Landing {
             let some = items.filter { $0.sound == sound }
             guard !some.isEmpty else { continue }
             var at = start.snapped(to: p.settings.frameRate), mode: PlacementMode = way.mode == .overwrite ? .overwrite : .push
-            let track: EntityID, length = some.reduce(Time.zero) { $0 + p.usualLength(of: $1.asset) }
+            let track: EntityID, length = some.reduce(Time.zero) { $0 + $1.length(in: p) }
             switch lane(sound) {
             case .locked: return []
             case .new(let kind):
@@ -299,10 +306,10 @@ public enum Landing {
                 }
             }
             for (i, item) in some.enumerated() {
-                var c = AddClip(track: track, asset: item.asset.id, start: at, mode: mode, id: item.clip)
+                var c = AddClip(track: track, asset: item.asset.id, start: at, sourceStart: item.range?.start, sourceDuration: item.range?.duration, mode: mode, id: item.clip)
                 c.idSeed = new.seed + (sound ? "s" : "p") + "\(i)"
                 out.append(c)
-                at = at + p.usualLength(of: item.asset)
+                at = at + item.length(in: p)
             }
         }
         return out
@@ -317,7 +324,7 @@ public enum Landing {
         let main = p.tracks.first { $0.kind == .main && !$0.locked }
         var out = add(main == nil ? [] : footage, at: cut, mouse: cut, Way(mode), ids: new, in: p) { _ in .track(main!.id) }
         out += add(main == nil ? items : rest, at: playhead, mouse: playhead, Way(.overwrite), ids: new, in: p) { sound in
-            let all = (main == nil ? items : rest).filter { $0.sound == sound }.reduce(Time.zero) { $0 + p.usualLength(of: $1.asset) }
+            let all = (main == nil ? items : rest).filter { $0.sound == sound }.reduce(Time.zero) { $0 + $1.length(in: p) }
             let kind: TrackKind = sound ? .audio : .overlay
             return p.tracks.first { $0.kind == kind && !$0.locked && $0.overlapping(TimeRange(start: playhead, duration: all)).isEmpty }.map { .track($0.id) } ?? .new(kind)
         }

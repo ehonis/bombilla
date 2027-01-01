@@ -219,6 +219,13 @@ final class PlanStrip: NSView {
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
         defer { target = nil; needsDisplay = true }
         guard let card = target, let owner else { return false }
+        if let p = owner.project, let assets = MediaPoolPanel.libraryFiles(s.draggingPasteboard, in: p) {
+            let session = owner.openSession
+            Task {
+                _ = await owner.perform(assets.map { AttachToCard(card: card, media: $0.id, from: $0.marks?.start, to: $0.marks?.end) }, in: session)
+            }
+            return true
+        }
         let urls = s.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         let layers = (s.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: MediaPoolPanel.layerType) }
         guard !urls.isEmpty || !layers.isEmpty else { return false }

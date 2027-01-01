@@ -53,9 +53,8 @@ extension MainWindowController {
 
     /// Puts files and layers of the library at the playhead.
     func addAtPlayhead(_ assets: [MediaAsset]) async {
-        guard let session = openSession, let p = project else { return }
-        let urls = assets.filter { $0.layer == nil }.map { URL(fileURLWithPath: $0.path) }
-        await place(Incoming(urls: urls, layers: assets.filter { $0.layer != nil }.map(\.id), in: p, prober: runtime.editor.prober) {}, in: session, footageAtEnd: false)
+        guard let session = openSession else { return }
+        await place(Incoming(library: assets), in: session, footageAtEnd: false)
     }
 
     private func place(_ files: Incoming, in session: EditorSession, footageAtEnd: Bool) async {

@@ -23,6 +23,10 @@ final class Incoming {
 
     static let guess = Time(seconds: 3)
 
+    init(library: [MediaAsset]) {
+        items = library.map { .init($0, range: $0.marks) }
+    }
+
     init(urls: [URL], layers: [EntityID], in p: Project, prober: any MediaProber, changed: @escaping @MainActor () -> Void) {
         for u in urls.map(\.standardizedFileURL) {
             if let a = p.media.first(where: { $0.layer == nil && $0.path == u.path }) {
@@ -79,7 +83,7 @@ final class Incoming {
     func ready(in p: Project) -> (items: [Landing.Item], added: [MediaAsset]) {
         var known: [String: MediaAsset] = [:], added: [MediaAsset] = [], out: [Landing.Item] = []
         for a in p.media where a.layer == nil && known[a.path] == nil { known[a.path] = a }
-        for i in items where p.usualLength(of: i.asset) > .zero {
+        for i in items where i.length(in: p) > .zero {
             if !new.contains(i.asset.id) {
                 if p.media.contains(where: { $0.id == i.asset.id }) { out.append(i) }
             } else if let a = known[i.asset.path] {
@@ -101,7 +105,7 @@ final class Incoming {
 
     /// The files that are left out, and why.
     func trouble(in p: Project) -> String? {
-        let short = items.filter { p.usualLength(of: $0.asset) <= .zero }.map(\.asset.name)
+        let short = items.filter { $0.length(in: p) <= .zero }.map(\.asset.name)
         func say(_ names: [String], _ one: String, _ many: String) -> String? {
             names.first.map { names.count == 1 ? "\($0) \(one)" : "\($0) and \(names.count - 1) more \(many)" }
         }
@@ -126,7 +130,11 @@ extension TimelineView {
         guard !urls.isEmpty || !layers.isEmpty else { return [] }
         endDrag()
         beginDrag()
-        drop = Incoming(urls: urls, layers: layers, in: project, prober: owner.runtime.editor.prober) { [weak self] in self?.dropLearned() }
+        if let assets = MediaPoolPanel.libraryFiles(board, in: project) {
+            drop = Incoming(library: assets)
+        } else {
+            drop = Incoming(urls: urls, layers: layers, in: project, prober: owner.runtime.editor.prober) { [weak self] in self?.dropLearned() }
+        }
         findFilms()
         loadWaveforms()
         // The clip itself is drawn in the timeline; the picture under the mouse would hide it.
@@ -201,7 +209,7 @@ extension TimelineView {
 
         /// Where the first of them starts. An end catches only once it is known.
         func start(_ items: [Landing.Item], unread: Set<EntityID>, in p: Project) -> (start: Time, caught: Time?) {
-            Landing.snap(want, lead(items).flatMap { unread.contains($0.asset.id) ? nil : p.usualLength(of: $0.asset) }, to: points, within: reach)
+            Landing.snap(want, lead(items).flatMap { unread.contains($0.asset.id) ? nil : $0.length(in: p) }, to: points, within: reach)
         }
 
         func lane(sound: Bool, _ items: [Landing.Item], in p: Project) -> Landing.Lane {
@@ -247,8 +255,8 @@ extension TimelineView {
         func hand(on track: EntityID, in q: Project) -> [Held] {
             var start = at.want, room: CGFloat = 180, out: [Held] = []
             for i in items where i.sound == lead.sound && room > 12 {
-                let d = q.usualLength(of: i.asset), w = min(room, CGFloat(d.seconds) * pps)
-                out.append(Held(clip: Clip(id: i.clip, asset: i.asset.id, start: start, duration: d, sourceStart: .zero, sourceDuration: d), track: track, width: w))
+                let d = i.length(in: q), w = min(room, CGFloat(d.seconds) * pps)
+                out.append(Held(clip: Clip(id: i.clip, asset: i.asset.id, start: start, duration: d, sourceStart: i.range?.start ?? .zero, sourceDuration: i.range?.duration ?? d), track: track, width: w))
                 start = start + d
                 room -= w
             }

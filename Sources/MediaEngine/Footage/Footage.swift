@@ -106,10 +106,7 @@ public enum Footage {
     static func read(_ url: URL, _ kind: File.Kind) async throws -> File {
         var f = try await MediaReads.files.run { details(url, kind) }
         do { f.info = try await AVMediaProber().probe(url) } catch { f.problem = (error as? EditorError)?.message ?? error.localizedDescription }
-        if kind != .picture, f.problem == nil {
-            let item = try? await AVURLAsset(url: url).load(.creationDate)
-            if let d = try? await item?.load(.dateValue) { f.recorded = d }
-        }
+        if let recorded = f.info?.recorded { f.recorded = Date(timeIntervalSince1970: recorded) }
         return f
     }
 

@@ -125,6 +125,12 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 
 ## Footage from a card or another Mac
 
+- `media_mark` with `id`, `from` and `to` in file seconds sets the range
+  shown under a video or sound in both browsers. Give just `id` to clear it.
+  `media_get` returns `marks` as `start` and `duration`. The library uses
+  that range for a drop or Return. For `clip_add` pass those values as
+  `sourceStart` and `sourceDuration`. Existing clips keep their own ranges.
+
 - `footage_cards` lists what is connected; `footage_list` with `path` lists
   every clip on it. `ui_footage` shows the same list with pictures in Footage, for the
   person to choose from.

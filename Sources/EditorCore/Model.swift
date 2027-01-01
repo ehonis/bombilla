@@ -108,6 +108,8 @@ public struct MediaInfo: Codable, Equatable, Sendable {
     public var duration: Time
     public var video: VideoInfo?
     public var audio: AudioInfo?
+    /// Recording time when supplied by the camera, in seconds since 1970.
+    public var recorded: Double?
 
     public init(duration: Time, video: VideoInfo?, audio: AudioInfo?) {
         self.duration = duration
@@ -168,6 +170,7 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
     public var credit: Credit?
     /// How its colors are read, when they were recorded flat (log).
     public var input: InputColor?
+    public var marks: TimeRange?
 
     public init(id: EntityID, path: String, name: String, fingerprint: String, info: MediaInfo, kind: MediaKind = .file,
                 matte: MatteSource? = nil, layer: CodeLayer? = nil, credit: Credit? = nil) {
@@ -194,6 +197,7 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
         layer = try c.decodeIfPresent(CodeLayer.self, forKey: .layer)
         credit = try c.decodeIfPresent(Credit.self, forKey: .credit)
         input = try c.decodeIfPresent(InputColor.self, forKey: .input)
+        marks = try c.decodeIfPresent(TimeRange.self, forKey: .marks)
     }
 
     public var isHyperFrames: Bool { kind == .hyperframes }
