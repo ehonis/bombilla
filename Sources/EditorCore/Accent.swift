@@ -124,7 +124,7 @@ public struct Accent: Codable, Equatable, Sendable {
 
 public struct SetAccent: EditorCommand {
     public static let name = "project.setAccent"
-    public static let spec = CommandSpec("Set the project's accent color for motion graphics, as the owner picked it: solid, a two-stop gradient with an angle, or three colors (--c1 --c2 --c3 for cinematic scenes). The light variant --acc-hi is mixed from the first color, or picked by hand. Agents never choose or propose a color themselves: this records the owner's pick. mode none clears it.", [
+    public static let spec = CommandSpec(short: "set accent color", badge: "Accent", "Set the project's accent color for motion graphics, as the owner picked it: solid, a two-stop gradient with an angle, or three colors (--c1 --c2 --c3 for cinematic scenes). The light variant --acc-hi is mixed from the first color, or picked by hand. Agents never choose or propose a color themselves: this records the owner's pick. mode none clears it.", [
         Parameter("mode", .oneOf(["none"] + Accent.Mode.allCases.map(\.rawValue)), "solid, gradient, three or none", required: true),
         Parameter("stops", .array(.string), "Colors as #RRGGBB: one for solid, two for a gradient, three for three"),
         Parameter("angle", .number, "Gradient angle in degrees; default 135"),

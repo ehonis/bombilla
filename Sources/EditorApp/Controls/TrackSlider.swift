@@ -42,6 +42,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     var isMixed = false { didSet { if isMixed != oldValue { needsDisplay = true } } }
 
     private var tracking = false
+    private var arrow: UInt16?
     private var dragStartValue: Double = 0
     private var dragMoved = false
     /// A click beside the knob waits to be set until it cannot be the first
@@ -106,6 +107,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     }
 
     override func resignFirstResponder() -> Bool {
+        settleNow()
         let ok = super.resignFirstResponder()
         if ok { needsDisplay = true }
         return ok
@@ -155,6 +157,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     }
 
     private func settle() {
+        arrow = nil
         dropClick()
         tracking = false
         fineAnchorFraction = nil
@@ -168,6 +171,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     }
 
     func letGo() {
+        arrow = nil
         guard tracking else { return }
         dropClick()
         tracking = false
@@ -180,7 +184,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     }
 
     /// A click waits for a second one.
-    func settleNow() { if clickWaits != nil { settle() } }
+    func settleNow() { if clickWaits != nil || arrow != nil { settle() } }
 
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { leave() } }
     override func viewDidHide() { super.viewDidHide(); leave() }
@@ -196,7 +200,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
             onReset?()
             return
         }
-        if clickWaits != nil { settle() }
+        if clickWaits != nil || arrow != nil { settle() }
         tracking = true
         dragStartValue = doubleValue
         dragMoved = false
@@ -282,16 +286,35 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     // MARK: keyboard
 
     func takes(_ key: String) -> Bool {
-        isEnabled && ControlKeys.isArrow(key)
+        isEnabled && (ControlKeys.isArrow(key) || key == "home" || key == "end")
     }
 
     override func keyDown(with e: NSEvent) {
         guard isEnabled else { super.keyDown(with: e); return }
+        if e.keyCode == 115 || e.keyCode == 119 {
+            let value = e.keyCode == 115 ? minValue : maxValue
+            if doubleValue != value { doubleValue = value; settle() }
+            return
+        }
+        guard (123...126).contains(e.keyCode) else { return super.keyDown(with: e) }
+        if e.isARepeat && arrow != e.keyCode { return }
+        if arrow != e.keyCode {
+            settleNow()
+            guard !tracking else { return }
+            arrow = e.keyCode
+            dragStartValue = doubleValue
+            tracking = true
+        }
         switch e.keyCode {
         case 123, 125: nudge(-1, e.modifierFlags)
         case 124, 126: nudge(1, e.modifierFlags)
         default: super.keyDown(with: e)
         }
+    }
+
+    override func keyUp(with e: NSEvent) {
+        guard arrow == e.keyCode else { return super.keyUp(with: e) }
+        settle()
     }
 
     private func nudge(_ direction: Double, _ mods: NSEvent.ModifierFlags) {
@@ -300,7 +323,7 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
         // Past an end of the track it can come back step by step, not go further.
         let next = min(max(maxValue, from), max(min(minValue, from), ScrubNumberField.clean(from + direction * by)))
         doubleValue = next
-        settle()
+        if arrow == nil { settle() } else { sendAction(action, to: target) }
     }
 
     // MARK: accessibility

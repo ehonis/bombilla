@@ -2,7 +2,7 @@
 
 public struct SetProjectSettings: EditorCommand {
     public static let name = "project.setSettings"
-    public static let spec = CommandSpec("Change the project name, canvas size, frame rate or dynamic range. Frame rate can only change while the timeline is empty.", [
+    public static let spec = CommandSpec(short: "change project settings", badge: "Settings", "Change the project name, canvas size, frame rate or dynamic range. Frame rate can only change while the timeline is empty.", [
         Parameter("name", .string, "Project name"),
         Parameter("width", .integer, "Canvas width in pixels, even"),
         Parameter("height", .integer, "Canvas height in pixels, even"),
@@ -49,7 +49,7 @@ public struct SetProjectSettings: EditorCommand {
 /// Adds probed files to the media pool. Created by the `media.import` tool.
 public struct AddMedia: EditorCommand {
     public static let name = "media.add"
-    public static let spec = CommandSpec("Add already probed files to the media pool.", exposedAsTool: false)
+    public static let spec = CommandSpec(short: "import media", badge: "Media", "Add already probed files to the media pool.", exposedAsTool: false)
 
     public var assets: [MediaAsset]
 
@@ -69,7 +69,7 @@ public struct AddMedia: EditorCommand {
 /// Points an asset at another file. Created by the `media.relink` tool.
 public struct SetMediaPath: EditorCommand {
     public static let name = "media.setPath"
-    public static let spec = CommandSpec("Point a media asset at another file.", exposedAsTool: false)
+    public static let spec = CommandSpec(short: "relink media", badge: "Relink", "Point a media asset at another file.", exposedAsTool: false)
 
     public var id: EntityID
     public var path: String
@@ -112,7 +112,7 @@ public struct SetMediaPath: EditorCommand {
 
 public struct SetMediaMatte: EditorCommand {
     public static let name = "media.setMatte"
-    public static let spec = CommandSpec("Turn the person matte of a footage file on or off and choose where it comes from: vision (made in the editor) or imported (masks copied in by matte.import). Clips of the file then hide whatever a depth composition puts behind the person.", [
+    public static let spec = CommandSpec(short: "set person matte", badge: "Matte", "Turn the person matte of a footage file on or off and choose where it comes from: vision (made in the editor) or imported (masks copied in by matte.import). Clips of the file then hide whatever a depth composition puts behind the person.", [
         Parameter("id", .id, "Media asset id", required: true),
         Parameter("source", .oneOf(["none"] + MatteSource.allCases.map(\.rawValue)), "none, vision or imported", required: true),
     ])
@@ -140,7 +140,7 @@ public struct SetMediaMatte: EditorCommand {
 
 public struct RemoveMedia: EditorCommand {
     public static let name = "media.remove"
-    public static let spec = CommandSpec("Remove media assets that no clip uses, with their transcripts. The files are not touched.", [
+    public static let spec = CommandSpec(short: "remove media", badge: "Media", "Remove media assets that no clip uses, with their transcripts. The files are not touched.", [
         Parameter("ids", .array(.id), "Media asset ids", required: true),
     ])
 
@@ -171,7 +171,7 @@ public struct RemoveMedia: EditorCommand {
 
 public struct AddMarker: EditorCommand {
     public static let name = "marker.add"
-    public static let spec = CommandSpec("Add a marker on the timeline.", [
+    public static let spec = CommandSpec(short: "add marker", badge: "Marker", "Add a marker on the timeline.", [
         Parameter("time", .seconds, "Timeline time", required: true),
         Parameter("name", .string, "Marker text"),
         Parameter("id", .id, "Id for the new marker; one is made if omitted"),
@@ -201,7 +201,7 @@ public struct AddMarker: EditorCommand {
 
 public struct RemoveMarkers: EditorCommand {
     public static let name = "marker.remove"
-    public static let spec = CommandSpec("Remove markers.", [
+    public static let spec = CommandSpec(short: "remove marker", badge: "Marker", "Remove markers.", [
         Parameter("ids", .array(.id), "Marker ids", required: true),
     ])
 

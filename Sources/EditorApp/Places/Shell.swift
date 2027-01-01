@@ -137,7 +137,10 @@ extension MainWindowController {
     }
 
     /// Whether a key or a menu item that runs this tool counts where the person is.
-    func keyCounts(_ tool: String) -> Bool { place.takes(Keys(tool: tool)) }
+    func keyCounts(_ tool: String) -> Bool {
+        if tool == "ui.addCard" || tool == "ui.moveCard" { return here == .plan && project != nil }
+        return place.takes(Keys(tool: tool))
+    }
 
     // MARK: panels by their old names
 
@@ -179,9 +182,8 @@ extension MainWindowController {
 
     /// The shortcuts as they are now, in the tooltips.
     func showKeys() {
-        stage.showKeys(runtime.keymap.current.bindings)
         rail.tips { p in
-            let b = self.runtime.keymap.current.bindings.first { $0.tool == "ui.place" && $0.args == .object(["place": .string(p.rawValue)]) }
+            let b = self.runtime.keymap.current.working.first { $0.tool == "ui.place" && $0.args == .object(["place": .string(p.rawValue)]) }
             return b.map { " (\(AppDelegate.glyphs($0.key)))" } ?? ""
         }
     }
@@ -190,7 +192,7 @@ extension MainWindowController {
     func showExport(_ progress: Double?, _ says: String = "") {
         exportButton.progress = progress
         exportButton.title = progress.map { "Exporting \(Int($0 * 100))%" } ?? "Export"
-        exportButton.toolTip = progress == nil ? "Make the finished film (⌘E)" : says.capitalizedFirst
+        exportButton.toolTip = progress == nil ? (NSApp.delegate as? AppDelegate)?.tooltip("Make the finished film", menuAction: #selector(AppDelegate.exportFile(_:))) : says.capitalizedFirst
         exportButton.invalidateIntrinsicContentSize()
         sharePlace.form.show(progress, says)
     }
@@ -293,12 +295,6 @@ extension MainWindowController {
     func windowDidFailToEnterFullScreen(_ window: NSWindow) { (fullScreen, filling) = (false, false) }
     func windowDidFailToExitFullScreen(_ window: NSWindow) { filling = false }
     func windowWillClose(_ n: Notification) { keepMemory() }
-
-    /// Closing the one window is quitting, and what stands against that is asked with it still there.
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        DispatchQueue.main.async { NSApp.terminate(nil) }
-        return false
-    }
 
     /// Fills the screen or stops filling it, and comes back when the window has its size.
     func fill(_ on: Bool) async {

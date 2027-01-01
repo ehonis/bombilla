@@ -7,7 +7,8 @@ import MediaEngine
 /// Only the visible rows own views or ask for pictures. Scrolling replaces
 /// the outstanding requests with the ones for the new viewport.
 @MainActor
-final class FootageGrid: NSView, NSDraggingSource {
+final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
+    func takes(_ key: String) -> Bool { !items.isEmpty && ["left", "right", "up", "down"].contains(key) }
     weak var pool: MediaPoolPanel?
     var toggle: ((FootageItem, Bool) -> Void)?
     var ticked = Set<String>() { didSet { for tile in tiles.values { tile.refresh() } } }
@@ -28,6 +29,16 @@ final class FootageGrid: NSView, NSDraggingSource {
     private var anchor: Int?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool {
+        tiles.values.forEach { $0.needsDisplay = true }
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        tiles.values.forEach { $0.needsDisplay = true }
+        return super.resignFirstResponder()
+    }
+
     override var canBecomeKeyView: Bool { true }
 
     init(compact: Bool) {

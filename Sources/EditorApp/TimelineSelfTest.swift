@@ -337,7 +337,7 @@ extension MainWindowController {
         let live = timeline.shown
         check("a file held over the main track opens a gap", at(live, a) == 0 && at(live, b) == 4 + long.seconds && at(live, c) == 8 + long.seconds, told(live))
         check("nothing is applied while it is held", await currentProject()?.tracks == start.tracks, "")
-        check("clips glide over", timeline.clipGlide.isMoving || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "")
+        check("clips glide over", timeline.clipGlide.isMoving || Accessibility.reduceMotion, "")
         d.cancel()
         check("they go back when it leaves", timeline.shown?.tracks == start.tracks && timeline.drop == nil, told(timeline.shown))
         d = HandDrag(self, urls: [video])

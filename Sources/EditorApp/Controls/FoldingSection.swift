@@ -88,7 +88,7 @@ final class FoldingSection: NSView {
 
     private func applyOpenState(animated: Bool) {
         header.isOpen = isOpen
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduce = Accessibility.reduceMotion
         if animated && !reduce && window != nil {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.14

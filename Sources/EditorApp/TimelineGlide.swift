@@ -39,7 +39,7 @@ extension TimelineView {
     func show(_ new: Plan?, glides: Bool) {
         let old = shown, seen = plan?.hand ?? [], held = (plan?.clips ?? []).union(new?.clips ?? [])
         plan = new
-        guard glides, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let old, let now = shown else {
+        guard glides, !Accessibility.reduceMotion, let old, let now = shown else {
             relayoutRows()
             return
         }

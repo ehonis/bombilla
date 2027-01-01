@@ -5,6 +5,7 @@ import EditorKit
 final class PlanStart: NSView {
     weak var owner: MainWindowController?
     var shape: CGFloat = 1 { didSet { needsDisplay = true } }
+    private(set) lazy var new = SoftButton(title: "Add card", target: self, action: #selector(add))
     private let choices = NSStackView()
     let presets = SoftPopUp(frame: .zero, pullsDown: true)
 
@@ -26,9 +27,7 @@ final class PlanStart: NSView {
         let title = NSTextField(labelWithString: "Start with one shot")
         title.font = Theme.heading
         title.textColor = Theme.text
-        let new = SoftButton(title: "Add card", target: self, action: #selector(add))
         new.look = .main
-        new.toolTip = "Add card (⌘N)"
         let prompt = SoftButton(title: "Copy prompt for an agent", target: self, action: #selector(copyPrompt))
         presets.target = self
         presets.action = #selector(make(_:))

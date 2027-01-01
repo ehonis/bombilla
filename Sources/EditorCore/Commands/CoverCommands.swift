@@ -4,7 +4,7 @@ import Foundation
 /// the frames, so a replay needs no tracking.
 public struct PutCover: EditorCommand {
     public static let name = "cover.put"
-    public static let spec = CommandSpec("Store a tracked cover.", [
+    public static let spec = CommandSpec(short: "add face cover", badge: "Cover", "Store a tracked cover.", [
         Parameter("cover", .object, "The cover", required: true),
     ], exposedAsTool: false)
 
@@ -29,7 +29,7 @@ public struct PutCover: EditorCommand {
 
 public struct AddCover: EditorCommand {
     public static let name = "cover.add"
-    public static let spec = CommandSpec("Cover part of a clip's picture with a solid box that stays in place, for example over a face the tracker cannot see or over an empty spot. It belongs to the media file, so every clip showing the same moment has it. To follow a face use face_track. Move it over time with cover_pin.", [
+    public static let spec = CommandSpec(short: "add cover", badge: "Cover", "Cover part of a clip's picture with a solid box that stays in place, for example over a face the tracker cannot see or over an empty spot. It belongs to the media file, so every clip showing the same moment has it. To follow a face use face_track. Move it over time with cover_pin.", [
         Parameter("clip", .id, "Clip whose picture it is on", required: true),
         Parameter("x", .number, "Center, as a fraction of the clip's own picture (0.5 is the middle); default 0.5"),
         Parameter("y", .number, "Center, 0 is the top; default 0.5"),
@@ -80,7 +80,7 @@ public struct AddCover: EditorCommand {
 
 public struct PinCover: EditorCommand {
     public static let name = "cover.pin"
-    public static let spec = CommandSpec("Put a cover somewhere at one moment. The frames around it follow: the change fades out over `blend` seconds on each side, or runs smoothly into the next pin. Values left out stay as the box is at that moment.", [
+    public static let spec = CommandSpec(short: "move cover", badge: "Cover", "Put a cover somewhere at one moment. The frames around it follow: the change fades out over `blend` seconds on each side, or runs smoothly into the next pin. Values left out stay as the box is at that moment.", [
         Parameter("id", .id, "Cover id", required: true),
         Parameter("time", .seconds, "Timeline time (seconds into the file when timeBase is source)", required: true),
         Parameter("x", .number, "Center, as a fraction of the clip's own picture"),
@@ -135,7 +135,7 @@ public struct PinCover: EditorCommand {
 
 public struct UnpinCover: EditorCommand {
     public static let name = "cover.unpin"
-    public static let spec = CommandSpec("Take back changes made to a cover by hand: the ones between two times, or all. It goes back to where the tracker put it.", [
+    public static let spec = CommandSpec(short: "reset cover", badge: "Cover", "Take back changes made to a cover by hand: the ones between two times, or all. It goes back to where the tracker put it.", [
         Parameter("id", .id, "Cover id", required: true),
         Parameter("from", .seconds, "Only pins at or after this time"),
         Parameter("to", .seconds, "Only pins at or before this time"),
@@ -169,7 +169,7 @@ public struct UnpinCover: EditorCommand {
 
 public struct UpdateCover: EditorCommand {
     public static let name = "cover.update"
-    public static let spec = CommandSpec("Change a cover's name, color or when it shows. By default a cover shows all the time, also after the face has left.", [
+    public static let spec = CommandSpec(short: "update cover", badge: "Cover", "Change a cover's name, color or when it shows. By default a cover shows all the time, also after the face has left.", [
         Parameter("id", .id, "Cover id", required: true),
         Parameter("name", .string, "Name"),
         Parameter("color", .string, "#RRGGBB"),
@@ -218,7 +218,7 @@ public struct UpdateCover: EditorCommand {
 
 public struct RemoveCover: EditorCommand {
     public static let name = "cover.remove"
-    public static let spec = CommandSpec("Remove covers. What was under them shows again.", [
+    public static let spec = CommandSpec(short: "remove cover", badge: "Cover", "Remove covers. What was under them shows again.", [
         Parameter("ids", .array(.id), "Cover ids", required: true),
     ])
 
@@ -234,7 +234,7 @@ public struct RemoveCover: EditorCommand {
 
 public struct ShowCovers: EditorCommand {
     public static let name = "cover.show"
-    public static let spec = CommandSpec("Show or leave out the covers of its media file on one clip. They show on every clip unless left out here.", [
+    public static let spec = CommandSpec(short: "show or hide covers", badge: "Cover", "Show or leave out the covers of its media file on one clip. They show on every clip unless left out here.", [
         Parameter("clip", .id, "Clip id", required: true),
         Parameter("shown", .boolean, "Whether they show", required: true),
     ])

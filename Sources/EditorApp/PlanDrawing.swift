@@ -52,6 +52,7 @@ extension PlanBoard {
             let rect = position(i, now)
             guard dirty.intersects(rect.insetBy(dx: -2, dy: -2)) else { continue }
             if day { dayRow(i, rect) } else { card(i, rect) }
+            if i == picked { FocusRing.draw(on: self, in: rect, radius: Theme.cardRadius, onAccent: true) }
             if drop == i {
                 let band = NSRect(x: rect.minX, y: rect.midY - 15, width: rect.width, height: 30)
                 Theme.ground.withAlphaComponent(0.94).setFill()

@@ -512,6 +512,8 @@ public enum ExportEngine {
         }
         // The index in front: Instagram asks for it, and any player on the web starts sooner.
         session.shouldOptimizeForNetworkUse = true
+        // Stopped or failed: nothing half-made stays beside the film.
+        defer { try? FileManager.default.removeItem(at: tmp) }
         try await session.export(to: tmp, as: container == .mp4 ? .mp4 : .mov)
         try FileManager.default.moveItem(at: tmp, to: output)
     }

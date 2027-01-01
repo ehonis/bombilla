@@ -11,7 +11,7 @@ private let cardFields = [
 
 public struct AddCard: SignedCommand {
     public static let name = "plan.add"
-    public static let spec = CommandSpec("Add a card to the plan: one shot the film needs. A project can start as a plan with no footage; use batch_apply for a whole plan at once. Give suggest to propose a card the person has not asked for, such as a good clip nobody planned: it waits in the plan until they take it (attach the clip with plan_attach).", [
+    public static let spec = CommandSpec(short: "add plan card", badge: "Plan", "Add a card to the plan: one shot the film needs. A project can start as a plan with no footage; use batch_apply for a whole plan at once. Give suggest to propose a card the person has not asked for, such as a good clip nobody planned: it waits in the plan until they take it (attach the clip with plan_attach).", [
         Parameter("what", .string, "What happens in the shot", required: true),
     ] + cardFields + [
         Parameter("index", .integer, "Place in the plan, 0 is first; default the end"),
@@ -54,7 +54,7 @@ public struct AddCard: SignedCommand {
 
 public struct SetPlanTarget: EditorCommand {
     public static let name = "plan.target"
-    public static let spec = CommandSpec("Set the target duration for the whole film. The cut and card lengths stay as they are.", [
+    public static let spec = CommandSpec(short: "set plan target", badge: "Plan", "Set the target duration for the whole film. The cut and card lengths stay as they are.", [
         Parameter("length", .seconds, "Target in seconds, or 0 to clear it", required: true),
     ])
 
@@ -71,7 +71,7 @@ public struct SetPlanTarget: EditorCommand {
 
 public struct UpdateCard: EditorCommand {
     public static let name = "plan.update"
-    public static let spec = CommandSpec("Change a card of the plan. Only the given fields change.", [
+    public static let spec = CommandSpec(short: "update plan card", badge: "Plan", "Change a card of the plan. Only the given fields change.", [
         Parameter("id", .id, "Card id", required: true),
         Parameter("what", .string, "What happens in the shot"),
         Parameter("shotOnDay", .boolean, "Tick or untick this shot on the filming checklist, independently of footage"),
@@ -130,7 +130,7 @@ public struct UpdateCard: EditorCommand {
 
 public struct MoveCard: EditorCommand {
     public static let name = "plan.move"
-    public static let spec = CommandSpec("Move a card to another place in the plan. The cut does not change.", [
+    public static let spec = CommandSpec(short: "move plan card", badge: "Plan", "Move a card to another place in the plan. The cut does not change.", [
         Parameter("id", .id, "Card id", required: true),
         Parameter("index", .integer, "Its new place, 0 is first", required: true),
     ])
@@ -149,7 +149,7 @@ public struct MoveCard: EditorCommand {
 
 public struct RemoveCards: EditorCommand {
     public static let name = "plan.remove"
-    public static let spec = CommandSpec("Remove cards from the plan, also to turn down a suggested one. Their clips stay in the cut.", [
+    public static let spec = CommandSpec(short: "remove plan card", badge: "Plan", "Remove cards from the plan, also to turn down a suggested one. Their clips stay in the cut.", [
         Parameter("ids", .array(.id), "Card ids", required: true),
     ])
 
@@ -173,7 +173,7 @@ public struct RemoveCards: EditorCommand {
 
 public struct AttachToCard: SignedCommand {
     public static let name = "plan.attach"
-    public static let spec = CommandSpec("Attach footage to a card: clips of the timeline, or part of a media file that is not in the cut yet. A clip cut from attached footage belongs to the card by itself. Give suggest when you think it fits but the person should decide: it then waits on the card with your reason.", [
+    public static let spec = CommandSpec(short: "attach footage", badge: "Plan", "Attach footage to a card: clips of the timeline, or part of a media file that is not in the cut yet. A clip cut from attached footage belongs to the card by itself. Give suggest when you think it fits but the person should decide: it then waits on the card with your reason.", [
         Parameter("card", .id, "Card id", required: true),
         Parameter("clips", .array(.id), "Timeline clips"),
         Parameter("media", .id, "A media file"),
@@ -251,7 +251,7 @@ public struct AttachToCard: SignedCommand {
 
 public struct DetachFromCard: EditorCommand {
     public static let name = "plan.detach"
-    public static let spec = CommandSpec("Take footage off a card, also to turn down a suggested take. The clips stay in the cut.", [
+    public static let spec = CommandSpec(short: "detach footage", badge: "Plan", "Take footage off a card, also to turn down a suggested take. The clips stay in the cut.", [
         Parameter("card", .id, "Card id", required: true),
         Parameter("clips", .array(.id), "Timeline clips to take off"),
         Parameter("takes", .array(.id), "Takes to take off"),
@@ -302,7 +302,7 @@ public struct DetachFromCard: EditorCommand {
 
 public struct AcceptSuggestion: EditorCommand {
     public static let name = "plan.accept"
-    public static let spec = CommandSpec("Take a suggested card into the plan, or a suggested take onto its card. This is the person's decision; do it only when they said yes.", [
+    public static let spec = CommandSpec(short: "accept suggestion", badge: "Plan", "Take a suggested card into the plan, or a suggested take onto its card. This is the person's decision; do it only when they said yes.", [
         Parameter("id", .id, "Id of the suggested card or take", required: true),
     ])
 

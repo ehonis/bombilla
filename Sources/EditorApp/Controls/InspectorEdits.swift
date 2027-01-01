@@ -24,13 +24,13 @@ enum InspectorEdits {
     @discardableResult
     static func commit(in owner: MainWindowController?, refused: @escaping @MainActor () -> Void = {},
                        _ make: @escaping @MainActor (Project) -> (tool: String, args: [String: JSONValue])?) -> Task<Bool, Never> {
-        let before = last, seen = owner?.previewCount
+        let before = last, seen = owner?.previewCount, session = owner?.openSession
         let edit = Task { @MainActor [weak owner] () -> Bool in
             _ = await before?.value
             guard let owner else { return false }
             // Unless the next drag has begun by now: its own end comes.
             defer { if owner.previewCount == seen { owner.endPreview() } }
-            guard let now = await owner.runtime.editor.session?.project else { return false }
+            guard let session, let now = await owner.runtime.editor.session?.project, owner.openSession === session else { return false }
             guard let (tool, args) = make(now), result(of: tool, args, on: now) != now else { return true }
             let done = await owner.callTool(tool, .object(args)) != nil
             if !done {

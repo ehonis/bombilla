@@ -48,7 +48,14 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
   settings and the app's own windows. `ui_screenshot` shows you what they see.
 - **Say what you do.** Call `edit_begin` with a few words when you start on a
   request. The clips you change are marked on their timeline under that title,
-  and one undo (⌘Z) takes back everything you did since.
+  the Edit menu shows `Undo <agent>: <title>`, and one undo (⌘Z) takes back
+  everything you did since.
+- **Menus and shortcuts.** Changing bindings with `keymap_set` or
+  `keymap_reset` updates the app's menus and tooltips at once. A key a menu
+  item had goes to your binding; ⌘Q, ⌘H, ⌘, and ⌘Z, X, C, V, A are refused, and so
+  is a key that does not exist (the error says how to write one). `ui_menus`
+  lists every menu item's title, key equivalent, single-key hint and enabled
+  state.
 - **They edit too.** When someone changed the project after you last looked,
   your next edit is refused with `stale_revision` and nothing happens. Any
   reading tool counts as looking, and lists what the others did under
@@ -274,6 +281,9 @@ the person can change it later without you.
 - In the window, use `ui_place` with `place: "plan"` and `tab` set to `Board`,
   `On the day` or `Agent notes`. To open a particular card, use `ui_panel`
   with `panel: "Plan"` and the card's id in `card`.
+- On the Plan board, `ui_addCard` presses Add card and `ui_moveCard` moves
+  the selected card left or right (`by` is -1 or 1). Both request an edit.
+  To write a card directly and wait for the result use `plan_add` or `plan_move`.
 - A project can start as a plan. `plan_add` makes a card: what happens, `shot`,
   `camera`, target `length`, `feel`, `notes`, `mustHave`. Send a whole plan with
   one `batch_apply`.

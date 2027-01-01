@@ -28,7 +28,7 @@ final class AgentPill: NSView {
         text.toolTip = "Show the clips on the timeline"
         text.alignment = .left
         undo.isBordered = false
-        undo.toolTip = "Take back everything it did in one go (⌘Z)"
+        undo.toolTip = "Take back everything it did in one go"
         undo.attributedTitle = NSAttributedString(string: "Undo", attributes: [
             .foregroundColor: Theme.agent, .font: Theme.font(12, .semibold)])
         close.isBordered = false

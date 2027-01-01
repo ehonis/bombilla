@@ -317,9 +317,13 @@ final class PostModel {
         let panel = NSOpenPanel()
         (panel.allowsMultipleSelection, panel.allowedContentTypes) = (true, Self.kinds)
         panel.message = "Choose the finished video. Add a vertical and a horizontal version to give each platform its own"
-        guard panel.runModal() == .OK else { return }
-        let paths = panel.urls.map(\.path)
-        if newDraft { new(paths) } else if let id = draft?.id { Task { if draft?.id == id { await add(paths) } } }
+        let original = draft?.id
+        Task {
+            guard await Sheets.run(panel, on: (NSApp.delegate as? AppDelegate)?.window.window) == .OK,
+                  draft?.id == original else { return }
+            let paths = panel.urls.map(\.path)
+            if newDraft { new(paths) } else if original != nil { await add(paths) }
+        }
     }
 
     /// To Share › Export, where the film is made. The draft gets the file when it is done.
@@ -397,9 +401,9 @@ final class PostModel {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.kinds
         panel.message = "Choose the other video. A vertical one of up to 3 minutes becomes a Short"
-        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
         Task {
-            guard draft?.id == d.id else { return }
+            guard await Sheets.run(panel, on: (NSApp.delegate as? AppDelegate)?.window.window) == .OK,
+                  draft?.id == d.id, let path = panel.url?.path else { return }
             await add([path], choose: false)
             guard draft?.id == d.id, let f = files.first(where: { $0.path == path }) else { return }
             (part.file, part.fingerprint) = (f.path, f.fingerprint)
@@ -533,8 +537,13 @@ final class PostModel {
         let panel = NSOpenPanel()
         (panel.allowsMultipleSelection, panel.allowedContentTypes) = (true, Self.kinds)
         panel.message = "Choose finished videos. Each becomes a post of its own in the queue"
-        guard panel.runModal() == .OK else { return }
-        Task { await queue(panel.urls.map(\.path)) }
+        let original = draft?.id
+        Task {
+            guard await Sheets.run(panel, on: (NSApp.delegate as? AppDelegate)?.window.window) == .OK,
+                  draft?.id == original else { return }
+            await queue(panel.urls.map(\.path))
+            changedByTool()
+        }
     }
 
     /// Each video as a post of its own at the end of the queue.

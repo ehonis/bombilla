@@ -101,9 +101,9 @@ final class PlanPanel: ControlPanel {
                 guard let self, let window else { return }
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = [.image]
-                panel.beginSheetModal(for: window) { [weak self] result in
-                    guard result == .OK, let url = panel.url else { return }
-                    self?.run("plan.update", ["id": id, "reference": .string(url.path)])
+                Task { [weak self] in
+                    guard let self, await Sheets.run(panel, on: window, about: owner) == .OK, let url = panel.url else { return }
+                    self.run("plan.update", ["id": id, "reference": .string(url.path)])
                 }
             }
             full(NSStackView(views: [l, NSView(), replace, action("card.clear", "Remove") { [weak self] _ in
@@ -259,9 +259,9 @@ final class PlanPanel: ControlPanel {
             guard let self, let window else { return }
             let panel = NSOpenPanel()
             panel.message = "Locate \(a.name)"
-            panel.beginSheetModal(for: window) { [weak self] result in
-                guard result == .OK, let url = panel.url else { return }
-                self?.run("media.relink", ["id": .string(a.id.raw), "path": .string(url.path)])
+            Task { [weak self] in
+                guard let self, await Sheets.run(panel, on: window, about: owner) == .OK, let url = panel.url else { return }
+                self.run("media.relink", ["id": .string(a.id.raw), "path": .string(url.path)])
             }
         }
         full(strip)
@@ -303,18 +303,10 @@ final class PlanPanel: ControlPanel {
         panel.allowedContentTypes = [.html, .plainText]
         panel.nameFieldStringValue = (project?.name ?? "Plan") + " checklist.html"
         panel.message = "A page with ticks that opens on a phone without a connection. Name it .txt for plain text."
-        guard let window = owner?.window else { return }
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url, let owner = self?.owner else { return }
-            owner.show("Saving the shot list…")
-            Task {
-                guard await owner.callTool("plan.checklist", .object(["path": .string(url.path)])) != nil else {
-                    owner.show("Couldn’t save the shot list. Choose a writable folder.")
-                    return
-                }
-                owner.show("Shot list saved.")
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
+        Task {
+            guard await Sheets.run(panel, on: self.window, about: owner) == .OK, let url = panel.url else { return }
+            guard await owner?.callTool("plan.checklist", .object(["path": .string(url.path)])) != nil else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
 
@@ -342,7 +334,7 @@ final class PlanPanel: ControlPanel {
         full(new)
         if comments.contains(where: \.resolved) { content.addArrangedSubview(done) }
         let shown = comments.filter { resolvedToo || !$0.resolved }.map { ($0, p.place(of: $0)) }.sorted { $0.1.range.start < $1.1.range.start }
-        if shown.isEmpty, card == nil { full(wide("No open comments. Yours and your agent's appear here and on the ruler, and stay on their moment when the cut changes. ⇧M adds one at the playhead.")) }
+        if shown.isEmpty, card == nil { full(wide("No open comments. Yours and your agent's appear here and on the ruler, and stay on their moment when the cut changes." + ((NSApp.delegate as? AppDelegate)?.glyphs(tool: "ui.comment").map { " \($0) adds one at the playhead." } ?? ""))) }
         for (c, at) in shown { full(commentView(c, at.range, at.there)) }
     }
 

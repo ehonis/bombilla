@@ -54,6 +54,7 @@ final class VersionTabs: NSStackView {
     private var current: EntityID?
     /// Those that have a tab now, by their place among all of them.
     private var shown: [Int] = []
+    private var renaming: Int?
 
     init() {
         super.init(frame: .zero)
@@ -88,6 +89,7 @@ final class VersionTabs: NSStackView {
         let now = p?.versions.map { (id: $0.id, name: $0.name) } ?? []
         add.isEnabled = p != nil
         guard now.map(\.id) != versions.map(\.id) || now.map(\.name) != versions.map(\.name) || p?.version != current else { return }
+        if renaming != nil { InlineRename.current?.cancel() }
         versions = now
         current = p?.version
         tabs.isHidden = now.isEmpty
@@ -108,7 +110,7 @@ final class VersionTabs: NSStackView {
     /// The current version and as many beside it as there is room for, in their order.
     func fit(_ room: CGFloat) {
         guard !versions.isEmpty else { return }
-        var some: Set<Int> = [now]
+        var some: Set<Int> = [renaming ?? now]
         for i in versions.indices where !some.contains(i) {
             guard buttons + SoftTabs.width((some.union([i])).sorted().map(words)) <= room else { break }
             some.insert(i)
@@ -172,9 +174,28 @@ final class VersionTabs: NSStackView {
     }
 
     @objc private func rename(_ i: NSMenuItem) {
-        guard let id = i.representedObject as? EntityID, let name = versions.first(where: { $0.id == id })?.name,
-              let new = Ask.text("Rename version", name) else { return }
-        run("version.rename", ["id": .string(id.raw), "name": .string(new)])
+        guard let id = i.representedObject as? EntityID,
+              let idx = versions.firstIndex(where: { $0.id == id }) else { return }
+        let name = versions[idx].name
+        renaming = idx
+        fit(bounds.width)
+        InlineRename.begin(in: tabs, place: { [weak self] in
+            guard let self, let i = versions.firstIndex(where: { $0.id == id }), let now = shown.firstIndex(of: i), tabs.places.indices.contains(now) else { return nil }
+            return tabs.places[now]
+        }, value: name, onType: { [weak self] typed in
+            guard let self else { return }
+            if InlineRename.current == nil {
+                renaming = nil
+                shown = []
+                fit(bounds.width)
+            } else if let i = versions.firstIndex(where: { $0.id == id }), let slot = shown.firstIndex(of: i) {
+                tabs.setLabel(String(typed.prefix(16)), forSegment: slot)
+                tabs.invalidateIntrinsicContentSize()
+            }
+            superview?.layoutSubtreeIfNeeded()
+        }) { [weak self] new in
+            self?.run("version.rename", ["id": .string(id.raw), "name": .string(new)])
+        }
     }
 
     @objc private func remove(_ i: NSMenuItem) {
@@ -182,24 +203,6 @@ final class VersionTabs: NSStackView {
     }
 
     @objc private func compare() { Task { await owner?.compareVersions() } }
-}
-
-/// One line of text asked in an alert.
-@MainActor
-enum Ask {
-    static func text(_ question: String, _ value: String) -> String? {
-        let a = NSAlert()
-        a.messageText = question
-        let f = NSTextField(string: value)
-        f.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        a.accessoryView = f
-        a.addButton(withTitle: "OK")
-        a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = f
-        guard a.runModal() == .alertFirstButtonReturn else { return nil }
-        let s = f.stringValue.trimmingCharacters(in: .whitespaces)
-        return s.isEmpty || s == value ? nil : s
-    }
 }
 
 /// What a crop of the picture keeps, drawn over the player only: for example

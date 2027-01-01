@@ -10,16 +10,14 @@ extension MainWindowController {
         if let palette { palette.dismiss(); return }
         guard window?.attachedSheet == nil, fullPicture == nil, let content = window?.contentView else { return }
         shuttle.cancel()
+        // Read the editor's menu before the search field owns Copy and Undo.
+        guard window?.makeFirstResponder(nil) == true else { return }
+        let choices = paletteChoices()
         let view = Palette(self)
         palette = view
         content.cover(view)
         window?.makeFirstResponder(view.field)
-        Task { [weak self, weak view] in
-            guard let self, let view else { return }
-            let undo = await openSession?.canUndo ?? false, redo = await openSession?.canRedo ?? false
-            guard palette === view else { return }
-            view.show(paletteChoices(undo: undo, redo: redo))
-        }
+        view.show(choices)
     }
 }
 
@@ -37,7 +35,7 @@ final class Palette: NSView, NSTextFieldDelegate {
     private var choices: [Choice] = []
     var ready: Bool { !choices.isEmpty }
     private(set) var matches: [Choice] = []
-    private var selected = 0, first = 0
+    private(set) var selected = 0, first = 0
     override var isFlipped: Bool { true }
 
     init(_ owner: MainWindowController) {
@@ -49,7 +47,7 @@ final class Palette: NSView, NSTextFieldDelegate {
         body.layer?.backgroundColor = Theme.pane.cgColor
         body.layer?.cornerRadius = Theme.cardRadius
         body.layer?.borderWidth = 1
-        body.layer?.borderColor = Theme.controlHover.cgColor
+        body.layer?.borderColor = (Accessibility.increaseContrast ? Accessibility.hairline : Theme.controlHover).cgColor
         addSubview(body)
         field.isBordered = false
         field.drawsBackground = false
@@ -127,7 +125,32 @@ final class Palette: NSView, NSTextFieldDelegate {
 
     func controlTextDidChange(_ obj: Notification) { filter() }
 
-    func filter() {
+    /// The session may finish an edit after the search field has taken
+    /// the keyboard. Asking the menus now would give us the field's Undo.
+    func refreshHistory() {
+        guard let owner else { return }
+        let current = matches.indices.contains(selected) ? matches[selected] : nil
+        var changed = false, announce = false
+        for row in choices {
+            let title: String, why: String?
+            switch row.tool {
+            case "history.undo":
+                title = owner.undoMenuTitle
+                why = owner.canUndo ? nil : "Nothing to undo"
+            case "history.redo":
+                title = owner.redoMenuTitle
+                why = owner.canRedo ? nil : "Nothing to redo"
+            default: continue
+            }
+            guard row.title != title || row.why != why else { continue }
+            (row.title, row.why) = (title, why)
+            changed = true
+            if row === current { announce = true }
+        }
+        if changed { filter(keeping: current, announce: announce) }
+    }
+
+    private func filter(keeping choice: Choice? = nil, announce: Bool = true) {
         let words = field.stringValue.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         if words.isEmpty {
             let recent = owner?.paletteHistory ?? []
@@ -141,13 +164,18 @@ final class Palette: NSView, NSTextFieldDelegate {
         } else {
             matches = choices.compactMap { c in c.rank(words).map { ($0, c) } }.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        first = 0
-        selected = 0
-        displayRows()
+        if let choice, let index = matches.firstIndex(where: { $0 === choice }) {
+            selected = index
+        } else {
+            first = 0
+            selected = 0
+        }
+        let current = matches.indices.contains(selected) ? matches[selected] : nil
+        displayRows(announce: announce || current !== choice)
         needsLayout = true
     }
 
-    private func displayRows() {
+    private func displayRows(announce: Bool = true) {
         empty.isHidden = !matches.isEmpty
         first = max(0, max(selected - rows.count + 1, min(first, selected)))
         for (i, row) in rows.enumerated() {
@@ -158,6 +186,13 @@ final class Palette: NSView, NSTextFieldDelegate {
         let count = matches.count > 1 ? "\(selected + 1) of \(matches.count)     ↑↓ Choose     " : ""
         let run = matches.indices.contains(selected) && matches[selected].why == nil ? "↩ Run     " : ""
         tip.stringValue = count + run + "Esc Close"
+        guard announce else { return }
+        if matches.indices.contains(selected) {
+            let match = matches[selected]
+            Accessibility.announce([match.title, match.why ?? match.group, match.key].joined(separator: " "), in: window)
+        } else {
+            Accessibility.announce(empty.stringValue, in: window)
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

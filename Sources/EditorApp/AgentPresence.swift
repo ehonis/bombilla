@@ -34,7 +34,7 @@ final class AgentPresence: NSObject {
     /// Shows nothing, for a measure of the window without it.
     var hiddenForTest = false
     #endif
-    var reduceMotion: Bool { reduceMotionForTest ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var reduceMotion: Bool { reduceMotionForTest ?? Accessibility.reduceMotion }
 
     /// Everything that must go together on a change of run, version or session.
     private struct Activity {
@@ -140,8 +140,7 @@ final class AgentPresence: NSObject {
         let who = run.agent ?? "An agent"
         let what = run.title ?? doing
         let text = what.map { "\(who) is editing: \($0)" } ?? "\(who) is editing the timeline"
-        NSAccessibility.post(element: owner?.window ?? NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        Accessibility.announce(text, in: owner?.window, priority: .high)
     }
 
     // MARK: where it is now

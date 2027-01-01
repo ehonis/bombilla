@@ -44,7 +44,7 @@ final class RailFoot: NSView {
         super.init(frame: .zero)
         for b in [history, settings] { b.look = .bare; b.side = 40 }
         history.toolTip = "History"
-        settings.toolTip = "Settings (⌘,)"
+        settings.toolTip = "Settings"
         tiles.orientation = .vertical
         tiles.spacing = 4
         let all = NSStackView(views: [tiles, agent, history, settings])
@@ -151,7 +151,7 @@ final class AgentItem: NSView, Hovering {
         guard case .working = state else { ring.isHidden = true; ring.removeAllAnimations(); return }
         ring.isHidden = false
         // Without motion the open ring stands still.
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, ring.animation(forKey: "turn") == nil else { return }
+        guard !Accessibility.reduceMotion, ring.animation(forKey: "turn") == nil else { return }
         let a = CABasicAnimation(keyPath: "transform.rotation.z")
         (a.fromValue, a.toValue, a.duration, a.repeatCount, a.isRemovedOnCompletion) = (0, -2 * Double.pi, 1.4, .infinity, false)
         ring.add(a, forKey: "turn")

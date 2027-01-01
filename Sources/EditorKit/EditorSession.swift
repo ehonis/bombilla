@@ -234,6 +234,7 @@ public actor EditorSession {
         public var edits: [(before: Project, after: Project, record: HistoryRecord)] = []
         /// Every step since the last look, whoever made it, oldest first.
         public let news: [HistoryRecord]
+        public let undo: StepSummary?, redo: StepSummary?
     }
 
     public func windowState(since seen: Int?) -> WindowState {
@@ -242,7 +243,7 @@ public actor EditorSession {
         let run = ownStep && last?.op != .undo ? agentRun() : nil
         let from = max(seen ?? openedAt, openedAt)
         var state = WindowState(project: project, revision: revision, run: run, last: last,
-                                news: records.reversed().prefix { $0.revision > from }.reversed())
+                                news: records.reversed().prefix { $0.revision > from }.reversed(), undo: undoStep, redo: redoStep)
         guard let run else { return state }
         for (step, record) in zip(undoStack.reversed(), records.reversed()) {
             guard record.revision > from, step.group == run.id,
@@ -326,6 +327,34 @@ public actor EditorSession {
 
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+
+    /// What the next whole-step undo or redo will reverse, for menu titles and tooltips.
+    public struct StepSummary: Equatable, Sendable {
+        public var commands: [String]
+        public var by: Author.Kind
+        public var agent: String?
+        public var title: String?
+
+        public init(commands: [String], by: Author.Kind, agent: String? = nil, title: String? = nil) {
+            self.commands = commands
+            self.by = by
+            self.agent = agent
+            self.title = title
+        }
+    }
+
+    public var undoStep: StepSummary? { summary(of: undoStack) }
+    public var redoStep: StepSummary? { summary(of: redoStack) }
+
+    private func summary(of stack: [Step]) -> StepSummary? {
+        guard let top = stack.last else { return nil }
+        var first = stack.count - 1
+        if let group = top.group {
+            while first > 0, stack[first - 1].group == group { first -= 1 }
+        }
+        let commands = stack[first...].flatMap { $0.commands.map(\.name) }
+        return StepSummary(commands: commands, by: top.author.kind, agent: top.author.name, title: top.title)
+    }
 
     public func history(since: Int = 0, limit: Int = 100) -> [HistoryRecord] {
         Array(records.filter { $0.revision > since }.suffix(max(0, limit)))

@@ -49,7 +49,7 @@ final class Rail: NSView {
     // MARK: keyboard
 
     // Reached with Tab. A click picks a place and leaves the keys with the timeline.
-    override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type == .keyDown }
+    override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
     override func becomeFirstResponder() -> Bool { focused = true; return true }
     override func resignFirstResponder() -> Bool { focused = false; return true }
@@ -108,8 +108,8 @@ final class RailItem: NSView, Hovering {
             shape.fill()
         }
         if ringed {
-            NSColor.keyboardFocusIndicatorColor.setStroke()
-            shape.lineWidth = 2
+            FocusRing.color.setStroke()
+            shape.lineWidth = FocusRing.width
             shape.stroke()
         }
         let ink = on || hovered ? Theme.text : Theme.quiet

@@ -64,12 +64,14 @@ extension MainWindowController {
         a.accessoryView = scroll
         a.addButton(withTitle: "Cancel")
         a.addButton(withTitle: "Allow")
-        guard a.runModal() == .alertSecondButtonReturn else { return }
-        do {
-            try runtime.editor.trust.allow(code.map(\.code))
-            checkCode(p, package)
-            Task { await runtime.media.layers.retry() }
-        } catch { show("cannot save what is allowed: \(error)") }
+        Task {
+            guard await Sheets.run(a, on: self.window, about: self) == .alertSecondButtonReturn else { return }
+            do {
+                try runtime.editor.trust.allow(code.map(\.code))
+                checkCode(p, package)
+                await runtime.media.layers.retry()
+            } catch { show("cannot save what is allowed: \(error)") }
+        }
     }
 
     // MARK: adding layers
@@ -140,11 +142,13 @@ extension MainWindowController {
         let row = NSStackView(views: [NSTextField(labelWithString: "Shape:"), shape, NSTextField(labelWithString: "Format:"), kind])
         row.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         panel.accessoryView = row
-        let ok = panel.runModal() == .OK
-        _ = target
-        guard ok, let url = panel.url else { return }
-        var a: [String: JSONValue] = ["time": .number(t.seconds), "path": .string(url.path), "overwrite": .bool(true)]
-        if shape.indexOfSelectedItem > 0 { a["aspect"] = .string(shape.titleOfSelectedItem!) }
-        Task { if await callTool("export.still", .object(a)) != nil { show("Saved \(url.lastPathComponent)") } }
+        Task {
+            let ok = await Sheets.run(panel, on: self.window, about: self) == .OK
+            _ = target
+            guard ok, let url = panel.url else { return }
+            var a: [String: JSONValue] = ["time": .number(t.seconds), "path": .string(url.path), "overwrite": .bool(true)]
+            if shape.indexOfSelectedItem > 0 { a["aspect"] = .string(shape.titleOfSelectedItem!) }
+            if await callTool("export.still", .object(a)) != nil { show("Saved \(url.lastPathComponent)") }
+        }
     }
 }

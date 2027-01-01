@@ -339,15 +339,17 @@ final class AccentPanel: NSView, HoldsControls {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url,
-              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                                                       kCGImageSourceCreateThumbnailWithTransform: true,
-                                                                       kCGImageSourceThumbnailMaxPixelSize: 1920] as CFDictionary)
-        else { return }
-        ownImage = true
-        frameTask?.cancel()
-        preview.frame(image)
+        Task {
+            guard await Sheets.run(panel, on: self.window, about: owner) == .OK, let url = panel.url,
+                  let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                           kCGImageSourceCreateThumbnailWithTransform: true,
+                                                                           kCGImageSourceThumbnailMaxPixelSize: 1920] as CFDictionary)
+            else { return }
+            ownImage = true
+            frameTask?.cancel()
+            preview.frame(image)
+        }
     }
 
     @objc private func playheadFrame() {

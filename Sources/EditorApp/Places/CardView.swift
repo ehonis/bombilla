@@ -429,14 +429,14 @@ extension MainWindowController {
         if files.isEmpty {
             a.messageText = away.isEmpty ? "The footage the film uses is on that disk already" : "Nothing to copy"
             a.informativeText = away.isEmpty ? "" : "Not connected: " + away.joined(separator: ", ") + "."
-            a.runModal()
+            _ = await Sheets.run(a, on: window, about: self)
             return
         }
         a.messageText = "Copy \(files.count) file\(files.count == 1 ? "" : "s"), \(CardView.size(plan["megabytes"]?.doubleValue ?? 0))?"
         a.informativeText = "Only what the film uses, whole files. Every copy is compared with its original, and the project then uses the copies." + (away.isEmpty ? "" : "\n\nNot connected, so not copied: " + away.joined(separator: ", ") + ".")
         a.addButton(withTitle: "Copy")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn, let r = await followInStatus("Copying", "footage.copy", ["folder": .string(folder.path)]) else { return }
+        guard await Sheets.run(a, on: window, about: self) == .alertFirstButtonReturn, let r = await followInStatus("Copying", "footage.copy", ["folder": .string(folder.path)]) else { return }
         show("Copied \(Int(r["copied"]?.doubleValue ?? 0)) files to \(folder.lastPathComponent)")
     }
 

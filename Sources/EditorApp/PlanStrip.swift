@@ -9,9 +9,10 @@ import EditorKit
 /// Click a card to choose it, double-click to go to its clips, click the
 /// word Plan to go to the cards themselves, drag it to another place in the plan, drop footage on it.
 @MainActor
-final class PlanStrip: NSView {
+final class PlanStrip: NSView, TakesKeys {
     weak var owner: MainWindowController?
     private(set) var plan = PlanComparison()
+    var spoken: [EntityID: StripCard] = [:]
     private var spans: [EntityID: [(start: Time, end: Time)]] = [:]
     /// The card open in Plan.
     var selected: EntityID? { didSet { if selected != oldValue { needsDisplay = true } } }
@@ -23,6 +24,9 @@ final class PlanStrip: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Planned shots")
         registerForDraggedTypes([.fileURL, MediaPoolPanel.layerType])
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
     }
@@ -30,6 +34,41 @@ final class PlanStrip: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+
+    /// The card the keyboard is on, while the strip has it.
+    private(set) var cursor: EntityID? { didSet { needsDisplay = true } }
+    private var cursorRow: Int? { plan.rows.firstIndex { $0.card.id == cursor } }
+
+    override func becomeFirstResponder() -> Bool {
+        cursor = plan.rows.first { $0.card.id == selected }?.card.id ?? plan.rows.first?.card.id
+        reveal()
+        return super.becomeFirstResponder()
+    }
+
+    func takes(_ key: String) -> Bool { !plan.rows.isEmpty && ["left", "right", "space", "return"].contains(key) }
+
+    override func keyDown(with e: NSEvent) {
+        let key = Self.normalizedKey(e)
+        guard takes(key) else { return super.keyDown(with: e) }
+        // Its card may have been removed meanwhile.
+        guard let i = cursorRow else { cursor = plan.rows.first?.card.id; return reveal() }
+        guard key == "left" || key == "right" else { owner?.showPlan(card: plan.rows[i].card.id); return }
+        let to = i + (key == "left" ? -1 : 1)
+        guard plan.rows.indices.contains(to) else { return }
+        cursor = plan.rows[to].card.id
+        reveal()
+    }
+
+    /// Scrolls the timeline, and the strip with it, to the card the keyboard is on.
+    private func reveal() {
+        guard let i = cursorRow, let timeline = owner?.timeline else { return }
+        let r = plan.rows[i], left = timeline.xPosition(r.plannedStart), width = timeline.xPosition(r.plannedStart + r.plannedLength) - left
+        let room = timeline.visibleRect.width - header
+        timeline.scrollToVisible(NSRect(x: left - header - 12, y: timeline.visibleRect.minY, width: min(width, room - 24) + header + 24, height: 1))
+    }
 
     func update(_ p: Project?, _ c: PlanComparison) {
         plan = c
@@ -103,6 +142,7 @@ final class PlanStrip: NSView {
 
     private func drawCard(_ r: PlanComparison.Row) {
         let rect = rect(of: r)
+        defer { if r.card.id == cursor { FocusRing.draw(on: self, in: rect.insetBy(dx: 1, dy: 1), radius: 8, onAccent: true) } }
         guard rect.maxX > header, rect.minX < bounds.width else { return }
         let picked = selected == r.card.id || target == r.card.id, empty = r.state == .missing || r.state == .suggested
         let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
@@ -256,13 +296,26 @@ extension MainWindowController {
         }
     }
 
-    /// Asks for a comment on the playhead, the marked range it is in or the clip under it.
+    /// Asks for a comment in a small popover anchored at the playhead or marked range.
     func askForComment(at time: Time? = nil, clip: EntityID? = nil) {
+        guard let session = openSession, go(to: .edit) else { return }
         let range = time == nil ? timeline.rangeAtPlayhead : nil
-        guard let text = Ask.text(range == nil ? "Comment on this moment" : "Comment on the marked range", "") else { return }
-        var args: [String: JSONValue] = ["text": .string(text), "time": .number((range?.start ?? time ?? timeline.playhead).seconds)]
-        if let range { args["to"] = .number(range.end.seconds) }
-        if let clip { args["clip"] = .string(clip.raw) }
-        Task { await runTool("comment.add", .object(args)) }
+        let targetTime = range?.start ?? time ?? timeline.playhead
+        let heading = if let range {
+            "Comment on \(Self.format(range.start))–\(Self.format(range.end))"
+        } else {
+            "Comment at \(Self.format(targetTime))"
+        }
+        let anchor = timeline.commentAnchorRect(at: targetTime)
+        let moment = [project?.id.raw, "\(targetTime.ticks)", range.map { "\($0.end.ticks)" }, clip?.raw].compactMap { $0 }.joined(separator: " ")
+        CommentPopover.show(relativeTo: anchor, of: timeline, heading: heading, moment: moment) { [weak self] text in
+            var args: [String: JSONValue] = ["text": .string(text), "time": .number(targetTime.seconds)]
+            if let range { args["to"] = .number(range.end.seconds) }
+            if let clip { args["clip"] = .string(clip.raw) }
+            Task {
+                guard let self, await self.runtime.editor.session === session else { return }
+                await self.runTool("comment.add", .object(args))
+            }
+        }
     }
 }

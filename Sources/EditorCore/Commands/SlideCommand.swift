@@ -1,7 +1,7 @@
 /// Moves clips between their neighbors: what touches them gives and takes the room.
 public struct SlideClips: EditorCommand {
     public static let name = "clip.slide"
-    public static let spec = CommandSpec("Move clips along their track while what touches them makes up for it: the clip before gets longer and the one after shorter, or the other way round. The clips keep their part of the file, and nothing else moves. clip.slip keeps the place and changes the part; clip.move takes a clip out of the order.", [
+    public static let spec = CommandSpec(short: "slide clip", badge: "Slide", "Move clips along their track while what touches them makes up for it: the clip before gets longer and the one after shorter, or the other way round. The clips keep their part of the file, and nothing else moves. clip.slip keeps the place and changes the part; clip.move takes a clip out of the order.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("by", .seconds, "How far; negative is earlier", required: true),
     ])
