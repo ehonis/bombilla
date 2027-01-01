@@ -25,20 +25,22 @@ extension MainWindowController {
             let number = fullPicture?.windowNumber ?? window?.windowNumber ?? 0
             if let e = NSEvent.keyEvent(with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: number, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) {
-                NSApp.postEvent(e, atStart: false)
+                // Let the app's key monitor handle the event before reading
+                // the rate. A queued key can still be behind a slow redraw.
+                NSApp.sendEvent(e)
             }
         }
         func rate(_ value: Float) async -> Bool { await until(1) { p.player.rate == value } }
         _ = await until { self.timelineBar.follow.state == .on }
         timelineBar.follow.performClick(nil)
-        check("the timeline button turns following off", await until { !self.timelineSettings.followPlayhead }, "")
+        check("the timeline button turns following off", await until { !self.timelineSettings.followPlayhead && self.timelineBar.follow.state == .off }, "")
         timelineBar.follow.performClick(nil)
-        check("the timeline button turns following back on", await until { self.timelineSettings.followPlayhead }, "")
+        check("the timeline button turns following back on", await until { self.timelineSettings.followPlayhead && self.timelineBar.follow.state == .on }, "")
         await p.seek(Time(seconds: 4))
         for sign: Float in [1, -1] {
             for speed: Float in [1, 2, 4, 8] {
                 if sign > 0 { key(37, "l") } else { key(38, "j") }
-                check("shuttle at \(sign * speed)×", await rate(sign * speed), "\(p.player.rate)")
+                check("shuttle at \(sign * speed)×", p.player.rate == sign * speed, "\(p.player.rate)")
             }
         }
         key(40, "k")
