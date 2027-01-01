@@ -148,6 +148,9 @@ extension MainWindowController {
 
     /// A key pressed in the window, through the app's own events; `again` as it repeats while it is held.
     func press(_ code: UInt16, _ text: String, _ keys: NSEvent.ModifierFlags, again: Bool = false) {
+        // AppKit routes menu shortcuts through the key window. Another app
+        // can have come forward since the previous event.
+        if keys.contains(.command) { comeForward() }
         let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
                                  context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: again, keyCode: code)
         if let e { NSApp.postEvent(e, atStart: false) }
