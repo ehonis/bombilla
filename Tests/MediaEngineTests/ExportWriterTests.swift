@@ -148,10 +148,12 @@ struct ExportWriterTests {
         let end = await Task { () -> Error? in
             do {
                 _ = try await ExportEngine.renderSegment(built, s, settings: settings.value, to: s.url, stallLimit: 20) { adaptor, buffer, _, writer in
-                    // The same time twice fails the writer.
-                    for _ in 0..<2 { _ = adaptor.append(buffer, withPresentationTime: CMTime(value: 1, timescale: 2)) }
-                    // It fails a moment later, on its own queue.
-                    for _ in 0..<500 where writer.status == .writing { usleep(10_000) }
+                    // The same time again and again fails the writer, on its own queue: a slow
+                    // encoder says so only after more frames, so it gets them until it does.
+                    for _ in 0..<3000 where writer.status == .writing {
+                        if adaptor.assetWriterInput.isReadyForMoreMediaData { _ = adaptor.append(buffer, withPresentationTime: CMTime(value: 1, timescale: 2)) }
+                        usleep(10_000)
+                    }
                     withUnsafeCurrentTask { $0?.cancel() }
                     return true
                 }
