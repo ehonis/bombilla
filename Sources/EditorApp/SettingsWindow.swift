@@ -208,8 +208,14 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     private var changedKeys: Int {
         let defaults = Keymap.capcut.bindings
-        let changed = bindings.filter { !defaults.contains($0) } + defaults.filter { !bindings.contains($0) }
-        return Set(changed.map(\.key)).count
+        let added = bindings.filter { !defaults.contains($0) }
+        let removed = defaults.filter { !bindings.contains($0) }
+        var changed = Set((added + removed).map(\.key))
+        // A shortcut moved to a free key is one change.
+        for old in removed where !bindings.contains(where: { $0.key == old.key }) {
+            if added.contains(where: { $0.tool == old.tool && $0.args == old.args }) { changed.remove(old.key) }
+        }
+        return changed.count
     }
 
     static func text(_ v: JSONValue) -> String {
@@ -281,7 +287,8 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         guard let key = shown[i].key else { return }
         let old = shown[i].value, label = shown[i].label, unit = shown[i].unit
         Task {
-            guard let input = await ask("Change \(label)", unit.isEmpty ? "Use the same type of value as before." : "Enter a number in \(unit).", Self.text(old)) else { return }
+            let hint = old.boolValue != nil ? "Enter On or Off." : "Use the same type of value as before."
+            guard let input = await ask("Change \(label)", unit.isEmpty ? hint : "Enter a number in \(unit).", Self.text(old)) else { return }
             let value: JSONValue
             switch old {
             case .number:
