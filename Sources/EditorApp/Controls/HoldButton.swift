@@ -6,10 +6,12 @@ import AppKit
 final class HoldButton: SoftButton {
     var onHold: ((Bool) -> Void)?
     private(set) var isHeld = false
+    private var byKey = false
 
     private func hold(_ down: Bool) {
         guard down != isHeld, isEnabled || !down else { return }
         isHeld = down
+        byKey = false
         isHighlighted = down
         contentTintColor = down ? Theme.you : nil
         onHold?(down)
@@ -24,11 +26,15 @@ final class HoldButton: SoftButton {
     override func takes(_ key: String) -> Bool { isEnabled && key == "space" }
     override func keyDown(with e: NSEvent) {
         guard takes(Self.normalizedKey(e)) else { return super.keyDown(with: e) }
-        if !e.isARepeat { hold(true) }
+        if e.isARepeat { return }
+        hold(true)
+        byKey = true
     }
     override func keyUp(with e: NSEvent) { isHeld && Self.normalizedKey(e) == "space" ? hold(false) : super.keyUp(with: e) }
+    /// The release of the key goes to whoever has the keys now. The one of the
+    /// mouse still comes here: every press hands the keys back to the timeline.
     override func resignFirstResponder() -> Bool {
-        letGo()
+        if byKey { letGo() }
         return super.resignFirstResponder()
     }
     override func viewDidHide() { super.viewDidHide(); letGo() }
@@ -37,9 +43,10 @@ final class HoldButton: SoftButton {
         letGo()
     }
 
-    /// VoiceOver cannot hold: a press turns it on, the next one off.
+    /// VoiceOver cannot hold: a press turns it on, the next one off, also when
+    /// there is nothing to hold any more.
     override func accessibilityPerformPress() -> Bool {
-        guard isEnabled else { return false }
+        guard isEnabled || isHeld else { return false }
         hold(!isHeld)
         return true
     }
