@@ -1126,10 +1126,13 @@ extension MainWindowController {
         await testNoProjectMenus { check($0, $1, $2) }
         step("checks done")
         try? FileManager.default.trashItem(at: dir, resultingItemURL: nil)
-        step("scratch film in the Trash")
-        if let previous { _ = try? await call("project.open", ["path": .string(previous.path)]) }
-        step("earlier film open")
+        step("tried to put the scratch film in the Trash")
+        if let previous {
+            _ = try? await call("project.open", ["path": .string(previous.path)])
+            step("tried to open the earlier film")
+        }
         go(to: wasAt.0, tab: wasAt.1.isEmpty ? nil : wasAt.1)
+        step("back in place")
         let passed = results.filter { $0["ok"]?.boolValue == true }.count
         return .object(["passed": .number(Double(passed)), "failed": .number(Double(results.count - passed)), "checks": .array(results)])
     }
