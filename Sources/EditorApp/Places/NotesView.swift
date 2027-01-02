@@ -32,6 +32,8 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
     private weak var film: EditorSession?
     /// Keeps back what is asked while it is set, for the self-test.
     var held: Task<Void, Never>?
+    /// Runs before a note or the list is read, for the self-test.
+    var beforeRead: (() async -> Void)?
     /// The rows are being filled in, so a row that gets chosen was not picked by anyone.
     private var reading = false
 
@@ -132,7 +134,7 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
             show(nil)
             text.string = ""
         }
-        let listed = owner.project == nil ? [] : await owner.callTool("notes.list", .object([:]))?["notes"]?.arrayValue ?? []
+        let listed = owner.project == nil ? [] : await ask("notes.list", [:])?["notes"]?.arrayValue ?? []
         guard owner.openSession === now else { return await reloadNow() }
         notes = listed
         let names = notes.compactMap { $0["name"]?.stringValue }, kept = picked.map(names.contains) == true
@@ -198,10 +200,21 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
         text.scrollToBeginningOfDocument(nil)
     }
 
+    /// Reads from the film that is listed. Nobody asked for what is read as films change,
+    /// so nothing is said about a film that is gone by then.
+    private func ask(_ tool: String, _ args: [String: JSONValue]) async -> JSONValue? {
+        guard let owner, let film, let reads = owner.runtime.tool(tool) else { return nil }
+        await beforeRead?()
+        do { return try await owner.holding(film) { try await reads.call(owner.runtime.editor, arguments: .object(args)) } } catch {
+            if await owner.runtime.editor.session === film, owner.openSession === film { owner.sayFailure(tool, error, .object(args)) }
+            return nil
+        }
+    }
+
     /// Nil when something else was asked for by the time it comes, or another film is open.
     private func answer(_ this: Int, _ tool: String, _ args: [String: JSONValue]) async -> JSONValue? {
         let wait = held
-        guard let owner, this == asked, film === owner.openSession, let r = await owner.callTool(tool, .object(args)) else { return nil }
+        guard let owner, this == asked, film === owner.openSession, let r = await ask(tool, args) else { return nil }
         await wait?.value
         return this == asked && film === owner.openSession ? r : nil
     }

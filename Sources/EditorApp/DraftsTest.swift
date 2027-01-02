@@ -164,6 +164,19 @@ extension MainWindowController {
         check("an unfinished comment is not in another film, and waits in its own", there.isEmpty && said(cut) == "Only for this film" && allSaid == start, "there “\(there)”, here “\(said(cut))”, \(allSaid - start) added")
         if let field = draftField(cut) { await Hands.click(field) }
         await Hands.press("escape")
+        // The film is closed after the list is asked for and before it is read.
+        go(to: .plan, tab: "Agent notes")
+        await notes.reloadNow()
+        show("-")
+        var closed = false
+        notes.beforeRead = { [runtime] in
+            notes.beforeRead = nil
+            closed = (try? await runtime.editor.closeProject()) != nil
+        }
+        await notes.reloadNow()
+        notes.beforeRead = nil
+        check("notes that are read while films change say nothing", closed && message?.0 == "-", "closed \(closed), \(message?.0 ?? "")")
+        try await back()
         for n in ["alpha", "beta"] { _ = try? await call("notes.remove", ["name": .string("zz-\(n)")]) }
     }
 }
