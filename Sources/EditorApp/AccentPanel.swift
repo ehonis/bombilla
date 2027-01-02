@@ -23,6 +23,7 @@ final class AccentPanel: NSView, HoldsControls {
     private var touched = false
     /// What the last press did, until something changes.
     private var said: String?
+    private var saidOf: [MediaAsset] = []
     private lazy var use = button("Use in film", #selector(useInFilm))
     private lazy var clearButton = button("Clear", #selector(clear))
     /// The working pick as it was when a drag began: it is not in the project.
@@ -236,13 +237,20 @@ final class AccentPanel: NSView, HoldsControls {
 
     private func statusText() -> String {
         if let said { return said }
-        let n = project?.accentLayers ?? 0, layers = n == 1 ? "1 layer" : "\(n) layers"
+        let users = project?.accentLayers ?? [], changes = project?.recolored(accent) ?? []
         // The film wears this color, saved or not.
-        if same(saved, accent) || (saved == nil && accent.mode == .solid && project?.accentInFilm == accent.acc) {
-            return n > 0 ? "Used by \(layers)." : Self.onlyNew
-        }
-        return n > 0 ? "Not in the film yet. \(layers) will change." : "Not saved yet. No layer here uses an accent."
+        if isWorn { return users.isEmpty ? Self.onlyNew : "Used by \(Self.count(users))." }
+        if users.isEmpty { return "Not saved yet. No layer here uses an accent." }
+        return changes.isEmpty ? "Not saved yet. No layer changes." : "Not in the film yet. \(Self.count(changes)) will change."
     }
+
+    private var isWorn: Bool { same(saved, accent) || (saved == nil && accent.mode == .solid && project?.accentInFilm == accent.acc) }
+
+    private static func count(_ layers: [MediaAsset]) -> String { layers.count == 1 ? "1 layer" : "\(layers.count) layers" }
+
+    /// The layers the line counts, by name: before a press the ones it will
+    /// change, after it the ones it did.
+    private var named: [MediaAsset] { said != nil ? saidOf : (isWorn ? project?.accentLayers : project?.recolored(accent)) ?? [] }
 
     static let onlyNew = "Saved for new graphics. No layer here uses an accent."
 
@@ -278,9 +286,12 @@ final class AccentPanel: NSView, HoldsControls {
 
     private func showStatus() {
         status.stringValue = project == nil ? "" : statusText()
+        let names = project == nil ? "" : named.map(\.name).joined(separator: "\n")
+        status.toolTip = names.isEmpty ? nil : names
+        status.setAccessibilityHelp(names.isEmpty ? nil : names)
         clearButton.isEnabled = saved != nil
         // Off once it is saved and every layer that uses it has it.
-        use.isEnabled = project.map { !same(saved, accent) || $0.recolored(accent) > 0 } ?? false
+        use.isEnabled = project.map { !same(saved, accent) || !$0.recolored(accent).isEmpty } ?? false
     }
 
     /// Shows the frame under the playhead behind the preview shapes.
@@ -430,10 +441,11 @@ final class AccentPanel: NSView, HoldsControls {
         var args: [String: JSONValue] = ["mode": .string(accent.mode.rawValue), "stops": .array(accent.used.map { .string($0) }),
                                          "hiPercent": .number(accent.hiPercent), "hiColor": .string(accent.hiColor ?? "auto"), "recolor": .bool(true)]
         if accent.mode == .gradient { args["angle"] = .number(accent.angle) }
-        let changed = project?.recolored(accent) ?? 0, users = project?.accentLayers ?? 0
+        let changed = project?.recolored(accent) ?? [], users = project?.accentLayers ?? [], film = project?.id
         Task {
-            guard await owner.callTool("project.setAccent", .object(args)) != nil else { return }
-            said = changed > 0 ? "Changed \(changed == 1 ? "1 layer" : "\(changed) layers")." : users > 0 ? nil : Self.onlyNew
+            // The answer is about this film, not about one opened in the meantime.
+            guard await owner.callTool("project.setAccent", .object(args)) != nil, film == project?.id else { return }
+            (said, saidOf) = (!changed.isEmpty ? "Changed \(Self.count(changed))." : users.isEmpty ? Self.onlyNew : nil, changed)
             showStatus()
             NSAccessibility.post(element: status, notification: .valueChanged)
         }
@@ -454,7 +466,7 @@ final class AccentPanel: NSView, HoldsControls {
     @objc private func copyCSS() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(accent.css, forType: .string)
-        said = "CSS copied."
+        (said, saidOf) = ("CSS copied.", [])
         showStatus()
     }
 

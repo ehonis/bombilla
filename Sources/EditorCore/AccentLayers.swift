@@ -6,18 +6,22 @@ extension Project {
     }
 
     /// Every color control named `accent`, and every one that holds a color of
-    /// the accent saved now.
+    /// the accent saved now. White, black and gray say nothing about that: half
+    /// the titles there are wear them, so those follow by name alone.
     public var accentUses: [AccentUse] {
         media.flatMap { a in
             (a.layer?.params ?? []).compactMap { p in
-                guard p.kind == .color, let c = p.value.string, p.isAccent || accent?.place(of: c) != nil else { return nil }
+                guard p.kind == .color, let c = p.value.string, accent?.place(of: c, in: p) != nil || p.isAccent else { return nil }
                 return AccentUse(layer: a.id, param: p.name, color: c)
             }
         }
     }
 
-    /// How many layers have a color that follows the accent.
-    public var accentLayers: Int { Set(accentUses.map(\.layer)).count }
+    /// The layers that have a color that follows the accent.
+    public var accentLayers: [MediaAsset] {
+        let used = Set(accentUses.map(\.layer))
+        return media.filter { used.contains($0.id) }
+    }
 
     /// The color most of those controls hold, for a first pick when none is
     /// saved: the film may have its accent before anybody named it.
@@ -32,11 +36,11 @@ extension Project {
         return order.max { (count[$0]!, order.firstIndex(of: $1)!) < (count[$1]!, order.firstIndex(of: $0)!) }
     }
 
-    /// How many layers would get another color from it.
-    public func recolored(_ new: Accent) -> Int {
+    /// The layers that would get another color from it.
+    public func recolored(_ new: Accent) -> [MediaAsset] {
         var p = self
         p.recolor(from: accent, to: new)
-        return zip(media, p.media).filter { $0.layer != $1.layer }.count
+        return zip(media, p.media).filter { $0.layer != $1.layer }.map(\.0)
     }
 
     /// Gives every one of them the color of `new` in its place. A color that is
@@ -46,7 +50,7 @@ extension Project {
             guard var layer = media[i].layer else { continue }
             for k in layer.params.indices where layer.params[k].kind == .color {
                 guard let held = layer.params[k].value.string else { continue }
-                let place = old?.place(of: held) ?? (layer.params[k].isAccent ? 0 : nil)
+                let place = old?.place(of: held, in: layer.params[k]) ?? (layer.params[k].isAccent ? 0 : nil)
                 guard let place, var c = RGBA([new.acc, new.acc2, new.c3][place]) else { continue }
                 c.a = RGBA(held)?.a ?? 1
                 layer.params[k].value = .text(c.hex)
@@ -61,6 +65,18 @@ extension LayerParam {
 }
 
 extension Accent {
+    /// Which of its colors a control wears: one named `accent` any of them, any
+    /// other only one that has a hue.
+    func place(of color: String, in control: LayerParam) -> Int? {
+        control.isAccent || Self.hasHue(color) ? place(of: color) : nil
+    }
+
+    /// Not white, not black and not a gray, whatever the last digits say.
+    static func hasHue(_ color: String) -> Bool {
+        guard let c = RGBA(color) else { return false }
+        return max(c.r, c.g, c.b) - min(c.r, c.g, c.b) > 10.0 / 255
+    }
+
     /// Which of its colors this is, whatever its opacity.
     func place(of color: String) -> Int? {
         guard let c = RGBA(color) else { return nil }
