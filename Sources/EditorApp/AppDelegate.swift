@@ -607,6 +607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             tool("Switch Between Make Room and Overwrite", "ui.landing"),
             tool("Snapping", "ui.snap"),
+            tool("Titles and Sounds Follow Their Shot", "ui.follow"),
             tool("Pointer", "ui.tool", ["tool": .string("select")]),
             tool("Blade", "ui.tool", ["tool": .string("blade")]),
             .separator(),
@@ -689,6 +690,7 @@ extension AppDelegate: NSMenuDelegate {
             switch entry.tool {
             case "ui.followPlayhead": on = window.timelineSettings.followPlayhead
             case "ui.snap": on = window.timelineSettings.snapping
+            case "ui.follow": on = window.timelineSettings.follow
             case "ui.tool": on = entry.args?["tool"]?.stringValue == window.timeline.tool.rawValue
             case "ui.loop": on = runtime.player.loop != nil
             case "ui.place" where entry.args?["library"] != nil: on = window.here == .edit && window.editPlace.showsLibrary

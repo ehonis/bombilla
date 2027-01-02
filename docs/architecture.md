@@ -987,14 +987,27 @@ window, or when the person allowed it.
   *Make room*: over the first half of a clip it goes before it, over the second
   half after it. A gap is room: a clip that fits goes in and nothing moves, a
   longer one starts at the front of the gap and later clips on that track move
-  only by what is missing (`PlacementMode.push`), so a title further on stays
-  with its shot. A clip put back where the order stays the same changes nothing.
+  only by what is missing (`PlacementMode.push`). A clip put back where the order stays the same changes nothing.
   ⌥ goes in exactly at the mouse, splits the clip there and moves everything
   after it. *Overwrite* cuts away what is covered and moves nothing; until the
   mouse lets go that part looks out over the clip, hatched and struck out, and
-  the label names it. Neither touches another track, except that clips held by a
-  marker follow it as always. Only the main track closes behind a clip that
+  the label names it. Only the main track closes behind a clip that
   leaves, and only when making room.
+- **Titles, sounds and markers go with their shot** (`Follow`). When an edit moves
+  a shot of the main track, a clip on another track moves by what the moment of
+  footage under its start moved, so it stays on that moment through an insert
+  that splits the shot, a trimmed head, Q and W, a reorder or a change of speed.
+  A marker does the same, and what is anchored to one moves with it, once.
+  What the person selected and dragged goes where they put it. Left alone are
+  locked tracks, *music* (a sound under more than one shot, or longer than its
+  own), a picture over the whole film, and what lay on a shot that is gone. Where
+  two then meet, the later one makes room. The switch beside Snapping
+  (`timeline.follow`, on) speaks for edits by hand; an agent asks with `follow`,
+  off unless it does. `prepare` works the new starts out and stores them in that
+  same field, so a journal from before this replays as it did, one undo takes
+  all of it back, and the drag's label ("3 clips follow") counts what will land.
+  It used to be that no edit touched another track; people then moved every title
+  by hand after each change to the cut.
 - **Selected clips move together.** On each destination track, touching clips
   push as one block. Search in both directions from the requested position for
   the nearest shift that fits the group, earlier on a tie. A copy uses the

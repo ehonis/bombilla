@@ -56,6 +56,8 @@ extension TimelineView {
         } else {
             out.label = (t.mode == .ripple ? "Ripple " : "Trim ") + Self.amount(longer, rate)
             out.note = [String(format: "%.2f s long", (c.duration + longer).seconds), t.why ?? left].compactMap { $0 }.joined(separator: "  ")
+            let along = out.follow.words
+            if !along.isEmpty { out.note += "  " + along }
             owner?.previewEdge(of: c, edge, by: t.by)
         }
         return out
@@ -120,7 +122,7 @@ extension TimelineView {
         out.limited = s.why != nil
         if s.why == nil { out.snappedTo = caught }
         out.label = "Slide " + Self.amount(s.by, rate)
-        out.note = s.why ?? "to \(MainWindowController.format(c.start + s.by))"
+        out.note = s.why ?? "to \(MainWindowController.format(c.start + s.by))" + (out.follow.isEmpty ? "" : "  " + out.follow.words)
         if p.tracks[t].kind == .overlay {
             // Where nothing touches it, its own first and last frame on what is under them now.
             let (first, last) = (clips[a], clips[b]), frame = rate.frameDuration

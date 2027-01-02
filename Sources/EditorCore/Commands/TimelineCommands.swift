@@ -15,6 +15,9 @@ extension Project {
         for i in t { try tracks[i].ensureUnlocked() }
         return t
     }
+
+    /// The tracks these clips are on.
+    func tracks(of ids: [EntityID]) -> Set<EntityID> { Set(ids.compactMap { try? locate(clip: $0).track }.map { tracks[$0].id }) }
 }
 
 private let tracksParameters = [
@@ -54,7 +57,7 @@ public struct SplitAt: EditorCommand {
 
 /// Deletes from the start of the clip under `time` up to `time` (Q), or from
 /// `time` to the end of that clip (W), and closes the gap.
-public struct DeleteToClipEdge: EditorCommand {
+public struct DeleteToClipEdge: FollowsShots {
     public enum Side: String, Codable, Sendable, CaseIterable { case left, right }
 
     public static let name = "timeline.deleteToEdge"
@@ -63,6 +66,7 @@ public struct DeleteToClipEdge: EditorCommand {
         Parameter("side", .oneOf(Side.allCases.map(\.rawValue)), "left or right", required: true),
         Parameter("track", .id, "Track id; default the main track"),
         Parameter("ripple", .boolean, "Close the gap; default true"),
+        followParameter,
     ])
 
     public var time: Time
@@ -70,6 +74,7 @@ public struct DeleteToClipEdge: EditorCommand {
     public var track: EntityID?
     public var ripple: Bool?
     public var idSeed: String?
+    public var follow: Follow?
 
     public init(time: Time, side: Side, track: EntityID? = nil, ripple: Bool? = nil) {
         self.time = time
@@ -81,9 +86,10 @@ public struct DeleteToClipEdge: EditorCommand {
     public mutating func prepare(in p: Project) throws {
         time = try p.snap(time, "time")
         idSeed = idSeed ?? IDGenerator.newSeed()
+        takeAlong(in: p)
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         let ti = try track.map { try p.trackIndex($0) } ?? p.mainTrackIndex()
         try p.tracks[ti].ensureUnlocked()
         // At a clip boundary, "left" means the clip that ends here.
@@ -99,13 +105,13 @@ public struct DeleteToClipEdge: EditorCommand {
     }
 }
 
-public struct DeleteRange: EditorCommand {
+public struct DeleteRange: FollowsShots {
     public static let name = "timeline.deleteRange"
     public static let spec = CommandSpec(short: "delete range", badge: "Delete", "Delete everything in a time range, splitting clips at its edges. The gap closes by default.", [
         Parameter("start", .seconds, "Range start", required: true),
         Parameter("end", .seconds, "Range end", required: true),
         Parameter("ripple", .boolean, "Close the gap; default true"),
-    ] + tracksParameters)
+    ] + tracksParameters + [followParameter])
 
     public var start: Time
     public var end: Time
@@ -113,6 +119,9 @@ public struct DeleteRange: EditorCommand {
     public var tracks: [EntityID]?
     public var allTracks: Bool?
     public var idSeed: String?
+    public var follow: Follow?
+
+    public func tracksItMoves(in p: Project) -> Set<EntityID> { Set(((try? p.editableTracks(tracks, all: allTracks)) ?? []).map { p.tracks[$0].id }) }
 
     public init(start: Time, end: Time, ripple: Bool? = nil, tracks: [EntityID]? = nil, allTracks: Bool? = nil) {
         self.start = start
@@ -127,9 +136,10 @@ public struct DeleteRange: EditorCommand {
         end = try p.snap(end, "end")
         guard start < end else { throw EditorError.invalid("end must be after start", parameter: "end") }
         idSeed = idSeed ?? IDGenerator.newSeed()
+        takeAlong(in: p)
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         var gen = IDGenerator(seed: idSeed!)
         for ti in try p.editableTracks(tracks, all: allTracks) {
             p.tracks[ti].delete(TimeRange(start: start, end: end), ripple: ripple ?? true, ids: &gen)
@@ -137,17 +147,19 @@ public struct DeleteRange: EditorCommand {
     }
 }
 
-public struct CloseGaps: EditorCommand {
+public struct CloseGaps: FollowsShots {
     public static let name = "timeline.closeGaps"
     public static let spec = CommandSpec(short: "close gaps", badge: "Close gaps", "Move clips left so a track has no empty spaces, starting at zero.", [
         Parameter("track", .id, "Track id; default the main track"),
+        followParameter,
     ])
 
     public var track: EntityID?
+    public var follow: Follow?
 
     public init(track: EntityID? = nil) { self.track = track }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         let ti = try track.map { try p.trackIndex($0) } ?? p.mainTrackIndex()
         try p.tracks[ti].ensureUnlocked()
         p.tracks[ti].closeGaps()

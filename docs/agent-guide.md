@@ -471,8 +471,8 @@ in one batch take about a quarter of a second.
   `mode` for what is in the way: `place` (the default) needs free space, `push`
   moves later clips only as far as needed and cuts nothing, `insert` moves all
   later clips by the whole length and splits a clip it lands in, `overwrite` cuts
-  away what it covers and moves nothing. None of them touches another track.
-  One thing does move: a clip that `clip_move` takes off the main track leaves
+  away what it covers and moves nothing. None of them touches another track
+  unless you ask with `follow`. One thing does move: a clip that `clip_move` takes off the main track leaves
   no gap there, whatever the mode; pass `ripple` false to keep the rest in place.
 - `clip_move` with `along` moves more clips by the same distance in one step, or
   to `starts` of their own. With `push` and no explicit `starts`, the nearest
@@ -509,8 +509,14 @@ in one batch take about a quarter of a second.
   (`makeRoom` or `overwrite`) and `ui_snap`, saved as `timeline.landing` and
   `timeline.snapping`. It changes nothing about your own edits.
 - Deleting on the main track closes the gap (ripple). Other tracks keep their
-  timing unless told otherwise, so music and sound effects stay where they
-  were placed.
+  timing unless told otherwise. `follow: true` on a command that moves shots
+  (`clip_add`, `clip_move`, `clip_trim`, `clip_remove`, `clip_reorder`,
+  `clip_setSpeed`, `timeline_deleteToEdge`, `timeline_deleteRange` and the others
+  that list it) takes titles, sounds and markers along, each by what the moment of
+  footage under its start moved. Music stays: a sound under more than one shot,
+  or longer than its own. So do locked tracks, and what lay on a part that is
+  gone. The answer lists the new starts in `follow`. For the person's own edits
+  this is `timeline.follow`, the button beside Snapping, which `ui_follow` sets.
 - Locked tracks refuse every edit until `track_set` unlocks them.
 - A clip's speed is the ratio of its source length to its timeline length.
   Splitting never makes the timeline drift.

@@ -358,7 +358,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let session else { return false }
         do {
             guard await runtime.editor.session === session else { throw EditorError.invalid("Another project is open now, so nothing was changed") }
-            try await session.apply(commands)
+            try await byHand { _ = try await session.apply(commands) }
             if await runtime.editor.session === session { await load(session) }
             return true
         } catch {
@@ -388,7 +388,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let (revision, p) = await (session.revision, session.project), commands = try make(p)
             guard !commands.isEmpty else { return }
             do {
-                try await session.apply(commands, ifRevision: revision)
+                try await byHand { _ = try await session.apply(commands, ifRevision: revision) }
                 if await runtime.editor.session === session { await load(session) }
                 return
             } catch let e as EditorError where e.code == .staleRevision {
@@ -425,7 +425,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var followed: (session: UUID, revision: Int)?
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = {
-        var all = appTools() + timelineTools() + editTools() + fineTools() + [perfTool()]
+        var all = appTools() + timelineTools() + editTools() + fineTools() + [followTool(), perfTool()]
         #if DEBUG
         all += [dragTool(), handTool(), shotsTool()] + debugStageTools()
         #endif
@@ -569,7 +569,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         let before = name == "history.undo" || name == "history.redo" ? await currentProject() : nil
         do {
-            _ = try await tool.call(runtime.editor, arguments: args)
+            try await byHand { _ = try await tool.call(runtime.editor, arguments: args) }
             if let before, let now = await currentProject() { sayWhere(name, from: before, to: now) }
         } catch {
             // A post that holds the window says why itself, where it stands.
@@ -594,7 +594,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return nil }
         await beforeTool?()
         do {
-            return try await tool.call(runtime.editor, arguments: args)
+            return try await byHand { try await tool.call(runtime.editor, arguments: args) }
         } catch {
             show("\(name): \(error)")
             NSSound.beep()

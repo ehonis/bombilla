@@ -31,10 +31,14 @@ public struct EditContext: Sendable {
     /// The project a person acted in. A tool that finds another one open by then changes nothing.
     /// Nil: whichever is open.
     public var session: EditorSession?
+    /// What lies on a shot goes with it, without the command asking for it:
+    /// the switch on the timeline's bar, for edits by hand in the window.
+    public var follows = false
 
-    public init(author: Author, seen: Int? = nil) {
+    public init(author: Author, seen: Int? = nil, follows: Bool = false) {
         self.author = author
         self.seen = seen
+        self.follows = follows
     }
 
     @TaskLocal public static var current = EditContext(author: .person)

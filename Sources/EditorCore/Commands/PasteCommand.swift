@@ -10,13 +10,14 @@ public struct CopiedClip: Codable, Equatable, Sendable {
 /// Puts whole clips on the timeline: paste, duplicate and a drag that copies.
 /// What each clip refers to and this version no longer has is left out (its
 /// marker, its card) or brought along (`looks`).
-public struct PasteClips: EditorCommand {
+public struct PasteClips: FollowsShots {
     public static let name = "clip.paste"
     public static let spec = CommandSpec(short: "paste clips", badge: "Paste", "Put copied clips on the timeline with everything set on them: part of the file, sound, place, look, effects, keyframes and mask. They need not be there anymore, so this works after a cut and in another version of the edit. To copy clips that are there, clip.duplicate and clip.copyTo take ids.", [
         Parameter("clips", .array(.object), "[{\"track\", \"clip\"}] as ui.copy returns them: the track each goes on, and the whole clip. A clip whose id is taken gets a new one", required: true),
         Parameter("start", .seconds, "Where the earliest starts, the others keep their distance; default the starts the clips have"),
         Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),
         Parameter("looks", .array(.object), "Whole color looks the clips use, for a version that does not have them. One that is there stays as it is, also when its values differ"),
+        followParameter,
     ])
 
     public var clips: [CopiedClip]
@@ -24,6 +25,10 @@ public struct PasteClips: EditorCommand {
     public var mode: PlacementMode?
     public var looks: [Look]?
     public var idSeed: String?
+    public var follow: Follow?
+
+    public var own: Set<EntityID> { Set(clips.map(\.clip.id)) }
+    public var pushes: Bool { mode == .push }
 
     public init(clips: [CopiedClip], start: Time? = nil, mode: PlacementMode? = nil, looks: [Look]? = nil) {
         (self.clips, self.start, self.mode, self.looks) = (clips, start, mode, looks)
@@ -56,9 +61,10 @@ public struct PasteClips: EditorCommand {
         }
         // The clips say it now.
         start = nil
+        takeAlong(in: p)
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         guard !clips.isEmpty else { throw EditorError.invalid("no clips to paste", parameter: "clips") }
         var q = p, ids = IDGenerator(seed: idSeed!), fx = IDGenerator(seed: idSeed! + "f")
         for l in looks ?? [] where !q.looks.contains(where: { $0.id == l.id }) && clips.contains(where: { $0.clip.look == l.id }) {

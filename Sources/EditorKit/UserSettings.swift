@@ -302,6 +302,9 @@ public struct UserSettings: Codable, Equatable, Sendable {
         /// Dragged clips and edges catch on edges, markers and the playhead.
         public var snapping = true
         public var followPlayhead = true
+        /// Titles, sounds and markers go with the shot they lie on when the
+        /// person moves it. An agent asks for it with `follow`.
+        public var follow = true
         /// How tall a track is drawn, by its id, where the person changed it.
         public var heights: [String: Double] = [:]
 
@@ -311,6 +314,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
             let c = try decoder.container(keyedBy: CodingKeys.self), d = TimelineSettings()
             landing = try c.decodeIfPresent(Landing.Mode.self, forKey: .landing) ?? d.landing
             followPlayhead = try c.decodeIfPresent(Bool.self, forKey: .followPlayhead) ?? d.followPlayhead
+            follow = try c.decodeIfPresent(Bool.self, forKey: .follow) ?? d.follow
             snapping = try c.decodeIfPresent(Bool.self, forKey: .snapping) ?? d.snapping
             heights = try c.decodeIfPresent([String: Double].self, forKey: .heights) ?? d.heights
         }

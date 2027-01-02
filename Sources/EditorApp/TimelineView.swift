@@ -214,7 +214,9 @@ final class TimelineView: NSView {
     /// The edit a drag would make if the mouse were let go now.
     struct Plan {
         /// None: letting go here changes nothing.
-        var commands: [any EditorCommand] = []
+        var commands: [any EditorCommand] = [] { didSet { follow = commands.follows } }
+        /// What goes along with the shots they move.
+        private(set) var follow = Follow()
         /// The project with them applied: what is drawn.
         var project: Project
         /// The clips that are held.
@@ -931,11 +933,11 @@ final class TimelineView: NSView {
             }
             // An edge being trimmed stays under the mouse; what follows it is drawn with it.
             let shift = plan?.shift.flatMap { s in r.track.clips.firstIndex { $0.id == s.from }.map { (from: $0, by: s.by) } }
-            var i = r.track.firstClipIndex(endingAfter: Time.max(.zero, t0 - (shift?.by ?? .zero) - reach))
+            var i = r.track.firstClipIndex(endingAfter: Time.max(.zero, t0 - (plan?.shift?.by ?? .zero) - reach))
             var held: [Clip] = []
             while i < r.track.clips.count, r.track.clips[i].start < t1 + reach {
                 var c = r.track.clips[i]
-                if let shift, i >= shift.from { c.start = c.start + shift.by }
+                if shift.map({ i >= $0.from }) ?? drawnLater(c), let by = plan?.shift?.by { c.start = c.start + by }
                 i += 1
                 if carried?.contains(c.id) == true { held.append(c) } else { drawClip(c, in: r, project: p, dirty: dirty, alpha: faded(r.track), away: clipGlide.offset(c.id, now)) }
             }
@@ -952,7 +954,7 @@ final class TimelineView: NSView {
         if p.tracks.allSatisfy(\.clips.isEmpty) { drawEmpty() }
         drawHand(now, dirty)
         drawRuler(dirty)
-        drawLane(dirty, project: p)
+        drawLane(dirty, project: withMarkersDrawn(p))
         if let l = loop {
             let end = Time.min(l.end, Time.max(p.duration, l.start))
             Theme.you.setFill()

@@ -108,6 +108,8 @@ extension TimelineView {
         out.label = MainWindowController.format(landed.start)
         for kind in TrackKind.allCases where out.project.tracks.contains(where: { $0.id == ids.track(kind) }) && kind != .main { openLanes.insert(kind) }
         if track.id == ids.overlay || track.id == ids.sound { words.insert("New track", at: 0) } else if over != .track(track.id) { words.insert("On \(track.name)", at: 0) }
+        let along = out.follow.words
+        if !along.isEmpty { words.append(along) }
         out.note = words.joined(separator: "  ")
         if out.commands.isEmpty {
             out.cost = "Stays here"
@@ -123,7 +125,7 @@ extension TimelineView {
     func applied(_ commands: [any EditorCommand], to p: Project) -> (commands: [any EditorCommand], project: Project)? {
         var q = p, out: [any EditorCommand] = []
         do {
-            for var c in commands {
+            for var c in commands.following(follows) {
                 try c.prepare(in: q)
                 try c.apply(to: &q)
                 out.append(c)

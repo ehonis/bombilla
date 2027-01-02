@@ -98,6 +98,8 @@ final class TimelineBar: NSView, HoldsControls {
     private let row = NSStackView()
     let insert = SoftButton()
     let follow = SoftButton()
+    /// Titles, sounds and markers go with their shot.
+    let along = SoftButton()
     /// Snapping as the button shows it.
     private var caught: Bool?
     private var tipButtons: [(button: SoftButton, label: String, tool: String, args: JSONValue?)] = []
@@ -138,6 +140,11 @@ final class TimelineBar: NSView, HoldsControls {
         magnet.setButtonType(.pushOnPushOff)
         magnet.target = self
         magnet.action = #selector(magnetPressed)
+        along.image = Theme.symbol("link", 14, .medium, "Titles, sounds and markers follow their shot")
+        along.side = 30
+        along.setButtonType(.pushOnPushOff)
+        along.target = self
+        along.action = #selector(alongPressed)
         follow.image = Theme.symbol("play.rectangle", 15, .medium, "Follow playhead")
         follow.imagePosition = .imageLeading
         follow.title = "Follow"
@@ -165,7 +172,7 @@ final class TimelineBar: NSView, HoldsControls {
             b("trash", "Delete the selected clips, or the marked range", "clip.remove", ["ids": picked]), insert,
             b("bookmark", "Marker at the playhead", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead", "ui.comment"),
             b("mic", "Record your voice at the playhead", "audio.record", ["action": .string("toggle")]),
-            stretch, landing, space(4), magnet, space(4), follow, space(4),
+            stretch, landing, space(4), magnet, along, space(4), follow, space(4),
             b("minus.magnifyingglass", "Zoom out", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in", "ui.zoom", ["to": .string("in")]),
             b("arrow.left.and.right", "Show the whole film", "ui.zoom", ["to": .string("fit")])], in: .leading)
         row.spacing = 2
@@ -238,6 +245,20 @@ final class TimelineBar: NSView, HoldsControls {
     }
 
     @objc private func magnetPressed() { owner?.runBinding(tool: "ui.snap", args: .object(["on": .bool(magnet.state == .on)])) }
+
+    @objc private func alongPressed() { owner?.runBinding(tool: "ui.follow", args: .object(["on": .bool(along.state == .on)])) }
+
+    func showAlong(_ on: Bool, key: String) {
+        along.state = on ? .on : .off
+        light(along, on)
+        along.toolTip = (on ? "Titles, sounds and markers go with their shot. Music stays" : "Titles, sounds and markers stay when their shot moves") + key
+    }
+
+    /// What is switched on is a filled button, as Make room beside it. Amber is for what is picked.
+    private func light(_ b: SoftButton, _ on: Bool) {
+        let tint = on ? Theme.text : Theme.quiet
+        if b.contentTintColor != tint { (b.look, b.contentTintColor) = (on ? .plain : .bare, tint) }
+    }
 
     /// What the mouse does, and the keys for it.
     func show(_ tool: HandTool, keys: [String]) {
