@@ -96,7 +96,8 @@ try:
         print("FAIL", failed[-1])
 
     t = time.time()
-    r = call("ui_selfTest", media=MEDIA)
+    # One call for the whole self-test: 510 to 610 s on a CI Mac, so call's 600 s cut off a good run.
+    r = call("ui_selfTest", media=MEDIA, timeout=1200)
     with open(os.path.join(OUT, "selftest.json"), "w") as f:
         json.dump(r, f, indent=1)
     failed += [c for c in r["checks"] if not c["ok"]]
