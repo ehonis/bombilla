@@ -425,11 +425,14 @@ extension MainWindowController {
 
     func selfTest(media path: String) async -> JSONValue {
         var results: [JSONValue] = []
+        let began = ContinuousClock.now
+        // The app's log says how far it came, should it not come back.
+        func log(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
         func check(_ name: String, _ ok: Bool, _ detail: String = "") {
             results.append(.object(["check": .string(name), "ok": .bool(ok), "detail": .string(detail)]))
-            // The app's log says how far it came, should it not come back.
-            FileHandle.standardError.write(Data("\(ok ? "ok" : "FAIL") \(name)\n".utf8))
+            log("\(ok ? "ok" : "FAIL") \(name)")
         }
+        func step(_ what: String) { log("self-test: \(what) after \((ContinuousClock.now - began).components.seconds) s") }
         runtime.keymap.lend(.capcut)
         defer { runtime.keymap.lend(nil) }
         let previous = await runtime.editor.session?.url, wasAt = (here, place.tab)
@@ -1121,9 +1124,15 @@ extension MainWindowController {
         if await runtime.editor.session != nil { await testClosing { check($0, $1, $2) } }
         _ = try? await call("project.close", [:])
         await testNoProjectMenus { check($0, $1, $2) }
+        step("checks done")
         try? FileManager.default.trashItem(at: dir, resultingItemURL: nil)
-        if let previous { _ = try? await call("project.open", ["path": .string(previous.path)]) }
+        step("tried to put the scratch film in the Trash")
+        if let previous {
+            _ = try? await call("project.open", ["path": .string(previous.path)])
+            step("tried to open the earlier film")
+        }
         go(to: wasAt.0, tab: wasAt.1.isEmpty ? nil : wasAt.1)
+        step("back in place")
         let passed = results.filter { $0["ok"]?.boolValue == true }.count
         return .object(["passed": .number(Double(passed)), "failed": .number(Double(results.count - passed)), "checks": .array(results)])
     }
