@@ -219,16 +219,18 @@ extension MainWindowController {
     /// has the keyboard again, so ⌘Z takes the value back.
     private func finishTyping(_ key: String, in window: EditorWindow) -> Bool {
         guard key == "return" || key == "escape", let text = window.firstResponder as? NSTextView, !text.hasMarkedText(),
-              let field = text.delegate as? SoftField, field.cell?.sendsActionOnEndEditing == true else { return false }
+              let field = text.delegate as? SoftField, field.takesReturn else { return false }
         // A standalone number selects itself again for the next entry. A
         // slider value is done on Return and Undo belongs to the project.
         if key == "return", let number = field as? ScrubNumberField, !number.followsSlider { return false }
         if key == "escape" {
-            field.abandon()
+            field.giveUp()
             // What was typed may already be on the picture.
             if let project { preview(project) }
             endPreview()
         }
-        return window.focusTimeline()
+        let done = window.focusTimeline()
+        if key == "return" { (field as? AddField)?.add() }
+        return done
     }
 }

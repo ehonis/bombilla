@@ -233,6 +233,7 @@ extension MainWindowController {
         try FileManager.default.removeItem(at: url.appendingPathComponent(".lock"))
         await startFilm(at: url, preset: "reel", in: .edit, files: [], card: nil)
         check("Replace opens a new film even without a lock file", project != nil && project?.id != id && project?.tracks.first?.clips.isEmpty == true, toast.text)
+        try await testOtherFilm(url, check)
         try await runtime.editor.closeProject()
         await testFilmDrop(url, check)
         try await runtime.editor.closeProject()

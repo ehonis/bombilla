@@ -34,13 +34,18 @@ extension MainWindowController {
             await Hands.press("cmd+s")
             await pause(0.3)
             check("⌘S over a number that cannot be read keeps it and says so", typing(in: field) == "abc" && message?.0.contains("“abc”") == true, "\(typing(in: field) ?? "not typing"), \(message?.0 ?? "")")
+            put("", in: field)
+            show("-")
+            await Hands.press("cmd+s")
+            await pause(0.3)
+            check("⌘S over an empty number says what to do", typing(in: field) == "" && message?.0 == "Type a value, or press Escape to keep the old one", "\(typing(in: field) ?? "not typing"), \(message?.0 ?? "")")
             await Hands.press("escape")
         } else { check("the Scale field for ⌘S", false, "") }
 
         func comments() -> [Comment] { project?.comments ?? [] }
         let before = comments()
         go(to: .edit, tab: "Comments")
-        func field(_ hint: String) -> ParamField? { window?.contentView?.allSubviews.compactMap { $0 as? ParamField }.first { $0.placeholderString == hint && !$0.isHiddenOrHasHiddenAncestor } }
+        func field(_ hint: String) -> AddField? { window?.contentView?.allSubviews.compactMap { $0 as? AddField }.first { $0.placeholderString == hint && !$0.isHiddenOrHasHiddenAncestor } }
         _ = await until { field("Comment at the playhead") != nil }
         guard let new = field("Comment at the playhead") else { return check("the field for a comment", false, "") }
         put("Half a tho", in: new)
@@ -132,6 +137,34 @@ extension MainWindowController {
             _ = leaveSearch()
             await pause(0.5)
             check("and a late answer changes nothing", notes.text.string == before && window?.firstResponder === table, "\(notes.text.string.prefix(40)), \(who())")
+            // The same with an answer that surely comes last.
+            let (gate, open) = AsyncStream<Void>.makeStream()
+            notes.held = Task { for await _ in gate {} }
+            await Hands.press("cmd+f")
+            put("zz", in: notes.search)
+            notes.search.sendAction(notes.search.action, to: notes.search.target)
+            await pause(0.3)
+            notes.held = nil
+            _ = leaveSearch()
+            await pause(0.3)
+            open.finish()
+            await pause(0.3)
+            check("  also when it was kept back until the note was there again", notes.text.string == before, "\(notes.text.string.prefix(40))")
+            // The picked note goes while a search is on, then the last one.
+            var beeps: [String] = []
+            for name in ["zz-beta", "zz-alpha"] {
+                await Hands.press("cmd+f")
+                for key in ["a", "return"] { await Hands.press(key) }
+                _ = try await call("notes.remove", ["name": .string(name)])
+                show("-")
+                await Hands.press("escape")
+                await pause(0.5)
+                if message?.0 != "-" { beeps.append(message?.0 ?? "") }
+                if notes.text.string.contains(name) || !notes.search.stringValue.isEmpty { beeps.append("still \(name)") }
+            }
+            let rest = notes.notes.compactMap { $0["name"]?.stringValue }
+            check("Escape after the picked note is gone, and after the last one, shows what there is without an error",
+                  beeps.isEmpty && !rest.contains("zz-alpha") && (rest.isEmpty ? notes.text.string.isEmpty && window?.firstResponder !== table : !notes.text.string.isEmpty), "\(beeps), left \(rest), \(who())")
         } else { check("notes to search", false, "") }
         for name in names { _ = try? await call("notes.remove", ["name": .string(name)]) }
 
@@ -146,6 +179,23 @@ extension MainWindowController {
             _ = try await call("transcript.import", ["asset": .string(asset.raw), "path": .string(json.path)])
         }
         let filled = await until(3) { !self.wordsPanel.search.isHiddenOrHasHiddenAncestor && !self.wordsPanel.text.string.isEmpty }
+        // The words never had the keyboard, and then with the cursor in front of the first one:
+        // getting the keys is no click on it.
+        var moved: [String] = []
+        for again in [false, true] {
+            if again {
+                wordsPanel.text.setSelectedRange(NSRange(location: 0, length: 0))
+                await pause(0.2)
+            }
+            _ = try await call("player.seek", ["time": .number(0.9)])
+            _ = await until { abs(self.runtime.player.currentTime.seconds - 0.9) < 0.05 }
+            await Hands.press("cmd+f")
+            for key in ["z", "escape"] { await Hands.press(key) }
+            await pause(0.4)
+            let now = runtime.player.currentTime.seconds
+            if abs(now - 0.9) >= 0.05 || window?.firstResponder !== wordsPanel.text { moved.append("0.9 → \(now), \(who())") }
+        }
+        check("Escape from a search of the words leaves the playhead where it is", filled && moved.isEmpty, moved.joined(separator: " | "))
         window?.makeFirstResponder(wordsPanel.text)
         wordsPanel.text.setSelectedRange(NSRange(location: 0, length: 3))
         await pause(0.2)

@@ -28,6 +28,10 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
     private var picked: String?
     /// Counts what was asked for, so an answer that comes late shows nothing.
     private var asked = 0
+    /// The film whose notes are listed.
+    private weak var film: EditorSession?
+    /// Keeps back what is asked while it is set, for the self-test.
+    var held: Task<Void, Never>?
     /// The rows are being filled in, so a row that gets chosen was not picked by anyone.
     private var reading = false
 
@@ -107,7 +111,7 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
     /// An agent writes notes without changing the project, so nothing else tells.
     func followNotes() async {
         // A search shows what it found until it is cleared.
-        guard let folder = owner?.window?.representedURL?.appendingPathComponent("notes"), search.stringValue.isEmpty else { return }
+        guard let folder = owner?.window?.representedURL?.appendingPathComponent("notes"), search.stringValue.isEmpty || film !== owner?.openSession else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         let now = Dictionary(files.map { ($0.path, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }, uniquingKeysWith: { a, _ in a })
         guard now != stamp else { return }
@@ -115,9 +119,25 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
         await reloadNow()
     }
 
+    /// Another film was opened.
+    func followFilm() { if film !== owner?.openSession { reload() } }
+
     func reloadNow() async {
         guard let owner else { return }
-        notes = owner.project == nil ? [] : await owner.callTool("notes.list", .object([:]))?["notes"]?.arrayValue ?? []
+        let now = owner.openSession
+        if now !== film {
+            // Nothing of the film before is left, nor comes when its answer is late.
+            (film, picked, search.stringValue) = (now, nil, "")
+            asked += 1
+            show(nil)
+            text.string = ""
+        }
+        let listed = owner.project == nil ? [] : await owner.callTool("notes.list", .object([:]))?["notes"]?.arrayValue ?? []
+        guard owner.openSession === now else { return await reloadNow() }
+        notes = listed
+        let names = notes.compactMap { $0["name"]?.stringValue }, kept = picked.map(names.contains) == true
+        if !kept { picked = names.first }
+        if notes.isEmpty, let r = window?.firstResponder as? NSView, r.isDescendant(of: filled) { owner.giveKeysToPlace() }
         reading = true
         defer { reading = false }
         table.reloadData()
@@ -126,12 +146,17 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
         empty.stringValue = owner.project == nil ? "Open a project to see its notes." : "No notes yet. What your agent writes down about the plan, its progress and its decisions shows here."
         // All of a short list, and the start of a long one.
         tableHeight.constant = min(210, CGFloat(notes.count) * 42)
-        if notes.isEmpty { show(nil); text.string = "" }
-        else if let name = picked, let i = notes.firstIndex(where: { $0["name"]?.stringValue == name }) {
-            table.selectRowIndexes([i], byExtendingSelection: false)
-        } else {
-            table.selectRowIndexes([0], byExtendingSelection: false)
+        guard let name = picked, let i = names.firstIndex(of: name) else {
+            // While a search shows what it found, nobody looks for the next notes.
+            search.stringValue = ""
+            asked += 1
+            show(nil)
+            text.string = ""
+            return
         }
+        table.selectRowIndexes([i], byExtendingSelection: false)
+        // The row may be the one that was chosen for another note.
+        if !kept, search.stringValue.isEmpty { Task { if picked == name { await open(name) } } }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { notes.count }
@@ -154,22 +179,31 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         let i = table.selectedRow
-        guard i >= 0, i < notes.count, let name = notes[i]["name"]?.stringValue else { return }
-        picked = name
-        // The list was read again while a search shows what it found.
-        if reading, !search.stringValue.isEmpty { return }
+        guard !reading, i >= 0, i < notes.count, let name = notes[i]["name"]?.stringValue else { return }
         Task { await open(name) }
     }
 
     /// Shows a note as formatted Markdown with its clips, range and revision.
     func open(_ name: String) async {
+        if film !== owner?.openSession {
+            await reloadNow()
+            // It was picked in the film before.
+            guard notes.contains(where: { $0["name"]?.stringValue == name }) else { return }
+        }
         picked = name
         asked += 1
-        let this = asked
-        guard let r = await owner?.callTool("notes.read", .object(["name": .string(name)])), this == asked else { return }
+        guard let r = await answer(asked, "notes.read", ["name": .string(name)]) else { return }
         show(r)
         text.textStorage?.setAttributedString(Self.render(r["content"]?.stringValue ?? ""))
         text.scrollToBeginningOfDocument(nil)
+    }
+
+    /// Nil when something else was asked for by the time it comes, or another film is open.
+    private func answer(_ this: Int, _ tool: String, _ args: [String: JSONValue]) async -> JSONValue? {
+        let wait = held
+        guard let owner, this == asked, film === owner.openSession, let r = await owner.callTool(tool, .object(args)) else { return nil }
+        await wait?.value
+        return this == asked && film === owner.openSession ? r : nil
     }
 
     private func show(_ n: JSONValue?) {
@@ -238,11 +272,12 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
 
     @objc private func find() {
         let q = search.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, let owner else { return endSearch() }
+        guard !q.isEmpty else { return endSearch() }
+        // Counted now, not when its turn comes: the search may be over by then.
         asked += 1
         let this = asked
         Task {
-            guard let r = await owner.callTool("notes.find", .object(["query": .string(q)])), this == asked else { return }
+            guard let r = await answer(this, "notes.find", ["query": .string(q)]) else { return }
             let hits = r["matches"]?.arrayValue ?? []
             show(nil)
             var lines: [String] = []

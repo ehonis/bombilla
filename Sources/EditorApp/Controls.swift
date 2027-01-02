@@ -391,6 +391,12 @@ class SoftField: NSTextField, Hovering {
     /// What is typed cannot be read as the kind of value it holds.
     var refusesTyped: Bool { false }
 
+    /// Return and Escape in it are done with typing, and the timeline has the keyboard again.
+    var takesReturn: Bool { cell?.sendsActionOnEndEditing == true }
+
+    /// Escape while typing.
+    func giveUp() { abandon() }
+
     /// Stops typing without setting what was typed.
     func abandon() {
         abortEditing()

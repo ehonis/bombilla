@@ -1,6 +1,7 @@
 import AppKit
 import EditorCore
 import EditorKit
+import MediaEngine
 
 #if DEBUG
 /// One part of the self-test on the project that is open, for work on that
@@ -9,7 +10,7 @@ extension MainWindowController {
     func selfTestPartTools() -> [Tool] {
         let w = AppBox(value: self)
         return [Tool("ui.selfTestPart", .manage, "Debug-only: run one part of ui.selfTest on the open project. It edits that project.", [
-            Parameter("part", .string, "keysComeBack, settings, refusedKey, messages, menus, keyRules, held, typed, people, compareFrame, filmDrop, escape, palette or shuttle; menuPicture:<menu, picture, clip or shapes>, picture:<state> and settingsPicture:<state> show one", required: true),
+            Parameter("part", .string, "keysComeBack, settings, refusedKey, messages, menus, keyRules, held, typed, people, drafts, otherFilm, compareFrame, filmDrop, escape, palette or shuttle; menuPicture:<menu, picture, clip or shapes>, picture:<state> and settingsPicture:<state> show one", required: true),
         ]) { _, args in
             let part = try args.requiredString("part")
             return try await EditContext.$current.withValue(EditContext(author: .person)) { try await w.value.selfTest(part: part) }
@@ -34,6 +35,8 @@ extension MainWindowController {
         case "held": try await testHeldAndToggled(app, check)
         case "typed": try await testTypedValues(app, check)
         case "people": try await testWordsForPeople(app, check)
+        case "drafts": try await testDrafts(app, check)
+        case "otherFilm": if let url = window?.representedURL { try await testOtherFilm(url, check) }
         case "compareFrame":
             _ = try await call("version.add", [:])
             _ = await until { self.project?.versions.count ?? 0 >= 2 }
@@ -94,7 +97,14 @@ extension MainWindowController {
         case "savedComment":
             go(to: .edit, tab: "Comments")
             await pause(0.5)
-            await typed("The light is better in the second take", window?.contentView?.allSubviews.compactMap { $0 as? ParamField }.first { $0.adds == "comment" && !$0.isHiddenOrHasHiddenAncestor })
+            await typed("The light is better in the second take", window?.contentView?.allSubviews.compactMap { $0 as? AddField }.first { $0.adds == "comment" && !$0.isHiddenOrHasHiddenAncestor })
+        case "draft":
+            go(to: .edit, tab: "Comments")
+            await pause(0.5)
+            await typed("The light is better in the second take", window?.contentView?.allSubviews.compactMap { $0 as? AddField }.first { $0.adds == "comment" && !$0.isHiddenOrHasHiddenAncestor })
+            show("")
+            await Hands.click(timeline, at: NSPoint(x: timeline.visibleRect.midX, y: timeline.visibleRect.minY + 8))
+        case "microphone": sayFailure("audio.record", VoiceRecorder.notAllowed)
         case "space": sayFailure("footage.copy", EditorError(.io, "/Volumes/Trip has 12 GB free and the footage is 49 GB"))
         case "notes", "notesSearch", "notesBack":
             show("")

@@ -76,6 +76,7 @@ extension MainWindowController {
         try await testHeldAndToggled(app, check)
         try await testTypedValues(app, check)
         try await testWordsForPeople(app, check)
+        try await testDrafts(app, check)
 
         // 2. Undo by name: person edit and agent run.
         _ = try await call("marker.add", ["time": .number(1.5), "name": .string("NamedUndo")])

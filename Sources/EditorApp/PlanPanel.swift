@@ -12,6 +12,8 @@ final class PlanPanel: ControlPanel {
     let side: Side
     private(set) var open: EntityID?
     private var comment: EntityID?
+    var drafts = CommentDrafts()
+    private var film = ""
     private var resolvedToo = false
     private(set) var plan = PlanComparison()
     /// A card just made: its text is ready to be typed over.
@@ -46,7 +48,12 @@ final class PlanPanel: ControlPanel {
     required init?(coder: NSCoder) { fatalError() }
 
     func update(project p: Project?, plan c: PlanComparison) {
-        guard p?.plan != project?.plan || p?.comments != project?.comments || p?.tracks != project?.tracks || p?.id != project?.id || p?.media != project?.media || c != plan else { project = p; return }
+        let now = filmNow(p), other = now != film
+        film = now
+        if let p { drafts.follow(p, now) }
+        // What is being typed belongs to the film before.
+        if other { _ = PanelFocus.take(from: content) }
+        guard other || p?.plan != project?.plan || p?.comments != project?.comments || p?.tracks != project?.tracks || p?.id != project?.id || p?.media != project?.media || c != plan else { project = p; return }
         let previous = project?.id == p?.id ? plan.rows.firstIndex { $0.card.id == open } : nil
         project = p
         plan = c
@@ -377,15 +384,13 @@ final class PlanPanel: ControlPanel {
 
     private func buildComments(_ p: Project, card: PlanCard? = nil) {
         let comments = card?.comments ?? p.comments
-        let new = field("comment.new", "") { [weak self] s in
-            guard let self, !s.trimmingCharacters(in: .whitespaces).isEmpty, let owner else { return }
+        let new = draftField("comment.new", adds: "comment", about: card?.id) { [weak self] s in
+            guard let owner = self?.owner else { return nil }
             var args: [String: JSONValue] = ["text": .string(s), "time": .number(owner.timeline.playhead.seconds)]
             if let m = owner.timeline.rangeAtPlayhead { (args["time"], args["to"]) = (.number(m.start.seconds), .number(m.end.seconds)) }
             if let card { args = ["text": .string(s), "card": .string(card.id.raw)] }
-            controls["comment.new"]?.stringValue = ""
-            run("comment.add", args)
+            return ("comment.add", args)
         }
-        new.adds = "comment"
         new.placeholderString = card == nil ? "Comment at the playhead" : "Comment on this shot"
         let done = Toggle(checkboxWithTitle: "Show resolved", target: nil, action: nil)
         done.state = resolvedToo ? .on : .off
@@ -394,7 +399,6 @@ final class PlanPanel: ControlPanel {
             self?.refresh()
         }
         new.setContentHuggingPriority(.init(1), for: .horizontal)
-        new.toolTip = "Return adds it"
         full(new)
         if comments.contains(where: \.resolved) { content.addArrangedSubview(done) }
         let shown = comments.filter { resolvedToo || !$0.resolved }.map { ($0, p.place(of: $0)) }.sorted { $0.1.range.start < $1.1.range.start }
@@ -421,12 +425,7 @@ final class PlanPanel: ControlPanel {
         let top = NSStackView(views: side == .cards ? [who, NSView(), resolve, remove] : [when, who, NSView(), resolve, remove])
         var rows: [NSView] = [top, says(c.text)]
         for r in c.replies { rows.append(says("\(r.by ?? "You"): \(r.text)")) }
-        let answer = field("comment.reply.\(c.id)", "") { [weak self] s in
-            guard !s.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-            self?.controls["comment.reply.\(c.id)"]?.stringValue = ""
-            self?.run("comment.reply", ["id": id, "text": .string(s)])
-        }
-        answer.adds = "reply"
+        let answer = draftField("comment.reply.\(c.id)", adds: "reply", about: c.id, answers: true) { ("comment.reply", ["id": id, "text": .string($0)]) }
         answer.placeholderString = "Reply"
         rows.append(answer)
         let stack = NSStackView(views: rows)

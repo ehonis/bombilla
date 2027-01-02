@@ -1302,7 +1302,11 @@ window, or when the person allowed it.
   and gives the list the keys; a note or the words come back as they were, and a late
   answer changes nothing. ⌘S sets the number or text being typed and says that the film
   saves by itself. It never adds anything: a comment or a reply stays in its field, and a
-  number that cannot be read keeps what was typed, and the line says so. View lists the panels of the place in front, numbered
+  number that cannot be read keeps what was typed, and the line says so.
+  Only Return adds a comment or a reply (`CommentDrafts.swift`). One that is left, by a
+  click or because an agent went to another place, waits in its field with an edge in the
+  person's color. It is kept in the window, by film and by card or comment, until it is
+  added, dropped with Escape or its comment is gone. View lists the panels of the place in front, numbered
   as they stand on screen (⌥⌘1, ⌥⌘2…). The card's items are in the File menu of Plan
   and Footage only.
 - Recent films are in Open Recent and the Dock menu, where macOS shows them even when
@@ -1313,10 +1317,12 @@ window, or when the person allowed it.
   to the list of the place or the timeline (`KeysComeBack.swift`). AppKit would give them
   to the rail, where the arrows change the place. Only Tab puts them there.
 - What failed is said in plain words (`PlainWords.swift`). Errors are written for agents
-  (rule 4). What a person can act on is said as it is, with files by their name
-  ("Can’t read clip.mov", how much space is missing). A part with the name of a tool, a
-  parameter or a setting, as they are registered, or an id of this film is left out, and the
-  original waits behind Details. With nothing left the person reads "Couldn’t change the speed".
+  (rule 4) and read part by part: a part with the name of a tool, a parameter or a setting,
+  as they are registered, or an id is left out, and every other part stays, wherever it
+  stands. Only with nothing left does the person read "Couldn’t change the speed". A
+  message too long for the line keeps its end, where the way out stands. Files go by their name where
+  it is sure where the path ends, nothing in quotes is changed, and a word is an id only
+  when it cannot be read as a word. The original waits behind Details whenever the line says less.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and
@@ -1489,7 +1495,8 @@ window, or when the person allowed it.
   CapCut; a user `keymap.json` next to the settings file replaces it, and
   the `keymap` tools change it. A bound key is taken from the menu item that
   had it, except the keys of the Mac and of typing (⌘Q, ⌘H, ⌘, and ⌘Z X C V A),
-  which `keymap.set` refuses, as it does a key that cannot be pressed. A key for a tool that
+  which `keymap.set` refuses, as it does a key that cannot be pressed. What a key may run
+  (`Keymap.tool`) is asked again when it is pressed, for a file written by hand. A key for a tool that
   changes between two menu items (G) does that whichever item it stands on. A keymap
   saved with one still opens, without it.
 - The person sees agent work live: timeline edits, and jobs with progress.
