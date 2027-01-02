@@ -41,6 +41,15 @@ extension MainWindowController {
         _ = await until { !self.planPlace.toCut.adding }
         check("only a locked Main asks to unlock it", message?.0 == "Main is locked. Unlock it, then add the shots.", message?.0 ?? "")
         await perform([SetTrack(id: main, locked: false)], in: session)
+        try await testWords(card, in: session, check)
+        let whole = project
+        await perform([RemoveTrack(id: main, force: true)], in: session)
+        planPlace.toCut.press()
+        _ = await until { !self.planPlace.toCut.adding }
+        check("without a main track it says how to get one back", here == .plan
+              && message?.0 == "This film has no main track, so no shots were added. Undo its removal, or ask an agent to add one.", message?.0 ?? "")
+        _ = try await call("history.undo", [:])
+        _ = await until { self.project == whole }
         guard let take = project?.plan.first(where: { $0.id == card })?.takes.first?.id else { return }
         try await pressed { await perform([DetachFromCard(card: card, takes: [take])], in: session) }
         check("with none of the shots left it says that the plan changed", project?.tracks.flatMap(\.clips).contains { $0.card == card } == false
@@ -60,6 +69,32 @@ extension MainWindowController {
         let own = planPanel.controls["take.add.\(blink.id)"]
         check("a take shorter than a frame goes in nowhere, and each way says why", item?.isEnabled == false && item?.toolTip?.contains("at least one frame") == true
               && own?.isEnabled == false && button.toolTip?.contains("has less than a frame of footage") == true, "\(item?.title ?? "") \(own?.isEnabled == true), \(button.toolTip ?? "")")
+    }
+
+    /// Every refusal on the way into the cut that names a tool or an id to an agent. A person reads neither.
+    private func testWords(_ card: EntityID, in session: EditorSession, _ check: (String, Bool, String) -> Void) async throws {
+        let p = await session.project, takes = p.plan.flatMap(\.takes).map(\.id)
+        var empty = p, bare = p, done = p
+        empty.plan = []
+        bare.tracks.removeAll { $0.kind == .main }
+        var errors: [(any Error, Project)] = [(EditorError.otherProject, p)]
+        func prepare(_ add: AddShotsToCut, in p: Project) -> AddShotsToCut {
+            var add = add
+            do { try add.prepare(in: p) } catch { errors.append((error, p)) }
+            return add
+        }
+        _ = prepare(AddShotsToCut(), in: empty)
+        _ = prepare(AddShotsToCut(cards: [card], takes: []), in: p)
+        _ = prepare(AddShotsToCut(cards: [card]), in: bare)
+        do { try prepare(AddShotsToCut(cards: [card]), in: p).apply(to: &done) } catch { errors.append((error, p)) }
+        _ = prepare(AddShotsToCut(cards: [card]), in: done)
+        do { try AddShotsToCut(cards: [card]).apply(to: &done) } catch { errors.append((error, p)) }
+        do { _ = try await session.apply([]) } catch { errors.append((error, p)) }
+        let names = ToolCatalog.all.map(\.name), ids = ([card] + takes + p.media.map(\.id) + p.tracks.map(\.id)).map(\.raw)
+        let said = errors.map { PlanToCut.words(for: $0.0, in: $0.1) }
+        let bad = said.filter { words in (names + names.map { $0.replacingOccurrences(of: ".", with: "_") } + ids).contains { words.contains($0) } }
+        check("no refusal shows a person the name of a tool or an id", errors.count == 7 && errors.allSatisfy { ($0.0 as? EditorError)?.code == .invalid }
+              && said[0] == "Another project is open now, so no shots were added." && bad.isEmpty, "\(errors.count) errors, \(bad)")
     }
 
     /// Two drops into one gap, read in either order.
@@ -212,7 +247,8 @@ extension MainWindowController {
     func testCopyOpens(_ file: MediaAsset, _ dir: URL, _ files: [URL], _ check: (String, Bool, String) -> Void) async throws {
         guard let home = openSession?.url.path else { return }
         let shot = EntityID("copy_shot"), next = EntityID("copy_next"), copy = dir.appendingPathComponent("Copy.bombilla", isDirectory: true)
-        await perform([AddCard(what: "Shot", id: shot), AddCard(what: "Next", id: next), film(shot, file.id, 1, 2)], in: openSession)
+        let old = dir.appendingPathComponent("Old.png"), new = dir.appendingPathComponent("New.png")
+        await perform([AddCard(what: "Shot", id: shot), AddCard(what: "Next", id: next), film(shot, file.id, 1, 2), UpdateCard(id: shot, reference: old.path)], in: openSession)
         guard let take = project?.plan.first(where: { $0.id == shot })?.takes.first?.id else { return }
         try FileManager.default.copyItem(at: URL(fileURLWithPath: home), to: copy)
         func opened(_ path: String) async -> Bool {
@@ -246,6 +282,58 @@ extension MainWindowController {
             let theirs = await runtime.editor.session?.project, left = await mine.project
             check("\(name): another project that opens before the tool runs keeps its own, and so does the first", switched && told && theirs == was && left == was && window?.attachedSheet == nil,
                   "\(switched) \(theirs == was) \(left == was) \(message?.0 ?? "")")
+        }
+        // A menu and a file panel stay open as long as the person likes.
+        func answered(_ name: String, _ act: () async -> Bool) async {
+            guard await opened(home), let mine = openSession else { return check("the project again for \(name)", false, "") }
+            let was = await mine.project
+            show("")
+            let acted = await act(), told = await until { self.message?.0.contains("Another project is open now") == true }
+            let theirs = await runtime.editor.session?.project, left = await mine.project
+            check("\(name): another project that opens before the answer keeps its own, and so does the first", acted && told && openSession?.url.path == copy.path && theirs == was && left == was,
+                  "\(acted) \(theirs == was) \(left == was) \(message?.0 ?? "")")
+        }
+        func attachItem() -> NSMenuItem? {
+            go(to: .edit)
+            window?.contentView?.layoutSubtreeIfNeeded()
+            guard let row = timeline.rows.first(where: { $0.track.kind == .main }), let clip = row.track.clips.first else { return nil }
+            timeline.select([clip.id])
+            timeline.reveal([clip.id])
+            // Its middle, or what of it is beside the names of the tracks.
+            let box = timeline.clipRect(clip, in: row).intersection(timeline.visibleRect)
+            return timeline.menu(for: mouse(.rightMouseDown, NSPoint(x: box.midX, y: box.midY)))?.item(withTitle: "Attach to Shot")?.submenu?.items.first { $0.title.hasSuffix("  Next") }
+        }
+        func choose(_ item: NSMenuItem?) -> Bool { item?.action.map { NSApp.sendAction($0, to: item?.target, from: item) } == true }
+        func replace(_ answer: @escaping @MainActor () async -> URL?) -> Bool {
+            go(to: .plan, tab: "Board")
+            planPanel.show(card: shot)
+            planPanel.askForPicture = answer
+            guard let button = planPanel.controls["card.replace"] as? NSButton else { return false }
+            button.performClick(nil)
+            return true
+        }
+        let asks = planPanel.askForPicture
+        defer { planPanel.askForPicture = asks }
+        await answered("Attach to Shot on the timeline") {
+            let item = attachItem()
+            let other = await opened(copy.path)
+            return other && choose(item)
+        }
+        await answered("the reference picture of a shot") {
+            var other = false
+            let pressed = replace { other = await opened(copy.path); return new }
+            return await until(8) { other } && pressed
+        }
+        // And with no other project in between both do what they say.
+        if await opened(home), let clip = project?.tracks.first(where: { $0.kind == .main })?.clips.first?.id {
+            let chosen = choose(attachItem())
+            let attached = await until { self.project?.cardsByClip()[clip] == next }
+            _ = try await call("history.undo", [:])
+            let pressed = replace { new }
+            let replaced = await until { self.project?.plan.first { $0.id == shot }?.reference == new.path }
+            _ = try await call("history.undo", [:])
+            _ = await until { self.project?.plan.first { $0.id == shot }?.reference == old.path }
+            check("in their own project both change the shot", chosen && attached && pressed && replaced, "\(chosen) \(attached) \(pressed) \(replaced)")
         }
         // A press whose work starts only after the other project is open, and a drop that is still read.
         guard await opened(home), let mine = openSession, let p = project else { return }

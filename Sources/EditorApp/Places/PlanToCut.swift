@@ -119,8 +119,9 @@ final class PlanToCut: NSObject {
 }
 
 extension PlanToCut {
-    /// Why none went in, for a person.
-    static func words(for error: any Error) -> String {
+    /// Why none went in, for a person. `p` is the project the shots were meant for. The message of an
+    /// error is for agents and names tools, so it is never shown.
+    static func words(for error: any Error, in p: Project) -> String {
         if let none = error as? ShotsToCut.NoneWait {
             let unfit = unfit(none.unfit)
             return unfit.isEmpty ? "The plan changed. None of those shots still needs adding." : sentences(["The plan changed"] + unfit) + "."
@@ -133,7 +134,10 @@ extension PlanToCut {
         case .notFound: "The files of these shots are missing. Locate them in Footage."
         case .conflict, .staleRevision: "The plan kept changing, so no shots were added. Try again in a moment."
         case .io: "The project couldn’t be saved, so no shots were added. Check its disk, then try again."
-        case .invalid: "Couldn’t add the shots: \(e.message)."
+        // Only an agent can take Main away, and the window has no way to add one.
+        case .invalid where !p.tracks.contains { $0.kind == .main }:
+            "This film has no main track, so no shots were added. Undo its removal, or ask an agent to add one."
+        case .invalid: "These shots couldn’t be added, so nothing was changed. Check them in Plan, then try again."
         }
     }
 }
@@ -147,7 +151,8 @@ extension MainWindowController {
                 try await inTurn { [self] in try await put(shots, in: session) }
             }
         } catch {
-            show(PlanToCut.words(for: session === openSession ? error : EditorError.otherProject))
+            let meant = await session.project
+            show(PlanToCut.words(for: session === openSession ? error : EditorError.otherProject, in: meant))
             NSSound.beep()
         }
     }

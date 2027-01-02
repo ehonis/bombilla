@@ -19,6 +19,13 @@ final class PlanPanel: ControlPanel {
     /// A shot made by a drop or from another: it opens too, with its text left alone.
     private var coming: EntityID?
     private var strips: [EntityID: PlanTake] = [:]
+    /// The file panel for a reference picture. The self-test answers in its place.
+    lazy var askForPicture: @MainActor () async -> URL? = { [weak self] in
+        guard let self, let window else { return nil }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        return await Sheets.run(panel, on: window, about: owner) == .OK ? panel.url : nil
+    }
 
     override func rebuild() {
         let focused = window?.firstResponder as? PlanTake
@@ -107,12 +114,13 @@ final class PlanPanel: ControlPanel {
             l.lineBreakMode = .byTruncatingMiddle
             l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let replace = action("card.replace", "Choose…") { [weak self] _ in
-                guard let self, let window else { return }
-                let panel = NSOpenPanel()
-                panel.allowedContentTypes = [.image]
-                Task { [weak self] in
-                    guard let self, await Sheets.run(panel, on: window, about: owner) == .OK, let url = panel.url else { return }
-                    self.run("plan.update", ["id": id, "reference": .string(url.path)])
+                // The project this shot is in: another one may be open once a picture is chosen.
+                guard let self, let owner, let session = owner.openSession else { return }
+                Task {
+                    guard let path = await self.askForPicture()?.path else { return }
+                    _ = await owner.perform(in: session) { p in
+                        try p.plan[p.cardIndex(c.id)].reference == path ? [] : [UpdateCard(id: c.id, reference: path)]
+                    }
                 }
             }
             full(NSStackView(views: [l, NSView(), replace, action("card.clear", "Remove") { [weak self] _ in

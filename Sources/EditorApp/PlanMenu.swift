@@ -81,7 +81,7 @@ extension PlanBoard: NSMenuItemValidation {
 
 /// An item that runs what it was made with.
 @MainActor
-private final class ShotAction: NSMenuItem {
+final class ShotAction: NSMenuItem {
     private let run: @MainActor () -> Void
 
     init(_ title: String, _ run: @escaping @MainActor () -> Void) {

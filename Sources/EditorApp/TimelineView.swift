@@ -1277,11 +1277,14 @@ final class TimelineView: NSView {
             item("Comment…", #selector(menuComment(_:)), c.id.raw)
             if let cards = project?.plan.filter({ $0.suggested == nil }), !cards.isEmpty {
                 let sub = NSMenu(), top = NSMenuItem(title: "Attach to Shot", action: nil, keyEquivalent: "")
+                // What the menu was opened for, whatever is open or selected when it is chosen.
+                let session = owner?.openSession, clips = JSONValue.array(selection.sorted().map { .string($0.raw) })
                 let mine = project?.cardsByClip()[c.id]
                 for (i, card) in cards.enumerated() {
-                    let e = NSMenuItem(title: "\(i + 1)  \(card.what)", action: #selector(menuAttach(_:)), keyEquivalent: "")
-                    e.target = self
-                    e.representedObject = card.id.raw
+                    let e = ShotAction("\(i + 1)  \(card.what)") { [weak self] in
+                        guard let session else { return }
+                        Task { _ = await self?.owner?.callTool("plan.attach", in: session, .object(["card": .string(card.id.raw), "clips": clips])) }
+                    }
                     e.state = card.id == mine ? .on : .off
                     sub.addItem(e)
                 }
@@ -1333,11 +1336,6 @@ final class TimelineView: NSView {
     }
     @objc private func menuComment(_ i: NSMenuItem) {
         owner?.askForComment(at: time(atX: menuPoint.x), clip: (i.representedObject as? String).map { EntityID($0) })
-    }
-    @objc private func menuAttach(_ i: NSMenuItem) {
-        guard let card = i.representedObject as? String else { return }
-        let clips = JSONValue.array(selection.sorted().map { .string($0.raw) })
-        Task { await owner?.runTool("plan.attach", .object(["card": .string(card), "clips": clips])) }
     }
     @objc private func menuRenameTrack(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String, let t = project?.tracks.first(where: { $0.id.raw == id }) else { return }
