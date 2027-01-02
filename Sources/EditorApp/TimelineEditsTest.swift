@@ -176,6 +176,13 @@ extension MainWindowController {
         timeline.zoomToFit()
         let lane = timeline.rows.first { $0.track.id == main }, seen = timeline.visibleRect
         check("the whole film shows the main track", lane.map { $0.y + $0.height <= seen.maxY + 1 && $0.y >= seen.minY + timeline.rulerHeight } == true && seen.minX == 0, "\(lane?.y ?? -1) in \(seen)")
+        // So far out that the cuts are 4 points apart, it runs free.
+        timeline.pixelsPerSecond = 1
+        let far = HandDrag(self, at: NSPoint(x: timeline.xPosition(s(1)), y: timeline.rulerY))
+        far.go(NSPoint(x: timeline.xPosition(s(7)), y: timeline.rulerY))
+        check("where cuts are too close to aim at, the playhead runs free", abs(timeline.playhead.seconds - 7) < 0.1, "\(timeline.playhead.seconds)")
+        far.letGo()
+        timeline.pixelsPerSecond = 40
         _ = a
     }
 

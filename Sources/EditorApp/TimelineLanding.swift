@@ -164,10 +164,16 @@ extension TimelineView {
 
     /// The playhead on its way along the ruler catches on edges, markers and
     /// marks, closer than a clip does. Only on its way: a click goes where it is.
+    /// Where cuts are closer than that there is nothing to aim at: it runs free.
     func followScrub() {
         let want = time(atX: dragPoint.x)
         guard dragStarted, snaps else { return go(to: want) }
-        let caught = Landing.snap(want, nil, to: snapPoints(excluding: [], head: false), within: Time(seconds: Double(6 / pps))).caught
+        let edges = scrubEdges ?? Set(snapPoints(excluding: [], head: false)).sorted(), reach = Time(seconds: Double(6 / pps))
+        scrubEdges = edges
+        var low = 0, high = edges.count
+        while low < high { let m = (low + high) / 2; if edges[m] < want - reach { low = m + 1 } else { high = m } }
+        let near = edges[low...].prefix(3).filter { $0 <= want + reach }
+        let caught = near.count > 2 ? nil : near.min { abs(($0 - want).ticks) < abs(($1 - want).ticks) }
         if let caught, caught != playhead { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted) }
         go(to: caught ?? want)
     }

@@ -56,7 +56,9 @@ final class TimelineView: NSView {
     var tips: [(rect: NSRect, says: String, tag: NSView.ToolTipTag)] = []
     private var scrollObserver: NSObjectProtocol?
 
-    private(set) var project: Project?
+    private(set) var project: Project? { didSet { scrubEdges = nil } }
+    /// What the playhead catches on while it is dragged, in order; gathered once for a drag.
+    var scrubEdges: [Time]?
     private(set) var selection = Set<EntityID>() {
         didSet { gapPicked = nil; if selection != oldValue { owner?.selectionChanged() } }
     }
@@ -208,7 +210,7 @@ final class TimelineView: NSView {
             }
         }
     }
-    var drag: Drag?
+    var drag: Drag? { didSet { if drag == nil { scrubEdges = nil } } }
     /// ⌥ was down when the clip was picked up: a copy is dragged.
     private(set) var copying = false
     /// That ⌥ is still down, and does not mean "exactly here" as well.

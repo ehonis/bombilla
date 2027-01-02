@@ -1058,6 +1058,7 @@ window, or when the person allowed it.
   Being right on an edge counts, so the line and the tick stay steady.
   The in and out marks are edges too. A playhead that is dragged catches within
   6 points; a click goes exactly where it is, as people click to look at a moment.
+  Zoomed out so far that three edges are within reach, it catches on none.
   SF Symbols has no magnet, so its icon is two arrows that meet at a line, and
   point away from it when it is off.
 - **Every gesture is one step or none.** Escape takes back whatever is held, and
