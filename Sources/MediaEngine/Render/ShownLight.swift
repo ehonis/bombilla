@@ -3,12 +3,15 @@ import EditorCore
 import Foundation
 
 /// How bright the picture is from left to right: for each of its columns how
-/// much of it lies at each level, black in the first row, white in the last.
+/// much of it lies at each level, black in the first row, the most the signal holds in the last.
 public struct LightLevels: Sendable {
     public static let columns = 256, levels = 96
     public let time: Time
     /// `levels` rows of `columns`, 0…255.
     public let amounts: [UInt8]
+    /// The picture is HLG: its white lies at three quarters, and above it is
+    /// what only an HDR display shows.
+    public let isHDR: Bool
 
     /// A part of the picture is read, never all of it: 512 × 480 points say as
     /// much on 96 pt as eight million do.
@@ -18,6 +21,10 @@ public struct LightLevels: Sendable {
         defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
         let w = CVPixelBufferGetWidth(picture), h = CVPixelBufferGetHeight(picture), row = CVPixelBufferGetBytesPerRow(picture)
         guard let base = CVPixelBufferGetBaseAddress(picture), w > 0, h > 0 else { return nil }
+        // How much each color adds to the light depends on the colors themselves: the
+        // compositor says on every frame which ones they are.
+        isHDR = (CVBufferCopyAttachment(picture, kCVImageBufferColorPrimariesKey, nil) as? String) == kCVImageBufferColorPrimaries_ITU_R_2020 as String
+        let (red, green, blue): (Float, Float, Float) = isHDR ? (0.2627, 0.6780, 0.0593) : (0.2126, 0.7152, 0.0722)
         let across = Self.columns * 2, down = min(h, 480), top = Float(Self.levels - 1)
         var counts = [UInt16](repeating: 0, count: Self.columns * Self.levels)
         Self.values.withUnsafeBufferPointer { value in
@@ -27,7 +34,7 @@ public struct LightLevels: Sendable {
                     for i in 0..<across {
                         let p = line + i * w / across * 4
                         // The signal as it is shown, so the middle of the scale is a middle gray.
-                        let y = 0.2126 * value[Int(p[0])] + 0.7152 * value[Int(p[1])] + 0.0722 * value[Int(p[2])]
+                        let y = red * value[Int(p[0])] + green * value[Int(p[1])] + blue * value[Int(p[2])]
                         // A point between two levels counts for both, or a soft gradient shows holes that are not in it.
                         let quarters = Int(min(1, max(0, y)) * top * 4 + 0.5), level = quarters / 4 * Self.columns + i / 2, over = UInt16(quarters % 4)
                         counts[level] += 4 - over

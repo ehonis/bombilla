@@ -3,8 +3,9 @@ import EditorCore
 import MediaEngine
 
 /// How bright the picture on screen is, from its left edge to its right one:
-/// black lies at the bottom, white at the top. It reads the frames the player
-/// draws anyway, and nothing while it is folded away.
+/// black lies at the bottom, and at the top the most there is, which is white
+/// only in a film without HDR. It reads the frames the player draws anyway, and
+/// nothing while nobody sees it: folded away, or its window covered or gone.
 @MainActor
 final class WaveformView: NSView {
     static let height: CGFloat = 96
@@ -13,7 +14,10 @@ final class WaveformView: NSView {
     /// Draws the paused frame again, for the first look at it.
     var onWant: (() -> Void)?
     private(set) var light: LightLevels?
-    private var watching = false
+    private(set) var watching = false
+    /// The moment of the picture that stands still on screen; nil while it runs.
+    var standsAt: () -> Time? = { nil }
+    private var seen: [any NSObjectProtocol] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -26,7 +30,7 @@ final class WaveformView: NSView {
         picture.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(picture)
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
-        toolTip = "How bright the picture is from left to right: black at the bottom, white at the top"
+        toolTip = Self.sdrTip
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel("Brightness of the picture")
@@ -50,12 +54,25 @@ final class WaveformView: NSView {
         picture.frame = bounds.insetBy(dx: 0, dy: Self.edge)
     }
 
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); follow() }
+    static let sdrTip = "How bright the picture is from left to right: black at the bottom, white at the top"
+    static let hdrTip = "How bright the picture is from left to right: black at the bottom, white at three quarters of the height, and above it what only an HDR screen shows"
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for s in seen { NotificationCenter.default.removeObserver(s) }
+        // Covered, minimized, ordered out, its app hidden, the screen locked: all of it is this one.
+        seen = window.map { w in
+            [NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.follow() }
+            }]
+        } ?? []
+        follow()
+    }
     override func viewDidHide() { super.viewDidHide(); follow() }
     override func viewDidUnhide() { super.viewDidUnhide(); follow() }
 
     private func follow() {
-        let on = window != nil && !isHiddenOrHasHiddenAncestor
+        let on = window?.isVisible == true && window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor
         guard on != watching else { return }
         watching = on
         guard on else { return ShownLight.shared.watch(nil) }
@@ -68,6 +85,10 @@ final class WaveformView: NSView {
 
     private func show(_ l: LightLevels, _ image: CGImage?) {
         guard watching else { return }
+        // Of another moment than the player stands at: its composition also gives
+        // the frame under the blade and the one behind the accent.
+        if let t = standsAt(), abs(l.time.seconds - t.seconds) > 1.0 / 20 { return }
+        if light?.isHDR != l.isHDR { toolTip = l.isHDR ? Self.hdrTip : Self.sdrTip }
         light = l
         picture.contents = image
         setAccessibilityValue(l.says)
