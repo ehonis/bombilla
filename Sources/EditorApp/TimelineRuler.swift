@@ -69,7 +69,7 @@ extension TimelineView {
 
     /// The mouse took one end of the range: `other` stays.
     func followMark(_ other: Time, _ grab: CGFloat) {
-        let t = snapped(time(atX: dragPoint.x - grab), excluding: []).time
+        let t = snapped(time(atX: dragPoint.x - grab), excluding: [], marks: false).time
         if t != other { markedRange = (Time.min(other, t), Time.max(other, t)) }
     }
 

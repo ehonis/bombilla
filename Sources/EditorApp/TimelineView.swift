@@ -724,9 +724,9 @@ final class TimelineView: NSView {
             }
         }
         switch drag {
-        case .scrub: scrub(to: dragPoint.x)
+        case .scrub: followScrub()
         case .mark(let from) where dragStarted:
-            let t = snapped(time(atX: dragPoint.x), excluding: []).time
+            let t = snapped(time(atX: dragPoint.x), excluding: [], marks: false).time
             markedRange = t == from ? nil : (Time.min(from, t), Time.max(from, t))
         case .markEdge(let other, let grab): if dragStarted { followMark(other, grab) }
         case .move, .trim, .marker, .volume, .fade, .slip, .slide, .track: if dragStarted { updatePlan() }
@@ -743,6 +743,9 @@ final class TimelineView: NSView {
         super.flagsChanged(with: e)
         guard drag != nil, dragStarted else { return hoverAgain(e.modifierFlags) }
         switch drag {
+        case .scrub:
+            modifiers = e.modifierFlags
+            followScrub()
         case .trim, .move, .marker, .volume, .fade, .slide:
             modifiers = e.modifierFlags
             updatePlan()

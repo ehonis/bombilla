@@ -145,20 +145,31 @@ extension TimelineView {
     /// How far away an edge still pulls.
     var snapReach: Time { Time(seconds: Double(snapDistance / pps)) }
 
-    /// What a drag catches on: the playhead, 0 s, markers, the repeated
-    /// stretch and the ends of every clip that is not held.
-    func snapPoints(excluding held: Set<EntityID>, marker: EntityID? = nil) -> [Time] {
+    /// What a drag catches on: the playhead, 0 s, markers, the in and out
+    /// marks, the repeated stretch and the ends of every clip that is not held.
+    func snapPoints(excluding held: Set<EntityID>, marker: EntityID? = nil, marks: Bool = true, head: Bool = true) -> [Time] {
         guard let p = project else { return [] }
-        var out = [playhead, .zero] + p.markers.filter { $0.id != marker }.map(\.time)
+        var out = (head ? [playhead] : []) + [.zero] + p.markers.filter { $0.id != marker }.map(\.time)
         if let l = loop, l.duration < p.duration { out += [l.start, l.end] }
+        if marks, let m = markedRange { out += [m.start, m.end] }
         for t in p.tracks { for c in t.clips where !held.contains(c.id) { out += [c.start, c.end] } }
         return out
     }
 
     /// `t`, pulled to the nearest of them when it is close on screen, and what it caught on.
-    func snapped(_ t: Time, excluding held: Set<EntityID>, marker: EntityID? = nil) -> (time: Time, caught: Time?) {
-        guard snaps, let caught = Landing.snap(t, nil, to: snapPoints(excluding: held, marker: marker), within: snapReach).caught else { return (t, nil) }
+    func snapped(_ t: Time, excluding held: Set<EntityID>, marker: EntityID? = nil, marks: Bool = true) -> (time: Time, caught: Time?) {
+        guard snaps, let caught = Landing.snap(t, nil, to: snapPoints(excluding: held, marker: marker, marks: marks), within: snapReach).caught else { return (t, nil) }
         return (caught, caught)
+    }
+
+    /// The playhead on its way along the ruler catches on edges, markers and
+    /// marks, closer than a clip does. Only on its way: a click goes where it is.
+    func followScrub() {
+        let want = time(atX: dragPoint.x)
+        guard dragStarted, snaps else { return go(to: want) }
+        let caught = Landing.snap(want, nil, to: snapPoints(excluding: [], head: false), within: Time(seconds: Double(6 / pps))).caught
+        if let caught, caught != playhead { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted) }
+        go(to: caught ?? want)
     }
 
     /// A light tick under the finger each time something is caught.

@@ -1055,6 +1055,8 @@ window, or when the person allowed it.
 - Snapping (`timeline.snapping`, the button beside the switch, N) catches the
   start or the end of what is held within 8 points; ⌃ skips it for one drag.
   Being right on an edge counts, so the line and the tick stay steady.
+  The in and out marks are edges too. A playhead that is dragged catches within
+  6 points; a click goes exactly where it is, as people click to look at a moment.
   SF Symbols has no magnet, so its icon is two arrows that meet at a line, and
   point away from it when it is off.
 - **Every gesture is one step or none.** Escape takes back whatever is held, and
