@@ -17,6 +17,8 @@ extension MainWindowController {
         guard let s = app.settingsWindow, let w = s.window else { return check("Settings opens", false, "") }
         defer { w.close() }
         _ = await front(w)
+        // Opened for the first time, it is not on the screen yet, and a click goes by the place it had before.
+        _ = await until { w.occlusionState.contains(.visible) }
         s.filter.stringValue = ""
         s.applyFilter()
         w.layoutIfNeeded()
