@@ -11,13 +11,19 @@ extension MainWindowController {
             check("Holding \(key) on Search leaves the palette open and empty", palette?.field.stringValue == "" && !runtime.player.isPlaying, "")
             palette?.dismiss()
         }
+        runtime.player.pause()
+        let request = runtime.player.playRequest
         let b = topRow.search, old = b.target, action = b.action
         let counter = PopupTarget { window.makeFirstResponder(self.timeline) }
         b.target = counter
         b.action = #selector(PopupTarget.changed)
         window.makeFirstResponder(b)
-        await Hands.press("space", repeats: 1)
-        check("Space held through a button handing on focus does not play", window.firstResponder === timeline && !runtime.player.isPlaying, "")
+        await Hands.press("space", letGo: false)
+        let moved = await until { window.firstResponder === self.timeline }
+        await Hands.press("space", repeats: 1, began: true)
+        await pause(0.3)
+        check("Space held through a button handing on focus does not play", moved && runtime.player.playRequest == request && !runtime.player.isPlaying, "requests \(runtime.player.playRequest - request)")
+        runtime.player.pause()
         b.target = old
         b.action = action
         withExtendedLifetime(counter) {}
