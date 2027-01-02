@@ -180,8 +180,9 @@ extension EffectsInspectorView {
         for p in KeyframeProperty.allCases {
             let values = zip(clips, now).map { navigation.value(p, of: $0, animated: Self.value(p, $1)) }
             show(p, values[0], mixed: values.contains { $0 != values[0] })
-            let here = Set(navigation.here.filter { $0.property == p }.map(\.clip)).count == clips.count
+            let count = clips.reduce(0) { $0 + (navigation.key(p, of: $1) == nil ? 0 : 1) }, here = count == clips.count
             let animated = clips.contains { $0.keyframes[p.rawValue]?.isEmpty == false }
+            c.keys[p]?.isPartly = count > 0 && !here
             c.keys[p]?.keyframeState = here ? .here : animated ? .animatedElsewhere : .off
         }
         let animated = clips.contains { !$0.keyframes.isEmpty }
@@ -252,13 +253,16 @@ extension EffectsInspectorView {
 
     @objc private func toggleKeyframe(_ b: KeyframeButton) {
         guard let p = KeyframeProperty(rawValue: b.identifier?.rawValue ?? "") else { return }
-        let adding = b.keyframeState != .here
+        let adding = (b.pressedState ?? b.keyframeState) != .here
         let keys = navigation, ease = easing(for: keys)
+        // A number typed right before the click is on its way to the project, and not in it yet.
+        let shown = place?.fields[p].flatMap { $0.isMixed ? nil : p == .rotation ? $0.value : $0.value / 100 }
         batch(clips.compactMap { c in
             let existing = keys.key(p, of: c)
             if adding {
                 guard existing == nil else { return nil }
-                let value = Self.value(p, c.animated(at: keys.moment(c)))
+                let stored = Self.value(p, c.animated(at: keys.moment(c)))
+                let value = shown.flatMap { abs($0 - stored) > 0.000_01 ? $0 : nil } ?? stored
                 return ("clip.setKeyframes", keys.keyframe(value, p, of: c, easing: ease))
             }
             guard let k = existing else { return nil }
