@@ -211,7 +211,7 @@ public final class PlayerController {
     func install(_ built: BuiltComposition, from: Int) async {
         if let old = self.built, old.composition === built.composition, player.currentItem != nil {
             // The compositor already reads the new looks.
-            if player.rate == 0 { redrawFrame() }
+            if rate == 0 { redrawFrame() }
         } else {
             await replaceItem(with: built)
         }
@@ -220,14 +220,14 @@ public final class PlayerController {
 
     private func replaceItem(with built: BuiltComposition) async {
         // It goes on as it did, or as it is told to until then.
-        resuming = player.rate != 0 ? player.defaultRate : 0
+        resuming = isPlaying ? player.defaultRate : 0
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
         // asked for that time last.
         let stands = rawTime
         var kept = (wanted ?? restartTime ?? stands).snapped(to: built.frameRate)
         // Playing goes on from the next frame, never from one already passed.
-        if player.rate > 0, wanted == nil, restartTime == nil, kept < stands { kept = Time.min(kept + built.frameRate.frameDuration, Time.max(kept, duration)) }
+        if rate > 0, wanted == nil, restartTime == nil, kept < stands { kept = Time.min(kept + built.frameRate.frameDuration, Time.max(kept, duration)) }
         restartTime = nil
         wanted = kept
         let item = AVPlayerItem(asset: built.composition)
@@ -308,7 +308,7 @@ public final class PlayerController {
     /// alone: it asks here once it has landed. Where the app lays an exact
     /// still over there is no need.
     private func redrawLate() {
-        guard player.rate == 0, wanted == nil, let t = late, isFrame(t, at: rawTime),
+        guard rate == 0, wanted == nil, let t = late, isFrame(t, at: rawTime),
               let built, built.inOrderStart(at: t) == nil, built.prerolled(at: t) == nil else { return }
         late = nil
         redrawFrame()
@@ -324,14 +324,14 @@ public final class PlayerController {
     public func previewLive(_ p: Project) {
         guard let built else { return }
         built.setLive(p)
-        if player.rate == 0 { redrawFrame() }
+        if rate == 0 { redrawFrame() }
     }
 
     /// The playhead: where a seek or a rebuild still on its way is going,
     /// else where the player stands. While an item is being replaced the
     /// player itself reads 0 for a moment, playing or not; the playhead never
     /// jumps there.
-    public var currentTime: Time { player.rate == 0 || settling != nil ? wanted ?? restartTime ?? rawTime : rawTime }
+    public var currentTime: Time { rate == 0 || settling != nil ? wanted ?? restartTime ?? rawTime : rawTime }
 
     /// A new item until a seek has landed on it.
     private var settling: AVPlayerItem?
@@ -349,7 +349,16 @@ public final class PlayerController {
 
     /// How fast it plays, backward below zero. While an item is being replaced
     /// the player may stand still for a moment; what it goes on with counts.
-    public var rate: Float { resuming ?? player.rate }
+    public var rate: Float {
+        if let resuming { return resuming }
+        guard let told else { return player.rate }
+        // AVPlayer stops by itself at the end, but it never starts by itself.
+        return told.rate == 0 || told.at.duration(to: .now) < .milliseconds(50) ? told.rate : player.rate
+    }
+    /// The last thing it was told. AVPlayer on macOS 26 can give the rate from
+    /// before that again, for up to 5 ms (measured): a new item in that
+    /// moment would start a paused film, or stop one just started.
+    private var told: (rate: Float, at: ContinuousClock.Instant)?
     /// What it goes on with, while an item is being replaced.
     private var resuming: Float?
     public var duration: Time { built?.duration ?? .zero }
@@ -379,7 +388,7 @@ public final class PlayerController {
             let reverse = edge == loop.start
             loopWatch.append(player.addBoundaryTimeObserver(forTimes: [NSValue(time: cm(edge))], queue: .main) { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, self.isPlaying, (self.player.rate < 0) == reverse else { return }
+                    guard let self, self.isPlaying, (self.rate < 0) == reverse else { return }
                     self.again()
                 }
             })
@@ -397,6 +406,7 @@ public final class PlayerController {
     private func again() {
         guard let loop, loopRate != 0 else { return }
         restart(loop, at: loopRate)
+        told = (loopRate, .now)
         player.rate = loopRate
     }
 
@@ -431,6 +441,7 @@ public final class PlayerController {
         }
         playRequest += 1
         loopRate = rate
+        told = (rate, .now)
         // A rebuild resumes with AVPlayer.play(), which uses defaultRate.
         player.defaultRate = rate
         if resuming != nil { resuming = rate }
@@ -441,6 +452,7 @@ public final class PlayerController {
     public func pause() {
         let reverse = rate < 0
         loopRate = 0
+        told = (0, .now)
         if resuming != nil { resuming = 0 }
         player.pause()
         // In reverse AVFoundation timestamps a picture at its upper

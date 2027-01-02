@@ -96,7 +96,7 @@ public actor StretchedSounds {
         let all = Dictionary(runs.map { ($0, Self.url($0, project: project)) }) { a, _ in a }
         if need == .ready { return ready(runs, all, lock) }
         // Held from the start, so making the last one cannot push out the first.
-        let lease = hold(Lease(all, lock: lock)), before = changes
+        let lease = hold(all, lock: lock), before = changes
         var failed: Error?
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -128,9 +128,7 @@ public actor StretchedSounds {
             else if let f = failures[url.path] { problems[run] = f.why }
             else { missing.append((run, url)) }
         }
-        let lease = hold(Lease(there, wanted: Array(all.values), problems: problems, lock: lock) { [weak self] in
-            _ = Task<Void, Never> { await self?.letUnwantedGo() }
-        })
+        let lease = hold(there, wanted: Array(all.values), problems: problems, lock: lock)
         // What an edit made unnecessary is not made any more.
         queue = missing
         pump()
@@ -139,8 +137,9 @@ public actor StretchedSounds {
         return lease
     }
 
-    /// A project was closed, or an edit took a clip away: what nobody plays is
-    /// not made, nor tried again. An export waits for its own.
+    /// A project was closed, an edit took a clip away, or an export that held
+    /// the same ended: what nobody plays is not made, nor tried again. An
+    /// export that goes on waits for its own.
     private func letUnwantedGo() {
         let wanted = wanted
         queue.removeAll { !wanted.contains($0.url.path) }
@@ -148,7 +147,10 @@ public actor StretchedSounds {
         for f in filling.values where !wanted.contains(f.path) { f.task.cancel() }
     }
 
-    private func hold(_ l: Lease) -> Lease {
+    private func hold(_ files: [SpeedRun: URL], wanted: [URL] = [], problems: [SpeedRun: SoundFailure] = [:], lock: FolderLock?) -> Lease {
+        let l = Lease(files, wanted: wanted, problems: problems, lock: lock) { [weak self] in
+            _ = Task<Void, Never> { await self?.letUnwantedGo() }
+        }
         leases.removeAll { $0.lease == nil }
         leases.append(Weak(lease: l))
         return l

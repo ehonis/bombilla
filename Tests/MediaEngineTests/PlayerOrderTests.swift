@@ -97,9 +97,10 @@ extension PlayerTests {
         r.player.readyToSeek = { ready.signal() }
         let newer = Task { try await Move.seek(10).run(r) }
         await ready.wait()
+        // Ready is said before the seek is applied. It lands while the rebuild is still held.
+        let last = try await newer.value
         #expect(!r.player.isPlaying)
         try #require(r.player.currentTime == f(10))
-        let last = try await newer.value
         #expect(r.player.seeksLanded == 1)
         let first = try await older.value
         #expect(first == f(10) && last == f(10))
@@ -168,6 +169,25 @@ extension PlayerTests {
         if !close { try await r.editor.closeProject() }
     }
 
+    /// For a moment after it is told something AVPlayer on macOS 26 gives the
+    /// rate from before. New sound put into the player just then must neither
+    /// start a paused film nor stop one that plays.
+    @Test(arguments: [false, true]) func anOldRateDoesNotCount(_ plays: Bool) async throws {
+        let r = try await rig()
+        await r.player.seek(f(5))
+        await r.media.invalidate()
+        let next = try await r.media.composition(preview: r.player.previewMode), revision = await r.session.revision
+        r.player.play()
+        if !plays { r.player.pause() }
+        r.player.player.rate = plays ? 0 : 1
+        #expect(r.player.isPlaying == plays)
+        await r.player.install(next, from: revision)
+        #expect(r.player.isPlaying == plays)
+        if plays { #expect(r.player.player.rate == 1) }
+        r.player.pause()
+        try await r.editor.closeProject()
+    }
+
     @Test func stepsCountOnlyFromTheSeekTheyFollow() async throws {
         let r = try await rig(follow: false)
         let release = Gate(), ready = Gate(), next = Gate()
@@ -179,11 +199,13 @@ extension PlayerTests {
         r.player.readyToSeek = { next.signal() }
         let second = Task { try await Move.seek(10).run(r) }
         await next.wait()
+        let sought = try await second.value
+        #expect(sought == f(10))
         try #require(r.player.currentTime == f(10))
         let last = try await Move.step.run(r)
         #expect(last == f(11))
         release.signal()
-        _ = try await (first.value, step.value, second.value)
+        _ = try await (first.value, step.value)
         #expect(r.player.currentTime == f(11))
         try await r.editor.closeProject()
     }

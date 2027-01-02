@@ -286,6 +286,42 @@ struct SoundCacheTests {
         try await second?.close()
     }
 
+    /// An export waits for the same sounds as the player when the project is
+    /// closed. It ends as it would have, and then nobody tries them again.
+    @Test(arguments: [false, true], [false, true]) @MainActor
+    func anExportThatOutlivesItsProjectLeavesNothingBehind(_ closedFirst: Bool, _ works: Bool) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let (player, session, inTheWay) = try await stuckPlayer(film, patience: 0.3, [(0, 1.5, 1.5), (2, 1, 1)])
+        let p = await session.project, media = film.media
+        func close() async throws {
+            try await media.editor.closeProject()
+            await player.follow()
+        }
+        // Every place to make sound is taken, so the export has to wait.
+        let others = (0..<StretchedSounds.parallel).map { _ in
+            Task<Void, Never> { try? await MediaReads.stretching.run { try await Task.sleep(nanoseconds: 20_000_000_000) } }
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let export = Task { try await media.composition(for: p).sounds.isWhole }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        if closedFirst {
+            try await close()
+            #expect(await media.sounds.held.count == 2, "the export keeps its own")
+        }
+        if works { try FileManager.default.removeItem(at: inTheWay) }
+        for o in others { o.cancel() }
+        let whole = try? await export.value
+        #expect(whole == (works ? true : nil))
+        if !closedFirst { try await close() }
+        if !works { try FileManager.default.removeItem(at: inTheWay) }
+        // Longer than it waits before it tries again.
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        #expect(StretchedSounds.cached(film.id.raw).count == (works ? 2 : 0))
+        #expect(await media.sounds.held.isEmpty)
+        player.player.replaceCurrentItem(with: nil)
+    }
+
     /// Made for a project that is closed while it is built: it comes too late.
     @Test @MainActor func aLateBuildDoesNotComeBack() async throws {
         let film = try ClickFilm()

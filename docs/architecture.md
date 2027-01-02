@@ -659,6 +659,22 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
 - Internal format: 48 kHz, 32-bit float.
 - Timeline audio is part of the same composition as the picture. Gains, fades
   and the short join fade at every cut are volume ramps in the audio mix.
+- **Every clip at its own level.** Of two volumes at one time, the end of one clip
+  and the start of the next, the mixer keeps one and glides from it through
+  all of the next clip. So a clip between two faded ones was silent, a muted
+  clip was heard, and -9/+4/-12 dB came out as 0.279 and 0.265 where the last two
+  should be 0.448 and 0.071 (measured, on macOS 27). Moving the points apart does not help, not even by 30 ms.
+  - Where touching clips differ in level at their cut, the next one goes on
+    the track's other *lane*: composition tracks of its own (also for its made sounds, below), with
+    only its own volumes. A film without such a cut has one lane.
+  - Ramps cover each clip from start to end, also where nothing changes. After
+    a gap a lane stands at its next clip's level from halfway through it,
+    because the mixer needs 25 ms to get there.
+  - A split whose halves have different gains stays on its lane and goes from one to the
+    other in 25 ms, or the cut clicks. Any other cut is hard.
+  - With two lanes 48 kHz clips start on a whole sample: the one sample too
+    many (see below) would sound together with the next clip.
+  - A muted clip at its own speed is laid all the same, at zero: without it what follows moves, at 44.1 kHz.
 - The audio mix can only lower a level. For gains above 0 dB a track's
   volume ramps are scaled by its largest gain and an audio tap multiplies the
   track by that gain again, so each clip ends at exactly its own gain.
@@ -736,9 +752,12 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
     again every 30 s for as long as it is wanted. When it is there, whoever made it (an
     export, another Bombilla), the player gets it, once. An export stops with that reason.
   - Nothing is made for a composition that is gone. When a project is closed or
-    another one opened, what its player still waited for is dropped; an export goes on.
+    another one opened, what its player still waited for is dropped; an export goes on, and when it has
+    ended nothing of it is tried again.
   - The player gets a new item when sound arrives, which takes a moment. What is
     pressed in that moment (pause, a step, another speed) counts, not what played before.
+    AVPlayer's own rate does not count right after that either: on macOS 26 it gives
+    the one from before again for up to 5 ms (measured), after a pause as after a start.
   - The files have composition tracks of their own, one for each number of channels,
     beside the track's other clips. On one track with two kinds of sound (compressed and not, or two
     sample rates) the tap for gains above 0 dB stops the player at 0 s and

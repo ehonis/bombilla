@@ -284,6 +284,94 @@ struct SpeedSoundTests {
         }
     }
 
+    // MARK: every clip at its own level
+
+    enum Beside: CaseIterable { case fades, fadeBefore, fadeAfter, mutedBefore, mutedAfter, gains, oneFrame }
+
+    /// Three clips that touch. What the ones beside it do is no business of a
+    /// clip: a fade next door made it half as loud, and a muted one was heard.
+    static func beside(_ b: Beside, _ film: ClickFilm, _ a: MediaAsset, middle speed: Double) -> (film: Project, gains: [Double]) {
+        let length = b == .oneFrame ? speed / 30 : speed
+        var p = film.project(a, [(0.5, 1, 1), (3, length, speed), (1.7, 1, 1)]), gains = [1.0, 1, 1]
+        let fade = Time(seconds: 0.08), last = 2
+        if b == .fades || b == .fadeBefore { p.tracks[1].clips[0].fadeOut = fade }
+        if b == .fades || b == .fadeAfter { p.tracks[1].clips[last].fadeIn = fade }
+        if b == .mutedBefore { (p.tracks[1].clips[0].muted, gains[0]) = (true, 0) }
+        if b == .mutedAfter { (p.tracks[1].clips[last].muted, gains[last]) = (true, 0) }
+        if b == .gains || b == .oneFrame {
+            for (i, dB) in [-9.0, 4, -12].enumerated() {
+                p.tracks[1].clips[i].gainDB = dB
+                gains[i] = pow(10, dB / 20)
+            }
+        }
+        return (p, gains)
+    }
+
+    /// Each clip as loud as it is set, in its middle. Nothing at all of a muted one.
+    static func wrongLevels(_ p: Project, _ gains: [Double], _ s: [Float]) -> [String] {
+        var wrong: [String] = []
+        for (c, gain) in zip(p.tracks[1].clips, gains) {
+            let quarter = c.duration.seconds / 4, from = c.start.seconds, to = c.end.seconds
+            let heard = StretchedSoundTests.level(s, from + quarter, to - quarter), want = gain * 0.4 / 2.0.squareRoot()
+            if abs(heard - want) > 0.02 * want { wrong.append("\(c.id): \(heard), not \(want)") }
+            guard gain == 0 else { continue }
+            // But for the last samples of the clip before it, in another sample rate.
+            let all = StretchedSoundTests.level(s, from + 0.001, to - 0.001)
+            if all > 0.0001 { wrong.append("\(c.id) is muted, and heard at \(all)") }
+        }
+        return wrong
+    }
+
+    @Test(arguments: Beside.allCases, [48_000.0, 44_100])
+    func aClipIsAsLoudAsItIsSet(_ beside: Beside, _ rate: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let a = try await film.tone(rate: rate)
+        for speed in [1, 1.5] {
+            let (p, gains) = Self.beside(beside, film, a, middle: speed)
+            let b = try await film.media.composition(for: p), s = try await ClickFilm.read(b.composition, b.audioMix)
+            let wrong = Self.wrongLevels(p, gains, s)
+            #expect(wrong == [], "the middle one at \(speed)x")
+        }
+    }
+
+    @Test(arguments: [Beside.fades, .mutedBefore, .gains], [ExportPreset.Container.mov, .mp4])
+    func anExportIsAsLoudAsItIsSet(_ beside: Beside, _ container: ExportPreset.Container) async throws {
+        let film = try ClickFilm(), x = try ExportTests()
+        defer { film.done() }
+        let (p, gains) = Self.beside(beside, film, try await film.tone(), middle: 1.5)
+        var preset = x.preset
+        (preset.container, preset.audioCodec) = (container, container == .mov ? .pcm : .aac)
+        let url = film.folder.appendingPathComponent("film.\(container.rawValue)")
+        _ = try await ExportEngine.run(project: p, revision: 1, preset: preset, options: x.options, to: url, media: film.media, cacheFolder: x.cache) { _, _, _ in }
+        let s = try await ClickFilm.read(AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
+        // AAC smears the edge of a muted clip a little; its middle is silent.
+        let wrong = container == .mov ? Self.wrongLevels(p, gains, s) : Self.wrongLevels(p, gains, s).filter { !$0.contains("muted") }
+        #expect(wrong == [])
+    }
+
+    /// The same sound goes on after a split, so it must not step when one half
+    /// is louder, wherever between two samples of the file the cut is.
+    @Test(arguments: [48_000.0, 44_100], [1, 1.5])
+    func aSplitWithTwoGainsDoesNotClick(_ rate: Double, _ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let a = try await film.tone(hz: 120, rate: rate)
+        for ticks in [0, 402, 1206] {
+            var p = film.project(a, [(0.5, 3 * speed, speed)]), ids = IDGenerator(seed: "cut")
+            p.tracks[1].clips[0].sourceStart = Time(seconds: 0.5) + Time(ticks: Int64(ticks))
+            for at in [1.0, 2] { _ = p.tracks[1].split(at: Time(seconds: at), ids: &ids) }
+            for (i, dB) in [-9.0, 0, -12].enumerated() { p.tracks[1].clips[i].gainDB = dB }
+            let b = try await film.media.composition(for: p), s = try await ClickFilm.read(b.composition, b.audioMix)
+            let wrong = Self.wrongLevels(p, [pow(10, -9 / 20), 1, pow(10, -12 / 20)], s)
+            #expect(wrong == [])
+            for c in p.tracks[1].clips.dropFirst() {
+                let step = Self.step(s, at: c.start.seconds)
+                #expect(step < 0.012, "\(c.id), \(ticks) ticks on")
+            }
+        }
+    }
+
     /// The export itself asks for the sound and waits for it: nothing is made
     /// before, and the finished film has every click.
     @Test func anExportWithNothingMadeYetIsInStep() async throws {

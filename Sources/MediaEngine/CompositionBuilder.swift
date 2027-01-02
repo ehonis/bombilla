@@ -225,8 +225,28 @@ public actor CompositionBuilder {
                 visual.append(v)
             }
             if p.hears(track), track.clips.contains(where: { sources[$0.asset]?.audio != nil }) {
-                for (ct, heard) in try insertSound(track.clips, in: comp, places, lease) {
-                    mixInputs.append(mixParameters(track, heard: heard, trackID: ct.trackID))
+                let voices = voices(track)
+                // One sample too many would sound together with the other lane (see `SpeedRun.onSample`).
+                let onSample = voices.contains { $0.lane == 1 }
+                var heard = false
+                for lane in [0, 1] {
+                    let own = voices.filter { $0.lane == lane }
+                    for ct in try insertSound(own.map(\.clip), onSample: onSample, in: comp, places, lease) {
+                        mixInputs.append(mixParameters(own, trackID: ct.trackID))
+                        heard = true
+                    }
+                }
+                // A track of gaps alone cannot be read, so when nothing is heard the
+                // files as they are hold it, turned down to nothing.
+                let asTheyAre = heard ? [] : voices.map { v -> Piece in
+                    (sources[v.clip.asset]!.audio!, v.clip.sourceStart, v.clip.start, Time.min(v.clip.sourceDuration, v.clip.duration))
+                }
+                if let ct = try lay(asTheyAre, in: comp) {
+                    let silent = AVMutableAudioMixInputParameters()
+                    silent.trackID = ct.trackID
+                    silent.audioTimePitchAlgorithm = .spectral
+                    silent.setVolume(0, at: .zero)
+                    mixInputs.append(silent)
                 }
             }
         }
@@ -484,50 +504,51 @@ public actor CompositionBuilder {
         return spoiled
     }
 
-    /// Lays the sound of a track's clips, never scaled: a clip at another
+    private typealias Piece = (of: AVAssetTrack, from: Time, at: Time, length: Time)
+
+    /// Lays pieces of sound one after another on a composition track of their own.
+    private func lay(_ pieces: [Piece], in comp: AVMutableComposition) throws -> AVMutableCompositionTrack? {
+        guard !pieces.isEmpty else { return nil }
+        let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
+        var cursor = Time.zero
+        for p in pieces {
+            if p.at > cursor { ct.insertEmptyTimeRange(CMTimeRange(start: cm(cursor), duration: cm(p.at - cursor))) }
+            try ct.insertTimeRange(CMTimeRange(start: cm(p.from), duration: cm(p.length)), of: p.of, at: cm(p.at))
+            cursor = p.at + p.length
+        }
+        return ct
+    }
+
+    /// Lays the sound of the clips of one lane, never scaled: a clip at another
     /// speed plays its own file, made at that speed, and is silent while there
     /// is none. Of a clip beside it the edges lie over the clip, or a copy
     /// takes its place once it is there (see `SpeedRun`). Those files get composition tracks of their own, one for each
     /// number of channels, because a gain above 0 dB (a tap) on a track of two
-    /// kinds of sound stops the player and the reader for good (measured). A
-    /// track of gaps alone cannot be read, so when nothing is heard the files
-    /// as they are hold it, and it is turned down to nothing.
-    private func insertSound(_ clips: [Clip], in comp: AVMutableComposition, _ places: [EntityID: [SpeedRun.Place]],
-                             _ lease: StretchedSounds.Lease) throws -> [(track: AVMutableCompositionTrack, heard: Bool)] {
-        typealias Piece = (of: AVAssetTrack, from: Time, at: Time, length: Time)
-        func lay(_ pieces: [Piece]) throws -> AVMutableCompositionTrack? {
-            guard !pieces.isEmpty else { return nil }
-            let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-            var cursor = Time.zero
-            for p in pieces {
-                if p.at > cursor { ct.insertEmptyTimeRange(CMTimeRange(start: cm(cursor), duration: cm(p.at - cursor))) }
-                try ct.insertTimeRange(CMTimeRange(start: cm(p.from), duration: cm(p.length)), of: p.of, at: cm(p.at))
-                cursor = p.at + p.length
-            }
-            return ct
-        }
+    /// kinds of sound stops the player and the reader for good (measured).
+    private func insertSound(_ clips: [Clip], onSample: Bool, in comp: AVMutableComposition, _ places: [EntityID: [SpeedRun.Place]],
+                             _ lease: StretchedSounds.Lease) throws -> [AVMutableCompositionTrack] {
         func file(_ run: SpeedRun) -> AVAssetTrack? { lease.files[run].flatMap { soundTracks[$0.path]?.track } }
-        let asIs = try lay(clips.compactMap { c in
-            guard c.sourceDuration == c.duration, let src = sources[c.asset]?.audio else { return nil }
-            guard let of = places[c.id] else { return (src, c.sourceStart, c.start, c.duration) }
+        let asIs = try lay(clips.compactMap { c -> Piece? in
+            guard c.sourceDuration == c.duration, let s = sources[c.asset], let src = s.audio else { return nil }
+            guard let of = places[c.id] else {
+                return (src, onSample && s.rate == PitchStretcher.rate ? SpeedRun.onSample(c.sourceStart) : c.sourceStart, c.start, c.duration)
+            }
             // A copy takes its place once it is there.
             if let run = of.first?.run, run.part == .copy { return file(run) == nil ? (src, c.sourceStart, c.start, c.duration) : nil }
             return (src, SpeedRun.onSample(c.sourceStart), c.start, c.duration)
-        })
-        var heard: [(track: AVMutableCompositionTrack, heard: Bool)] = []
-        if let asIs { heard.append((asIs, true)) }
+        }, in: comp)
+        var heard: [AVMutableCompositionTrack] = []
+        if let asIs { heard.append(asIs) }
         // A loop, not a map: Swift 6.2 takes `lay` in a closure for a data race.
         let places = clips.flatMap { places[$0.id] ?? [] }
         for channels in [1, 2] {
-            let made = try lay(places.compactMap { p in
+            let made = try lay(places.compactMap { p -> Piece? in
                 guard p.run.channels == channels, let of = file(p.run) else { return nil }
                 return (of, p.offset, p.start, p.length)
-            })
-            if let made { heard.append((made, true)) }
+            }, in: comp)
+            if let made { heard.append(made) }
         }
-        if !heard.isEmpty { return heard }
-        let held = try lay(clips.compactMap { c in sources[c.asset]?.audio.map { ($0, c.sourceStart, c.start, Time.min(c.sourceDuration, c.duration)) } })
-        return held.map { [($0, false)] } ?? []
+        return heard
     }
 
     /// A track's person mattes: each clip's source range from the chunks of
@@ -689,32 +710,68 @@ public actor CompositionBuilder {
         return out
     }
 
-    /// Gains, fades and the short fades at joins, as volume ramps.
-    private func mixParameters(_ track: Track, heard: Bool, trackID: CMPersistentTrackID) -> AVMutableAudioMixInputParameters {
-        let mp = AVMutableAudioMixInputParameters()
-        mp.trackID = trackID
-        mp.audioTimePitchAlgorithm = .spectral
-        guard heard else { mp.setVolume(0, at: .zero); return mp }
-        // Gains above 0 dB: ramps are scaled by the largest gain and a tap
-        // multiplies the track back up (see GainTap).
-        let boost = Float(max(1, track.clips.filter { !$0.muted }.map { pow(10, $0.gainDB / 20) }.max() ?? 1))
-        if boost > 1.0001 { mp.audioTapProcessor = GainTap.make(gain: boost) }
-        for (i, c) in track.clips.enumerated() {
-            guard sources[c.asset]?.audio != nil else { continue }
-            let gain = c.muted ? 0 : Float(pow(10, c.gainDB / 20)) / boost
+    /// A clip with sound, and how loud it is from its start to its end.
+    private struct Voice {
+        var clip: Clip
+        /// What it starts at, and what it stands at once it has risen.
+        var from: Float, gain: Float
+        var rises: Time, falls: Time
+        var lane = 0
+    }
+
+    /// A split whose halves are not as loud as each other goes from one to the other in this time, or the cut clicks.
+    private static let ease = Time(seconds: 0.025)
+
+    /// The clips of a track that have sound. At a cut between two levels the
+    /// mixer has two volumes for one time. It keeps one, and glides from there
+    /// through all of the next clip: beside a fade a clip was half as loud, and
+    /// a muted one was heard (measured; points further apart do not help). So
+    /// where the levels differ, the next clip goes on the other lane, which has
+    /// composition tracks and volumes of its own.
+    private func voices(_ track: Track) -> [Voice] {
+        var out: [Voice] = []
+        for (i, c) in track.clips.enumerated() where sources[c.asset]?.audio != nil {
             let touchesPrev = i > 0 && track.clips[i - 1].end == c.start
             let touchesNext = i + 1 < track.clips.count && track.clips[i + 1].start == c.end
             let half = Time(ticks: c.duration.ticks / 2)
-            let fin = Time.min(half, Time.max(c.fadeIn, touchesPrev ? track.joinFade : .zero))
-            let fout = Time.min(half, Time.max(c.fadeOut, touchesNext ? track.joinFade : .zero))
-            if fin.ticks > 0 {
-                mp.setVolumeRamp(fromStartVolume: 0, toEndVolume: gain, timeRange: CMTimeRange(start: cm(c.start), duration: cm(fin)))
-            } else {
-                mp.setVolume(gain, at: cm(c.start))
+            let fadeIn = Time.min(half, Time.max(c.fadeIn, touchesPrev ? track.joinFade : .zero))
+            let fadeOut = Time.min(half, Time.max(c.fadeOut, touchesNext ? track.joinFade : .zero))
+            let gain = c.muted ? 0 : Float(pow(10, c.gainDB / 20))
+            var v = Voice(clip: c, from: fadeIn > .zero ? 0 : gain, gain: gain, rises: fadeIn, falls: fadeOut)
+            if let last = out.last {
+                let before = last.falls > .zero ? 0 : last.gain
+                if before != v.from, before > 0, v.from > 0, c.carriesOn(from: last.clip) { (v.from, v.rises) = (before, Time.min(Self.ease, half)) }
+                v.lane = last.clip.end == c.start && before != v.from ? 1 - last.lane : last.lane
             }
-            if fout.ticks > 0 {
-                mp.setVolumeRamp(fromStartVolume: gain, toEndVolume: 0, timeRange: CMTimeRange(start: cm(c.end - fout), duration: cm(fout)))
-            }
+            out.append(v)
+        }
+        return out
+    }
+
+    /// The volume of one lane, in ramps all the way, also where nothing changes:
+    /// between two points the mixer glides.
+    private func mixParameters(_ voices: [Voice], trackID: CMPersistentTrackID) -> AVMutableAudioMixInputParameters {
+        let mp = AVMutableAudioMixInputParameters()
+        mp.trackID = trackID
+        mp.audioTimePitchAlgorithm = .spectral
+        // Gains above 0 dB: ramps are scaled by the largest gain and a tap
+        // multiplies the track back up (see GainTap).
+        let boost = max(1, voices.flatMap { [$0.from, $0.gain] }.max() ?? 1)
+        if boost > 1.0001 { mp.audioTapProcessor = GainTap.make(gain: boost) }
+        func ramp(_ from: Float, _ to: Float, _ start: Time, _ end: Time) {
+            guard end > start else { return }
+            mp.setVolumeRamp(fromStartVolume: from / boost, toEndVolume: to / boost, timeRange: CMTimeRange(start: cm(start), end: cm(end)))
+        }
+        var past = Time.zero
+        for v in voices {
+            let c = v.clip, full = c.start + v.rises, falls = c.end - v.falls
+            // Ready before it starts, since the mixer needs 25 ms to get there.
+            // Not from the end of the clip before, whose last 8 ms it changed.
+            ramp(v.from, v.from, past == .zero ? .zero : Time(ticks: (past.ticks + c.start.ticks) / 2), c.start)
+            ramp(v.from, v.gain, c.start, full)
+            ramp(v.gain, v.gain, full, falls)
+            ramp(v.gain, 0, falls, c.end)
+            past = c.end
         }
         return mp
     }
@@ -722,3 +779,10 @@ public actor CompositionBuilder {
 
 func cm(_ t: Time) -> CMTime { CMTime(value: t.ticks, timescale: CMTimeScale(Time.ticksPerSecond)) }
 func time(_ t: CMTime) -> Time { t.isNumeric ? Time(seconds: t.seconds) : .zero }
+
+private extension Clip {
+    /// The same sound goes on, as after a split.
+    func carriesOn(from last: Clip) -> Bool {
+        asset == last.asset && last.end == start && last.sourceEnd == sourceStart && abs(speed - last.speed) < 0.001
+    }
+}
