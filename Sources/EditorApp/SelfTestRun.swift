@@ -88,14 +88,13 @@ extension MainWindowController {
         return EntityID(id)
     }
 
-    /// A film as it is after some work, for a part that does not start with an empty one: two cuts, an overlay, a
-    /// picture at 1 s, and words. Also gives the picture's file and a movie that is not in the film, both to use up.
+    /// A film as it is after some work, for a part that does not start with an empty one: three clips, an overlay, a
+    /// picture at 1 s, words, and an export. Also gives the picture's file and the exported one, both to use up.
     func scratchFilm(_ path: String, in dir: URL) async throws -> (asset: EntityID, picture: URL, movie: URL) {
         try await scratchProject(in: dir)
         let asset = try await scratchMedia(path), files = FileManager.default, name = "bombilla-uitest-\(UUID().uuidString)"
         func file(_ type: String) -> URL { files.temporaryDirectory.appendingPathComponent("\(name).\(type)") }
         let picture = file("png"), movie = file("mp4"), words = file("json")
-        try files.copyItem(at: URL(fileURLWithPath: path), to: movie)
         _ = try await stage(asset)
 
         let img = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { r in NSColor.systemPink.setFill(); r.fill(); return true }
@@ -109,6 +108,11 @@ extension MainWindowController {
         defer { try? files.trashItem(at: words, resultingItemURL: nil) }
         _ = try await call("transcript.import", ["asset": .string(asset.raw), "path": .string(words.path)])
         _ = await until(5) { !self.wordsPanel.words.isEmpty }
+        // Share lists it, and knows from it whether the cut has changed since.
+        await startExport(path: movie.path, preset: "lesson", overwrite: true, reveal: false)
+        guard files.fileExists(atPath: movie.path) else { throw EditorError(.io, "the scratch film did not export: \(message?.0 ?? "")") }
+        // At an edge: what goes in at the playhead would cut a clip in two elsewhere.
+        _ = try await call("player.seek", ["time": .number(0)])
         await rest()
         return (asset, picture, movie)
     }
