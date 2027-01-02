@@ -171,9 +171,9 @@ extension MainWindowController {
             check("⌥ on the music says why not, and nothing moves", label.contains("stays where it is, and is in the way") && !takes && now == [[1, 1.5], [3, 13]], "\(label) \(now)")
         } else { check("a cue to put in", false, "") }
         if let d = HandDrag(self, clip: cue) {
-            d.move(to: s(2.25), .track(sounds), [.control, .option])
+            d.move(to: s(2), .track(sounds), [.control, .option])
             d.letGo()
-            check("⌥ in front of it goes in, and the music stays", await settled { spans($0, sounds) == [[2.25, 2.75], [3, 13]] }, "\(spans(await currentProject(), sounds))")
+            check("⌥ in front of it goes in, and the music stays", await settled { spans($0, sounds) == [[2, 2.5], [3, 13]] }, "\(spans(await currentProject(), sounds))")
         }
         await back(to: scored)
 
