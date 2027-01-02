@@ -426,8 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func showSettings(keys: Bool) {
         showSettings(nil)
-        if keys { settingsWindow?.showKeys() }
-        else { (settingsWindow?.window?.contentView as? NSTabView)?.selectTabViewItem(withIdentifier: "settings") }
+        settingsWindow?.show(keys: keys)
     }
 
     @objc func openAgentGuide(_ sender: Any?) {

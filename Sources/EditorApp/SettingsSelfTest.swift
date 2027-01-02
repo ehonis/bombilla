@@ -17,16 +17,14 @@ extension MainWindowController {
         guard let s = app.settingsWindow, let w = s.window else { return check("Settings opens", false, "") }
         defer { w.close() }
         _ = await front(w)
-        let table = s.settingsTable
         s.filter.stringValue = ""
         s.applyFilter()
-        _ = await until { table.numberOfRows > 10 }
         w.layoutIfNeeded()
-        if let title = table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTextField {
+        if let title = s.list.headings.first {
             check("Settings headings are 15 pt and cannot be selected",
-                  title.font?.pointSize == 15 && !s.tableView(table, shouldSelectRow: 0)
-                  && title.accessibilityRole()?.rawValue == "AXHeading", "\(String(describing: title.font))")
+                  title.font?.pointSize == 15 && !title.isSelectable && title.accessibilityRole()?.rawValue == "AXHeading", "\(String(describing: title.font))")
         } else { check("Settings has a heading", false, "") }
+        try await testSettingControls(s, w, check)
 
         s.showKeys(select: "q")
         func button(_ name: String) -> NSButton? {
@@ -37,20 +35,18 @@ extension MainWindowController {
         }
         let initiallyOff = !reset.isEnabled
         change.performClick(nil)
-        let opened = await until { w.attachedSheet?.firstResponder is NSTextView }
-        let sheet = w.attachedSheet
-        (sheet?.firstResponder as? NSTextView)?.insertText("ctrl+j", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let opened = s.recorder.isListening && !s.recorder.isHidden && w.attachedSheet == nil
+        _ = try await call("keymap.set", ["key": .string("ctrl+j"), "tool": .string("ui.split")])
+        let other = await until { s.bindings.contains { $0.key == "ctrl+j" } } && s.recorder.isListening && w.firstResponder === s.recorder
         _ = try await call("keymap.set", ["key": .string("q"), "tool": .string("marker.add")])
         let updated = await until { s.bindings.contains { $0.key == "q" && $0.tool == "marker.add" } }
-        let recording = opened && sheet === w.attachedSheet && (sheet?.firstResponder as? NSTextView)?.string == "ctrl+j"
-        if let sheet { w.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
-        let refused = await shortcutAlert(w, containing: "That shortcut has changed")
-        if let alert = w.attachedSheet { w.endSheet(alert, returnCode: .alertFirstButtonReturn) }
-        _ = await until { w.attachedSheet == nil }
         let map = runtime.keymap.current
         check("A changed key updates the list without interrupting Change or replacing the new action",
-              updated && recording && refused && !remove.isEnabled && s.pickedBinding == nil && map.binding(key: "ctrl+j") == nil
-              && map.binding(key: "q")?.tool == "marker.add", "updated \(updated), recording \(recording)")
+              opened && other && updated && !s.recorder.isListening && s.recorder.isHidden && !remove.isEnabled && s.pickedBinding == nil
+              && map.binding(key: "q")?.tool == "marker.add", "opened \(opened), went on \(other), updated \(updated), listening \(s.recorder.isListening)")
+        _ = try await call("keymap.reset", [:])
+        _ = try await call("keymap.set", ["key": .string("q"), "tool": .string("marker.add")])
+        _ = await until { s.bindings == self.runtime.keymap.current.bindings }
 
         s.showKeys(select: "q")
         let origin = s.keysTable.visibleRect.origin
@@ -81,11 +77,8 @@ extension MainWindowController {
         func ask() async -> Bool {
             settings.showKeys(select: "q")
             change.performClick(nil)
-            guard await until(3, { w.attachedSheet?.firstResponder is NSTextView }),
-                  let sheet = w.attachedSheet, let field = sheet.firstResponder as? NSTextView else { return false }
-            field.selectAll(nil)
-            field.insertText("cmd+b", replacementRange: field.selectedRange())
-            w.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            guard await until(3, { settings.recorder.isListening }) else { return false }
+            await Hands.press("cmd+b")
             return await shortcutAlert(w, containing: "Split at Playhead will lose ⌘B")
         }
         let before = runtime.keymap.current
@@ -110,6 +103,7 @@ extension MainWindowController {
             return map.binding(key: "q") == nil && map.binding(key: "cmd+b")?.tool == before.binding(key: "q")?.tool
         }
         check("Use ⌘B gives the key to the chosen action", last && moved, "")
+        try await testKeyList(settings, w, change, check)
         _ = try await call("keymap.reset", [:])
     }
 }

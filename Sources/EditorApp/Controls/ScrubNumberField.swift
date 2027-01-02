@@ -23,6 +23,8 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
     /// live preview can end.
     var onValueChange: ((_ value: Double, _ isFinal: Bool) -> Void)?
     var onReset: (() -> Void)?
+    /// Its number at rest: quiet beside a slider, plain where it is the setting itself.
+    var ink = Theme.quiet { didSet { restyle() } }
 
     /// The clips it is about have different values: shows a dash until one is set.
     var isMixed = false { didSet { if isMixed != oldValue, !isEditingText { syncDisplay() } } }
@@ -144,7 +146,7 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         } else if !isEditingText && hovered && isEnabled {
             layer?.backgroundColor = Theme.control.cgColor
         }
-        textColor = isEnabled ? (isEditingText || hovered || scrubbing ? Theme.text : Theme.quiet) : Theme.faint
+        textColor = isEnabled ? (isEditingText || hovered || scrubbing ? Theme.text : ink) : Theme.faint
     }
 
     override var isEnabled: Bool { didSet { restyle() } }

@@ -285,17 +285,12 @@ extension MainWindowController {
         let rect = table.frameOfCell(atColumn: 0, row: 0)
         _ = await front(w)
         await Hands.click(table, at: NSPoint(x: rect.midX, y: rect.midY))
-        let key = (table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTextField)?.stringValue
+        let key = table.view(atColumn: 0, row: 0, makeIfNecessary: true)?.firstSubview(of: Keycap.self)?.label.stringValue
         check("⌘B is visible and clickable in Settings › Keys", table.visibleRect.intersects(rect) && key == "⌘B"
               && settings.pickedBinding?.key == "cmd+b" && change.isEnabled, "\(rect) in \(table.visibleRect)")
         change.performClick(nil)
-        // A sheet has the keyboard a moment before it is in its place on the screen, and a click then lands beside it (seen in CI).
-        let asked = await until {
-            guard let sheet = w?.attachedSheet else { return false }
-            return sheet.isKeyWindow && sheet.firstResponder is NSTextView && NSWindow.place(of: sheet.windowNumber) == sheet.frame
-        }
-        (w?.attachedSheet?.firstResponder as? NSTextView)?.insertText("cmd+q", replacementRange: NSRange(location: NSNotFound, length: 0))
-        if let ok = w?.attachedSheet?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "OK" }) { await Hands.click(ok) }
+        let asked = await until { settings.recorder.isListening && w?.isKeyWindow == true }
+        await Hands.press("cmd+q")
         let refused = await shortcutAlert(w, containing: "Quit Bombilla")
         if let sheet = w?.attachedSheet { w?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
         let closed = await until { w?.attachedSheet == nil }

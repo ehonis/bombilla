@@ -9,8 +9,8 @@ import MediaEngine
 @MainActor
 enum Hands {
     private static let codes: [String: Int] = [
-        "space": kVK_Space, "left": kVK_LeftArrow, "right": kVK_RightArrow, "home": kVK_Home, "return": kVK_Return, "escape": kVK_Escape, "delete": kVK_Delete, "forwarddelete": kVK_ForwardDelete,
-        "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "v": kVK_ANSI_V, "d": kVK_ANSI_D, "k": kVK_ANSI_K, "n": kVK_ANSI_N, "w": kVK_ANSI_W, "z": kVK_ANSI_Z,
+        "space": kVK_Space, "left": kVK_LeftArrow, "right": kVK_RightArrow, "home": kVK_Home, "up": kVK_UpArrow, "return": kVK_Return, "escape": kVK_Escape, "delete": kVK_Delete, "forwarddelete": kVK_ForwardDelete,
+        "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "v": kVK_ANSI_V, "d": kVK_ANSI_D, "f": kVK_ANSI_F, "j": kVK_ANSI_J, "q": kVK_ANSI_Q, "s": kVK_ANSI_S, "k": kVK_ANSI_K, "n": kVK_ANSI_N, "w": kVK_ANSI_W, "z": kVK_ANSI_Z,
     ]
 
     /// Presses a key ("cmd+b") in the window in front; `repeats` as when it is
@@ -23,7 +23,7 @@ enum Hands {
             try? await Task.sleep(for: .milliseconds(100))
         }
         var mods = key.modifiers
-        if ["left", "right", "home"].contains(where: name.hasSuffix) { mods.formUnion([.function, .numericPad]) }
+        if ["left", "right", "up", "home"].contains(where: name.hasSuffix) { mods.formUnion([.function, .numericPad]) }
         let characters = code == kVK_Delete ? "\u{7f}" : key.keyEquivalent
         func post(_ type: NSEvent.EventType, again: Bool = false) {
             guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,

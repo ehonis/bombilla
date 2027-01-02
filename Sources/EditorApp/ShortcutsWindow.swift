@@ -190,19 +190,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         case "key":
             let stack = NSStackView()
             stack.spacing = 5
-            stack.setViews(r.keys.map { key in
-                let cap = NSView()
-                cap.wantsLayer = true
-                cap.layer?.backgroundColor = Theme.controlHover.cgColor
-                cap.layer?.cornerRadius = 4
-                let label = NSTextField(labelWithString: key)
-                label.font = Theme.font(12, .medium)
-                label.textColor = Theme.text
-                label.alignment = .center
-                cap.cover(label, insets: .init(top: 1, left: 5, bottom: 1, right: 5))
-                cap.heightAnchor.constraint(equalToConstant: 18).isActive = true
-                return cap
-            }, in: .leading)
+            stack.setViews(r.keys.map(Keycap.init), in: .leading)
             stack.toolTip = r.keys.joined(separator: " or ")
             return stack
         default:

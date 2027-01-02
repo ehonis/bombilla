@@ -954,12 +954,11 @@ extension MainWindowController {
                 ok = await until(4) { (app.settingsWindow?.leaves.count ?? 0) > 10 && app.settingsWindow?.bindings.count == self.runtime.keymap.current.bindings.count }
                 check("Settings window lists settings and keys", ok, "\(app.settingsWindow?.leaves.count ?? 0) settings, \(app.settingsWindow?.bindings.count ?? 0) keys")
                 if let settings = app.settingsWindow {
-                    let table = settings.settingsTable
                     for query in ["cutRules.silence.minPause", "minimum pause"] {
                         settings.filter.stringValue = query
                         settings.applyFilter()
-                        let value = table.numberOfRows == 2 ? table.view(atColumn: 1, row: 1, makeIfNecessary: true) as? NSTextField : nil
-                        check("Settings finds \(query) under a heading and shows seconds", value?.stringValue.hasSuffix(" s") == true, "\(table.numberOfRows)")
+                        let value = settings.list.rows.count == 1 && settings.list.headings.count == 1 ? settings.list.rows[0].control.stringValue : nil
+                        check("Settings finds \(query) under a heading and shows seconds", value?.hasSuffix(" s") == true, "\(settings.list.rows.count), \(value ?? "")")
                     }
                     settings.filter.stringValue = ""
                     settings.applyFilter()

@@ -30,9 +30,36 @@ extension MainWindowController {
         case "refusedKey": try await testRefusedKey(check)
         case "escape": try await testEscape(check)
         case "palette": try await testPalette(check)
+        case _ where part.hasPrefix("settingsPicture:"): await showSettings(app, as: String(part.dropFirst("settingsPicture:".count)))
         default: throw EditorError.invalid("no part \(part)", parameter: "part")
         }
         return .object(["checks": .array(results)])
+    }
+
+    /// Puts the settings window in a state worth a picture.
+    private func showSettings(_ app: AppDelegate, as state: String) async {
+        app.showSettings(keys: state != "general" && state != "refused" && state != "advanced")
+        guard let s = app.settingsWindow, let w = s.window else { return }
+        _ = await front(w)
+        func press(_ title: String) { w.contentView?.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == title && !$0.isHiddenOrHasHiddenAncestor }?.performClick(nil) }
+        switch state {
+        case "refused": s.list.rows.first { $0.path == "cutRules.voiceLoudnessLUFS" }?.set(.number(12))
+        case "advanced": press("Advanced")
+        case "press":
+            s.showKeys(select: "q")
+            press("Change key…")
+        case "add", "addAdvanced":
+            if let old = w.attachedSheet { w.endSheet(old, returnCode: .cancel) }
+            if state == "addAdvanced" { press("Advanced") }
+            press("Add…")
+            guard await until(2, { s.adding?.panel.isKeyWindow == true }), let sheet = s.adding else { return }
+            (sheet.search.currentEditor() as? NSTextView)?.insertText("speed", replacementRange: NSRange(location: NSNotFound, length: 0))
+            if state == "add" {
+                sheet.recorder.listen()
+                await Hands.press("cmd+b")
+            }
+        default: break
+        }
     }
 }
 #endif

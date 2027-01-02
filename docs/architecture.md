@@ -1331,10 +1331,19 @@ window, or when the person allowed it.
   supplies its action phrase and the small label beside the agent's playhead.
   Tooltips resolve
   shortcuts from the live keymap through one helper, and keymap changes over
-  MCP refresh menus, tooltips and both shortcut lists immediately. Change Key
-  asks before taking a shortcut from another action. Settings checks both
-  bindings as shown and writes the change under one lock. Restoring
+  MCP refresh menus, tooltips and both shortcut lists immediately. Restoring
   defaults asks first, and applies only to the bindings the person confirmed.
+- A key is changed by pressing it (`KeyRecorder`): "Press a key…" stands in its
+  place, Escape ends that, and while it waits even ⌘Q goes to it. Taking a key
+  from another action asks first. Settings checks both bindings as shown and
+  writes the change under one lock. The row keeps its place, and an action that
+  lost its key stays in the list. Add… is one sheet: a list of what the menus can
+  do, and the same recorder. Tool names and arguments wait under Advanced.
+- Settings draws what the settings say (`UserSettings.kinds`): a switch, a menu, a
+  number with its unit or a text, from the type of each field and the rule beside
+  it in `SettingKind.swift`. `settings.set` refuses by the same rules, so a new
+  setting needs no work in the window. A refusal stands under its row. Lists, raw
+  values and what the app remembers by itself show with Advanced on.
 - Project questions and open/save panels attach as window-scoped sheets
   (`Sheets.swift`); track, marker and version renames happen in place, comments
   open in a small popover at the playhead, and Save Export Preset / Other Macs

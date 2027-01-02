@@ -515,7 +515,7 @@ public final class UserSettingsStore: @unchecked Sendable {
     }
 
     /// Sets one value by dotted key, for example `cutRules.minPause`. Only keys
-    /// that already exist can be set, and the value must keep its type.
+    /// that already exist can be set, and the value must be what `kinds` says.
     public func set(key: String, value: JSONValue) throws {
         let parts = key.split(separator: ".").map(String.init)
         guard !parts.isEmpty, parts != ["mcp", "token"] else {
@@ -524,6 +524,8 @@ public final class UserSettingsStore: @unchecked Sendable {
         try update { s in
             var tree = try JSONValue(encoding: s)
             tree = try Self.replacing(tree, at: parts[...], with: value, key: key, allowNewKey: parts.first == "projectPresets")
+            // Only what was asked for: another value may be from a hand-edited file.
+            if let why = s.kinds()[key]?.refusal(value) { throw EditorError.invalid("\(key): \(why.prefix(1).lowercased() + why.dropFirst())", parameter: "value") }
             do {
                 s = try tree.decode(UserSettings.self)
             } catch let e as DecodingError {
