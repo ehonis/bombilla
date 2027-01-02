@@ -117,22 +117,7 @@ extension MainWindowController {
         guard files.fileExists(atPath: movie.path) else { throw EditorError(.io, "the scratch film did not export: \(message?.0 ?? "")") }
         // At an edge: what goes in at the playhead would cut a clip in two elsewhere.
         _ = try await call("player.seek", ["time": .number(0)])
-        await rest()
+        _ = await until(10) { self.project != nil && self.runtime.player.built?.duration == self.project?.duration }
         return (asset, picture, movie)
-    }
-
-    /// Waits until the film's first picture is made and the window answers in time. An app that has only just
-    /// opened is busy with its first film for a moment, and a click then comes later than a check waits for it.
-    private func rest() async {
-        let began = ContinuousClock.now
-        var calm = 0, longest = Duration.zero
-        while calm < 10, ContinuousClock.now - began < .seconds(20) {
-            let t = ContinuousClock.now
-            try? await Task.sleep(for: .milliseconds(50))
-            let took = ContinuousClock.now - t
-            longest = max(longest, took)
-            calm = took < .milliseconds(120) && runtime.player.built?.duration == project?.duration ? calm + 1 : 0
-        }
-        FileHandle.standardError.write(Data("self-test: at rest after \(ContinuousClock.now - began), longest wait for the window \(longest)\n".utf8))
     }
 }
