@@ -36,6 +36,8 @@ scripts/install.sh              # the same, into /Applications
   (keep it in `local/`). Run it after changing color, the compositor or export.
 - `ui.selfTest` works the app window like a person, and `ui.perfTest` times its
   redraws. Run both on the app after changing the timeline or the player.
+  `part` runs half of `ui.selfTest` (`scripts/check-app.py --part film`), as the
+  jobs in CI do. A new section goes into one of the parts in `SelfTestRun.swift`.
 - The HyperFrames render test needs `BOMBILLA_HF_COMMAND`, for example
   `'["npx","--yes","hyperframes"]'`.
 

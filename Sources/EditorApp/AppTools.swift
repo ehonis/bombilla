@@ -262,13 +262,7 @@ extension MainWindowController {
                     return .object(["menus": .array(menus)])
                 }
             },
-            Tool("ui.selfTest", .manage, "Work the app window like a person, on a scratch project made from the given video: clicks, drags and trims on the timeline, snapping, scrubbing, every shortcut (play, steps, jumps, split, delete to edge, delete, undo, redo), the color, effect and transform sliders and the Accent panel. Reports each check. The open project is closed first and opened again at the end.", [
-                Parameter("media", .string, "A video file to build the scratch project from", required: true),
-            ]) { _, args in
-                let path = (try args.requiredString("media") as NSString).expandingTildeInPath
-                // The test works the window as a person does.
-                return await EditContext.$current.withValue(EditContext(author: .person)) { await w.value.selfTest(media: path) }
-            },
+            selfTestTool(),
         ] + debugTestTools()
     }
 
@@ -446,40 +440,19 @@ extension MainWindowController {
         p?.tracks.lazy.flatMap(\.clips).first { $0.id == id }
     }
 
-    func selfTest(media path: String) async -> JSONValue {
-        var results: [JSONValue] = []
-        let began = ContinuousClock.now
-        // The app's log says how far it came, should it not come back.
-        func log(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
-        func check(_ name: String, _ ok: Bool, _ detail: String = "") {
-            results.append(.object(["check": .string(name), "ok": .bool(ok), "detail": .string(detail)]))
-            log("\(ok ? "ok" : "FAIL") \(name)")
-        }
-        func step(_ what: String) { log("self-test: \(what) after \((ContinuousClock.now - began).components.seconds) s") }
-        runtime.keymap.lend(.capcut)
-        defer { runtime.keymap.lend(nil) }
-        let previous = await runtime.editor.session?.url, wasAt = (here, place.tab)
-        go(to: .edit, tab: "Clip")
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).bombilla")
+    /// The self-test's part `film`: one film, from Welcome through every panel and place.
+    func testFilm(_ path: String, in dir: URL, _ report: (String, Bool, String) -> Void) async {
+        func check(_ name: String, _ ok: Bool, _ detail: String = "") { report(name, ok, detail) }
         do {
-            if previous != nil { _ = try await call("project.close", [:]) }
             try await testWelcome(path) { check($0, $1, $2) }
-            _ = try await call("project.create", ["path": .string(dir.path), "name": .string("ui self-test"),
-                                                  "width": .number(1080), "height": .number(1920), "frameRate": .number(30)])
-            _ = await until { self.project?.name == "ui self-test" }
+            try await scratchProject(in: dir)
             check("an empty cut cannot be exported or saved as a frame", !sharePlace.form.hasCut && !sharePlace.form.ready)
             await historyList.reload()
             historyList.layoutSubtreeIfNeeded()
             check("Empty History fits its message without a Redo hint", historyList.rows.isEmpty && historyList.note.isHidden
                   && historyList.fittingSize.height <= 120, "\(historyList.fittingSize)")
-            let imported = try await call("media.import", ["paths": .array([.string(path)])])
-            guard let asset = imported["added"]?.arrayValue?.first?["id"]?.stringValue else { throw EditorError.invalid("the video did not import") }
-            guard let p0 = await currentProject(), let main = p0.tracks.first?.id else { throw EditorError.invalid("no project") }
-            // The clips below read up to 33 s into the file.
-            let length = p0.media.first { $0.id.raw == asset }?.info.duration.seconds ?? 0
-            guard length >= 34 else {
-                throw EditorError.invalid("the self-test needs a video of at least 34 s; this one is \((length * 10).rounded() / 10) s", parameter: "media")
-            }
+            let asset = try await scratchMedia(path).raw
+            guard let main = await currentProject()?.tracks.first?.id else { throw EditorError.invalid("no project") }
             func add(_ track: EntityID, _ start: Double, _ src: Double, _ len: Double) async throws -> EntityID {
                 let r = try await call("clip.add", ["asset": .string(asset), "track": .string(track.raw), "start": .number(start),
                                                     "sourceStart": .number(src), "sourceDuration": .number(len)])
@@ -1113,57 +1086,9 @@ extension MainWindowController {
             refreshStatus()
             check("A missing file gives a name and a way to find it", toast.text.contains("Can’t find \(png.lastPathComponent).")
                   && toast.text.contains("Find Missing Files") && !toast.text.contains(png.path) && !toast.text.contains("media.relink"), toast.text)
-            try await testInspectorEdges(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testDrags(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testAgentPresence { check($0, $1, $2) }
-            try await testHands(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testBlade(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testPastes(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testFine(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testEdits(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testGestures(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testSteps(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testLeaving(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testHeld(asset: EntityID(asset)) { check($0, $1, $2) }
-            try await testKeys(asset: EntityID(asset)) { check($0, $1, $2) }
-            go(to: .edit, tab: "Clip")
-            try await testMacCitizen { check($0, $1, $2) }
-
-            // The skill's own picker page, when the setting names it: a color
-            // set in the page and its save button (by id) set the accent, and
-            // the page's CSS is the editor's for it (a redesign that changes
-            // the math shows here).
-            if accentTab.usesSkill {
-                showTab("Accent")
-                accentTab.refresh()
-                accentTab.skill.reloadNow()
-                let loaded = await until(30) { self.accentTab.skill.ready }
-                check("Accent tab loads the skill's picker page", loaded, accentTab.skill.noteText)
-                let js = "(typeof S !== 'undefined' && typeof render === 'function' && document.getElementById('save')) ? (S.mode = 'grad', S.stops[0] = '#C0FFEE', S.stops[1] = '#7A3CFF', S.angle = 45, render(), document.getElementById('save').click(), 'clicked') : 'the page has no S, render or #save: update this check'"
-                let said = await accentTab.skill.run(js)
-                ok = await until { await self.currentProject()?.accent?.acc == "#C0FFEE" }
-                check("the skill's picker page saves the picked color", ok, "\(said) \(await currentProject()?.accent?.css ?? "none")")
-                let same = accentTab.skill.lastCheck
-                check("the page's CSS is the editor's for the same accent", same?.same == true,
-                      same.map { "page: \($0.page) | editor: \($0.editor)" } ?? "nothing saved")
-            }
         } catch {
             check("self-test ran to the end", false, "\(error)")
         }
-        if await runtime.editor.session != nil { await testClosing { check($0, $1, $2) } }
-        _ = try? await call("project.close", [:])
-        await testNoProjectMenus { check($0, $1, $2) }
-        step("checks done")
-        try? FileManager.default.trashItem(at: dir, resultingItemURL: nil)
-        step("tried to put the scratch film in the Trash")
-        if let previous {
-            _ = try? await call("project.open", ["path": .string(previous.path)])
-            step("tried to open the earlier film")
-        }
-        go(to: wasAt.0, tab: wasAt.1.isEmpty ? nil : wasAt.1)
-        step("back in place")
-        let passed = results.filter { $0["ok"]?.boolValue == true }.count
-        return .object(["passed": .number(Double(passed)), "failed": .number(Double(results.count - passed)), "checks": .array(results)])
     }
 }
 
