@@ -1432,19 +1432,31 @@ The palette sends text editing shortcuts to its search field.
   The camera groups on the filming list do not change story order.
 - `plan.addShots` puts the filmed shots into the cut: the first accepted take of
   each card with no clip there, in plan order, at the end of the main track. The
-  command only knows the project, and carries each card with its take: one that
-  goes in with another take by now is refused. Which files are on this Mac is
-  asked first by `ShotsToCut`, for the tool `plan.addToCut` and the button alike.
-  It belongs to one project, holds no edit up while a disk answers, and looks
-  again when a take changed. Shots without a file, a picture or a whole frame are
-  left out and named. A missing first take leaves its card out: another take
-  would be a choice nobody made, so the shot's menu names the one it offers.
-- What a person does belongs to the project they see. An edit that waits for its
-  turn holds on to that session, and `EditContext.session` does the same for a
-  tool: with another project open by then, neither changes anything.
+  command only knows the project. Which files are on this Mac is asked first by
+  `ShotsToCut`, for the tool `plan.addToCut` and the button alike, and holds no
+  edit up while a disk answers. What was looked at is each card's take with its
+  range, and the file by path and fingerprint: an id stays when the file behind it
+  is replaced, and when that is undone. The session compares that with its project
+  in the step that writes, so nothing comes in between and the journal holds only
+  the command. If it differs there is another look, three at most. Other changes,
+  such as new words on a card, are no reason for one, and a lock or an agent with
+  an old picture is told at once.
+- Shots without a file, a picture or a whole frame are left out and named. A frame
+  is measured before rounding (`Project.hasFrame`), for the command, the menu and
+  the buttons. A missing first take leaves its card out: another take would be a
+  choice nobody made, so the shot's menu names the one it offers.
+- What a person does belongs to the project they see. The session is taken with the
+  gesture, before a file panel opens or a task starts. An edit that waits for its
+  turn holds on to it, and `EditContext.session` does the same for a tool: with
+  another project open by then, neither changes anything. A copy of a project has
+  the same ids in it, so an id never proves that it is the same project.
 - Files dropped between shots, or on an empty plan, make a shot each, in one undo
   step. The gap is remembered by the shots around it, as reading a file takes a
-  moment and the plan may change meanwhile. Find footage
+  moment and the plan may change meanwhile. `ShotDrops` reads several drops side by
+  side and lets them in one by one in the order they were made, per project. Only
+  drops wait for each other there, never a paste or an undo. While the mouse holds
+  the files only their types are known, so a shot is promised only for what
+  `Incoming` takes by its name. Find footage
   with a card open imports only what is checked, and attaches it: two steps, so
   undoing the attachment keeps the import.
 - Find footage carries the shot id for the open session. Add at playhead

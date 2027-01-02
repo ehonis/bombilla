@@ -160,7 +160,8 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   `ui_footage` shows the same list with pictures in Footage, for the
   person to choose from. With `media` it selects files of the project there,
   and with `play` it plays the first one large, to show the person a take. While
-  the person types or has the palette open it is refused, and nothing changes.
+  the person types, has the palette open or imports files there, it is refused,
+  and nothing changes.
   The person opens this viewer with Space, or L on a card. J K L, the arrows
   and I and O work in it, and it leaves the film's playhead alone.
 - `footage_import` with `paths` adds them and makes small previews, as a job.
@@ -328,7 +329,9 @@ the person can change it later without you.
   accepted take of every card without a clip there, in plan order, at the end
   of the main track, with its in and out. `cards` limits it. `added` names the
   take's file and the new clip. Cards whose file is missing, or whose footage has
-  no picture or less than a frame, come back in `leftOut`. Ask with `dryRun` first. In the window it is
+  no picture or less than a frame, come back in `leftOut`. Ask with `dryRun` first.
+  A `conflict` means that the takes kept changing while their files were looked
+  for. Nothing was added, so call it again. In the window it is
   "Add 3 shots to the cut" at the top of Plan.
 - When you are not sure, give `suggest` with your reason: it waits for the
   person's yes. For a good clip nobody planned, `plan_add` with `suggest`, then
