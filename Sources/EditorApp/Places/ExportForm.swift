@@ -404,7 +404,7 @@ final class ExportModel {
                         guard named == now, cut.settings == project.settings else { throw EditorError(.conflict, "The preset or the film’s format changed meanwhile, so nothing was exported. Try again") }
                     }
                 }
-            } catch { refused[r.id] = (error as? EditorError)?.message ?? error.localizedDescription }
+            } catch { refused[r.id] = PlainWords.message(error) }
         }
     }
 
