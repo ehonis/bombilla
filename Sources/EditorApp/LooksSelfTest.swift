@@ -9,6 +9,8 @@ extension MainWindowController {
         try await testQuietLists(app, check)
         testOneName(app, check)
         try await testCommentHeads(check)
+        try await testPictureButtons(check)
+        testFineLetGo(check)
     }
 
     // MARK: lists and search fields
@@ -141,6 +143,56 @@ extension MainWindowController {
         editPlace.columns.asked.left = 240
         editPlace.resized()
         window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    // MARK: the clip the panel shows
+
+    private func testPictureButtons(_ check: (String, Bool, String) -> Void) async throws {
+        guard let clip = project?.tracks.first(where: { $0.kind == .main && !$0.locked })?.clips.first else { return check("a clip for the picture's buttons", false, "") }
+        let ids: JSONValue = .array([.string(clip.id.raw)])
+        _ = try await call("clip.setMask", ["ids": ids, "shape": .string("ellipse")])
+        for (name, key, on) in [("Crop on picture", "crop.onPicture", { self.playerView.overlay.isCropping }), ("Edit mask on picture", "mask.onPicture", { self.playerView.overlay.isEditingMask })] {
+            timeline.select([])
+            go(to: .edit, tab: "Clip")
+            _ = try await call("player.seek", ["time": .number(clip.start.seconds + 0.1)])
+            let ready = await until { self.lastPanelTarget == [clip.id] && (self.clipPanel.controls[key] as? NSButton)?.isEnabled == true }
+            let button = clipPanel.controls[key] as? NSButton, tip = button?.toolTip ?? "no button"
+            button?.performClick(nil)
+            let works = await until { on() && self.timeline.selection == [clip.id] }
+            check("“\(name)” works for the clip the panel shows, with nothing selected", ready && works, "ready \(ready), works \(works), \(tip)")
+            playerView.overlay.exitSpecialMode()
+        }
+        _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
+        timeline.select([])
+    }
+
+    // MARK: Option let go first
+
+    /// The hand moves 2 points while it lets go of Option, and then lets go of the mouse.
+    private func testFineLetGo(_ check: (String, Bool, String) -> Void) {
+        guard let content = window?.contentView else { return }
+        let dial = RotaryDial(angle: 20), number = ScrubNumberField(frame: .zero)
+        (number.range, number.step, number.fineStep) = (0...1000, 1, 0.1)
+        number.value = 20
+        for (name, v, value) in [("the dial", dial as NSControl, { dial.angle }), ("a number", number, { number.value })] {
+            v.frame = NSRect(x: 40, y: 40, width: 80, height: 30)
+            content.addSubview(v)
+            defer { v.removeFromSuperview() }
+            func send(_ type: NSEvent.EventType, _ dx: CGFloat, _ flags: NSEvent.ModifierFlags) {
+                let p = v.convert(NSPoint(x: v.bounds.midX + 12 + dx, y: v.bounds.midY), to: nil)
+                guard let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: p.x, y: p.y + (v === dial ? dx : 0)), modifierFlags: flags, timestamp: 0, windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+                switch type { case .leftMouseDown: v.mouseDown(with: e); case .leftMouseUp: v.mouseUp(with: e); default: v.mouseDragged(with: e) }
+            }
+            send(.leftMouseDown, 0, .option)
+            for i in 1...9 { send(.leftMouseDragged, CGFloat(i), .option) }
+            let fine = value()
+            send(.leftMouseDragged, 11, [])
+            let kept = value()
+            for i in 12...30 { send(.leftMouseDragged, CGFloat(i), []) }
+            let coarse = value()
+            send(.leftMouseUp, 30, [])
+            check("⌥ let go just before the mouse leaves \(name) at its fine value, and a longer way goes on", fine != 20 && kept == fine && abs(coarse - fine) > 2, "\(fine), then \(kept), then \(coarse)")
+        }
     }
 
     // MARK: layers

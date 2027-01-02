@@ -106,11 +106,11 @@ extension AppDelegate: NSMenuItemValidation {
     /// key makes a card unless the person has given it to something else.
     func refreshPlanKeys() {
         guard let window, let projectItem = menuItem(for: #selector(newProject(_:))) else { return }
-        let plan = window.here == .plan && window.project != nil, cards = plan || window.here == .footage && window.project != nil
+        let plan = window.here == .plan && window.project != nil
         let keymap = runtime.keymap.current
         for item in entries {
             guard let e = item.representedObject as? Entry, e.tool == "ui.addCard" || e.tool == "ui.moveCard" else { continue }
-            item.isHidden = !cards
+            item.isHidden = !plan
             if plan { title(item, e.title) } else { item.keyEquivalent = "" }
         }
         let tool = keymap.binding(key: "cmd+n")?.tool

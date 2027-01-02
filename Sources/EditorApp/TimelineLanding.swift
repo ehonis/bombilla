@@ -135,7 +135,18 @@ extension TimelineView {
     }
 
     /// Why they can't be done with what follows them: a sound would be out of step with its shot.
-    func refusal(_ commands: [any EditorCommand], in p: Project) -> String? { commands.following(follows, in: p).follows.refusal }
+    /// Long names are cut until the label is whole in view, never the reason at its end.
+    func refusal(_ commands: [any EditorCommand], in p: Project) -> String? {
+        let follow = commands.following(follows, in: p).follows
+        var out = Plan(project: p, clips: [])
+        out.limited = true
+        for most in [.max, 32, 24, 16, 12, 8, 5] {
+            guard let why = follow.refusal(names: most) else { return nil }
+            out.label = why
+            if fits(out) { break }
+        }
+        return out.label
+    }
 
     /// `commands` on a copy of the project; nil when they cannot be done.
     func applied(_ commands: [any EditorCommand], to p: Project) -> (commands: [any EditorCommand], project: Project)? {

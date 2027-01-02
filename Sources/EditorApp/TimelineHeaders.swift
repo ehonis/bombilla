@@ -97,7 +97,7 @@ extension TimelineView {
 
     func keepHeights() {
         guard let all = resizing else { return }
-        do { try owner?.runtime.editor.settings.update { $0.timeline.heights = all } } catch { owner?.show("\(error)") }
+        do { try owner?.runtime.editor.settings.update { $0.timeline.heights = all } } catch { owner?.sayFailure("settings.set", error) }
         resizing = nil
         relayoutRows()
         needsDisplay = true

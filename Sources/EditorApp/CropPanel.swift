@@ -67,7 +67,7 @@ extension ClipInspectorView {
     }
 
     @objc func toggleCropOnPicture() {
-        owner?.playerView.overlay.toggleCropMode()
+        owner?.pictureMode(.crop)
     }
 
     /// A button that turns handles on the picture on and off, with the reason
@@ -94,7 +94,7 @@ extension ClipInspectorView {
         guard let overlay = owner?.playerView.overlay else { return }
         for (key, mode, on) in [("crop.onPicture", PictureOverlay.Mode.crop, overlay.isCropping), ("mask.onPicture", .mask, overlay.isEditingMask)] {
             guard let b = controls[key] as? SoftButton else { continue }
-            let why = overlay.problem(mode)
+            let why = overlay.problem(mode, of: clip?.id)
             b.isEnabled = why == nil
             b.look = on ? .main : .plain
             b.toolTip = why ?? (on ? "Take the handles off the picture" : "Drag on the picture itself")

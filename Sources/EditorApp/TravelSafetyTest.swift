@@ -101,9 +101,10 @@ extension MainWindowController {
         for (name, way) in ways {
             comeForward()
             try way(true)
-            let off = await until { self.isWithoutLooks && shows(false) }, during = try await taken(t)
+            let off = await until { self.isWithoutLooks && shows(false) }, lit = hold.contentTintColor == Theme.you, during = try await taken(t)
             try way(false)
             let on = await until { !self.isWithoutLooks && shows(true) }
+            check("Compare is lit while the original shows, held with \(name), and not after", lit && hold.contentTintColor == nil, "lit \(lit)")
             check("Held with \(name), the original shows here, and a saved still and an agent's frame keep the grade", off && on && during == graded, "original \(off), grade \(on), same \(zip(during, graded).map { $0 == $1 })")
         }
         try await pull("exposure", by: 60, letGo: false)

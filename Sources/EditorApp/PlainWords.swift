@@ -111,7 +111,7 @@ enum PlainWords {
          "footage.makePreviews": "make the previews", "footage.copy": "copy the footage", "footage.find": "look for the files", "footage.import": "import the files",
          "transcript.import": "import the words", "transcript.get": "show the words", "transcript.find": "search the words", "transcript.remove": "remove the words",
          "notes.list": "show the notes", "notes.read": "open the note", "notes.find": "search the notes",
-         "plan.attach": "attach the clips", "plan.move": "move the card", "plan.target": "change the length", "plan.update": "change the card", "layer.create": "add the layer", "cover.remove": "remove the cover",
+         "plan.attach": "attach the clips", "plan.move": "move the card", "plan.target": "change the length", "plan.update": "change the card", "layer.create": "add the layer", "layer.write": "save the layer", "code.allow": "allow the code", "cover.remove": "remove the cover",
          "history.undo": "undo", "history.redo": "redo", "history.revertTo": "go back to there", "mac.set": "save the Mac", "mac.remove": "remove the Mac",
          "settings.set": "change the setting", "keymap.set": "change the key",
          "ui.copyGrade": "copy the grade", "ui.pasteGrade": "paste the grade", "look.duplicate": "copy the look",

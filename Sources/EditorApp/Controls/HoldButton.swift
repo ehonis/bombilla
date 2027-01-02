@@ -17,6 +17,9 @@ final class HoldButton: SoftButton {
         onHold?(down)
     }
 
+    /// What it does is on for another reason, such as its key being held.
+    func show(_ on: Bool) { if !isHeld { contentTintColor = on ? Theme.you : nil } }
+
     func letGo() { hold(false) }
 
     // Not `super`: it would follow the mouse itself and never say that it is held.

@@ -129,7 +129,7 @@ final class SteppedSpeedControl: NSView, InspectorControl {
     private func updateDuration() {
         guard let src = sourceDuration, src > 0 else { durationLabel.isHidden = true; return }
         let out = src / max(0.05, speed)
-        durationLabel.stringValue = String(format: "%.1fs", out)
+        durationLabel.stringValue = String(format: "%.1f s", out)
         durationLabel.isHidden = false
     }
 

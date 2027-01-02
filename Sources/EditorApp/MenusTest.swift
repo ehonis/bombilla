@@ -49,10 +49,12 @@ extension MainWindowController {
         // Cards.
         func cards() -> [Bool] { ["ui.addCard", "ui.moveCard"].map { item($0)?.isHidden == false } }
         let inEdit = cards()
+        var elsewhere: [Bool] = []
+        for place in [PlaceName.footage, .share] { go(to: place); elsewhere += cards() }
         go(to: .plan)
         let inPlan = cards()
         go(to: .edit)
-        check("the card items are in Plan and not in Edit", inEdit == [false, false] && inPlan == [true, true], "\(inEdit), \(inPlan)")
+        check("the card items are in Plan and not in Edit, Footage or Share", inEdit == [false, false] && !elsewhere.contains(true) && inPlan == [true, true], "\(inEdit), \(elsewhere), \(inPlan)")
 
         // Panels.
         func panels() -> String { app.panelItems.filter { !$0.isHidden }.map { "\($0.keyEquivalent) \($0.title)" }.joined(separator: ", ") }

@@ -27,6 +27,12 @@ public struct Follow: Codable, Equatable, Sendable {
         var moved = false
 
         var why: String { past.map { "\($0.name) is in the way" } ?? "it would start before 0 s" }
+        /// With names of so many letters at most.
+        func named(_ most: Int) -> Self {
+            func short(_ s: String) -> String { s.count > most ? s.prefix(max(1, most - 1)) + "…" : s }
+            return Apart(sound: short(sound), past: past.map { (short($0.name), $0.id) }, moved: moved)
+        }
+
         static func == (a: Self, b: Self) -> Bool { a.sound == b.sound && a.past?.id == b.past?.id && a.moved == b.moved }
     }
 
@@ -42,17 +48,20 @@ public struct Follow: Codable, Equatable, Sendable {
     }
 
     /// Why the edit can't be done: it would put a sound out of step with its shot.
-    public var refusal: String? { lands ? apart.first.map { "\($0.sound) keeps step with its shot, and \($0.why)" } : nil }
+    public var refusal: String? { refusal(names: .max) }
+
+    /// The same with names of so many letters at most, for where there is little room: the reason stays whole.
+    public func refusal(names most: Int) -> String? {
+        guard lands, let a = apart.first?.named(most) else { return nil }
+        return "\(a.sound) keeps step with its shot, and \(a.why)"
+    }
 
     /// The sounds it left out of step, and why. Nil when they all go along.
     public var stayed: String? { stayed(names: .max) }
 
-    /// The same with names of so many letters at most, for where there is little room: the reason stays whole.
+    /// The same with shorter names, as `refusal(names:)`.
     public func stayed(names most: Int) -> String? {
-        guard !lands, var a = apart.first else { return nil }
-        func short(_ s: String) -> String { s.count > most ? s.prefix(max(1, most - 1)) + "…" : s }
-        a.sound = short(a.sound)
-        if let past = a.past { a.past = (short(past.name), past.id) }
+        guard !lands, let a = apart.first?.named(most) else { return nil }
         let n = apart.count - 1, (they, its) = n > 0 ? ("they were", "their shots") : ("it was", "its shot")
         return "\(a.sound)\(n > 0 ? " and \(n) more" : "") \(a.moved ? "moved on" : "stayed where \(they)"), out of step with \(its): \(a.why)"
     }
