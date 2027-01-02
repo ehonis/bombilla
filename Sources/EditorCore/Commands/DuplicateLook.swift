@@ -24,6 +24,7 @@ public struct DuplicateLook: EditorCommand {
 
     public mutating func prepare(in p: Project) throws {
         if let id { try requireUnusedID(id, in: p) } else { id = .random("look") }
+        try p.ensureUnlocked(clips: clips ?? [])
     }
 
     public func apply(to p: inout Project) throws {

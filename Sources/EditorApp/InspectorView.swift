@@ -38,7 +38,7 @@ final class InspectorView: NSView, HoldsControls {
     let waveform = WaveformView()
     private var pendingSample: (look: String, color: EntityID)?
     private let shareNote = NSTextField(wrappingLabelWithString: "")
-    private let mixedNote = NSTextField(wrappingLabelWithString: "The clips selected have different looks. This is the first one's, and changes go to it.")
+    private let mixedNote = NSTextField(wrappingLabelWithString: "")
     private let content = NSStackView()
     private let gradingContainer = NSStackView()
     /// How the clip's file records color, for flat (log) footage.
@@ -241,6 +241,7 @@ final class InspectorView: NSView, HoldsControls {
         let brightness = FoldingSection(key: "color.waveform", title: "Levels", defaultOpen: true, showDivider: false)
         brightness.addFull(waveform)
         waveform.onWant = { [weak self] in self?.owner?.runtime.player.redrawFrame() }
+        waveform.standsAt = { [weak self] in self?.owner.flatMap { $0.runtime.player.isPlaying ? nil : $0.runtime.player.currentTime } }
         let gradingViews: [NSView] = [mixedNote, looksSection, brightness, tabs] + Self.tabLabels.compactMap { pages[$0] } + [sourceSection]
         for v in gradingViews {
             gradingContainer.addArrangedSubview(v)
@@ -501,6 +502,8 @@ final class InspectorView: NSView, HoldsControls {
     func update(project p: Project?, selection: [EntityID]) {
         if selection != self.selection || p?.id != project?.id {
             pendingSample = nil
+            // What was held was this clip's original.
+            owner?.look(without: false)
             // These controls stay when the clip changes: a drag or a number
             // half typed was for the clip before.
             if PanelFocus.dropDrags(in: self) { InspectorEdits.cancelPreview(in: owner) }
@@ -519,7 +522,8 @@ final class InspectorView: NSView, HoldsControls {
         DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
     }
 
-    /// True when the first selected clip is a visual clip (not audio-only).
+    /// True when the active clip is a visual clip (not audio-only). It is the
+    /// first of the selection, always (see `Project.activeFirst`).
     private var selectedHasVideo: Bool {
         guard let p = project, let first = selection.first, let (t, c) = try? p.locate(clip: first) else { return false }
         let clip = p.tracks[t].clips[c]
@@ -527,15 +531,10 @@ final class InspectorView: NSView, HoldsControls {
         return a.info.video != nil
     }
 
-    /// The look of the first selected clip (its own, else its track's).
+    /// The look of the active clip (its own, else its track's).
     private func currentLook() -> Look? { project.flatMap { look(in: $0, of: selection) } }
 
-    private func look(in p: Project, of clips: [EntityID]) -> Look? {
-        guard let first = clips.first, let (t, c) = try? p.locate(clip: first) else { return nil }
-        let clip = p.tracks[t].clips[c]
-        guard let id = clip.look ?? p.tracks[t].look else { return nil }
-        return p.looks.first { $0.id == id }
-    }
+    private func look(in p: Project, of clips: [EntityID]) -> Look? { clips.first.flatMap { p.wornLook($0) } }
 
     private func refresh() {
         look = currentLook()
@@ -551,13 +550,15 @@ final class InspectorView: NSView, HoldsControls {
                 : !hasClip
                     ? "Select a video clip to adjust its color and light."
                     : "Audio clips don't have color settings."
-            hold.letGo()
+            owner?.look(without: false)
             gallery.show(on: nil, look: nil)
             return
         }
 
-        let own = selection.map { id in project.flatMap { look(in: $0, of: [id])?.id } }
-        mixedNote.isHidden = !own.contains { $0 != own[0] }
+        // Someone took the grade away while the original was held: nothing to come back from.
+        if look == nil { owner?.look(without: false) }
+        mixedNote.stringValue = project.flatMap { mixedWords(in: $0) } ?? ""
+        mixedNote.isHidden = mixedNote.stringValue.isEmpty
         let users = look.flatMap { l in project.map { Self.users(of: l.id, in: $0) } } ?? [], sharers = users.count
         lookPopup.removeAllItems()
         lookPopup.addItem(withTitle: "None")
@@ -617,7 +618,7 @@ final class InspectorView: NSView, HoldsControls {
         if input?.kind == .lut { inputPopup.addItem(withTitle: "LUT: \(input?.lut?.name ?? "")") }
         inputPopup.selectItem(at: input == nil ? 0 : input?.kind == .dlogm ? 1 : 3)
         inputRow.isHidden = clipFile == nil
-        sharing.show(sharers, here: users.filter(selection.contains).count)
+        sharing.show(sharers, here: users.filter(selection.contains).count, locked: project.flatMap { $0.lockedTrack(of: users.filter(selection.contains)) })
         shareNote.stringValue = sharers > 1 ? "\(sharers) clips share this look and change together." : ""
         shareNote.isHidden = shareNote.stringValue.isEmpty
         sourceSection.isDirty = input != nil || sharers > 1
@@ -637,6 +638,14 @@ final class InspectorView: NSView, HoldsControls {
         updateTabDirtyDots()
         showReset()
         gallery.show(on: frameForLooks, look: look)
+    }
+
+    /// With different grades picked: whose is shown and changed. The others keep theirs.
+    private func mixedWords(in p: Project) -> String? {
+        guard p.haveDifferentGrades(selection), let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
+        let clip = p.tracks[t].clips[c], name = (try? p.asset(clip.asset)).map { ($0.name as NSString).deletingPathExtension } ?? "this clip"
+        let whose = "“\(name)” at \(MainWindowController.format(clip.start))"
+        return "These clips have different grades. " + (look == nil ? "\(whose) has none yet, and a change here gives one to it alone." : "You see and change the one of \(whose).")
     }
 
     static let newLook = "New empty look", noGrade = "No grade on this clip yet"
@@ -739,7 +748,7 @@ final class InspectorView: NSView, HoldsControls {
             guard var args = make(Look(id: "look_new", name: "")) else { return nil }
             let id = JSONValue.string("look_" + IDGenerator.newSeed())
             args["id"] = id
-            let steps: [(String, [String: JSONValue])] = [("look.create", ["id": id]), ("look.assign", ["look": id, "clips": .array(clips.map { .string($0.raw) })]),
+            let steps: [(String, [String: JSONValue])] = [("look.create", ["id": id]), ("look.assign", ["look": id, "clips": Self.ids(p.takingNewGrade(clips))]),
                                                           ("look.update", args)]
             return ("batch.apply", ["commands": .array(steps.map { .object(["name": .string($0.0), "args": .object($0.1)]) })])
         }
@@ -755,12 +764,14 @@ final class InspectorView: NSView, HoldsControls {
         return s.fineDrag ? (s.doubleValue * 10).rounded() / 10 : s.doubleValue.rounded()
     }
 
+    private static func ids(_ clips: [EntityID]) -> JSONValue { .array(clips.map { .string($0.raw) }) }
+
     private func makeLook(_ selection: [EntityID]) async -> String? {
-        guard let owner, !selection.isEmpty else { return nil }
+        guard let owner, let p = project, !selection.isEmpty else { return nil }
         let id = "look_" + IDGenerator.newSeed()
         await owner.runTool("batch.apply", .object(["commands": .array([
             .object(["name": .string("look.create"), "args": .object(["id": .string(id)])]),
-            .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": .array(selection.map { .string($0.raw) })])]),
+            .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": Self.ids(p.takingNewGrade(selection))])]),
         ])]))
         return id
     }
@@ -773,7 +784,7 @@ final class InspectorView: NSView, HoldsControls {
             var l = Look(id: "look_preview", name: "preview")
             change(&l)
             p.looks.append(l)
-            for id in selection { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = l.id } }
+            for id in p.takingNewGrade(selection) { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = l.id } }
         }
         return p
     }
@@ -787,7 +798,7 @@ final class InspectorView: NSView, HoldsControls {
         commit { $0[slider: name] == value ? nil : [name: .number(value)] }
     }
 
-    /// The file of the first selected clip, when it is footage.
+    /// The file of the active clip, when it is footage.
     private var clipFile: MediaAsset? {
         guard let p = project, let first = selection.first, let (t, c) = try? p.locate(clip: first),
               let a = p.media.first(where: { $0.id == p.tracks[t].clips[c].asset }), a.info.video != nil, a.layer == nil, !a.isHyperFrames else { return nil }
@@ -906,7 +917,7 @@ final class InspectorView: NSView, HoldsControls {
 
     @objc private func lookChosen() {
         guard let owner, !selection.isEmpty else { return }
-        let ids = JSONValue.array(selection.map { .string($0.raw) })
+        let ids = Self.ids(project?.withPicture(selection) ?? selection)
         if lookPopup.indexOfSelectedItem == 0 {
             Task { await owner.runTool("look.assign", .object(["clips": ids])) }
         } else if lookPopup.indexOfSelectedItem == lookPopup.numberOfItems - 1 {
@@ -981,7 +992,7 @@ final class InspectorView: NSView, HoldsControls {
             if current != nil { return ("look.addPickedColor", args) }
             return ("batch.apply", ["commands": .array([
                 .object(["name": .string("look.create"), "args": .object(["id": .string(id)])]),
-                .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": .array(target.clips.map { .string($0.raw) })])]),
+                .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": Self.ids(p.takingNewGrade(target.clips))])]),
                 .object(["name": .string("look.addPickedColor"), "args": .object(args)]),
             ])])
         }
@@ -1023,14 +1034,15 @@ final class InspectorView: NSView, HoldsControls {
         var shown = l
         shown.id = "look_tried"
         p.looks.append(shown)
-        for id in selection { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = shown.id } }
+        for id in p.withPicture(selection) { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = shown.id } }
         owner.preview(p)
     }
 
     private func pick(_ name: String?) {
         guard let owner, !selection.isEmpty else { return }
         owner.endPreview()
-        let ids = JSONValue.array(selection.map { .string($0.raw) })
+        // A look picked by name is for every clip picked, like Paste Grade.
+        let ids = Self.ids(project?.withPicture(selection) ?? selection)
         guard let name else { Task { await owner.runTool("look.assign", .object(["clips": ids])) }; return }
         if let saved = gallery.look(name), saved.lut == nil, let same = project?.looks.first(where: { l in
             var l = l
@@ -1098,8 +1110,8 @@ final class InspectorView: NSView, HoldsControls {
 
     @objc func loadProfile() {
         guard let owner, let name = selectedPreset else { owner?.show("no saved looks yet"); return }
-        guard !selection.isEmpty else { owner.show("select a clip first"); return }
-        let ids = JSONValue.array(selection.map { .string($0.raw) })
+        guard !selection.isEmpty else { owner.show("Select a clip first"); return }
+        let ids = Self.ids(project?.withPicture(selection) ?? selection)
         remember(name)
         Task { await owner.runTool("look.loadProfile", .object(["name": .string(name), "clips": ids])) }
     }

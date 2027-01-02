@@ -23,16 +23,17 @@ final class SharingMenu: SoftPopUp {
 
     override var words: String { isShort ? "Affects \(count) clips" : super.words }
 
-    /// `users` clips have the look, `here` of them are selected.
-    func show(_ users: Int, here: Int) {
+    /// `users` clips have the look, `here` of them are selected; `locked` is the
+    /// track that keeps one of those from getting its own.
+    func show(_ users: Int, here: Int, locked: String? = nil) {
         count = users
         isHidden = users < 2
         guard users > 1 else { return }
         removeAllItems()
         addItem(withTitle: "Changes affect \(users) clips")
         let separate = NSMenuItem(title: here > 1 ? "Change Only These \(here) Clips" : "Change Only This Clip", action: #selector(chooseSeparate), keyEquivalent: "")
-        separate.toolTip = "Gives \(here > 1 ? "them" : "it") a copy of the look. The others keep theirs"
-        separate.isEnabled = here > 0 && here < users
+        separate.toolTip = locked.map { "\($0) is locked. Unlock it first" } ?? "Gives \(here > 1 ? "them" : "it") a copy of the look. The others keep theirs"
+        separate.isEnabled = here > 0 && here < users && locked == nil
         let reveal = NSMenuItem(title: "Show in Source", action: #selector(chooseReveal), keyEquivalent: "")
         for i in [separate, reveal] {
             i.target = self

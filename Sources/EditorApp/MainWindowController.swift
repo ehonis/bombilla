@@ -223,6 +223,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             timeline.forgetVersion()
             playerView.overlay.putBack()
             clearStills()
+            look(without: false)
             openSession = ref?.session
             revision = -1
             await runtime.player.follow()
@@ -458,12 +459,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// What the color and effects panels act on: the selected clips, or with
+    /// What the color and effects panels act on: the selected clips, the active
+    /// one first (see `Project.activeFirst`), or with
     /// nothing selected the footage clip under the playhead on the topmost
     /// visible picture track, so the sliders are never dead.
     func inspectorTarget() -> [EntityID] {
-        let selected = timeline.selection.sorted()
-        guard selected.isEmpty, let p = project else { return selected }
+        guard let p = project else { return timeline.selection.sorted() }
+        guard timeline.selection.isEmpty else { return p.activeFirst(timeline.selection, at: timeline.playhead) }
         for t in p.tracks.reversed() where t.kind != .audio && !t.hidden {
             guard let i = t.clipIndex(containing: timeline.playhead) else { continue }
             let c = t.clips[i]
@@ -780,9 +782,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if !p.isPlaying { accentPanel.playheadMoved(t); inspector.playheadMoved(t) }
         wordsPanel.playheadMoved(t)
         if here == .color { colorPlace.strip.moved() }
-        // With nothing selected the panels follow the clip under the playhead;
-        // during a scrub only where it ends.
-        if !p.isPlaying, !timeline.isScrubbing, timeline.selection.isEmpty, inspectorTarget() != lastPanelTarget { selectionChanged() }
+        // With nothing selected, or several, the panels follow the clip under the
+        // playhead; during a scrub only where it ends.
+        if !p.isPlaying, !timeline.isScrubbing, timeline.selection.count != 1, inspectorTarget() != lastPanelTarget { selectionChanged() }
         updateStill(t, playing: p.isPlaying)
         updateTransformFrame()
         timelineBar.showFollow(timelineSettings.followPlayhead)
