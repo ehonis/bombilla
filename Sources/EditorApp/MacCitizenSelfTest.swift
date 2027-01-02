@@ -247,7 +247,7 @@ extension MainWindowController {
             return e.tool == "ui.place" && e.args?["library"] == nil && e.args?["inspector"] == nil
         }
         let keys = places.filter { app.validateMenuItem($0) && $0.keyEquivalentModifierMask == .command }.map(\.keyEquivalent)
-        check("⌘1 to ⌘5 remain available without a project", keys == ["1", "2", "3", "4", "5"], keys.joined(separator: ", "))
+        check("only Color waits for a project among ⌘1 to ⌘5", keys == ["1", "2", "3", "5"], keys.joined(separator: ", "))
         let exportDisabled = app.menuItem(for: #selector(AppDelegate.exportFile(_:))).map { !app.validateMenuItem($0) } ?? false
         let closeProjectDisabled = app.menuItem(for: #selector(AppDelegate.closeProject(_:))).map { !app.validateMenuItem($0) } ?? false
         let splitDisabled = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.split" }

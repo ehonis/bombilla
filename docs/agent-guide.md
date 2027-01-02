@@ -42,7 +42,12 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
   `place`, and `tab` for a part of it, goes there: `{"place": "color", "tab": "Accent"}`,
   `{"place": "share", "tab": "Export"}`. Its answer, like that of every `ui_*` tool, says what
   is on screen afterwards, so read it: a place can refuse to be left while a post there cannot be saved, and the window gets
-  no larger than its screen. The playhead and the selection stay. The person is
+  no larger than its screen. Before a project is open, Footage can browse
+  sources and Share offers Post, Queue, Sent and Accounts. Open or
+  create a project before asking for Color. When Bombilla is active and
+  the editor window has the keyboard, wait for the person to finish typing
+  or close the command palette before switching to Footage. Export needs
+  an open project with a clip. The playhead and the selection stay. The person is
   working in that window, so go somewhere when they asked to see it or when what you made is
   there; tools work the same whatever is in front. `ui_window` opens the history, the project's
   settings and the app's own windows. `ui_screenshot` shows you what they see.
@@ -142,6 +147,8 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   shown under a video or sound in both browsers. Give just `id` to clear it.
   `media_get` returns `marks` as `start` and `duration`. The library uses
   that range for drops, Return in the grid and attaching a file to a plan card.
+  While finding footage for a shot, Return and double-click in Footage
+  attach the selection to that shot. In Edit they add it to the cut.
   For `clip_add` pass those values as `sourceStart` and `sourceDuration`.
   Existing clips keep their own ranges.
 
@@ -394,7 +401,8 @@ card across cuts. Reply, resolve and remove them with the same tools.
 - `export_listPresets` shows the formats (reel, story, lesson, youtube,
   master). `export_start` with `path` and `preset` runs as a job; any field
   can be overridden (size, frame rate, dynamic range, codec, bit rate).
-- Follow it with `job_wait` or `export_status`. The finished report includes the original `projectId`. If it stops, run the same
+- Follow it with `job_wait` or `export_status`. The finished report includes the original `projectId`,
+  `projectRevision` and `renderDigest` of the cut when the job started. If it stops, run the same
   export again: finished segments are reused. After a small edit, exporting
   again renders only what changed.
 - `export_verify` checks the file: frames, duration, codec, color tags,

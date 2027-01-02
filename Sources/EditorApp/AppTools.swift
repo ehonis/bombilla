@@ -106,6 +106,7 @@ extension MainWindowController {
                         guard let n = PlaceName(rawValue: a) else { throw EditorError.invalid("place is one of \(PlaceName.allCases.map(\.rawValue).joined(separator: ", "))", parameter: "place") }
                         return n
                     } ?? me.here
+                    if asked == PlaceName.color.rawValue, me.project == nil { throw EditorError(.conflict, "Open or create a project before going to Color.") }
                     let names = me.places.first { $0.name == name }!.tabs
                     if let tab, !names.contains(tab) { throw EditorError.invalid(names.isEmpty ? "\(name.rawValue) has no tabs" : "tab is one of \(names.joined(separator: ", "))", parameter: "tab") }
                     try me.goAsked(name, tab)
@@ -262,6 +263,11 @@ extension MainWindowController {
 
     fileprivate func goAsked(_ name: PlaceName, _ tab: String?) throws {
         if name != here || (tab != nil && tab != place.tab) { try askable() }
+        if name == .footage, here != name, EditContext.current.author.kind == .agent,
+           NSApp.isActive, window?.isKeyWindow == true,
+           palette != nil || (window as? EditorWindow)?.typing == true {
+            throw EditorError(.conflict, "Wait until the person finishes typing or closes the palette before going to Footage.")
+        }
         go(to: name, tab: tab)
         guard here == name, tab == nil || place.tab == tab else { throw EditorError(.conflict, stays) }
     }
@@ -434,6 +440,8 @@ extension MainWindowController {
             try await testWelcome(path) { check($0, $1, $2) }
             _ = try await call("project.create", ["path": .string(dir.path), "name": .string("ui self-test"),
                                                   "width": .number(1080), "height": .number(1920), "frameRate": .number(30)])
+            _ = await until { self.project != nil }
+            check("an empty cut cannot be exported or saved as a frame", !sharePlace.form.hasCut && !sharePlace.form.ready)
             let imported = try await call("media.import", ["paths": .array([.string(path)])])
             guard let asset = imported["added"]?.arrayValue?.first?["id"]?.stringValue else { throw EditorError.invalid("the video did not import") }
             guard let p0 = await currentProject(), let main = p0.tracks.first?.id else { throw EditorError.invalid("no project") }

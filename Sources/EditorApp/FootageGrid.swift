@@ -12,7 +12,14 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
     weak var pool: MediaPoolPanel?
     var toggle: ((FootageItem, Bool) -> Void)?
     var ticked = Set<String>() { didSet { for tile in tiles.values { tile.refresh() } } }
-    var picked = Set<EntityID>() { didSet { for tile in tiles.values { tile.needsDisplay = true } } }
+    var onSelection: (() -> Void)?
+    var picked = Set<EntityID>() {
+        didSet {
+            guard picked != oldValue else { return }
+            for tile in tiles.values { tile.needsDisplay = true }
+            onSelection?()
+        }
+    }
     let compact: Bool
     var size: CGFloat = 180
     private(set) var items: [FootageItem] = []
@@ -66,7 +73,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
             items = list
             for (i, tile) in tiles {
                 let next = items[i]
-                if tile.item.local != next.local || tile.item.asset.fingerprint != next.asset.fingerprint {
+                if tile.item.local != next.local || tile.item.asset.fingerprint != next.asset.fingerprint || tile.item.asset.layer != next.asset.layer {
                     remove(i)
                 } else {
                     tile.item = next
@@ -100,6 +107,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         guard let tile = tiles.removeValue(forKey: i) else { return }
         leave(tile)
         sounds.removeValue(forKey: i)?.cancel()
+        tile.loading?.cancel()
         tile.removeFromSuperview()
     }
 
@@ -121,7 +129,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
             tile.frame = rect(i)
             tiles[i] = tile
             addSubview(tile)
-            sound(i, tile)
+            if item.asset.layer != nil { tile.showLayer() } else { sound(i, tile) }
         }
         pictures()
     }
@@ -140,12 +148,12 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         }
     }
 
-    private func pictures() {
+    func pictures() {
         films.begin()
         for i in tiles.keys.sorted() {
-            guard let tile = tiles[i], tile !== hovered, !tile.item.sound, let path = tile.item.local else { continue }
-            let t = tile.item.length / 2
-            let image = films.picture(URL(fileURLWithPath: path), at: t, level: Filmstrips.level(max(t / 8, 0.125)), still: tile.item.asset.isImage)
+            guard let tile = tiles[i], tile !== hovered, !tile.item.sound, let url = tile.render?.url ?? tile.item.local.map({ URL(fileURLWithPath: $0) }) else { continue }
+            let t = tile.render?.time ?? tile.item.length / 2
+            let image = films.picture(url, at: t, level: Filmstrips.level(max(t / 8, 0.125)), still: tile.item.asset.isImage)
             if image !== tile.image { tile.image = image; tile.needsDisplay = true }
         }
         films.end()
@@ -208,9 +216,21 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
 
     var selection: [MediaAsset] { items.filter { picked.contains($0.id) && $0.source == nil }.map(\.asset) }
 
+    func revealPicked() {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        if let i = items.firstIndex(where: { picked.contains($0.id) }) {
+            scrollToVisible(rect(i))
+            window?.makeFirstResponder(self)
+        }
+    }
+
     func add() {
         guard items.first?.source == nil else { return }
-        pool?.addAtPlayhead()
+        if let owner = pool?.owner, owner.here == .footage, owner.footagePlace.link.shot != nil {
+            owner.footagePlace.link.attach()
+        } else {
+            pool?.addAtPlayhead()
+        }
     }
 
     /// Called before the window keymap and the field editor. Only marking
@@ -219,11 +239,22 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         if marking, ["i", "o", "alt+i", "alt+o"].contains(key),
            let tile = hovered, tile.item.canMark, let f = tile.fraction, let pool {
+            guard (window as? EditorWindow)?.typing != true else { return false }
+            if !compact || window?.firstResponder === self {
+                if picked.contains(tile.item.id) { window?.makeFirstResponder(self) }
+                else { pick(tile.item, flags: []) }
+            }
             pool.mark(tile.item.asset, fraction: f, start: key.hasSuffix("i"))
             return true
         }
         marking = false
-        guard key == "return", window?.firstResponder === self, items.first?.source == nil else { return false }
+        guard window?.firstResponder === self else { return false }
+        if key == "space", items.first?.source != nil {
+            let group = items.filter { picked.contains($0.id) && $0.source?.inProject == false && $0.source?.problem == nil }
+            if let first = group.first { toggle?(first, group.contains { !ticked.contains($0.asset.path) }) }
+            return true
+        }
+        guard key == "return" else { return false }
         add()
         return true
     }

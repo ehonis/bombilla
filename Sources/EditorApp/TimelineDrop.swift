@@ -31,9 +31,15 @@ final class Incoming {
     }
 
     private(set) var takes = 0
+    private var attachment: AttachToCard?
 
-    init(library: [MediaAsset], takes: Int = 0) {
-        self.takes = takes
+    init(take: Landing.Item, card: EntityID, count: Int) {
+        items = [take]
+        takes = count
+        attachment = AttachToCard(card: card, clips: [take.clip])
+    }
+
+    init(library: [MediaAsset]) {
         items = library.map { .init($0, range: $0.marks) }
     }
 
@@ -111,7 +117,9 @@ final class Incoming {
     /// The commands that bring in what is new and place all of it.
     func commands(in p: Project, _ place: ([Landing.Item]) -> [any EditorCommand]) -> [any EditorCommand] {
         let (items, added) = ready(in: p), placed = place(items)
-        return placed.isEmpty ? [] : (added.isEmpty ? [] : [AddMedia(assets: added)]) + placed
+        guard !placed.isEmpty else { return [] }
+        if let attachment { return placed + [attachment] }
+        return (added.isEmpty ? [] : [AddMedia(assets: added)]) + placed
     }
 
     /// The files that are left out, and why.

@@ -57,13 +57,29 @@ extension MainWindowController {
         go(to: .footage)
         defer { go(to: .edit) }
         let w = footagePlace.card
+        try await testImportFiles(card.appendingPathComponent("DCIM/CLIP_0003.MP4"), check)
+        await testFileProblems(card.appendingPathComponent("DCIM/CLIP_0002.MP4"), check)
+        let tracks = project?.tracks
+        let target = EntityID.random("card")
+        await perform([AddCard(what: "On the card", id: target)], in: openSession)
+        footagePlace.link.find(target)
+        w.open(.init(title: "Card", path: card.path, symbol: "folder"))
+        var ok = await until(10) { w.rows.count == 3 }
+        check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 2, "\(w.rows)")
+        await testCheckedFiles(check)
+        let revisionBeforeReturn = revision
+        press(36, "\r", [])
+        try await Task.sleep(for: .milliseconds(150))
+        check("Return on a camera card neither attaches nor cuts", !footagePlace.link.add.isEnabled && footagePlace.link.shot == target && revision == revisionBeforeReturn && here == .footage, here.rawValue)
+        _ = try await call("history.undo", [:])
+        _ = await until { self.footagePlace.link.shot == nil }
+
         Disks.leaving(card.path)
         w.open(.init(title: "Card", path: card.path, symbol: "folder"))
         check("Opening an ejecting folder waits without starting a reader", w.ejecting && w.listing == nil, "")
         Disks.stayed(card.path)
         w.reload()
-        var ok = await until(10) { w.rows.count == 3 }
-        check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 2, "\(w.rows)")
+        ok = await until(10) { w.rows.count == 3 }
         w.browser.search.stringValue = "0001"
         w.browser.changed()
         w.tickNone()
@@ -78,7 +94,15 @@ extension MainWindowController {
         ok = await until { self.mediaPanel.selected.map(\.id) == [id] }
         check("Import puts it in the media list and selects it", ok, "Wanted \(id), picked \(mediaPanel.browser.grid.picked), shown \(mediaPanel.browser.grid.items.map(\.name))")
 
+        w.showAdded.performClick(nil)
+        check("Show in This project reveals the card import without changing the cut", w.projectShown && w.browser.grid.picked == [id] && project?.tracks == tracks, w.note.stringValue)
+        try await testMarkedFile(check)
         try await testBrowser(id, track: track, check)
+        try fm.moveItem(at: card, to: away)
+        mediaPanel.lookAgain()
+        _ = await until { self.mediaPanel.places[id] == .preview }
+        try await testCutExport(id, check)
+        try fm.moveItem(at: away, to: card)
         let end = await currentProject()?.duration.seconds ?? 0
         _ = try await call("clip.add", ["asset": .string(id.raw), "track": .string(track.raw), "start": .number(end), "sourceStart": .number(0), "sourceDuration": .number(1)])
         try fm.moveItem(at: card, to: away)
@@ -175,16 +199,26 @@ extension MainWindowController {
         skim(tile, 0.25)
         let moved = await until { tile.image != nil && tile.image !== first }
         check("Skimming reads a different frame", moved && tile.fraction != nil, "\(tile.picture)")
+        let beforeTyping = revision
+        press(34, "i", [])
+        press(31, "o", [])
+        let typed = await until { b.search.stringValue == "io" }
+        check("I and O over footage stay letters in search", typed && revision == beforeTyping && window?.firstResponder is NSText, b.search.stringValue)
+        b.search.stringValue = query
+        b.changed()
+        window?.contentView?.layoutSubtreeIfNeeded()
+        guard let tile = b.grid.tiles[0] else { return check("the searched file returns", false, query) }
+        press(36, "\r", [])
+        let focused = await until { self.window?.firstResponder === b.grid && b.grid.picked == [id] }
+        check("Return from search picks the first result", focused, b.search.stringValue)
+        skim(tile, 0.25)
         press(34, "i", [])
         _ = await until { tile.item.asset.marks != nil }
         skim(tile, 0.75)
         press(31, "o", [])
         let marked = await until { (tile.item.asset.marks?.end.seconds ?? .infinity) < tile.item.length }
         check("I and O mark the hovered file", marked && (tile.item.asset.marks?.start.seconds ?? 0) > 0, "\(String(describing: tile.item.asset.marks))")
-        check("Marking after a search leaves the field and its text alone", marked && b.search.stringValue == query && window?.firstResponder is NSText, b.search.stringValue)
-        press(36, "\r", [])
-        let focused = await until { self.window?.firstResponder === b.grid && b.grid.picked == [id] }
-        check("Return from search picks the first result", focused, b.search.stringValue)
+        check("Marking a search result keeps the query and grid focus", marked && b.search.stringValue == query && window?.firstResponder === b.grid, b.search.stringValue)
         window?.makeFirstResponder(b.grid)
         skim(tile, 2 / tile.item.length, .option)
         press(34, "i", .option)
@@ -324,6 +358,7 @@ extension MainWindowController {
                 press(code, key, flags)
                 let marked = await until { tile.item.asset.marks != nil }
                 let first = tile.item.asset.marks
+                check("marking in Edit with \(name) leaves the keyboard on the timeline", window?.firstResponder === timeline, "")
                 skim(tile, 0.6, flags)
                 if flags.contains(.option) {
                     timeline.markedRange = nil

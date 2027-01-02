@@ -396,6 +396,8 @@ settings folder, a draft first and the history afterwards.
   beginning to its end, and somebody has used the mouse or keyboard since it came up, the digest of its content is kept in the Keychain
   (`Onlooker`). Any change makes another digest, so it needs another look. Going to another place starts
   the look over. An agent can open the draft with `ui.post`, which is why that alone does not count.
+  Share keeps the review message with the exact draft it describes. Switching drafts or
+  editing one hides the old message immediately, even while a file check is waiting.
 - **One type says whether it is in sight** (`Sight`), and it says no until everything says yes: the app is
   the one in use; the window is out and has the keyboard; Share is on Post, Queue or Sent; nothing is asked over it but the
   question about this very post; the words' area is wholly on a screen; and nothing of the app is in front of it. What
@@ -1258,21 +1260,32 @@ window, or when the person allowed it.
 - Looks are chosen by eye (`LookGallery.swift`): each is a small picture of the
   current frame with that look on it. Pointing at one tries it on the picture
   without an edit; a click applies it.
-- Footage and the Media pane in Edit use the same searchable browser. Only
-  visible rows request pictures and waveforms. One image generator follows
+- Footage and the Media pane in Edit use the same searchable browser. Source
+  files precede layers in recording order and in Edit. Layer pictures and
+  sound come from existing renders or native drawings. Browsing never
+  runs layer code. Only visible rows request pictures and waveforms. One
+  image generator follows
   the pointer until it leaves the file. Each finished frame shows while the
   next one is read. Moving allows a nearby key frame. At rest the exact
   frame replaces it.
 - I and O mark the file under the pointer when moving over its picture
   was the last action, even while holding Option to listen. Another key
   or a click elsewhere returns those keys to the keyboard focus. Moving
-  alone leaves the field editor in place. Return and Down in the search
-  field focus the grid and pick its first result. Return adds the selection
-  only when the grid has focus.
+  alone leaves the field editor in place. Letters in a search field stay
+  there. Return and Down focus the grid and pick its first result. A mark
+  in Footage selects the file unless already selected and focuses the grid.
+  Return and double-click attach to the shot being sought, or add to the
+  cut otherwise. The search survives a visit to Edit, whose library always
+  adds to the cut. On return to Footage a selected file gets the keyboard
+  once the grid is in the window, unless the rail still has it or another
+  control is in use. On a card, Space toggles the highlighted
+  files that can be imported.
 - A file’s optional marks live on its media asset. A library drag carries
   the asset id alongside the URL. The timeline, picture and plan use the
   marked range. Finder drops use whole files. Selection, drag and import
   follow the filtered order. Hidden ticks remain checked for later.
+  Import in Footage adds to the pool only and selects what came in. In
+  Edit, Import and add places the new clips too, as one undo step.
   Moving four points starts a drag. Cancelling brings Footage back.
 - Panels: Clip holds speed, sound (gain, mute, fades),
   fit and crop, slip, replace, the footage's person matte, a HyperFrames
@@ -1338,7 +1351,19 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
 
 ### Starting and finding work
 
-With no project, every place shows Welcome. Recent covers read the last saved
+Welcome has no selected place. Without a project, Plan and Edit start a
+film through the same save panel as the Welcome buttons. Color waits for a
+project. Footage can browse sources and Share has the same posts and accounts,
+with Export available once a film is open. The export form and draft use
+only media in the active cut and require a positive duration. A finished file
+keeps a digest of the cut captured when the export starts. Share compares it
+with the current cut, so undo can make an export current again. EditorCore
+hashes the project as sorted JSON with the system CryptoKit SHA-256, leaving
+out unused media, other versions and notes. A marker counts when a layer
+uses it for timing. This compares saved project inputs, without reading
+external files again.
+
+Recent covers read the last saved
 snapshot and the first available picture on a visible video track. This takes
 no project lock, runs no code from the project and skips footage with a cover
 on it. Check the journal before the snapshot, since compaction writes the
@@ -1383,6 +1408,9 @@ The palette sends text editing shortcuts to its search field.
   of a marked take off the main thread and uses the timeline's `Glide` on
   both axes while dragging. Only a drop changes the project, via `plan.move`.
   The camera groups on the filming list do not change story order.
+- Find footage carries the shot id for the open session. Add at playhead
+  uses the take’s own source range and the current placement mode. The clip
+  and its explicit link to the shot are applied in one command batch.
 - Footage is attached as a *take*: part of a media file. A clip that shows
   mostly a take belongs to its card by itself, so splits, trims, copies and
   other versions need no bookkeeping. A clip attached by hand names its card,

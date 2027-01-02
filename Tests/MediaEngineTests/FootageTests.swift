@@ -267,7 +267,14 @@ import VideoToolbox
         }
         let refused = try await export()
         #expect(refused.state == .failed && refused.error?.contains("A.MOV") == true && !fm.fileExists(atPath: out), "\(refused)")
-        let draft = try await export(["draft": .bool(true)])
+        let original = try await b.project.renderDigest()
+        let start = try await b.call("export.start", ["path": .string(out), "preset": .string("lesson"), "draft": .bool(true)])
+        try await b.call("track.set", ["id": .string(main), "muted": .bool(true)])
+        let draft = try await b.runtime.jobs.wait(start["jobId"]!.stringValue!, timeout: 120)
+        #expect(draft.result?["renderDigest"]?.stringValue == original)
+        #expect(try await b.project.renderDigest() != original)
+        try await b.call("history.undo")
+        #expect(try await b.project.renderDigest() == original)
         #expect(draft.state == .done && draft.result?["warnings"]?.arrayValue?.first?.stringValue?.contains("draft") == true, "\(draft)")
 
         let found = try await b.call("footage.find", ["folders": .array([.string(away.path)])])

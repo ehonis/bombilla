@@ -48,7 +48,7 @@ extension MainWindowController {
         topRow.project.action = #selector(projectPressed)
         topRow.show(project: nil)
 
-        rail.onPick = { [weak self] in _ = self?.go(to: $0) }
+        rail.onPick = { [weak self] in self?.choosePlace($0) }
         rail.foot.agent.press = { [weak self] in if let self { agentPopup.toggle(at: rail.foot.agent, .maxX) } }
         (rail.foot.history.target, rail.foot.history.action) = (self, #selector(historyPressed))
         (rail.foot.settings.target, rail.foot.settings.action) = (NSApp.delegate, #selector(AppDelegate.showSettings(_:)))
@@ -80,7 +80,9 @@ extension MainWindowController {
             toast.widthAnchor.constraint(lessThanOrEqualToConstant: 620),
         ])
         for p in places { p.update() }
-        go(to: memory.place ?? .edit)
+        let saved = memory.place
+        go(to: .edit)
+        memory.place = saved
     }
 
     /// Goes to a place, and to a part of it. Everything the person was at (the
@@ -106,15 +108,19 @@ extension MainWindowController {
             here = name
             next.willShow()
             host.cover(next.view)
-            rail.selected = name
             topRow.show(actions: next.actions)
-            memory.place = name
+            if project != nil { memory.place = name }
             showWelcome()
         }
         if let tab { next.tab = tab }
         if !isThere {
             window?.contentView?.layoutSubtreeIfNeeded()
             next.resized()
+            // The grid can take Return now. Keep the person's place in the list.
+            if name == .footage, window?.firstResponder !== rail, takesCommands() {
+                let grid = footagePlace.card.browser.grid
+                if grid.items.contains(where: { grid.picked.contains($0.id) }) { window?.makeFirstResponder(grid) }
+            }
         }
         pictureChanged()
         return true
@@ -169,6 +175,7 @@ extension MainWindowController {
 
     /// Which files are here was looked up anew: what is said about them outside the list follows.
     func footageChecked() {
+        planPanel.updateTakeAvailability()
         footagePlace.update()
         sharePlace.form.refresh()
     }

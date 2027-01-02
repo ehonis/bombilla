@@ -77,7 +77,7 @@ final class PlanPanel: ControlPanel {
 
     private func buildCards(_ p: Project) {
         guard let i = plan.rows.firstIndex(where: { $0.card.id == open }) else {
-            full(wide("Choose a card to set its framing, camera and length. Drop a picture on it for reference."))
+            full(wide("Add a shot to set its framing, camera and length."))
             return
         }
         let r = plan.rows[i], c = r.card, id = JSONValue.string(c.id.raw)
@@ -117,8 +117,10 @@ final class PlanPanel: ControlPanel {
             }
         }
         section("Takes")
-        for t in c.takes { take(t, card: id, in: p) }
-        if c.takes.isEmpty { full(wide("Drop footage on this card, or attach a take below.")) }
+        for t in c.takes { take(t, shot: c, in: p) }
+        if c.suggested == nil {
+            content.addArrangedSubview(action("card.find", "Find footage…") { [weak self] _ in self?.owner?.footagePlace.link.find(c.id) })
+        }
         attach(to: r, in: p)
         section("Comments")
         buildComments(p, card: c)
@@ -220,7 +222,8 @@ final class PlanPanel: ControlPanel {
                 NSStackView(views: [fixed(label("Length"), 54), seconds, NSView(), must]), text("feel", "Feel", c.feel, lines: 4), text("notes", "Notes", c.notes, lines: 5)]
     }
 
-    private func take(_ t: PlanCard.Take, card: JSONValue, in p: Project) {
+    private func take(_ t: PlanCard.Take, shot: PlanCard, in p: Project) {
+        let card = JSONValue.string(shot.id.raw)
         let a = try? p.asset(t.asset)
         let l = label(a?.name ?? "File missing")
         l.lineBreakMode = .byTruncatingMiddle
@@ -232,6 +235,13 @@ final class PlanPanel: ControlPanel {
             reason.textColor = Theme.agent
             full(reason)
             line.addArrangedSubview(action("take.take.\(t.id)", "Attach") { [weak self] _ in self?.run("plan.accept", ["id": .string(t.id.raw)]) })
+        }
+        if !suggested, shot.suggested == nil, let a, !a.isHyperFrames {
+            let button = action("take.add.\(t.id)", "Add at playhead") { [weak self] _ in
+                Task { await self?.owner?.addTake(t.id, of: shot.id) }
+            }
+            button.isEnabled = owner?.mediaPanel.places[a.id] != .missing
+            line.addArrangedSubview(button)
         }
         line.addArrangedSubview(action(suggested ? "take.drop.\(t.id)" : "take.off.\(t.id)", suggested ? "Dismiss" : "Detach") { [weak self] _ in
             self?.run("plan.detach", ["card": card, "takes": .array([.string(t.id.raw)])])
@@ -256,16 +266,13 @@ final class PlanPanel: ControlPanel {
             if let to { args["to"] = .number(to) }
             self?.run("plan.attach", args)
         }
-        strip.locate = { [weak self] in
-            guard let self, let window else { return }
-            let panel = NSOpenPanel()
-            panel.message = "Locate \(a.name)"
-            Task { [weak self] in
-                guard let self, await Sheets.run(panel, on: window, about: owner) == .OK, let url = panel.url else { return }
-                self.run("media.relink", ["id": .string(a.id.raw), "path": .string(url.path)])
-            }
-        }
+        strip.locate = { [weak self] in self?.owner?.mediaPanel.locate(a) }
         full(strip)
+    }
+
+    func updateTakeAvailability() {
+        guard let owner, let shot = project?.plan.first(where: { $0.id == open }) else { return }
+        for t in shot.takes { controls["take.add.\(t.id)"]?.isEnabled = owner.mediaPanel.places[t.asset] != .missing }
     }
 
     private func attach(to r: PlanComparison.Row, in p: Project) {

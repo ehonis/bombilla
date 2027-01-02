@@ -31,7 +31,10 @@ struct ShareStart: View {
                 Text("Connect YouTube, Instagram or TikTok to choose where your film goes. You’ll review the draft before posting.").quiet()
                 Button("Connect an account…", action: showAccounts).soft(.main)
             } else {
-                if export.hasProject {
+                if export.hasProject && !export.hasCut {
+                    Text("There’s nothing in the cut to export yet.").quiet()
+                    Button("Add a clip in Edit") { export.edit() }.soft()
+                } else if export.hasCut {
                     if let tile = export.tile {
                         Text("\(tile.title) · \(tile.facts) · \(tile.more)").fontWeight(.medium)
                         if export.needsName { Text("Give the film a name in Export settings.").quiet() }
@@ -45,12 +48,13 @@ struct ShareStart: View {
                     }
                     if export.progress != nil { Text("Another export is running.").quiet() }
                 }
-                Button("Choose a video…") { model.choose(newDraft: true) }.soft(export.hasProject ? .plain : .main)
+                Button("Choose a video…") { model.choose(newDraft: true) }.soft(export.hasCut ? .plain : .main)
+                if !model.showsList { Button("Start a draft without a video") { model.new() }.soft(.bare) }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 400, alignment: .leading)
-        .padding(32)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

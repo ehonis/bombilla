@@ -20,13 +20,18 @@ extension PlanStrip {
         }
         if t.drop == nil {
             let takes = plan.rows.first { $0.card.id == d.card }?.card.takes.filter { $0.suggested == nil } ?? []
-            guard let take = takes.first, var asset = try? t.project?.asset(take.asset) else {
+            guard let take = takes.first, let project = t.project, let owner else {
                 if owner?.message?.0 != "Attach footage first" { owner?.show("Attach footage first") }
                 return
             }
-            asset.marks = TimeRange(start: take.from, duration: take.to - take.from)
+            let item: Landing.Item
+            do { item = try owner.takeItem(take, in: project) }
+            catch {
+                if owner.message?.0 != "\(error)" { owner.show("\(error)") }
+                return
+            }
             t.beginDrag()
-            t.drop = Incoming(library: [asset], takes: takes.count)
+            t.drop = Incoming(take: item, card: d.card, count: takes.count)
             t.findFilms()
             t.loadWaveforms()
             t.startTicking()

@@ -27,6 +27,8 @@ final class ExportModel {
     @ObservationIgnored private unowned let owner: MainWindowController
     private(set) var tiles: [Tile] = []
     private(set) var hasProject = false
+    private(set) var hasCut = false
+    private(set) var renderDigest: String?
     private(set) var macs: [String] = []
     /// Originals that are not here, though their previews are.
     private(set) var missing = 0
@@ -57,6 +59,13 @@ final class ExportModel {
         let latest = jobs.compactMap(ShareExport.init).sorted { $0.date > $1.date }
             .filter { paths.insert($0.path).inserted && $0.project == given }
         if recent != latest { recent = latest }
+        refreshDigest()
+    }
+
+    private func refreshDigest() {
+        guard !recent.isEmpty, owner.here == .share else { return }
+        let digest = try? owner.project?.renderDigest()
+        if renderDigest != digest { renderDigest = digest }
     }
 
     func verify(_ path: String) async throws -> String {
@@ -68,7 +77,8 @@ final class ExportModel {
         return try ShareExport.answer(facts)
     }
 
-    func saveFrame() { owner.saveStill() }
+    func saveFrame() { if hasCut { owner.saveStill() } }
+    func edit() { owner.go(to: .edit, tab: "Media") }
     func presets() { (NSApp.delegate as? AppDelegate)?.saveExportPreset(nil) }
     func settings() { (NSApp.delegate as? AppDelegate)?.showSettings(nil) }
 
@@ -86,16 +96,19 @@ final class ExportModel {
     var tile: Tile? { tiles.first { $0.id == preset } }
     var file: URL { folder.appendingPathComponent(name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "/", with: "-")).appendingPathExtension(tile?.container ?? "mp4") }
     var needsName: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    var ready: Bool { hasProject && progress == nil && exportingDraft == nil && tile != nil && !needsName && gone == 0 && (missing == 0 || draft || mac != nil) }
+    var ready: Bool { hasCut && progress == nil && exportingDraft == nil && tile != nil && !needsName && gone == 0 && (missing == 0 || draft || mac != nil) }
 
     /// Presets, Macs and footage as they are now.
     func refresh() {
         let p = owner.project, s = owner.runtime.editor.settings.current
-        hasProject = p != nil
+        if hasProject != (p != nil) { hasProject = p != nil }
+        let cut = (p?.duration ?? .zero) > .zero
+        if cut != hasCut { hasCut = cut }
         if given != p?.id.raw {
             if given != nil { posting?.stopWaiting() }
             (given, name, preset, chosen, draft, recent) = (p?.id.raw, p?.name ?? "", "", false, false, [])
         }
+        refreshDigest()
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
         // Those of the film's own shape first.
         let all = s.exportPresets.map { id, e -> Tile in
@@ -113,11 +126,12 @@ final class ExportModel {
         let there = s.macs.keys.sorted()
         if there != macs { macs = there }
         if let mac, !there.contains(mac) { self.mac = nil }
-        let away = owner.mediaPanel.places.values.filter { $0 == .preview }.count
-        if away != missing { missing = away }
-        let lost = owner.mediaPanel.places.values.filter { $0 == .missing }.count
-        if lost != gone { gone = lost }
-        if away == 0 { draft = false }
+        let availability = (p?.mediaOnTimeline ?? []).compactMap { owner.mediaPanel.places[$0.id] }
+        let previews = availability.filter { $0 == .preview }.count
+        let absent = availability.filter { $0 == .missing }.count
+        if missing != previews { missing = previews }
+        if gone != absent { gone = absent }
+        if missing == 0 && draft { draft = false }
         let only = p?.soloed?.capitalizedFirst
         if only != solo { solo = only }
     }
@@ -307,7 +321,7 @@ struct ExportForm: View {
                 if model.macs.isEmpty { Text("This Mac") }
                 else { ShareChoice("Export on", $model.mac, [nil] + model.macs.map(Optional.some)) { $0 ?? "This Mac" } }
                 Spacer()
-                Button("Save frame…") { model.saveFrame() }.soft(.bare)
+                Button("Save frame…") { model.saveFrame() }.soft(.bare).disabled(!model.hasCut)
             }
             if model.mac != nil { Text("Keep the other Mac awake and connected until the file arrives.").quiet() }
             ShareFootageWarning(model: model)
@@ -343,6 +357,12 @@ struct ExportForm: View {
                 .padding(.horizontal, 14)
                 .frame(minHeight: 52)
                 .background(Color(Theme.raised), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+            } else if !model.hasCut {
+                HStack {
+                    Text("There’s nothing in the cut to export yet.").quiet()
+                    Spacer(minLength: 0)
+                    Button("Add a clip in Edit") { model.edit() }.soft(.main)
+                }
             } else {
                 ShareSoundWarning(model: model)
                 HStack(spacing: 10) {

@@ -173,6 +173,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// With no project there is nothing to cut: a way in instead.
     func showWelcome() {
         (NSApp.delegate as? AppDelegate)?.refreshPlanKeys()
+        rail.show(project: project != nil, selected: project == nil && place.needsProject ? nil : here)
         stage.hasFilm = project != nil
         host.subviews.first?.isHidden = project == nil && place.needsProject
         topRow.offers = project != nil || !place.needsProject
@@ -224,6 +225,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             await runtime.player.follow()
             guard let session = ref?.session else {
                 project = nil
+                if !place.needsProject { go(to: .edit) }
                 window?.representedURL = nil
                 updateUndoState(undo: nil, redo: nil)
                 showPlan(nil)
@@ -264,8 +266,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Marks are places in one version of one film, and so is what is held.
         if prior < 0 || p.version != project?.version { timeline.forgetVersion() }
         let codeMayDiffer = p.media != project?.media || p.versions != project?.versions || !foreignCode.isEmpty
+        let restore = project == nil && !settled && here == .edit ? memory.place : nil
         project = p
         revision = state.revision
+        if let restore { go(to: restore) }
         window?.title = "\(p.name) — Bombilla"
         window?.representedURL = session.url
         // The icon beside the title is the title bar's; ours has none.
@@ -584,6 +588,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a key binding: fills in the playhead and the selection first.
     func runBinding(tool: String, args: JSONValue?) {
+        if startFromWelcome(tool, args) { return }
         showWhatIsCut(tool, args)
         if timelineBinding(tool, args) { return }
         let filled = filled(tool, args)
@@ -647,7 +652,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func handleKey(_ key: String) -> Bool {
         if here == .edit, timeline.takeOverwriteKey(key) { return true }
-        guard let b = binding(key), keyCounts(b.tool) else { return false }
+        guard let b = binding(key), keyCounts(b.tool), b.tool != "ui.place" || placeAvailable(b.args) else { return false }
         // Escape: the selection first, then the marks, where they can be seen.
         if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty { timeline.markedRange = nil }
         runBinding(tool: b.tool, args: b.args)

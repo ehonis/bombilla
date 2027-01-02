@@ -168,10 +168,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.movie, .audio, .video, .image]
-        panel.message = "Files are used where they are, never copied. Footage goes to the end of the main track; pictures and sound go on a free track at the playhead. You can also drop files on the timeline or the picture."
+        let poolOnly = window.here == .footage
+        panel.message = poolOnly ? "Add files to This project. The originals stay where they are." :
+            "Files are used where they are, never copied. Footage goes to the end of the main track; pictures and sound go on a free track at the playhead. You can also drop files on the timeline or the picture."
         Task {
             guard await Sheets.run(panel, on: window.window, about: window) == .OK else { return }
-            await window.importAndAppend(panel.urls)
+            if poolOnly { await window.importToPool(panel.urls) }
+            else { await window.importAndAppend(panel.urls) }
         }
     }
 
@@ -197,10 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard await window.callTool("mac.set", .object(args)) != nil else { return }
                 if let old, old != new { await window.runTool("mac.remove", .object(["name": .string(old)])) }
                 window.footagePlace.card.reload()
-                window.show("asking \(new)…")
-                if let r = await window.callTool("mac.check", .object(["name": .string(new)])) {
-                    window.show("\(new) answers: Bombilla \(r["version"]?.stringValue ?? ""), \(Int(r["freeGB"]?.doubleValue ?? 0)) GB free")
-                }
+                await window.checkMac(new)
             }
         }
     }

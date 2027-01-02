@@ -23,7 +23,9 @@ final class PostModel {
     @ObservationIgnored weak var question: NSWindow?
     @ObservationIgnored let onlooker: Onlooker
     /// Whether an agent could post the open draft now, where agents may.
-    private(set) var forAgents: String?
+    var forAgents: String? { message?.post == draft ? message?.text : nil }
+    // The file check may still be waiting when another draft comes into view.
+    private var message: (post: Post, text: String)?
     /// Shows Share › Export.
     @ObservationIgnored var goToExport: () -> Void = {}
     /// The draft that gets the film that is exported next.
@@ -106,7 +108,7 @@ final class PostModel {
         while !Task.isCancelled {
             if book.stamp != stamp { reload(); accounts.reload() }
             if showsQueue { await readQueue() }
-            look()
+            await look()
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
     }
@@ -125,7 +127,7 @@ final class PostModel {
     }
 
     /// What is in full before the person: the sheet, or the open draft as it is on disk.
-    private func look() {
+    private func look() async {
         let there = confirming?.posts ?? draft.flatMap { $0 == saved ? [$0] : nil } ?? []
         let any = CGEventType(rawValue: ~0)!, sight = self.sight(), page = confirming?.id ?? draft?.id ?? ""
         // Sample the marked content and its clip together with the outer window.
@@ -139,13 +141,27 @@ final class PostModel {
         lastInSight = inSight
         let whole = read.isSuperset(of: [Edge(page: page, end: false), Edge(page: page, end: true)])
         onlooker.look(at: there.filter(accounts.letsAgents), inFront: front, inFull: whole, changed: changed, input: Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)))
-        let say: String? = draft.flatMap { d in
-            guard accounts.letsAgents(d), !d.parts.contains(where: posts.sent) else { return nil }
-            if d == saved, onlooker.has(d) { return "Reviewed. An agent may post this when you ask." }
-            if sight.hindrance == .offScreen, !accounts.letsUnseen(d) { return "Move the whole window onto the screen to let your agent post this on request." }
-            return whole || accounts.letsUnseen(d) ? nil : "Read to the end to let your agent post this on request."
+        var say: String?
+        if let d = draft, accounts.letsAgents(d), !d.parts.contains(where: posts.sent) {
+            if d == saved, onlooker.has(d) {
+                say = try? await MediaReads.files.run {
+                    for part in d.parts where !part.file.isEmpty {
+                        guard let mark = try? VideoFile.mark(URL(fileURLWithPath: part.file)) else {
+                            return "Video unavailable. Reconnect its drive and reopen the draft."
+                        }
+                        if mark != part.fingerprint { return "Reopen this draft to review the current video." }
+                    }
+                    return "Reviewed. An agent may post this when you ask."
+                }
+                guard d == draft, !Task.isCancelled else { return }
+            } else if !accounts.letsUnseen(d) {
+                if sight.hindrance == .offScreen { say = "Move the whole window onto the screen to let your agent post this on request." }
+                else if !whole { say = "Read to the end to let your agent post this on request." }
+            }
         }
-        if say != forAgents { forAgents = say }
+        if let d = draft, let say {
+            if say != forAgents { message = (d, say) }
+        } else if message != nil { message = nil }
     }
 
     /// The posts went out of sight. What the person looks at next starts from the beginning.
@@ -263,7 +279,8 @@ final class PostModel {
                 include(f)
             } catch {
                 guard draft?.id == id else { return }
-                problem = ShareProblem("Can’t read the video. Choose another file or reconnect its drive.", error)
+                let remedy = choose ? "Choose another file or reconnect its drive." : "Reconnect its drive and reopen the draft."
+                problem = ShareProblem("Can’t read the video. \(remedy)", error)
             }
         }
         if draft?.id == id {
@@ -677,14 +694,17 @@ struct PostView: View {
 
     var body: some View {
         HStack(spacing: Theme.gap) {
-            if model.page == .post || (model.page == .sent && model.posts.contains { !$0.isDraft }) { PostList(model: model).frame(width: 240) }
+            if model.showsList { PostList(model: model).frame(width: 240) }
             Group {
                 if let draft = model.draft { DraftView(id: draft.id, model: model, showAccounts: showAccounts, export: export).id(draft.id) }
                 else if model.showsQueue { QueueView(model: model) }
                 else if let p = model.sent { SentView(model: model, post: p).id(p.id) }
                 else if model.page == .sent {
-                    Text("Nothing sent yet. Posted videos and upload progress will appear here.").quiet()
-                        .padding(.horizontal, 24).padding(.top, 14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Posted videos and upload progress will appear here.").quiet()
+                        Button("Start a draft") { model.turn(to: .post) }.soft(.main)
+                    }
+                    .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
                     ShareStart(model: model, export: export, showAccounts: showAccounts)
                 }
@@ -857,7 +877,8 @@ private struct DraftView: View {
                     Button("Stop") { export.stop() }.soft()
                 } else {
                     Button(model.files.isEmpty ? "Choose a video…" : "Add another version…") { model.choose() }.soft(model.files.isEmpty ? .main : .plain)
-                    if export.hasProject, model.draft?.isQueued == false { Button("Export this film…") { model.exportFirst() }.soft().disabled(export.progress != nil || export.exportingDraft != nil) }
+                    if export.hasProject, !export.hasCut, model.draft?.isQueued == false { Button("Add a clip in Edit") { export.edit() }.soft() }
+                    if export.hasCut, model.draft?.isQueued == false { Button("Export this film…") { model.exportFirst() }.soft().disabled(export.progress != nil || export.exportingDraft != nil) }
                 }
             }
         }
@@ -998,7 +1019,7 @@ private struct ConfirmView: View {
                 ForEach(sight.rows, id: \.part.id) { row in
                     HStack(spacing: 8) {
                         Text(row.file.kind(row.part.platform)).fontWeight(.medium).fixedSize()
-                        Text(row.account).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(row.account).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                         Text(row.part.audience).foregroundStyle(row.part.audienceColor).fixedSize()
                     }
                     .lineLimit(1)
@@ -1196,7 +1217,7 @@ extension Part.State {
     }
 }
 
-private extension Post {
+extension Post {
     /// The state that most needs a look.
     var worst: Part.State? {
         isDraft ? nil : [Part.State.failed, .unsure, .stopped, .sending, .processing, .waiting, .posted].first { s in parts.contains { $0.state == s } }

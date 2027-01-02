@@ -45,9 +45,13 @@ final class PlanStart: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func draw(_ dirty: NSRect) {
+    var cardRect: NSRect {
         let h = min(bounds.height * 0.72, 292, (bounds.width / 2 - 48) / max(shape, 0.01))
-        let r = NSRect(x: bounds.midX - 20 - h * shape, y: bounds.midY + 24 - h / 2, width: h * shape, height: h)
+        return NSRect(x: bounds.midX - 20 - h * shape, y: bounds.midY + 24 - h / 2, width: h * shape, height: h)
+    }
+
+    override func draw(_ dirty: NSRect) {
+        let r = cardRect
         let path = NSBezierPath(roundedRect: r, xRadius: Theme.cardRadius, yRadius: Theme.cardRadius)
         path.setLineDash([5, 4], count: 2, phase: 0)
         Theme.faint.setStroke()
@@ -55,7 +59,7 @@ final class PlanStart: NSView {
         if let icon = Theme.symbol("plus", 24, Theme.quiet) { icon.draw(at: NSPoint(x: r.midX - icon.size.width / 2, y: r.midY - icon.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1) }
     }
 
-    override func mouseDown(with e: NSEvent) { if convert(e.locationInWindow, from: nil).x < bounds.midX { add() } }
+    override func mouseDown(with e: NSEvent) { if cardRect.contains(convert(e.locationInWindow, from: nil)) { add() } }
     @objc private func add() { owner?.planPlace.addCard() }
 
     @objc private func copyPrompt() {

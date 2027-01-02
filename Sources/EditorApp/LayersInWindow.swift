@@ -9,6 +9,11 @@ extension MainWindowController {
     /// Follows the state of every layer's render, for the timeline, the Clip panel and the code windows.
     func followLayers() async {
         for await s in await runtime.media.layers.changes() {
+            for grid in [mediaPanel.browser.grid, mediaPanel.full?.grid].compactMap({ $0 }) {
+                for tile in grid.tiles.values where s[tile.item.id] == .ready && layerStates[tile.item.id] != .ready {
+                    tile.showLayer()
+                }
+            }
             layerStates = s
             timeline.layerStates = s
             clipPanel.showState()

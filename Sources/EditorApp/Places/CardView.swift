@@ -30,12 +30,15 @@ final class CardView: NSView {
     weak var mainWindow: MainWindowController?
     weak var heading: PageHeading?
     var projectSummary = ""
+    var onSelection: (() -> Void)?
     let browser = FootageBrowser()
     let side = NSScrollView(), sources = FootageSourceStack()
     private let state = FootageState()
     let importButton = SoftButton(title: "Import", target: nil, action: nil)
     let withPreviews = Toggle(checkboxWithTitle: "Keep previews to edit offline", target: nil, action: nil)
-    private let note = NSTextField(labelWithString: "")
+    let note = NSTextField(labelWithString: "")
+    let showAdded = SoftButton(title: "Show in This project", target: nil, action: nil)
+    private var imported: [EntityID] = []
     private let outcome = NSTextField(wrappingLabelWithString: "")
     private let select = SoftButton(title: "Select new", target: nil, action: nil)
     private let none = SoftButton(title: "Deselect", target: nil, action: nil)
@@ -63,7 +66,8 @@ final class CardView: NSView {
         browser.grid.pool = owner.mediaPanel
         browser.grid.toggle = { [weak self] item, on in self?.tick(item, on) }
         browser.onFilter = { [weak self] in self?.refresh() }
-        for v in [side, browser, state, note, outcome, importButton, withPreviews, select, none, add] as [NSView] { addSubview(v) }
+        browser.grid.onSelection = { [weak self] in self?.showSelection() }
+        for v in [side, browser, state, note, outcome, importButton, withPreviews, select, none, add, showAdded] as [NSView] { addSubview(v) }
         side.drawsBackground = false
         side.hasVerticalScroller = true
         sources.orientation = .vertical
@@ -78,6 +82,7 @@ final class CardView: NSView {
         (select.target, select.action) = (self, #selector(tickAll))
         (none.target, none.action) = (self, #selector(tickNone))
         (add.target, add.action) = (owner.mediaPanel, #selector(MediaPoolPanel.importFiles))
+        (showAdded.target, showAdded.action) = (self, #selector(revealImport))
         withPreviews.state = .on
         outcome.font = Theme.body
         outcome.textColor = Theme.text
@@ -109,7 +114,9 @@ final class CardView: NSView {
         button(none, select.frame.maxX + 6)
         button(importButton, end - importButton.intrinsicContentSize.width)
         button(withPreviews, none.frame.maxX + 16)
-        note.frame = NSRect(x: x, y: projectShown ? y + 5 : y - 25, width: max(0, (projectShown ? add.frame.minX - 10 : end) - x), height: 20)
+        showAdded.frame = NSRect(origin: NSPoint(x: end - showAdded.intrinsicContentSize.width, y: y - 30), size: showAdded.intrinsicContentSize)
+        let right = showAdded.isHidden ? end : showAdded.frame.minX - 8
+        note.frame = NSRect(x: x, y: projectShown ? y + 5 : y - 25, width: max(0, (projectShown ? add.frame.minX - 10 : right) - x), height: 20)
     }
 
     func projectChanged() {
@@ -130,7 +137,6 @@ final class CardView: NSView {
                 browser.isHidden = false
                 browser.show(owner.mediaPanel.items, reset: changed)
                 browser.grid.picked = owner.mediaPanel.browser.grid.picked
-                note.stringValue = "Skim to preview · I and O mark a range · Return adds it at the playhead"
                 refresh()
             }
         } else if !busy, let place, !rows.isEmpty {
@@ -297,11 +303,37 @@ final class CardView: NSView {
         ByteCountFormatter.string(fromByteCount: Int64(mb * 1e6), countStyle: .file)
     }
 
+    private func showSelection() {
+        onSelection?()
+        guard projectShown else { return }
+        let files = browser.grid.selection
+        note.lineBreakMode = .byTruncatingMiddle
+        guard !files.isEmpty else {
+            note.stringValue = "Skim to preview · I and O mark a range"
+            note.toolTip = note.stringValue
+            return
+        }
+        let attach = mainWindow?.footagePlace.link.number.map { "Return attaches to shot \($0)" }
+        if files.count == 1, let file = files.first {
+            let duration = file.marks?.duration ?? (file.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : file.info.duration)
+            let length = (duration.seconds * 100).rounded() / 100
+            let action = attach.map { $0 + " · " } ?? "Return adds "
+            let mark = file.kind == .file && mainWindow?.mediaPanel.places[file.id] != .missing ? " · I and O mark a range" : ""
+            note.stringValue = "\(action)\(file.name) · \(length.formatted()) s" + mark
+        } else {
+            let action = attach.map { "\($0) · \(files.count) selected" } ?? "Return adds \(files.count) selected at the playhead"
+            note.stringValue = action
+        }
+        note.toolTip = note.stringValue
+    }
+
     private func refresh() {
+        showSelection()
         let from = !projectShown && state.isHidden
         for v in [select, none, withPreviews, importButton] as [NSView] { v.isHidden = !from }
         add.isHidden = !projectShown || !state.isHidden
         note.isHidden = !state.isHidden
+        showAdded.isHidden = !from || busy || imported.isEmpty || outcome.stringValue.isEmpty
         outcome.isHidden = !from || outcome.stringValue.isEmpty
         select.isEnabled = !busy
         none.isEnabled = !busy
@@ -315,12 +347,21 @@ final class CardView: NSView {
         importButton.title = busy ? "Stop" : noProject ? "New project…" : chosen.isEmpty ? "Import" : "Import \(chosen.count) · \(Self.size(mb))"
         importButton.isEnabled = busy ? job != nil : noProject || !chosen.isEmpty
         if from, !busy {
+            note.lineBreakMode = .byTruncatingTail
             let bad = browser.grid.items.filter { $0.source?.problem != nil }.count
-            let count = available.isEmpty ? "No new files shown" : "\(chosen.count) of \(available.count) selected"
-            note.stringValue = count + (hidden > 0 ? " · \(hidden) selected but hidden, excluded from import" : "")
+            let count = available.isEmpty ? "No new files shown" : "\(chosen.count) checked for import"
+            note.stringValue = count + (hidden > 0 ? " · \(hidden) hidden, excluded from import" : "")
                 + (bad > 0 ? " · \(bad) unreadable" : "")
+                + (available.isEmpty ? "" : " · Space toggles highlighted files")
+            note.toolTip = note.stringValue
         }
         needsLayout = true
+    }
+
+    @objc private func revealImport() {
+        showProject()
+        mainWindow?.mediaPanel.select(imported)
+        browser.grid.revealPicked()
     }
 
     @objc func importTicked() {
@@ -364,7 +405,11 @@ final class CardView: NSView {
             _ = await mainWindow.until(2) { ids.allSatisfy { id in mainWindow.mediaPanel.rows.contains { $0.id == id } } }
             guard mainWindow.openSession === session else { return }
             ticked.subtract(added.map(\.path))
-            if !ids.isEmpty { mainWindow.mediaPanel.select(ids) }
+            imported = ids
+            if !ids.isEmpty {
+                mainWindow.mediaPanel.browser.showAll()
+                mainWindow.mediaPanel.select(ids)
+            }
             let package = session.url
             let bare = previews ? (try? await MediaReads.files.run {
                 added.filter { Previews.made($0, package: package) == nil }.count

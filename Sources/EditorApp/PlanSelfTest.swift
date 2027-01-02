@@ -14,6 +14,7 @@ extension MainWindowController {
             c.sendAction(c.action, to: c.target)
         }
         go(to: .plan, tab: "Board")
+        try await testFirstShot(check)
         let presets = planPlace.start.presets
         if let template = runtime.editor.settings.current.planTemplates.first, !template.shots.isEmpty, !template.name.isEmpty {
             presets.selectItem(at: 1)
@@ -77,6 +78,7 @@ extension MainWindowController {
         let failed = await planPanel.writeChecklist(to: list.appendingPathComponent("list.txt")) { messages.append($0) }
         check("A failed save suggests a writable folder", !failed && messages.last?.contains("folder you can write to") == true, "\(messages)")
 
+        try await testShotFootage(door.id, check)
         try await testBoard(door.id, check)
         planPanel.show(card: door.id)
         timeline.select([first.id])

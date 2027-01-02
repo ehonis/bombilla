@@ -10,6 +10,7 @@ final class PlanBoard: NSView, TakesKeys {
     var rows: [PlanComparison.Row] = []
     var shape: CGFloat = 1
     var spoken: [PlanElement.Key: PlanElement] = [:]
+    var toShootOnly = false
     var day = false {
         didSet {
             if day != oldValue {
@@ -126,7 +127,7 @@ final class PlanBoard: NSView, TakesKeys {
         var end: CGFloat = 16
         if day {
             var cameras: [String] = [], shots: [String: [Int]] = [:]
-            for i in rows.indices where rows[i].state != .suggested {
+            for i in rows.indices where rows[i].state != .suggested && (!toShootOnly || rows[i].toShoot) {
                 let camera = rows[i].card.camera.trimmingCharacters(in: .whitespacesAndNewlines)
                 if shots[camera] == nil { cameras.append(camera) }
                 shots[camera, default: []].append(i)

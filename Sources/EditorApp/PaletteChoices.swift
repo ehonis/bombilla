@@ -57,7 +57,7 @@ extension MainWindowController {
         let paste = copiedClips.isEmpty ? "Copy a clip first" : nil
 
         func reason(_ tool: String, _ args: JSONValue?) -> String? {
-            if tool == "ui.place", args?["library"] == nil && args?["inspector"] == nil { return nil }
+            if tool == "ui.place", args?["library"] == nil && args?["inspector"] == nil { return placeAvailable(args) ? nil : needProject }
             if let needProject { return needProject }
             if !keyCounts(tool) {
                 return tool == "ui.addCard" || tool == "ui.moveCard" ? "Go to Plan first" : "Go to Edit first"
@@ -152,7 +152,7 @@ extension MainWindowController {
         }
         for place in places {
             for tab in place.tabs {
-                command(.init(tab, place.name.title, why: needProject) { [weak self] in self?.go(to: place.name, tab: tab) })
+                command(.init(tab, place.name.title, why: place.needsProject ? needProject : nil) { [weak self] in self?.go(to: place.name, tab: tab) })
             }
         }
         for path in runtime.editor.settings.current.recentProjects where FileManager.default.fileExists(atPath: path) {

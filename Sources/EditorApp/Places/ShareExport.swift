@@ -4,11 +4,15 @@ import SwiftUI
 
 struct ShareExport: Identifiable, Equatable {
     let id: String, path: String, date: Date, project: String
+    let renderDigest: String?
+
+    func outdated(at current: String?) -> Bool { renderDigest.map { $0 != current } ?? false }
 
     init?(_ job: JobCenter.Info) {
         guard job.kind == "export", job.state == .done, let file = job.result?["path"]?.stringValue,
               let project = job.result?["projectId"]?.stringValue else { return nil }
         self.project = project
+        renderDigest = job.result?["renderDigest"]?.stringValue
         (id, path, date) = (job.id, file, job.finished ?? job.started)
     }
 
@@ -71,6 +75,12 @@ struct ShareExportRow: View {
                 Spacer()
                 Text(export.date.formatted(date: .omitted, time: .shortened)).quiet(11)
             }
+            if export.outdated(at: model.renderDigest) {
+                ViewThatFits(in: .horizontal) {
+                    HStack { warning }
+                    VStack(alignment: .leading, spacing: 6) { warning }
+                }
+            }
             HStack(spacing: 6) {
                 Button("Reveal") { model.reveal(export.path) }.soft()
                 Button(checking ? "Checking…" : "Verify") { verify() }.soft().disabled(checking)
@@ -82,6 +92,12 @@ struct ShareExportRow: View {
             if let answer { Text(answer).quiet().fixedSize(horizontal: false, vertical: true) }
         }
         .padding(10).background(Color(Theme.raised), in: .rect(cornerRadius: Theme.paneRadius))
+    }
+
+    @ViewBuilder private var warning: some View {
+        Text("Project changed since export").fontWeight(.medium).fixedSize()
+        Button("Export again") { model.start() }.soft().disabled(!model.ready)
+            .help("Export the current cut using the settings above")
     }
 
     private func verify() {

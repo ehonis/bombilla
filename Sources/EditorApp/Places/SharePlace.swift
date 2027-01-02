@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 final class SharePlace: Place {
     let name = PlaceName.share
+    let needsProject = false
     let view = NSView()
     let form: ExportModel
     static let labels = ["Export", "Post", "Queue", "Sent", "Accounts"]
@@ -29,7 +30,7 @@ final class SharePlace: Place {
             h.sizingOptions = []
             return h
         }
-        current = owner.memory.tabs["share"].flatMap { Self.labels.contains($0) ? $0 : nil } ?? "Export"
+        current = Self.savedTab(owner)
 
         let side = Pane()
         side.fill(host(ExportForm(model: form)))
@@ -52,13 +53,18 @@ final class SharePlace: Place {
         arrange()
     }
 
-    var tabs: [String] { Self.labels }
+    var tabs: [String] { owner.project == nil ? Array(Self.labels.dropFirst()) : Self.labels }
+    private static func savedTab(_ owner: MainWindowController) -> String {
+        owner.memory.tabs["share"].flatMap { labels.contains($0) ? $0 : nil } ?? "Export"
+    }
+
     private var current: String
+    private var restoreAfterWelcome = false
     var tab: String {
         get { current }
         set {
             // A question about a post is open: what it is about stays behind it.
-            guard Self.labels.contains(newValue), newValue != current, owner.window?.attachedSheet == nil else { return heading!.select(current) }
+            guard tabs.contains(newValue), newValue != current, owner.window?.attachedSheet == nil else { return heading!.select(current) }
             // Neither does a draft that cannot be saved go out of sight.
             guard mayLeave() || PostModel.Page(rawValue: newValue) == .post else { return heading!.select(current) }
             let last = current
@@ -89,6 +95,8 @@ final class SharePlace: Place {
         owner.mediaPanel.lookAgain()
         form.refresh()
         app.accounts.reload()
+        if owner.project == nil { restoreAfterWelcome = true }
+        if !tabs.contains(current) { current = "Post" }
         turnPage()
         arrange()
         if current == "Accounts" { app.accounts.check() }
@@ -125,8 +133,8 @@ final class SharePlace: Place {
     }
 
     private func arrange() {
-        heading!.select(current)
-        owner.memory.tabs["share"] = current
+        showTabs()
+        if owner.project != nil { owner.memory.tabs["share"] = current }
         let v = current == "Export" ? columns : current == "Accounts" ? accounts : posts
         if v.superview !== room {
             room.subviews.forEach { $0.removeFromSuperview() }
@@ -140,14 +148,32 @@ final class SharePlace: Place {
         count()
     }
 
+    private func showTabs() {
+        if let control = heading?.tabs, control.segmentCount != tabs.count {
+            control.segmentCount = tabs.count
+            for (i, label) in tabs.enumerated() { control.setLabel(label, forSegment: i) }
+            control.invalidateIntrinsicContentSize()
+        }
+        heading?.select(current)
+    }
+
     func update() {
         form.refresh()
+        if restoreAfterWelcome, owner.project != nil {
+            restoreAfterWelcome = false
+            let saved = Self.savedTab(owner)
+            if view.window == nil { current = saved }
+            else {
+                let writing = app.posting.draft != nil && (owner.window as? EditorWindow)?.typing == true
+                if current != "Post" || (!writing && app.posting.draft?.isQueued != true) { tab = saved }
+            }
+        }
+        if view.window != nil { showTabs() }
         count()
     }
 
     /// The line under the heading; also called every second, as posts go out by themselves.
     func count() {
-        let posts = app.posting.poster.book.all(), queued = posts.filter(\.isQueued).count, drafts = posts.filter { $0.isDraft && !$0.isQueued }.count, sent = posts.filter { !$0.isDraft }.count
         func n(_ k: Int, _ one: String, _ many: String) -> String { "\(k) \(k == 1 ? one : many)" }
         switch current {
         case "Export":
@@ -157,8 +183,7 @@ final class SharePlace: Place {
             let k = app.accounts.list.count
             heading!.numbers = k == 0 ? "No account connected" : n(k, "account", "accounts")
         default:
-            let parts = [drafts > 0 ? n(drafts, "draft", "drafts") : "", queued > 0 ? "\(queued) in the queue" : "", sent > 0 ? "\(sent) sent" : ""].filter { !$0.isEmpty }
-            heading!.numbers = parts.isEmpty ? "Nothing posted yet" : parts.joined(separator: " · ")
+            heading!.numbers = Self.summary(app.posting.poster.book.all())
         }
     }
 }

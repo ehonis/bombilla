@@ -170,6 +170,8 @@ extension MainWindowController {
         await look()
         check("a message covers no word of a post, and a draft in full view counts", seen(older) && !toast.text.isEmpty, "\(sharePlace.sight())")
 
+        try await testPostWords(posting, newer, check)
+
         // A window made larger by a tool: what fits now was not read because of it.
         resize(width: 1000, height: 660)
         let long = try await draft("A longer one", lines: 9)

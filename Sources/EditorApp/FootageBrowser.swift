@@ -132,15 +132,16 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
         let order = FootageItem.Order.allCases[max(0, sort.indexOfSelectedItem)]
         let f = filter
         var list = files.filter { f.includes($0) && (query.isEmpty || $0.name.localizedStandardContains(query)) }
-        if !grid.compact { list.sort(by: order.before) }
+        if grid.compact { list.sort { $0.asset.layer == nil && $1.asset.layer != nil } }
+        else { list.sort(by: order.before) }
         let empty = list.isEmpty
         state.isHidden = !empty
         scroll.isHidden = empty
         grid.display(list, reset: reset)
-        if isSource { onFilter?() }
+        onFilter?()
         if empty {
             if files.isEmpty {
-                state.show("film", "No footage yet", "Import files or choose a camera card.", "Import files…") { [weak self] in self?.grid.pool?.importFiles() }
+                state.show("film", "No footage yet", "Import files or choose a camera card.", grid.compact ? "Import and add…" : "Import files…") { [weak self] in self?.grid.pool?.importFiles() }
             } else {
                 state.show("magnifyingglass", "Nothing found", "Try another name or show all files.", "Show all") { [weak self] in self?.showAll() }
             }
