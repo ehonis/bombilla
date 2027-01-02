@@ -93,8 +93,9 @@ final class ExportModel {
         if recent != next { recent = next }
     }
 
-    /// The newest finished file that still shows the cut as it is.
-    var current: ShareExport? { recent.first { !$0.gone && !$0.changed } }
+    /// The newest finished file that shows the cut as it is. One made from another version is no
+    /// older for that, but it is another film.
+    var current: ShareExport? { recent.first { !$0.gone && $0.record.digest == renderDigest } }
 
     func verify(_ path: String) async throws -> String {
         guard let project = given, recent.contains(where: { $0.path == path && $0.record.project == project }) else {
@@ -338,7 +339,9 @@ final class ExportModel {
         // Another post may be sending it, or is about to: that one keeps its file.
         if posting?.isNeeded(old, besides: holder) == true { to = Self.free(to) }
         var format: [String: JSONValue] = [:]
-        if let was = r.format, was != owner.runtime.editor.settings.current.exportPresets[preset] { format = Self.fields(was) }
+        if let was = r.format, let now = owner.runtime.editor.settings.current.exportPresets[preset], was != now, let film = owner.project?.settings {
+            format = Self.fields(was.filled(where: now, for: film))
+        }
         let elsewhere = r.on.flatMap { owner.runtime.editor.settings.current.macs[$0] == nil ? nil : $0 }
         Task {
             _ = await Sheets.closed(window)

@@ -223,7 +223,7 @@ public enum ExportEngine {
             AVVideoWidthKey: s.width, AVVideoHeightKey: s.height,
             AVVideoColorPropertiesKey: color(s.dynamicRange),
         ]
-        let bitrate = Int((preset.videoBitrateMbps ?? 20) * 1_000_000)
+        let bitrate = Int((preset.videoBitrateMbps ?? ExportPreset.usualMbps) * 1_000_000)
         switch preset.videoCodec {
         case .hevc:
             out[AVVideoCodecKey] = AVVideoCodecType.hevc

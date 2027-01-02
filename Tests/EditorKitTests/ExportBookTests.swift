@@ -76,6 +76,19 @@ import Testing
         #expect(book.outdated(u.path, open: p) != nil && book.record(of: u.path)?.isShown(in: p) == true)
     }
 
+    @Test func aFormatThatLeftThingsOpenComesBackOverAPresetThatFilledThem() {
+        let film = ProjectSettings(width: 320, height: 180, frameRate: .fps30, dynamicRange: .hlg)
+        let was = ExportPreset(videoCodec: .hevc)
+        let now = ExportPreset(width: 1920, height: 1080, frameRate: .fps60, dynamicRange: .sdr, videoCodec: .hevc, videoBitrateMbps: 5)
+        let again = was.filled(where: now, for: film)
+        #expect(again.settings(for: film) == film && again.videoBitrateMbps == ExportPreset.usualMbps)
+        #expect(again.width == 320 && again.height == 180 && again.frameRate == .fps30 && again.dynamicRange == .hlg)
+        // Where the preset leaves it open too, nothing is fixed.
+        #expect(was.filled(where: was, for: film) == was)
+        // What was said stays.
+        #expect(now.filled(where: was, for: film) == now)
+    }
+
     @Test func aClosedProjectIsReadFromItsFolder() async throws {
         struct NoProbe: MediaProber { func probe(_ url: URL) async throws -> MediaInfo { MediaInfo(duration: .zero, video: nil, audio: nil) } }
         let dir = tempDir()

@@ -52,6 +52,13 @@ extension MainWindowController {
         let kept = ExportBook(directory: runtime.editor.settings.directory).recent(of: project?.id.raw ?? "")
         check("recent exports are in the settings folder for the next session", kept.first?.path == file.path, "\(kept.count)")
 
+        // Another version with a cut of its own: that film was not exported yet.
+        await perform([AddVersion(), SetTrack(id: track.id, muted: !track.muted)], in: openSession)
+        let other = await until { form.current?.path != file.path && form.recent.first?.changed == false }
+        _ = try await call("history.undo", [:])
+        let back = await until { form.current?.path == file.path }
+        check("the film to send to a phone is the one of the open version", other && back, "\(other) \(back)")
+
         // The file in the hand.
         func grip() -> FileGrip? { sharePlace.view.allSubviews.compactMap { $0 as? FileGrip }.first { $0.file.path == file.path } }
         _ = await until { grip() != nil }
