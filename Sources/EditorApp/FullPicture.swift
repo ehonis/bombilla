@@ -22,7 +22,7 @@ extension MainWindowController {
 @MainActor
 final class FullPicture: NSWindow {
     private weak var owner: MainWindowController?
-    private let film = PlayerView()
+    let film = PlayerView()
     private let controls = NSStackView()
     var controlsHidden: Bool { controls.isHidden }
     private let play = PlayButton()
@@ -44,7 +44,7 @@ final class FullPicture: NSWindow {
         film.canvas = owner.playerView.canvas
         film.overlay.isHidden = true
         film.unregisterDraggedTypes()
-        film.player = owner.runtime.player.player
+        film.player = owner.runtime.player
         contentView = film
         play.isBordered = false
         play.target = self
