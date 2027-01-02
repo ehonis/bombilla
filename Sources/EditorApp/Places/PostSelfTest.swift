@@ -1,6 +1,7 @@
 import AppKit
 import EditorCore
 import EditorKit
+import MediaEngine
 import Posting
 
 /// The self-test's part on what counts as a look at a post, in the real window
@@ -200,6 +201,12 @@ extension MainWindowController {
         check("a private video names its audience", privateVideo.shortAudience == "Only you", privateVideo.shortAudience)
 
         let path = "/Workspace/New Folder/Spacewalk.mov"
+        let cacheFull = ShareProblem.export(ExportEngine.cacheFull.message)
+        let remoteFull = ShareProblem.export("Remote: " + ExportEngine.cacheFull.message)
+        check("a full export cache needs space on the Mac doing the work",
+              cacheFull.remedy == "Not enough space to prepare the film. Free up space on this Mac."
+                  && remoteFull.remedy == "Not enough space to prepare the film. Free up space on the other Mac.",
+              "\(cacheFull) \(remoteFull)")
         let missing = ShareProblem.export("the originals of \(path) are not on this Mac")
         let color = ShareProblem.export("Color space Rec.2020 is unsupported")
         let remote = ShareProblem.export("cannot reach the other Mac: not connected")

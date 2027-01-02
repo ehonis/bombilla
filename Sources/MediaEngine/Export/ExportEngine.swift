@@ -172,8 +172,12 @@ public enum ExportEngine {
                 }
             }
             for _ in 0..<min(parallel, missing.count) { launch() }
-            while try await group.next() != nil {
-                if next < missing.count { launch() }
+            do {
+                while try await group.next() != nil {
+                    if next < missing.count { launch() }
+                }
+            } catch {
+                throw await segmentFailure(error, cancelling: &group)
             }
         }
         let renderSeconds = Date().timeIntervalSince(renderStart)
@@ -269,7 +273,6 @@ public enum ExportEngine {
         let starts: [Time?] = [nil, Time.max(.zero, s.start + offset - Time(seconds: 4)), .zero]
         for (i, from) in starts.enumerated() {
             do {
-                if i > 0 { try? FileManager.default.removeItem(at: url) }
                 return try await renderSegment(built, s, offset: offset, settings: settings, to: url, readFrom: from,
                                                stallLimit: i == 0 ? firstLimit ?? stallLimit : stallLimit)
             } catch is Stalled {
@@ -279,11 +282,11 @@ public enum ExportEngine {
         throw EditorError(.io, "segment \(s.number) could not be read: no frame came for \(stallLimit) s, even reading from the start of the timeline. Raise export.stallSeconds in the settings if the machine is just slow.")
     }
 
-    typealias AppendFrame = @Sendable (AVAssetWriterInputPixelBufferAdaptor, CVPixelBuffer, CMTime) -> Bool
+    typealias AppendFrame = @Sendable (AVAssetWriterInputPixelBufferAdaptor, CVPixelBuffer, CMTime, AVAssetWriter) -> Bool
 
     static func renderSegment(_ built: BuiltComposition, _ s: Segment, offset: Time = .zero, settings: [String: Any], to url: URL,
                               readFrom earlier: Time? = nil, stallLimit: Double,
-                              append: AppendFrame = { $0.append($1, withPresentationTime: $2) }) async throws -> Int {
+                              append: AppendFrame = { adaptor, buffer, time, _ in adaptor.append(buffer, withPresentationTime: time) }) async throws -> Int {
         let reader = try AVAssetReader(asset: built.composition)
         let tracks = try await built.composition.loadTracks(withMediaType: .video)
         let out = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: [
@@ -295,6 +298,15 @@ public enum ExportEngine {
         reader.timeRange = CMTimeRange(start: cm(readFrom), end: cm(s.end + offset))
 
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        // Finish cleanup before a stalled read can be retried at the same URL.
+        // The abandoned reader's queue never owns the writer or its file.
+        var finished = false
+        defer {
+            if !finished {
+                if writer.status == .writing { writer.cancelWriting() }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
@@ -324,7 +336,9 @@ public enum ExportEngine {
             try await Self.pumpVideo(box, segment: s.number, state: state, from: startTime, to: endTime, half: half, shift: shift, append: append)
         } catch {
             if !(error is Stalled) { guarded.cancel() }
-            if writer.status == .writing { writer.cancelWriting() }
+            if error is CancellationError, writer.status == .failed {
+                throw writerError(segment: s.number, step: .frame(state.value.frames + 1), status: writer.status, error: writer.error)
+            }
             throw error
         }
         writer.endSession(atSourceTime: endTime)
@@ -332,6 +346,7 @@ public enum ExportEngine {
         guard writer.status == .completed else {
             throw writerError(segment: s.number, step: .finish, status: writer.status, error: writer.error)
         }
+        finished = true
         return state.value.frames
     }
 
@@ -367,7 +382,7 @@ public enum ExportEngine {
             let t = CMSampleBufferGetPresentationTimeStamp(sb)
             // Frames before the segment come from the in-order lead; skip them.
             if t < startTime - half || t >= endTime - half { continue }
-            guard append(adaptor, pb, t - shift) else { throw failure() }
+            guard append(adaptor, pb, t - shift, writer) else { throw failure() }
             state.value.frames += 1
         }
     }

@@ -1439,6 +1439,8 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
   again, so an interrupted export continues where it stopped and after
   an edit only the segments whose frames changed are rendered. New
   segments are written under a temporary name and renamed when complete.
+  If the video writer fails, export removes the unfinished segment and reports
+  the cause without retrying because the error may persist, as with a full disk.
 - Reading starts through `safeStart` and frames
   before the segment are dropped.
 - The sound is rendered in one pass with the player's audio mix (gains,
