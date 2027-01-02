@@ -207,10 +207,12 @@ final class ClipInspectorView: ControlPanel {
             offsetLabel.font = Theme.digits(11, .medium)
             offsetLabel.textColor = Theme.quiet
             offsetLabel.alignment = .center
+            let rate = asset.info.video?.frameRate ?? 0
+            let frame = rate > 0 ? 1 / rate : (project?.settings.frameRate ?? .fps30).frameDuration.seconds
             let jog = NSStackView(views: [
-                slipButton(-1.0, "−1s"), slipButton(-1.0 / 30, "−1f"),
+                slipButton(-1.0, "−1s"), slipButton(-frame, "−1f"),
                 offsetLabel,
-                slipButton(1.0 / 30, "+1f"), slipButton(1.0, "+1s"),
+                slipButton(frame, "+1f"), slipButton(1.0, "+1s"),
             ])
             jog.spacing = 4
             jog.alignment = .centerY

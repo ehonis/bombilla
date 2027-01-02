@@ -250,7 +250,7 @@ final class AgentPresence: NSObject {
         guard let tl = owner?.timeline, !dragging else { return .none }
         if let sv = tl.scrollView, view.frame != sv.contentView.frame { view.frame = sv.contentView.frame }
         var out = AgentPresenceView.Picture.none
-        out.top = view.convert(NSPoint(x: 0, y: 0), from: tl).y
+        out.top = view.convert(NSPoint(x: 0, y: tl.rulerTop), from: tl).y
         out.ruler = tl.rulerHeight
         out.live = isLive
         let person = view.convert(NSPoint(x: tl.x(tl.playhead), y: 0), from: tl).x.rounded()

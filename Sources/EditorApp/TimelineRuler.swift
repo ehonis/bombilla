@@ -5,12 +5,16 @@ import EditorKit
 /// The ruler: times with the in and out marks on top, and under them a lane of
 /// its own for markers and comments, so no name ever covers a time.
 extension TimelineView {
+    var rulerTop: CGFloat { scrollView?.contentView.bounds.minY ?? 0 }
+    var rulerBottom: CGFloat { rulerTop + rulerHeight }
+    var timesBottom: CGFloat { rulerTop + Self.timesHeight }
+
     /// The times' part of the ruler, which scrubs.
     static let timesHeight: CGFloat = 22
 
-    var rulerY: CGFloat { Self.timesHeight - 4 }
+    var rulerY: CGFloat { timesBottom - 4 }
     /// The middle of the lane of markers and comments.
-    var laneY: CGFloat { (Self.timesHeight + rulerHeight) / 2 }
+    var laneY: CGFloat { rulerTop + (Self.timesHeight + rulerHeight) / 2 }
 
     // MARK: in and out
 
@@ -49,13 +53,13 @@ extension TimelineView {
     /// range, or outside one too short for both.
     private func tabs(_ m: (start: Time, end: Time)) -> (start: NSRect, end: NSRect) {
         let a = x(m.start), b = x(m.end), w: CGFloat = 10, inside = b - a >= w * 2 + 4
-        return (NSRect(x: inside ? a : a - w, y: 0, width: w, height: 14), NSRect(x: inside ? b - w : b, y: 0, width: w, height: 14))
+        return (NSRect(x: inside ? a : a - w, y: rulerTop, width: w, height: 14), NSRect(x: inside ? b - w : b, y: rulerTop, width: w, height: 14))
     }
 
     /// The mark that can be taken at `p`. The playhead's head goes before it:
     /// right after I the two are in the same place, and what comes next is to scrub on.
     func markEdge(at p: CGPoint) -> TrimClip.Edge? {
-        guard let m = markedRange, p.y < 17, p.x >= visibleRect.minX + header, abs(p.x - x(playhead)) > 6.5 else { return nil }
+        guard let m = markedRange, p.y >= rulerTop, p.y < rulerTop + 17, p.x >= visibleRect.minX + header, abs(p.x - x(playhead)) > 6.5 else { return nil }
         let t = tabs(m)
         return t.start.insetBy(dx: -3, dy: -3).contains(p) ? .start : t.end.insetBy(dx: -3, dy: -3).contains(p) ? .end : nil
     }
@@ -73,22 +77,22 @@ extension TimelineView {
         guard let m = markedRange else { return }
         let a = x(m.start), b = x(m.end)
         Theme.you.withAlphaComponent(0.22).setFill()
-        NSRect(x: a, y: 0, width: b - a, height: Self.timesHeight).fill()
+        NSRect(x: a, y: rulerTop, width: b - a, height: Self.timesHeight).fill()
         Theme.you.withAlphaComponent(0.07).setFill()
-        NSRect(x: a, y: rulerHeight, width: b - a, height: bounds.height - rulerHeight).fill()
+        NSRect(x: a, y: rulerBottom, width: b - a, height: bounds.height - rulerBottom).fill()
         Theme.you.setFill()
-        NSRect(x: a, y: 0, width: b - a, height: 2.5).fill()
+        NSRect(x: a, y: rulerTop, width: b - a, height: 2.5).fill()
         for (px, end) in [(a, false), (b, true)] {
             Theme.you.setFill()
-            NSRect(x: end ? px - 1.5 : px, y: 0, width: 1.5, height: Self.timesHeight).fill()
+            NSRect(x: end ? px - 1.5 : px, y: rulerTop, width: 1.5, height: Self.timesHeight).fill()
             // Thin over the tracks, where only the playhead is a full line.
             Theme.you.withAlphaComponent(0.45).setFill()
-            NSRect(x: end ? px - 1 : px, y: Self.timesHeight, width: 1, height: bounds.height - Self.timesHeight).fill()
+            NSRect(x: end ? px - 1 : px, y: timesBottom, width: 1, height: bounds.height - timesBottom).fill()
             Theme.you.setFill()
             let tab = end ? tabs(m).end : tabs(m).start
             NSBezierPath(roundedRect: tab, xRadius: 3, yRadius: 3).fill()
             Theme.onYou.withAlphaComponent(0.7).setFill()
-            for dx in [-1.75, 0.75] { NSRect(x: tab.midX + dx, y: 4, width: 1, height: 6).fill() }
+            for dx in [-1.75, 0.75] { NSRect(x: tab.midX + dx, y: rulerTop + 4, width: 1, height: 6).fill() }
         }
     }
 
@@ -151,7 +155,7 @@ extension TimelineView {
     private static var markerText: [NSAttributedString.Key: Any] { [.foregroundColor: Theme.text, .font: Theme.font(10.5, .medium)] }
 
     private func laneItem(at p: CGPoint) -> LaneItem? {
-        guard p.y >= Self.timesHeight, p.y < rulerHeight, let project else { return nil }
+        guard p.y >= timesBottom, p.y < rulerBottom, let project else { return nil }
         let all = laneItems(project, from: p.x, to: p.x)
         // Where two crowd each other, the one whose middle is nearer.
         let near = all.filter { p.x >= $0.from - 2 && p.x <= $0.to + 2 }.min { abs(($0.from + $0.to) / 2 - p.x) < abs(($1.from + $1.to) / 2 - p.x) }
@@ -172,7 +176,7 @@ extension TimelineView {
 
     func drawLane(_ dirty: NSRect, project p: Project) {
         Theme.raised.withAlphaComponent(0.45).setFill()
-        NSRect(x: dirty.minX, y: Self.timesHeight, width: dirty.width, height: rulerHeight - Self.timesHeight).fill()
+        NSRect(x: dirty.minX, y: timesBottom, width: dirty.width, height: rulerHeight - Self.timesHeight).fill()
         for item in laneItems(p, from: dirty.minX, to: dirty.maxX) {
             switch item.what {
             case .marker(let m): draw(m, item)
@@ -182,18 +186,18 @@ extension TimelineView {
     }
 
     private func draw(_ m: Marker, _ item: LaneItem) {
-        let top = Self.timesHeight + 3
+        let top = timesBottom + 3
         Theme.text.setFill()
         let flag = NSBezierPath()
-        flag.move(to: NSPoint(x: item.x, y: rulerHeight))
+        flag.move(to: NSPoint(x: item.x, y: rulerBottom))
         flag.line(to: NSPoint(x: item.x, y: top))
         flag.line(to: NSPoint(x: item.x + 8, y: top + 3.5))
         flag.line(to: NSPoint(x: item.x + 1.5, y: top + 7))
-        flag.line(to: NSPoint(x: item.x + 1.5, y: rulerHeight))
+        flag.line(to: NSPoint(x: item.x + 1.5, y: rulerBottom))
         flag.close()
         flag.fill()
         Theme.text.withAlphaComponent(0.25).setFill()
-        NSRect(x: item.x, y: rulerHeight, width: 1, height: bounds.height - rulerHeight).fill()
+        NSRect(x: item.x, y: rulerBottom, width: 1, height: bounds.height - rulerBottom).fill()
         if item.name.width > 0, fitsBesideArrow(item.name) {
             NSAttributedString(string: m.name, attributes: Self.markerText).draw(with: item.name, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
@@ -201,8 +205,8 @@ extension TimelineView {
 
     private func draw(_ c: Comment, _ range: TimeRange, _ item: LaneItem) {
         (c.by == nil ? Theme.you : Theme.agent).setFill()
-        let a = x(range.start), b = x(range.end), top = Self.timesHeight + 3, left = item.from
-        if b > a { NSRect(x: a, y: rulerHeight - 2, width: b - a, height: 2).fill() }
+        let a = x(range.start), b = x(range.end), top = timesBottom + 3, left = item.from
+        if b > a { NSRect(x: a, y: rulerBottom - 2, width: b - a, height: 2).fill() }
         NSBezierPath(roundedRect: NSRect(x: left, y: top, width: item.to - left, height: 9.5), xRadius: 2.5, yRadius: 2.5).fill()
         // Its tail is at its time, or as near as it stands.
         let foot = min(max(a, left + 1), item.to - 1), tail = NSBezierPath()
@@ -218,32 +222,47 @@ extension TimelineView {
     // MARK: the times
 
     /// A time on the ruler, no finer than the ruler shows: "0:05", "1:02.5".
-    private static func short(_ t: Double, _ step: Double) -> String {
+    static func short(_ t: Double, _ step: Double) -> String {
         let h = Int(t + 0.0001) / 3600, m = Int(t + 0.0001) / 60 % 60, s = max(0, t - Double(h * 3600 + m * 60))
-        let seconds = step >= 1 ? String(format: "%02.0f", s) : step >= 0.1 ? String(format: "%04.1f", s) : String(format: "%05.2f", s)
+        let seconds = step >= 1 ? String(format: "%02.0f", s) : step >= 0.1 && step != 0.25 ? String(format: "%04.1f", s) : String(format: "%05.2f", s)
         return h > 0 ? "\(h):" + String(format: "%02d", m) + ":" + seconds : "\(m):" + seconds
     }
 
     func fitsBesideArrow(_ label: NSRect) -> Bool { agentEdge?.intersects(label) != true }
 
+    static func coversLabel(_ cap: CGFloat, _ room: NSRect) -> Bool {
+        room.minX <= cap + 6 && room.maxX >= cap - 6
+    }
+
+    private static let timeText: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.faint, .font: Theme.digits(10)]
+
     func drawRuler(_ dirty: NSRect) {
-        let foot = Self.timesHeight
+        let foot = timesBottom
         Theme.pane.setFill()
-        NSRect(x: dirty.minX, y: 0, width: dirty.width, height: rulerHeight).fill()
+        NSRect(x: dirty.minX, y: rulerTop, width: dirty.width, height: rulerHeight).fill()
         // Pick a label step that keeps labels about 80 px apart.
         let steps: [Double] = [1.0 / 60, 1.0 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400]
         let step = steps.first { $0 * Double(pps) >= 80 } ?? 14400
         var t = (Double((dirty.minX - header) / pps) / step).rounded(.down) * step
-        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.faint, .font: Theme.digits(10)]
+        let seen = visibleRect, whole = dirty.minX <= seen.minX && dirty.maxX >= seen.maxX
+        if whole { rulerLabels.removeAll(keepingCapacity: true) }
+        let cap = x(playhead).rounded()
+        let grips = markedRange.map(tabs)
         while header + CGFloat(t) * pps < dirty.maxX {
             if t >= 0 {
                 let px = header + CGFloat(t) * pps
                 Theme.controlHover.setFill()
                 NSRect(x: px, y: foot - 6, width: 1, height: 6).fill()
                 for k in 1..<4 { NSRect(x: px + CGFloat(step) * pps * CGFloat(k) / 4, y: foot - 3, width: 1, height: 3).fill() }
-                let label = NSAttributedString(string: Self.short(t, step), attributes: attrs)
-                let at = NSPoint(x: px + 4, y: 4)
-                if agentEdge == nil || fitsBesideArrow(NSRect(origin: at, size: label.size())) { label.draw(at: at) }
+                let label = NSAttributedString(string: Self.short(t, step), attributes: Self.timeText)
+                let origin = NSPoint(x: px + 4, y: foot - Self.timesHeight + 4)
+                let room = NSRect(origin: origin, size: label.size()).insetBy(dx: -4, dy: 0)
+                if whole { rulerLabels.append(room) }
+                if room.minX >= seen.minX + header, room.maxX <= seen.maxX, !Self.coversLabel(cap, room),
+                   grips.map({ !room.intersects($0.start) && !room.intersects($0.end) }) ?? true,
+                   fitsBesideArrow(NSRect(origin: origin, size: label.size())) {
+                    label.draw(at: origin)
+                }
             }
             t += step
         }

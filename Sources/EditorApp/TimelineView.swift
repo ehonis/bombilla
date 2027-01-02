@@ -98,10 +98,16 @@ final class TimelineView: NSView {
 
     /// The self-test must catch even a move reversed by the next player tick.
     private(set) var playheadChanges = 0
+    var rulerLabels: [NSRect] = []
     var playhead: Time = .zero {
         didSet {
             guard oldValue != playhead else { return }
             playheadChanges += 1
+            // Only a label the cap has just entered or left needs a full redraw.
+            let before = x(oldValue).rounded(), now = x(playhead).rounded()
+            for room in rulerLabels where Self.coversLabel(before, room) != Self.coversLabel(now, room) {
+                setNeedsDisplay(room)
+            }
             setNeedsDisplay(stripRect(for: oldValue))
             setNeedsDisplay(stripRect(for: playhead))
         }
@@ -132,6 +138,8 @@ final class TimelineView: NSView {
     /// The marks were places in a film that is not shown any more. What is held goes back too:
     /// another version has clips with the same ids, and the drop would land in it.
     func forgetVersion() {
+        owner?.planStrip.cancelCard()
+        cancelOverwrite(explain: true)
         (markedRange, markedBefore) = (nil, nil)
         switch drag {
         case nil, .scrub: break
@@ -243,6 +251,7 @@ final class TimelineView: NSView {
     var plan: Plan?
     /// What is being dragged in from outside.
     var drop: Incoming?
+    var pendingOverwrite: PendingOverwrite?
     /// The ids of what this drag makes.
     private(set) var ids = Landing.IDs()
     /// The new tracks this drag has shown.
@@ -324,7 +333,9 @@ final class TimelineView: NSView {
         // Another project: what was let go over the last one is not shown here.
         if p?.id != project?.id, !isCarrying { plan = nil }
         if p == nil { forgetVersion() }
+        let refresh = pendingOverwrite != nil && project != p
         project = p
+        if refresh { refreshOverwrite() }
         if let p {
             let ids = Set(p.tracks.flatMap { $0.clips.map(\.id) })
             selection = selection.intersection(ids)
@@ -350,7 +361,7 @@ final class TimelineView: NSView {
     func findFilms() {
         guard let p = project, let owner else { filmFiles = [:]; return }
         if films.onNew == nil { films.onNew = { [weak self] in self?.needsDisplay = true } }
-        let incoming = drop?.items.map(\.asset) ?? []
+        let incoming = (drop ?? pendingOverwrite?.files)?.items.map(\.asset) ?? []
         let used = Set(p.tracks.filter { $0.kind != .audio }.flatMap { $0.clips.map(\.asset) } + incoming.map(\.id))
         let media = (p.media + incoming.filter { a in !p.media.contains { $0.id == a.id } }).filter { used.contains($0.id) && $0.info.video != nil && !$0.isHyperFrames }
         let package = owner.window?.representedURL, engine = owner.runtime.media
@@ -503,7 +514,7 @@ final class TimelineView: NSView {
     /// little outside the clip where there is nothing, and shrinks on short
     /// clips so their middle can still be grabbed.
     func edge(at p: CGPoint) -> (Row, Clip, TrimClip.Edge)? {
-        guard tool == .select, p.y >= rulerHeight, p.x >= visibleRect.minX + header, let r = row(atY: p.y), !r.track.locked else { return nil }
+        guard tool == .select, p.y >= rulerBottom, p.x >= visibleRect.minX + header, let r = row(atY: p.y), !r.track.locked else { return nil }
         if let (r, c) = hit(p) {
             let rect = clipRect(c, in: r), zone = min(8, rect.width / 4)
             if p.x - rect.minX < zone { return (r, c, .start) }
@@ -520,7 +531,7 @@ final class TimelineView: NSView {
 
     func hit(_ p: CGPoint) -> (Row, Clip)? {
         // The track names cover the left of the visible area.
-        guard let r = row(atY: p.y), p.x >= visibleRect.minX + header else { return nil }
+        guard p.y >= rulerBottom, let r = row(atY: p.y), p.x >= visibleRect.minX + header else { return nil }
         let t = Time(seconds: Double((p.x - header) / pps))
         guard let i = r.track.clipIndex(containing: t) else { return nil }
         return (r, r.track.clips[i])
@@ -530,7 +541,7 @@ final class TimelineView: NSView {
 
     func zoom(by factor: CGFloat, anchorX: CGFloat? = nil) {
         guard let sv = scrollView else { return }
-        let anchor = anchorX ?? x(playhead)
+        let anchor = anchorX ?? zoomAnchor
         let anchorTime = Double((anchor - header) / pps)
         let screenOffset = anchor - sv.contentView.bounds.origin.x
         // From a whole frame many pixels wide down to hours on one screen.
@@ -584,7 +595,10 @@ final class TimelineView: NSView {
 
     override func scrollWheel(with e: NSEvent) {
         if e.modifierFlags.contains(.command) {
-            zoom(by: e.scrollingDeltaY > 0 ? 1.1 : 1 / 1.1, anchorX: convert(e.locationInWindow, from: nil).x)
+            let dy = e.scrollingDeltaY
+            guard dy != 0 else { return }
+            let factor = e.hasPreciseScrollingDeltas ? exp(dy * 0.012) : (dy > 0 ? 1.1 : 1 / 1.1)
+            zoom(by: factor, anchorX: convert(e.locationInWindow, from: nil).x)
         } else if e.modifierFlags.contains(.option), headerCursor(at: convert(e.locationInWindow, from: nil)) != nil {
             if e.scrollingDeltaY != 0 { scaleHeights(by: exp(Double(e.scrollingDeltaY) * (e.hasPreciseScrollingDeltas ? 0.006 : 0.05))) }
         } else {
@@ -601,21 +615,32 @@ final class TimelineView: NSView {
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
         let p = convert(e.locationInWindow, from: nil)
+        if p.y < rulerBottom, p.x < visibleRect.minX + header { return }
+        // Inspect the proposed cut without starting an edit or replacing its plan.
+        if pendingOverwrite != nil, p.y < rulerBottom {
+            scrubbedFrom = playhead
+            downPoint = p
+            dragStarted = false
+            drag = .scrub
+            scrub(to: p.x)
+            return
+        }
+        cancelOverwrite(explain: true)
         dragPoint = p
         downPoint = p
         downInWindow = e.locationInWindow
         mouseInWindow = e.locationInWindow
         dragStarted = false
         drag = nil
-        if p.y >= rulerHeight, p.x < visibleRect.minX + header { return pressHeader(at: p, e) }
+        if p.y >= rulerBottom, p.x < visibleRect.minX + header { return pressHeader(at: p, e) }
         endDrag()
         modifiers = e.modifierFlags
-        if tool == .blade, p.y >= rulerHeight, hit(p) != nil { return cut(at: p) }
+        if tool == .blade, p.y >= rulerBottom, hit(p) != nil { return cut(at: p) }
         beginDrag()
         (scrubbedFrom, markedBefore) = (playhead, markedRange)
         let fine = FineMove(e.modifierFlags)
         let shape = soundHandle(at: p), edge = shape?.fade == nil ? edge(at: p) : nil
-        if let (r, c) = edge.map({ ($0.0, $0.1) }) ?? (p.y >= rulerHeight ? hit(p) : nil) {
+        if let (r, c) = edge.map({ ($0.0, $0.1) }) ?? (p.y >= rulerBottom ? hit(p) : nil) {
             if fine == nil, e.modifierFlags.contains(.shift) {
                 if selection.contains(c.id) { selection.remove(c.id); needsDisplay = true; return }
                 selection.insert(c.id)
@@ -633,7 +658,7 @@ final class TimelineView: NSView {
                 (copying, optionCopies) = (e.modifierFlags.contains(.option), e.modifierFlags.contains(.option))
                 if copying { NSCursor.dragCopy.set() }
             }
-        } else if p.y >= rulerHeight {
+        } else if p.y >= rulerBottom {
             // A click there is told from a box when the mouse comes up.
             drag = .box(from: p, kept: e.modifierFlags.contains(.shift) ? selection : [])
         } else if e.modifierFlags.contains(.option) {
@@ -661,6 +686,7 @@ final class TimelineView: NSView {
 
     /// A drag of its own: a new count, and new ids for what it makes.
     func beginDrag() {
+        cancelOverwrite(explain: true)
         dragCount += 1
         (copying, optionCopies) = (false, false)
         ids = Landing.IDs()
@@ -682,6 +708,7 @@ final class TimelineView: NSView {
             dragStarted = true
             // Sideways it is the clip that is taken, not its volume.
             if case .volume(let id) = drag, abs(dragPoint.x - downPoint.x) > abs(dragPoint.y - downPoint.y), let c = clip(id) { drag = .move(clip: id, grab: downPoint.x - x(c.start)) }
+            if case .move = drag, !copying { NSCursor.closedHand.set() }
             // What changes is looked at with the film standing. Played on with the clip in the hand, it runs.
             if let p = project, let id = drag?.framed, let (t, _) = try? p.locate(clip: id), p.tracks[t].kind != .audio, owner?.runtime.player.isPlaying == true {
                 owner?.runtime.player.pause()
@@ -731,7 +758,10 @@ final class TimelineView: NSView {
         case .height: resizing = nil
         case .move, .trim, .marker, .box, .volume, .fade, .slip, .slide, .track: break
         }
+        let last = mouseInWindow
         dropDrag()
+        if let last, visibleRect.contains(convert(last, from: nil)) { hovering = last; hoverAgain() }
+        else { NSCursor.arrow.set() }
         owner?.dropPair()
         return true
     }
@@ -740,6 +770,8 @@ final class TimelineView: NSView {
     /// hold of, so that letting go changes nothing nobody sees.
     /// The blade shows nothing in the picture any more; one that was chosen is still there later.
     func putBack() {
+        owner?.planStrip.cancelCard()
+        cancelOverwrite(explain: true)
         if drag != nil {
             if dragStarted { _ = cancelDrag() } else { dropDrag() }
         }
@@ -768,16 +800,17 @@ final class TimelineView: NSView {
     override func mouseUp(with e: NSEvent) {
         guard let d = drag else { return }
         // Over what is under the mouse now, once this is done.
-        if hovering != nil {
+        if visibleRect.contains(convert(e.locationInWindow, from: nil)) {
             hovering = e.locationInWindow
             DispatchQueue.main.async { [weak self] in self?.hoverAgain() }
-        }
+        } else { NSCursor.arrow.set() }
         if dragStarted, case .scrub = d {} else if dragStarted, let last = mouseInWindow, last != e.locationInWindow {
             mouseInWindow = e.locationInWindow
             modifiers = e.modifierFlags
             followMouse()
         }
         drag = nil
+        if case .scrub = d, pendingOverwrite != nil { mouseInWindow = nil; return }
         if case .height = d { keepHeights() }
         if case .box = d { return endBox(adding: e.modifierFlags.contains(.shift)) }
         if !dragStarted, let id = d.clip, !e.modifierFlags.contains(.shift) {
@@ -923,13 +956,18 @@ final class TimelineView: NSView {
         if let l = loop {
             let end = Time.min(l.end, Time.max(p.duration, l.start))
             Theme.you.setFill()
-            NSBezierPath(roundedRect: NSRect(x: x(l.start), y: Self.timesHeight - 3, width: x(end) - x(l.start), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+            NSBezierPath(roundedRect: NSRect(x: x(l.start), y: timesBottom - 3, width: x(end) - x(l.start), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
         }
         drawMarks()
         // Track names stay at the left edge while scrolling.
         Theme.pane.setFill()
         NSRect(x: visible.minX, y: dirty.minY, width: header, height: dirty.height).intersection(dirty).fill()
+        Theme.line.setFill()
+        NSRect(x: dirty.minX, y: rulerBottom - 1, width: dirty.width, height: 1).fill()
+        NSGraphicsContext.saveGraphicsState()
+        NSRect(x: visible.minX, y: rulerBottom, width: visible.width, height: max(0, visible.height - rulerHeight)).clip()
         for r in rows where NSRect(x: visible.minX, y: r.y, width: header, height: r.height + 3).intersects(dirty) { drawHeader(r) }
+        NSGraphicsContext.restoreGraphicsState()
         drawPlan()
         drawPlayhead()
         drawAim()
@@ -947,17 +985,17 @@ final class TimelineView: NSView {
         let px = x(playhead).rounded()
         guard px >= visibleRect.minX + header - 1 else { return }
         if playing, !Accessibility.reduceMotion, let glow = NSGradient(colors: [Theme.you.withAlphaComponent(0), Theme.you.withAlphaComponent(0.3), Theme.you.withAlphaComponent(0)]) {
-            glow.draw(in: NSRect(x: px - 11, y: rulerHeight, width: 22, height: bounds.height - rulerHeight), angle: 0)
+            glow.draw(in: NSRect(x: px - 11, y: rulerBottom, width: 22, height: bounds.height - rulerBottom), angle: 0)
         }
         NSColor.black.withAlphaComponent(0.35).setFill()
-        NSRect(x: px - 2, y: rulerHeight, width: 4, height: bounds.height - rulerHeight).fill()
+        NSRect(x: px - 2, y: rulerBottom, width: 4, height: bounds.height - rulerBottom).fill()
         Theme.you.setFill()
-        NSRect(x: px - 1, y: 12, width: 2, height: bounds.height - 12).fill()
+        NSRect(x: px - 1, y: rulerTop + 12, width: 2, height: bounds.height - rulerTop - 12).fill()
         let top = NSBezierPath()
-        top.appendRoundedRect(NSRect(x: px - 6, y: 3, width: 12, height: 11), xRadius: 3.5, yRadius: 3.5)
-        top.move(to: NSPoint(x: px - 5.5, y: 11))
-        top.line(to: NSPoint(x: px, y: 19))
-        top.line(to: NSPoint(x: px + 5.5, y: 11))
+        top.appendRoundedRect(NSRect(x: px - 6, y: rulerTop + 3, width: 12, height: 11), xRadius: 3.5, yRadius: 3.5)
+        top.move(to: NSPoint(x: px - 5.5, y: rulerTop + 11))
+        top.line(to: NSPoint(x: px, y: rulerTop + 19))
+        top.line(to: NSPoint(x: px + 5.5, y: rulerTop + 11))
         top.close()
         top.fill()
     }
@@ -998,7 +1036,12 @@ final class TimelineView: NSView {
         path.addClip()
         base.setFill()
         rect.fill()
-        if !sound, let asset, rect.width > 8 { drawFilm(c, asset, in: NSRect(x: rect.minX, y: rect.minY + nameHeight, width: rect.width, height: rect.height - nameHeight), dirty: dirty, made: made) }
+        if !sound, let asset {
+            let body = NSRect(x: rect.minX, y: rect.minY + nameHeight, width: rect.width, height: rect.height - nameHeight)
+            if !(made && drawLayerBody(asset, in: p, rect: body)), rect.width > 8 {
+                drawFilm(c, asset, in: body, dirty: dirty, made: made)
+            }
+        }
         drawWaveform(c, in: rect, sound: sound, light, heard: sound || !unheard.contains(r.track.id))
         let silent = c.muted && asset?.info.audio != nil
         if asset?.info.audio != nil { drawFades(c, in: soundArea(rect, sound: sound), light) }
@@ -1018,9 +1061,10 @@ final class TimelineView: NSView {
         if rect.width > 26 {
             let ink = picked || agent ? Theme.onYou : light
             let file = asset?.name ?? c.asset.raw, name = asset?.layer == nil && !hf ? (file as NSString).deletingPathExtension : file
-            let speed = abs(c.speed - 1) > 0.001 ? "\(EffectsInspectorView.format(c.speed))×  " : ""
-            let text = NSMutableAttributedString(string: speed, attributes: [.foregroundColor: ink, .font: Theme.digits(10, .bold)])
-            text.append(NSAttributedString(string: (trouble.map { "\($0) · " } ?? "") + name, attributes: [.foregroundColor: ink, .font: Theme.font(10.5, .medium)]))
+            let text = NSMutableAttributedString(string: (trouble.map { "\($0) · " } ?? "") + name, attributes: [.foregroundColor: ink, .font: Theme.font(10.5, .medium)])
+            if abs(c.speed - 1) > 0.001 {
+                text.insert(NSAttributedString(string: "\(EffectsInspectorView.format(c.speed))×  ", attributes: [.foregroundColor: ink, .font: Theme.digits(10, .bold)]), at: 0)
+            }
             // The name stays in sight while a long clip scrolls past the edge.
             var left = max(rect.minX, min(visibleRect.minX + header, rect.maxX - 60)) + 7
             if silent { left += drawMute(at: NSPoint(x: left, y: rect.minY + nameHeight / 2), ink) }
@@ -1193,7 +1237,7 @@ final class TimelineView: NSView {
             item("Remove Marker", #selector(menuRemoveMarker(_:)), mk.id.raw)
             return m
         }
-        if p.y < rulerHeight {
+        if p.y < rulerBottom {
             item("Add Marker Here", #selector(menuAddMarker(_:)))
             item("Comment Here…", #selector(menuComment(_:)))
             m.addItem(.separator())

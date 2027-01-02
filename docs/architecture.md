@@ -993,23 +993,39 @@ window, or when the person allowed it.
   the label names it. Neither touches another track, except that clips held by a
   marker follow it as always. Only the main track closes behind a clip that
   leaves, and only when making room.
-- **Selected clips move together**, on whatever track they are, and keep their
-  distance to the one that is held. Each takes the nearer side of what it lands
-  on; when one would start before 0 s the drop is refused and the label says so.
-  Several clips of the main track go side by side when making room, since a hole
-  there is black film; the label says that too.
+- **Selected clips move together.** On each destination track, touching clips
+  push as one block. Search in both directions from the requested position for
+  the nearest shift that fits the group, earlier on a tie. A copy uses the
+  same rule. Main takes a block side by side at a cut, from zero through the
+  last clip's end. A drop at either end stays there. If no cut fits all tracks,
+  Main decides and the other tracks make room. They keep their distance to
+  the clip in the hand if it lands on Main, otherwise to the first clip in
+  the block. The label says when separated clips on Main will be packed
+  together. For `clip.move` with `push` and `along`, `prepare` records the
+  starts unless supplied.
+  Replay uses the saved times without searching.
 - While something is held only that is lit, at the place where it lands. At the
   mouse is a lighter copy, small for a file from outside, and an arrow at the
   edge of the track when the place is out of sight. The label stands beside the
   track, never on it nor on the ruler.
 - What makes way glides there in 0.14 s (`Glide`, off with Reduce Motion); the
   project itself is never in between. A drag from outside has the same preview:
-  the file is read while it is held and is a clip of 3 s until then, and the
+  the file says “Reading length…” while a temporary three-second outline stands in. The
   drag's own picture is hidden, since the clip is already drawn where it goes.
   Its end catches on edges only once its length is known. A drop is worked out
   again when it is applied, for the project it was let go over: a file that got
   into the library meanwhile is used from there, and when another project was
-  opened nothing is placed.
+  opened nothing is placed. If an early Finder overwrite would cut a different
+  range, the corrected hatching stays until Return applies it or Escape cancels.
+  Scrubbing and edits that leave the proposed clips and losses unchanged
+  keep that preview. Leaving Edit or changing the result dismisses it with
+  a message. A known length or a Make room drop needs no confirmation.
+- Over the timeline a plan card previews its first accepted take with that
+  take’s source marks, using the same landing and undo path as a library
+  drop. The label identifies the take when several are accepted. Returning
+  to the strip resumes reordering. While the insertion line is visible,
+  releasing the card moves it there, even above the strip. Escape cancels
+  either gesture. Suggestions stay in the plan.
 - Over the top picture track or under the last sound track a new track opens. It
   stays open for the rest of the drag, so the tracks do not jump; a file on its
   way in from the library crosses the ruler, so there it opens only after 0.3 s.
@@ -1077,7 +1093,8 @@ window, or when the person allowed it.
   and goes on from the copies, which are selected.
 - Volume and fades are shaped on the clip: a line over the sound, a handle at
   each end, both through `clip.setAudio`. They show on the clip under the mouse
-  and on selected ones that are wide enough, never over the edge that trims. The
+  and on selected ones. At 44–64 points across, selecting a sound puts its
+  fade handles at the top corners and leaves the edge below for trimming. The
   waveform follows the volume and the fades. A fade ends at half the clip, as it
   does in playback. A muted clip is dimmed, has a mark and no line.
 - **Slip is ⌥⌘, slide is ⇧⌘, both held when the clip is taken.** They need two
@@ -1087,6 +1104,8 @@ window, or when the person allowed it.
   earlier part. Slide moves the clip, or the selected ones on its track, and what
   touches them gives and takes the room (`clip.slide`); their own part of the file
   stays. Each stops where the file or a neighbor ends and the label says which.
+  Inspector slip buttons move a source frame per press, or a project frame
+  for sound without pictures. The trim label names Ripple, Trim or Roll.
 - While footage slips, a clip slides or a cut moves, the picture is the two frames
   that change, side by side (`TwoUp`): first and last of the clip, or the last
   before and the first after. On the main track each comes from a composition of
@@ -1117,6 +1136,9 @@ window, or when the person allowed it.
 - A track held by its name passes another once it covers half of it, counted from
   where the tracks were when it was taken, so tracks of unequal height do not
   flicker. Pictures stay above sound, and the main track is not held.
+- The ruler and marker lane stay at the visible top while tracks scroll. Their
+  drawings and hit targets share that origin. Labels leave four points around
+  the playhead cap and range grips. Track names and buttons stay centered together.
 - **The marked range stays** until Escape (with nothing selected), ⌥X or a new one.
   It used to go with any click, which is no use for a mark that is set to work
   with. An in mark alone reaches to the end of the film. Where a mark and the
@@ -1158,6 +1180,9 @@ window, or when the person allowed it.
   launches (a per-viewer UI preference in user defaults).
 - The notes agents write are beside the plan, as formatted Markdown, with
   search and a way to the clips and time a note is about.
+- On the timeline a text layer shows its words once and a counter shows its
+  endpoints and unit, pinned inside the visible part of the clip. Mauve stays
+  on the name strip. Other picture layers keep their filmstrip.
 - The timeline zooms from 6000 px a
   second (a 60 fps frame 100 px wide) to 0.02 px a second (hours on one
   screen); times show hours from an hour on. Sound shows as CapCut-style
@@ -1261,7 +1286,8 @@ window, or when the person allowed it.
   right-click menus on clips, headers, the ruler and markers. Footage
   dropped on the picture goes to the end of the main track, pictures and sound
   to a free overlay or audio track at the playhead. Return or a double-click in
-  the library does the same at the playhead, with footage between the clips.
+  the library adds footage exactly at the playhead. Make room splits Main there
+  and moves the tail. Overwrite starts there too. Only drags use the midpoint.
 - The inspector for effects and looks is generated from parameter schemas.
 - The keymap maps key chords to tools with fixed arguments; `$playhead` and
   `$selection` are filled in when the key is pressed. The default follows
@@ -1395,6 +1421,10 @@ The two edges of a loop are watched, each in its own direction. The full-screen
 picture uses another layer of the same player on the editor display. The
 timeline pages in either direction, leaving a manual scroll alone until
 the playhead catches up or playback starts over (`timeline.followPlayhead`).
+A person's paused step or jump reveals the destination once, with 40 points
+to spare. An agent's navigation leaves the view where the person put it.
+Zoom keeps the head still if visible, otherwise the middle of the visible time
+range. Pinch and vertical ⌘-scroll hold the time under the pointer.
 
 Playback draws ahead. After a loop the notice for a late frame 21 arrived
 while the clock still read 20. Dropping that notice left 20 showing on 21

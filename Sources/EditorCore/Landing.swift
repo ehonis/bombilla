@@ -102,7 +102,7 @@ public enum Landing {
     /// on its track go to `lane` with it, the others stay on theirs, and all
     /// keep their distance to it.
     ///
-    /// Making room, each picks its own side of what it lands on. On the main
+    /// Making room, the whole group takes the nearest common gap. On the main
     /// track clips change places instead: they go side by side, the track
     /// closes behind them, and where the order stays as it is nothing moves.
     public static func move(_ id: EntityID, held: Set<EntityID>, to start: Time, mouse: Time, lane: Lane, _ way: Way, ids new: IDs, in p: Project) -> Move {
@@ -138,17 +138,19 @@ public enum Landing {
         let shut = from.kind == .main && main ? block.reduce(Time.zero) { $0 + Time.min($1.duration, Time.max(.zero, start - $1.start)) } : .zero
         var at = start - shut, starts: [Time] = []
         for b in block { starts.append(at); at = at + b.duration }
-        let cut = signed(MoveClip(id: block[0].id, start: starts[0], track: target == from.id ? nil : target, mode: .insert,
-                                  along: block.count > 1 ? block.dropFirst().map(\.id) : nil, starts: block.count > 1 ? Array(starts.dropFirst()) : nil, ripple: from.kind == .main), new)
-        do { try cut.apply(to: &q) } catch { return Move(why: "They do not go together there") }
-        out.append(cut)
-        let rest = held.subtracting(block.map(\.id)), now = block.firstIndex { $0.id == id }.map { starts[$0] } ?? start
-        if !rest.isEmpty {
-            let after = shift(nil, rest, by: now - c.start, mouse: mouse, from: from.id, to: target, new, fixed: Set(block.map(\.id)), in: q)
-            if let why = after.why { return Move(why: why) }
-            out += after.commands
+        let rest = held.subtracting(block.map(\.id)).sorted()
+        guard let lead = block.firstIndex(where: { $0.id == id }) else { return Move() }
+        let by = starts[lead] - c.start
+        let along = block.dropFirst().map(\.id) + rest
+        for key in rest {
+            guard let (i, k) = try? p.locate(clip: key) else { return Move() }
+            starts.append(p.tracks[i].clips[k].start + by)
         }
-        return Move(commands: out, closesUp: Self.apart(block))
+        let earliest = starts.min() ?? .zero
+        if earliest < .zero { starts = starts.map { $0 - earliest } }
+        let cut = MoveClip(id: block[0].id, start: starts[0], track: target == from.id ? nil : target, mode: .insert,
+                           along: along.isEmpty ? nil : along, starts: along.isEmpty ? nil : Array(starts.dropFirst()), ripple: from.kind == .main)
+        return Move(commands: out + [signed(cut, new)], closesUp: Self.apart(block))
     }
 
     private static func signed(_ m: MoveClip, _ new: IDs) -> MoveClip {
@@ -159,18 +161,16 @@ public enum Landing {
 
     static func apart(_ block: [Clip]) -> Bool { zip(block, block.dropFirst()).contains { $0.end != $1.start } }
 
-    /// Moves `held` by the same time and makes room for each. `id` is the one
-    /// under the mouse, nil when it is already in place with the other `fixed`
-    /// ones, which nothing here may move.
+    /// The mouse holds `id`. All other clips come along by the same amount.
     /// `copies` are put down beside everything there is instead of moved.
-    static func shift(_ id: EntityID?, _ held: Set<EntityID>, by wanted: Time, mouse: Time, from: EntityID, to target: EntityID, _ new: IDs,
-                      fixed: Set<EntityID> = [], copies: [CopiedClip]? = nil, in p: Project) -> Move {
+    static func shift(_ id: EntityID, _ held: Set<EntityID>, by wanted: Time, mouse: Time, from: EntityID, to target: EntityID, _ new: IDs,
+                      copies: [CopiedClip]? = nil, in p: Project) -> Move {
         /// A held clip, the track it is on and the one it goes to.
-        var arrivals: [(clip: Clip, from: Int, to: Int)] = [], others = p.tracks.map(\.clips)
+        var arrivals: [(clip: Clip, from: Int, to: Int)] = [], others = p.tracks
         guard let goal = p.tracks.firstIndex(where: { $0.id == target }) else { return Move() }
         for (i, t) in p.tracks.enumerated() {
             for c in t.clips where held.contains(c.id) { arrivals.append((c, i, t.id == from ? goal : i)) }
-            others[i].removeAll { held.contains($0.id) }
+            others[i].clips.removeAll { held.contains($0.id) }
         }
         for k in copies ?? [] {
             guard let to = k.track == from ? goal : p.tracks.firstIndex(where: { $0.id == k.track }) else { return Move(why: "Their track is gone") }
@@ -185,42 +185,37 @@ public enum Landing {
         if let m = p.tracks.firstIndex(where: { $0.kind == .main }), let lead = arrivals.first(where: { $0.to == m && $0.clip.id == id }) ?? arrivals.first(where: { $0.to == m }) {
             let block = arrivals.filter { $0.to == m }, was = p.tracks[m].clips, c = lead.clip
             let there = c.id == id ? mouse : c.start + by + Time(ticks: c.duration.ticks / 2)
-            let i = room(c.start + by, c.duration, mouse: there, among: others[m], closed: true).index
+            let i = room(c.start + by, c.duration, mouse: there, among: others[m].clips, closed: true).index
             let stays = copies == nil && lead.from == m && c.start <= there && there < c.end
-            let order = others[m][..<i].map(\.id) + block.map(\.clip.id) + others[m][i...].map(\.id)
-            var at = start(.zero, .zero, before: i, among: others[m], closed: true)
+            let order = others[m].clips[..<i].map(\.id) + block.map(\.clip.id) + others[m].clips[i...].map(\.id)
+            var at = start(.zero, .zero, before: i, among: others[m].clips, closed: true)
             if stays || order == was.map(\.id) {
                 // Put back: nothing moves, the clips that came along neither.
                 // Only a clip held over the gap before it goes to its front.
                 guard !stays, block.count == 1, at <= there, there < c.start, at < c.start else { return Move() }
                 ripple = false
             } else {
-                others[m] = closing(was, held)
-                at = start(.zero, .zero, before: i, among: others[m], closed: true)
+                others[m].clips = closing(was, held)
+                at = start(.zero, .zero, before: i, among: others[m].clips, closed: true)
             }
             for b in block { places[b.clip.id] = at; at = at + b.clip.duration }
             closesUp = apart(block.map(\.clip))
-            if id != nil { by = places[c.id]! - c.start }
+            // Other tracks follow the clip in the hand if it lands on Main.
+            by = places[c.id]! - c.start
         } else if ripple, let m = p.tracks.firstIndex(where: { $0.kind == .main }) {
-            others[m] = closing(p.tracks[m].clips, held)
+            others[m].clips = closing(p.tracks[m].clips, held)
         }
 
-        // Then the held clip, and the rest one by one around it.
-        let rest = arrivals.filter { places[$0.clip.id] == nil }
-        var pinned = fixed
-        for a in rest.filter({ $0.clip.id == id }) + rest.filter({ $0.clip.id != id }) {
-            let want = a.clip.start + by, middle = want + Time(ticks: a.clip.duration.ticks / 2)
-            guard want >= .zero else { return Move(why: "\((try? p.asset(a.clip.asset).name) ?? "A clip") would start before 0 s") }
-            var c = a.clip
-            c.start = fit(c, want, mouse: c.id == id && places.isEmpty ? mouse : middle, in: others[a.to], pinned)
-            if c.id == id { by = c.start - a.clip.start }
-            places[c.id] = c.start
-            pinned.insert(c.id)
-            var t = Track(id: "", kind: .overlay, name: "")
-            t.clips = others[a.to]
-            t.push([c])
-            others[a.to] = t.clips
+        if arrivals.count == 1, places.isEmpty, let a = arrivals.first(where: { $0.clip.id == id }) {
+            let c = a.clip
+            by = room(c.start + by, c.duration, mouse: mouse, among: others[a.to].clips, closed: false).start - c.start
         }
+        // Treat a packed Main block as one arrival, even if it used to have gaps.
+        let group = arrivals.map { a in (clip: a.clip.at(places[a.clip.id].map { $0 - by } ?? a.clip.start), to: a.to) }
+        if group.count > 1 {
+            by = nearest(by, moving: group, among: others, main: p.tracks.firstIndex { $0.kind == .main })
+        }
+        for a in group { places[a.clip.id] = a.clip.start + by }
 
         if copies != nil {
             let put = arrivals.map { a in
@@ -245,22 +240,6 @@ public enum Landing {
         t.clips = clips
         t.remove(held, ripple: true)
         return t.clips
-    }
-
-    /// The start for `c` on the nearer side of what it lands on; if that would
-    /// push a `pinned` clip, on the next side that does not.
-    private static func fit(_ c: Clip, _ want: Time, mouse: Time, in clips: [Clip], _ pinned: Set<EntityID>) -> Time {
-        let near = room(want, c.duration, mouse: mouse, among: clips, closed: false)
-        guard !pinned.isEmpty else { return near.start }
-        let sides = (0...clips.count).map { i in (i, start(want, c.duration, before: i, among: clips, closed: false)) }
-            .sorted { ($0.0 == near.index ? 0 : 1, abs(($0.1 - want).ticks)) < ($1.0 == near.index ? 0 : 1, abs(($1.1 - want).ticks)) }
-        return sides.first { _, at in
-            var t = Track(id: "", kind: .overlay, name: ""), k = c
-            t.clips = clips
-            k.start = at
-            t.push([k])
-            return zip(clips.filter { pinned.contains($0.id) }, t.clips.filter { pinned.contains($0.id) }).allSatisfy { $0.start == $1.start }
-        }?.1 ?? (clips.last?.end ?? .zero)
     }
 
     // MARK: files and layers from outside
@@ -316,13 +295,13 @@ public enum Landing {
     }
 
     /// The commands that put new clips at the playhead, as from the library:
-    /// footage between the clips of the main track (or from `footageAt` on),
+    /// footage inserted into the main track (or from `footageAt` on),
     /// everything else on a track that is free at that moment, else on a new one.
     public static func addAtPlayhead(_ items: [Item], _ playhead: Time, _ mode: Mode, footageAt: Time? = nil, ids new: IDs, in p: Project) -> [any EditorCommand] {
         let cut = footageAt ?? playhead
         let footage = items.filter { !$0.sound && !$0.over }, rest = items.filter { i in !footage.contains { $0.clip == i.clip } }
         let main = p.tracks.first { $0.kind == .main && !$0.locked }
-        var out = add(main == nil ? [] : footage, at: cut, mouse: cut, Way(mode), ids: new, in: p) { _ in .track(main!.id) }
+        var out = add(main == nil ? [] : footage, at: cut, mouse: cut, Way(mode, exact: true), ids: new, in: p) { _ in .track(main!.id) }
         out += add(main == nil ? items : rest, at: playhead, mouse: playhead, Way(.overwrite), ids: new, in: p) { sound in
             let all = (main == nil ? items : rest).filter { $0.sound == sound }.reduce(Time.zero) { $0 + $1.length(in: p) }
             let kind: TrackKind = sound ? .audio : .overlay

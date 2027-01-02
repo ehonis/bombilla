@@ -59,6 +59,10 @@ extension MainWindowController {
         var ok = await until { await layer(textLayer)?.layer?["text"] == .text("Half") }
         check("leaving the field sets the text", ok, "\(String(describing: await layer(textLayer)?.layer?["text"]))")
         _ = await until { self.project?.value(of: textLayer, "text") == .text("Half") }
+        let line = TimelineView.titleLine(project.flatMap { p in (try? p.asset(textLayer)).map { p.resolvedParams($0) } } ?? [])
+        check("the timeline uses the edited title", line == "Half", line ?? "")
+        let counter = TimelineView.titleLine([.init("from", .number, .number(0)), .init("to", .number, .number(1840)), .init("unit", .text, .text("meters up"))])
+        check("the timeline shows both counter endpoints and the unit", counter == "0 → 1840 meters up", counter ?? "")
         slide("param.size", 150)
         ok = await until { await layer(textLayer)?.layer?["size"] == .number(150) }
         check("a layer's slider sets its number", ok, "")

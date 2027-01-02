@@ -53,7 +53,8 @@ extension TimelineView {
         if let over, edge(at: p) == nil, let fine = FineMove(modifiers) { return over.0.track.locked ? .operationNotAllowed : fine == .slip ? Self.slip : Self.slide }
         if let h = soundHandle(at: p) { return h.fade == nil ? .resizeUpDown : .resizeLeftRight }
         if edge(at: p) != nil { return .resizeLeftRight }
-        return modifiers.contains(.option) && over?.0.track.locked == false ? .dragCopy : .arrow
+        guard over?.0.track.locked == false else { return .arrow }
+        return modifiers.contains(.option) ? .dragCopy : .openHand
     }
 
     /// The scissors of the bar, with a dark rim so they show on any clip.
@@ -80,7 +81,7 @@ extension TimelineView {
 
     /// Where a click at `p` would cut; nil where it would not, as on a cut that is there.
     private func aim(at p: CGPoint) -> Aim? {
-        guard p.y >= rulerHeight, let project, let (r, c) = hit(p), !r.track.locked else { return nil }
+        guard p.y >= rulerBottom, let project, let (r, c) = hit(p), !r.track.locked else { return nil }
         // The ends of the clips beside it are no place to cut.
         let mouse = time(atX: p.x), near = snapped(mouse, excluding: Set(r.track.clips.map(\.id)))
         // What it caught on may lie beyond the clip that is under the mouse.
@@ -135,7 +136,7 @@ extension TimelineView {
         let text = NSMutableAttributedString(string: MainWindowController.format(aim.time), attributes: [.foregroundColor: Theme.text, .font: Theme.digits(12, .semibold)])
         text.append(NSAttributedString(string: others, attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(12)]))
         let size = text.size(), w = ceil(size.width) + 16, h = ceil(size.height) + 6
-        let y = top.y - h - 4 >= max(rulerHeight, visibleRect.minY) ? top.y - h - 4 : tops.last!.y + tops.last!.height + 4
+        let y = top.y - h - 4 >= rulerBottom ? top.y - h - 4 : tops.last!.y + tops.last!.height + 4
         let box = NSRect(x: min(max(visibleRect.minX + header + 4, px - w / 2), visibleRect.maxX - w - 4), y: y, width: w, height: h)
         let shape = NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6)
         Theme.ground.withAlphaComponent(0.96).setFill()

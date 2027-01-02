@@ -54,13 +54,11 @@ extension Landing {
         let block = main ? copies.filter { $0.track == c.track }.sorted { $0.clip.start < $1.clip.start } : [c]
         var at = start, put: [CopiedClip] = []
         for b in block { put.append(CopiedClip(track: target, clip: b.clip.at(at))); at = at + b.clip.duration }
-        let cut = pasted(put, .insert, new)
-        do { try cut.apply(to: &q) } catch { return Move(why: "They do not go together there") }
-        let rest = copies.filter { k in !block.contains { $0.clip.id == k.clip.id } }, now = put.first { $0.clip.id == lead }?.clip.start ?? start
-        guard !rest.isEmpty else { return finished(Move(commands: [cut], closesUp: apart(block.map(\.clip)))) }
-        let after = shift(nil, [], by: now - c.clip.start, mouse: mouse, from: c.track, to: target, new.next, fixed: Set(block.map(\.clip.id)), copies: rest, in: q)
-        if let why = after.why { return Move(why: why) }
-        return finished(Move(commands: [cut] + after.commands, closesUp: apart(block.map(\.clip))))
+        let shift = (put.first { $0.clip.id == lead }?.clip.start ?? start) - c.clip.start
+        for k in copies where !block.contains(where: { $0.clip.id == k.clip.id }) {
+            put.append(CopiedClip(track: k.track == c.track ? target : k.track, clip: k.clip.at(k.clip.start + shift)))
+        }
+        return finished(Move(commands: [pasted(put, .insert, new)], closesUp: apart(block.map(\.clip))))
     }
 
     /// Paste: the earliest clip at `t`, each on the track it was on, all as

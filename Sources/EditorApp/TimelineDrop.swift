@@ -30,7 +30,10 @@ final class Incoming {
         }
     }
 
-    init(library: [MediaAsset]) {
+    private(set) var takes = 0
+
+    init(library: [MediaAsset], takes: Int = 0) {
+        self.takes = takes
         items = library.map { .init($0, range: $0.marks) }
     }
 
@@ -59,6 +62,7 @@ final class Incoming {
                 } else {
                     items.removeAll { $0.asset.id == a.id }
                     new.remove(a.id)
+                    unread.remove(a.id)
                     unreadable.append(a.name)
                 }
                 changed()
@@ -167,26 +171,7 @@ extension TimelineView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         _ = draggingUpdated(sender)
-        guard let drop, let owner else { return false }
-        guard plan?.commands.isEmpty == false else {
-            cancelDrop()
-            return false
-        }
-        let at = dropPoint(), count = dragCount, session = owner.openSession
-        self.drop = nil
-        // The result stays on screen until the project has it.
-        openLanes = []
-        if let plan { show(plan.landed, glides: true) }
-        Task {
-            await drop.reading?.value
-            // Made again from what the files turned out to be and the project as it is now.
-            if await owner.perform(in: session, { p in drop.commands(in: p) { at.commands($0, unread: drop.unread, in: p) } }) {
-                select(drop.items.map(\.clip).filter { c in project?.tracks.contains { $0.clips.contains { $0.id == c } } == true })
-                if let p = project, let trouble = drop.trouble(in: p) { owner.show(trouble) }
-            }
-            if dragCount == count { endDrag() }
-        }
-        return true
+        return releaseDrop()
     }
 
     /// A file has been read: its clip gets its real length and picture.
@@ -221,7 +206,7 @@ extension TimelineView {
         }
     }
 
-    private func dropPoint() -> DropPoint {
+    func dropPoint() -> DropPoint {
         let place = dropPlace()
         let sound = switch place { case .above: false; case .below: true; case .track(let id): rows.first { $0.track.id == id }?.track.kind == .audio }
         return DropPoint(want: Time.max(.zero, freeTime(atX: dragPoint.x)), place: place, way: way, ids: ids, sound: sound, points: snaps ? snapPoints(excluding: []) : [], reach: snapReach)
@@ -244,7 +229,11 @@ extension TimelineView {
     /// Works out where everything would land if the mouse were let go now.
     func dropPlan(_ p: Project) -> Plan? {
         guard let drop else { return nil }
-        let at = dropPoint(), (items, added) = drop.ready(in: p), clips = Set(items.map(\.clip))
+        return dropPlan(p, drop, dropPoint())
+    }
+
+    func dropPlan(_ p: Project, _ drop: Incoming, _ at: DropPoint) -> Plan? {
+        let (items, added) = drop.ready(in: p), clips = Set(items.map(\.clip))
         guard let lead = at.lead(items) else {
             var out = Plan(project: p, clips: [])
             out.limited = true
@@ -279,6 +268,8 @@ extension TimelineView {
         if landed.start == start { out.snappedTo = caught }
         let same = items.filter { $0.sound == lead.sound }
         var words = [same.count > 1 ? "\(same.count) clips" : String(format: "%.2f s", landed.duration.seconds)]
+        if !drop.unread.isEmpty { words[0] = "Reading length…" }
+        if drop.takes > 1 { words.append("Take 1 of \(drop.takes)") }
         // Pictures and sounds land on tracks of their own: say where the others go.
         if let other = items.first(where: { $0.sound != lead.sound }), let (a, b) = try? done.project.locate(clip: other.clip) {
             let to = done.project.tracks[a]
@@ -286,7 +277,7 @@ extension TimelineView {
             words.append("\(other.sound ? "Sound" : "Picture") at \(MainWindowController.format(to.clips[b].start)) on \(to.name.isEmpty ? "a new track" : to.name)")
         }
         if items.count < drop.items.count { words.append("\(drop.items.count - items.count) left out") }
-        tell(&out, p, lead.clip, words)
+        tell(&out, p, lead.clip, words, using: at.way)
         if isFar(at.want, from: landed.start) { out.hand = hand(on: track.id, in: done.project) }
         return out
     }

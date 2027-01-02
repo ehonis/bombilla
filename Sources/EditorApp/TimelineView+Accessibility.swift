@@ -117,7 +117,7 @@ final class TimelineElement: NSAccessibilityElement {
         let what = what
         return ask { view -> NSRect? in
             let place: NSRect? = switch what {
-            case .marks: view.markedRange.map { NSRect(x: view.x($0.start), y: 0, width: view.x($0.end) - view.x($0.start), height: TimelineView.timesHeight) }
+            case .marks: view.markedRange.map { NSRect(x: view.x($0.start), y: view.rulerTop, width: view.x($0.end) - view.x($0.start), height: TimelineView.timesHeight) }
             case .track(let id): view.row(id).map { NSRect(x: view.visibleRect.minX, y: $0.y, width: view.visibleRect.width, height: $0.height) }
             case .flag(let id, let flag): view.row(id).flatMap { r in view.headerButtons(r).first { $0.0 == flag }?.1 }
             case .clip(let id): view.rowAndClip(id).map { view.clipRect($0.1, in: $0.0) }

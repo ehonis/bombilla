@@ -37,19 +37,31 @@ extension TimelineView {
     /// Playback fades over half a clip at most.
     private func fade(_ c: Clip, _ edge: TrimClip.Edge) -> Time { Time.min(edge == .start ? c.fadeIn : c.fadeOut, Time(ticks: c.duration.ticks / 2)) }
 
+    /// Short clips use the top corners. Even at half-length each knob
+    /// stays on its own side and leaves the center of the gain line free.
+    private func compact(_ c: Clip) -> Bool { CGFloat(c.duration.seconds) * pps <= 64 }
+
     private func knob(_ c: Clip, _ edge: TrimClip.Edge, _ rect: NSRect, _ area: NSRect) -> NSPoint {
-        let r = Self.reach(CGFloat(fade(c, edge).seconds) * pps)
+        let width = CGFloat(fade(c, edge).seconds) * pps
+        if compact(c) {
+            let r = 6 + width * (1 - 26 / (CGFloat(c.duration.seconds) * pps))
+            return NSPoint(x: edge == .start ? rect.minX + r : rect.maxX - r, y: rect.minY + nameHeight + 3)
+        }
+        let r = Self.reach(width)
         return NSPoint(x: edge == .start ? rect.minX + r : rect.maxX - r, y: area.minY + 2)
     }
 
     /// Room for both handles and the line between them.
-    private func shapes(_ c: Clip, _ rect: NSRect) -> Bool { rect.width > 64 && !c.muted }
+    private func shapes(_ c: Clip) -> Bool {
+        let width = CGFloat(c.duration.seconds) * pps
+        return !c.muted && (width > 64 || width >= 44 && selection.contains(c.id))
+    }
 
     func soundHandle(at p: CGPoint) -> SoundHandle? {
         // ⌥ picks up a copy wherever the clip is taken.
-        guard p.y >= rulerHeight, tool == .select, !modifiers.contains(.option), let (r, c) = hit(p), !r.track.locked, (try? project?.asset(c.asset))?.info.audio != nil else { return nil }
+        guard p.y >= rulerBottom, tool == .select, !modifiers.contains(.option), let (r, c) = hit(p), !r.track.locked, (try? project?.asset(c.asset))?.info.audio != nil else { return nil }
         let rect = clipRect(c, in: r), area = soundArea(rect, sound: r.track.kind == .audio)
-        guard shapes(c, rect) else { return nil }
+        guard shapes(c) else { return nil }
         let near = [TrimClip.Edge.start, .end].map { e in (e, knob(c, e, rect, area)) }.min { abs($0.1.x - p.x) < abs($1.1.x - p.x) }!
         if abs(near.1.x - p.x) <= 6, abs(near.1.y - p.y) <= 7 { return SoundHandle(fade: near.0, grab: p.x - near.1.x) }
         guard abs(lineY(c.gainDB, area) - p.y) <= 4, edge(at: p) == nil else { return nil }
@@ -114,7 +126,10 @@ extension TimelineView {
     func fadePlan(_ id: EntityID, _ edge: TrimClip.Edge, _ grab: CGFloat, _ p: Project) -> Plan? {
         guard let c = clip(id) else { return nil }
         let end = edge == .start ? x(c.start) : x(c.end), mouse = dragPoint.x - grab
-        let width = Self.width(edge == .start ? mouse - end : end - mouse), sign: CGFloat = edge == .start ? 1 : -1
+        let sign: CGFloat = edge == .start ? 1 : -1, reach = sign * (mouse - end)
+        let pixels = CGFloat(c.duration.seconds) * pps
+        guard pixels > 26 else { return nil }
+        let width = compact(c) ? max(0, (reach - 6) / (1 - 26 / pixels)) : Self.width(reach)
         let (t, caught) = width > 0 ? snapped(freeTime(atX: end + sign * width), excluding: [id]) : (edge == .start ? c.start : c.end, nil)
         let half = Time(ticks: c.duration.ticks / 2).snapped(to: p.settings.frameRate), most = Time.min(half, c.duration - (edge == .start ? c.fadeOut : c.fadeIn))
         let wanted = edge == .start ? t - c.start : c.end - t, length = Time.max(.zero, Time.min(wanted, most))
@@ -160,7 +175,7 @@ extension TimelineView {
     }
 
     func drawSoundHandles(_ c: Clip, in rect: NSRect, sound: Bool) {
-        guard shapes(c, rect) else { return }
+        guard shapes(c) else { return }
         let area = soundArea(rect, sound: sound)
         var turning = false, fading: TrimClip.Edge?
         switch drag {
@@ -178,7 +193,7 @@ extension TimelineView {
             let k = knob(c, e, rect, area), circle = NSRect(x: k.x - Self.knob, y: k.y - Self.knob, width: Self.knob * 2, height: Self.knob * 2)
             // The handle of a short fade stands further in than its slope: a line joins them.
             let w = CGFloat(fade(c, e).seconds) * pps
-            if w >= 1, w < Self.rest * 2 {
+            if !compact(c), w >= 1, w < Self.rest * 2 {
                 (fading == e ? Theme.you : Theme.text).setFill()
                 NSRect(x: e == .start ? rect.minX + w : k.x, y: area.minY, width: Self.reach(w) - w, height: 1.5).fill()
             }

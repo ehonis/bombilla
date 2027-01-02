@@ -21,7 +21,7 @@ extension TimelineView {
     }
 
     private func boxRect(_ from: CGPoint) -> NSRect {
-        let to = CGPoint(x: max(header, dragPoint.x), y: max(rulerHeight, min(dragPoint.y, bounds.height)))
+        let to = CGPoint(x: max(header, dragPoint.x), y: max(rulerBottom, min(dragPoint.y, bounds.height)))
         return NSRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y))
     }
 
@@ -37,7 +37,7 @@ extension TimelineView {
 
     func drawBox() {
         guard case .box(let from, _) = drag, dragStarted else { return }
-        let box = boxRect(from).intersection(NSRect(x: visibleRect.minX + header, y: rulerHeight, width: visibleRect.width - header, height: bounds.height - rulerHeight))
+        let box = boxRect(from).intersection(NSRect(x: visibleRect.minX + header, y: rulerBottom, width: visibleRect.width - header, height: bounds.height - rulerBottom))
         guard !box.isNull else { return }
         let shape = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 2, yRadius: 2)
         Theme.you.withAlphaComponent(0.12).setFill()

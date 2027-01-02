@@ -21,7 +21,7 @@ extension TimelineView {
 
     // MARK: with the mouse
 
-    private func overNames(_ p: CGPoint) -> Bool { p.y >= rulerHeight && p.x < visibleRect.minX + header }
+    private func overNames(_ p: CGPoint) -> Bool { p.y >= rulerBottom && p.x < visibleRect.minX + header }
 
     /// The track whose lower line is at `p`.
     private func line(at p: CGPoint) -> Row? {
@@ -126,6 +126,10 @@ extension TimelineView {
 
     // MARK: drawing
 
+    func nameRect(_ r: Row) -> NSRect {
+        NSRect(x: visibleRect.minX + 14, y: r.y + r.height / 2 - 19, width: header - 20, height: 16)
+    }
+
     func drawHeader(_ r: Row) {
         let left = visibleRect.minX, box = NSRect(x: left, y: r.y, width: header, height: r.height)
         var moved = false, sized = litLine == r.track.id && drag == nil
@@ -142,7 +146,7 @@ extension TimelineView {
         }
         let off = r.track.hidden || r.track.muted || r.track.kind != .overlay && unheard.contains(r.track.id)
         NSAttributedString(string: r.track.name, attributes: [.foregroundColor: off ? Theme.faint : Theme.text, .font: Theme.font(12, .medium)])
-            .draw(with: NSRect(x: box.minX + 14, y: box.minY + min(6, r.height - 37), width: header - 20, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            .draw(with: nameRect(r), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         (sized ? Theme.you : Theme.line).setFill()
         NSBezierPath(roundedRect: NSRect(x: left + 10, y: box.maxY + (sized ? 0.5 : 1), width: header - 18, height: sized ? 2 : 1), xRadius: 1, yRadius: 1).fill()
         if isCarrying, r.track.id == ids.overlay || r.track.id == ids.sound { return }
@@ -183,7 +187,7 @@ extension TimelineView {
 
     /// The header's buttons, left to right.
     func headerButtons(_ r: Row) -> [(TrackFlag, NSRect)] {
-        let size: CGFloat = 18, y = r.y + r.height - size - 3
+        let size: CGFloat = 18, y = r.y + r.height / 2 + 1
         return Self.flags(r.track).enumerated().map { i, f in (f, NSRect(x: visibleRect.minX + 11 + CGFloat(i) * (size + 4), y: y, width: size, height: size)) }
     }
 
@@ -205,7 +209,7 @@ extension TimelineView {
         case .solo: "headphones"
         case .hidden: on ? "eye.slash.fill" : "eye"
         }
-        guard let i = Theme.symbol(name, 11, on ? Theme.you : Theme.faint) else { return }
+        guard let i = Theme.symbol(name, 13, on ? Theme.you : Theme.faint) else { return }
         let s = i.size
         i.draw(in: NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
@@ -213,7 +217,7 @@ extension TimelineView {
     /// Tells the system where the buttons are and what they say, when that changed.
     func placeTips() {
         let now = rows.flatMap { r in
-            headerButtons(r).map { f, rect in (rect, Self.word(f, r.track) + (f == .solo && !r.track.solo ? ": hear only this track" : f == .locked && !r.track.locked ? ": nothing on it changes" : "")) }
+            headerButtons(r).filter { $0.1.minY >= rulerBottom }.map { f, rect in (rect, Self.word(f, r.track) + (f == .solo && !r.track.solo ? ": hear only this track" : f == .locked && !r.track.locked ? ": nothing on it changes" : "")) }
         }
         guard now.count != tips.count || zip(now, tips).contains(where: { $0.0 != $1.rect || $0.1 != $1.says }) else { return }
         for t in tips { removeToolTip(t.tag) }

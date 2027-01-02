@@ -148,6 +148,9 @@ extension MainWindowController {
 
     /// A key pressed in the window, through the app's own events; `again` as it repeats while it is held.
     func press(_ code: UInt16, _ text: String, _ keys: NSEvent.ModifierFlags, again: Bool = false) {
+        // AppKit routes menu shortcuts through the key window. Another app
+        // can have come forward since the previous event.
+        if keys.contains(.command) { comeForward() }
         let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
                                  context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: again, keyCode: code)
         if let e { NSApp.postEvent(e, atStart: false) }
@@ -214,6 +217,7 @@ extension MainWindowController {
         let e = try await add(main, 16, 2), bed = try await add(sound, 0, 10), tap = try await add(sound, 14, 0.5)
         guard let start = await currentProject() else { return }
         _ = await until { self.timeline.project?.tracks == start.tracks }
+        testShortSound(tap, check)
         let names = [a: "a", c: "c", e: "e", o: "o", bed: "bed", tap: "tap"]
         /// "main: a 0-4, c 8-12", every clip in its order with its whole range.
         func told(_ p: Project?) -> String {
@@ -250,7 +254,7 @@ extension MainWindowController {
         timeline.select([o, tap])
         if let d = HandDrag(self, clip: o) {
             d.move(to: s(1.4), .track(over), .control)
-            check("a sound that comes along does not push the bed away", told(timeline.shown) == "a 0.0, c 8.0, e 16.0 | o 1.4 | bed 0.0, tap 10.0", told(timeline.shown))
+            check("the selection keeps its eight-second lead without pushing the bed away", told(timeline.shown) == "a 0.0, c 8.0, e 16.0 | o 2.0 | bed 0.0, tap 10.0", told(timeline.shown))
             d.cancel()
         }
         _ = handleKey("cmd+z")
@@ -350,6 +354,8 @@ extension MainWindowController {
         check("on another track the clip in the way moves", at(timeline.shown, o) > 2 && at(timeline.shown, b) == 4, told(timeline.shown))
         await result("a new file is added and placed in one step", d) { $0.media.count == start.media.count + 1 && at($0, o) > 2 && at($0, b) == 4 }
 
+        try await testEarlyOverwrite(video, main, start, check)
+
         // Overwrite, by the switch and by ⌘.
         _ = try await call("ui.landing", ["mode": .string("overwrite")])
         check("the switch shows it", timelineBar.landing.mode == .overwrite, "")
@@ -443,6 +449,8 @@ extension MainWindowController {
         _ = await until { self.timeline.playhead == s(3.5) }
         mediaPanel.select([asset])
         mediaPanel.addAtPlayhead()
-        await result("the library puts footage between the clips at the playhead") { at($0, a) == 0 && at($0, b) == 4 + long.seconds }
+        await result("the library splits Main at the playhead and moves the tail") { p in
+            at(p, a) == 0 && at(p, b) == 4 + long.seconds && p.tracks[0].clips.contains { $0.start == s(3.5) && $0.duration == long }
+        }
     }
 }

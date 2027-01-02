@@ -88,6 +88,11 @@ final class PictureOverlay: NSView, TakesKeys {
         var part: Part
         var corners: [CGPoint]
         var name: String
+
+        func diagonal(_ i: Int) -> NSCursor.FrameResizePosition {
+            let a = corners[i], b = corners[(i + 2) % 4]
+            return (a.x - b.x) * (a.y - b.y) > 0 ? .topLeft : .topRight
+        }
     }
 
     private(set) var clip: Clip?
@@ -298,6 +303,11 @@ final class PictureOverlay: NSView, TakesKeys {
 
     // MARK: hit testing
 
+    private func handleRect(_ p: CGPoint) -> CGRect {
+        let c = handleCenter(p)
+        return CGRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)
+    }
+
     /// What is under a point in the active mode.
     func part(at v: CGPoint) -> (Part, corner: Int?)? {
         switch mode {
@@ -329,7 +339,7 @@ final class PictureOverlay: NSView, TakesKeys {
                 return (.rotateHandle, nil)
             }
             for o in outlines.reversed() {
-                if let k = o.corners.map(handleCenter).firstIndex(where: { hypot($0.x - v.x, $0.y - v.y) <= 9 }) { return (o.part, k) }
+                if let k = o.corners.indices.first(where: { handleRect(o.corners[$0]).contains(v) }) { return (o.part, k) }
             }
             for o in outlines.reversed() {
                 let path = CGMutablePath()
@@ -652,6 +662,11 @@ final class PictureOverlay: NSView, TakesKeys {
             let xs = o.corners.map(\.x), ys = o.corners.map(\.y)
             let r = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
             addCursor(r, .openHand)
+        }
+        for outline in outlines where outline.corners.count == 4 {
+            for i in outline.corners.indices {
+                addCursor(handleRect(outline.corners[i]), .frameResize(position: outline.diagonal(i), directions: .all))
+            }
         }
         if let rh = rotateHandlePoint {
             addCursor(CGRect(x: rh.x - 10, y: rh.y - 10, width: 20, height: 20), .pointingHand)

@@ -136,6 +136,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return true
         }
         timeline.owner = self
+        runtime.player.onNavigate = { [weak self] in self?.timeline.revealDestination($0) }
         runtime.player.onRebuild = { [weak self] in
             // A new picture (or new look values): an exact still is made again.
             if let self, !self.previewShown { self.stillFor = nil }
@@ -645,6 +646,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Runs the binding of a normalized key string; false when none.
     @discardableResult
     func handleKey(_ key: String) -> Bool {
+        if here == .edit, timeline.takeOverwriteKey(key) { return true }
         guard let b = binding(key), keyCounts(b.tool) else { return false }
         // Escape: the selection first, then the marks, where they can be seen.
         if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty { timeline.markedRange = nil }
@@ -693,6 +695,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func show(_ text: String, button: (String, () -> Void)? = nil) {
         message = (text, Date())
         toast.button = button
+        refreshStatus()
+    }
+
+    func clearAttachmentHint() {
+        guard message?.0 == "Attach footage first" else { return }
+        message = nil
         refreshStatus()
     }
 
