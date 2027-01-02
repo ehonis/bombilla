@@ -592,11 +592,12 @@ A look holds the parameters below:
   change together until one is taken out. The clipboard holds the look itself, so it can be pasted after
   the look was deleted, and only in its own project, as its LUT lies there. Without that file nothing is pasted.
 - **One clip is the active one** when several are picked (`ActiveClip.swift`): the one under the playhead, else the first in the
-  film. Its values show, Copy Grade copies it, and a slider changes its look, with every clip that shares it. When it has no
+  film, and one on a hidden track only when no other is picked. Its values show, Copy Grade copies it, and a slider changes its look, with every clip that shares it. When it has no
   look and another one picked has, only it gets the new one, so nobody's own grade goes; when none has one, all of them get
   one together. A look picked by name or pasted goes on all of them.
-- **A locked track keeps its grades.** Assigning, duplicating and deleting a look are refused in `prepare`, whole or not at
-  all, when one clip or track they would change is locked. Old journals still replay, as `apply` does not ask.
+- **A locked track keeps the looks it wears.** Assigning, duplicating and deleting a look are refused in `prepare`, whole or not at
+  all, when one clip or track they would change is locked. Old journals still replay, as `apply` does not ask. The values of a
+  look are not locked: a change of a look that a locked clip wears goes in, and shows on that clip too.
 - **What is held or dragged stays in the window.** The player has a build of its own (`PreviewMode.player`), also when its
   picture is the same as the output's, so a comparison or a slider in the hand reaches no saved still and no agent's frame, and the
   levels never read a frame made for somebody else. It costs nothing that could be measured: with 300 cuts of 4K at 60, an edit

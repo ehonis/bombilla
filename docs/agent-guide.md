@@ -210,7 +210,9 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 - When one clip of a shared look is to change alone, `look_duplicate` with its `clips`
   first, then update the copy. `ui_copyGrade` and `ui_pasteGrade` are the person's
   Copy Grade and Paste Grade (⌥⌘C, ⌥⌘V): the clips share the look from then on.
-  Look commands refuse clips on a locked track (`locked`), all of them or none.
+  On a locked track `look_assign` and `look_duplicate` are refused (`locked`), for all the
+  clips or none, and so is `look_remove` of a look that is worn there. Changing the values of
+  such a look (`look_update`, `look_reset`, a picked color, a LUT) still works, and shows on the locked clips too.
 - To match a reference (a film still, another clip): `color_compare` gives the
   frame's and the reference's statistics and their difference; change the
   look, check again, repeat. `frame_capture` shows the result.

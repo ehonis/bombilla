@@ -27,6 +27,10 @@ extension MainWindowController {
             try await testLostLUT(ids, session, check)
         }
         try await travelling(in: session) { try await testAnswersStayHome(ids, session, check) }
+        try await travelling(in: session) {
+            await perform(plain, in: session)
+            try await testTitleOverGrade(ids, session, check)
+        }
         try await travelling(in: session) { try await testWhiteIsNoAccent(session, check) }
         try await testFaultIsPutBack(ids, session, check)
     }

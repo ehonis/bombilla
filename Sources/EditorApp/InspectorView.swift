@@ -642,7 +642,7 @@ final class InspectorView: NSView, HoldsControls {
 
     /// With different grades picked: whose is shown and changed. The others keep theirs.
     private func mixedWords(in p: Project) -> String? {
-        guard p.haveDifferentGrades(selection), let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
+        guard p.needsWordsOnGrades(selection), let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
         let clip = p.tracks[t].clips[c], name = (try? p.asset(clip.asset)).map { ($0.name as NSString).deletingPathExtension } ?? "this clip"
         let whose = "“\(name)” at \(MainWindowController.format(clip.start))"
         return "These clips have different grades. " + (look == nil ? "\(whose) has none yet, and a change here gives one to it alone." : "You see and change the one of \(whose).")

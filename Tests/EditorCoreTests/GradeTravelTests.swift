@@ -142,6 +142,35 @@ import Testing
         #expect(p.activeFirst(["alpha"], at: .zero) == ["alpha"] && p.activeFirst([], at: .zero).isEmpty)
     }
 
+    @Test func aClipNobodySeesIsNotTheActiveOne() throws {
+        var p = try two()
+        let apart: Set<EntityID> = ["mike", "alpha"], stacked: Set<EntityID> = ["mike", "zulu"]
+        #expect(p.activeFirst(apart, at: s(2)).first == "mike", "under the playhead")
+        #expect(p.activeFirst(stacked, at: s(2)).first == "mike", "the topmost of two there")
+        #expect(p.activeFirst(stacked, at: s(60)).first == "zulu", "elsewhere the first, not the topmost")
+        try run(&p, SetTrack(id: "over", hidden: true))
+        #expect(p.activeFirst(apart, at: s(2)).first == "alpha" && p.activeFirst(stacked, at: s(2)).first == "zulu")
+        #expect(p.activeFirst(["mike"], at: s(2)) == ["mike"])
+    }
+
+    @Test func aTitleWithoutAGradeNeedsNoWords() throws {
+        var p = film()
+        try run(&p, AddTrack(kind: .overlay, id: "over"))
+        for id in ["one", "two"] { try run(&p, AddClip(track: "main", asset: "cam", sourceDuration: s(4), id: EntityID(id))) }
+        try run(&p, AddClip(track: "over", asset: "title", start: s(0), sourceDuration: s(4), id: "title_clip"))
+        try run(&p, CreateLook(name: "Morning", id: "look"))
+        try run(&p, AssignLook(look: "look", clips: ["one", "two"]))
+        #expect(!p.needsWordsOnGrades(["one", "title_clip"]) && !p.needsWordsOnGrades(["one", "two", "title_clip"]))
+        // A new look for the title alone still goes to the title alone.
+        #expect(p.needsWordsOnGrades(["title_clip", "one"]) && p.takingNewGrade(["title_clip", "one"]) == ["title_clip"])
+        try run(&p, AssignLook(look: nil, clips: ["two"]))
+        #expect(p.needsWordsOnGrades(["one", "two", "title_clip"]))
+        try run(&p, CreateLook(name: "Evening", id: "other"))
+        try run(&p, AssignLook(look: "look", clips: ["two"]))
+        try run(&p, AssignLook(look: "other", clips: ["title_clip"]))
+        #expect(p.needsWordsOnGrades(["one", "title_clip"]), "a title with a grade of its own")
+    }
+
     @Test func aNewGradeDropsNobodysOwn() throws {
         var p = try two()
         #expect(p.takingNewGrade(["zulu", "alpha"]) == ["zulu", "alpha"] && !p.haveDifferentGrades(["zulu", "alpha"]))
