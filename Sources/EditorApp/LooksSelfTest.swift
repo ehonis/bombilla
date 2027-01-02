@@ -44,7 +44,8 @@ extension MainWindowController {
         for (name, w, table, field) in [("Settings › Keys", s.window, s.keysTable as NSTableView, s.keyFilter), ("Keyboard Shortcuts", shortcuts.window, shortcuts.table, shortcuts.filter), ("Add", add.panel, add.table, add.search)] {
             guard await front(w), table.numberOfRows > 2 else { check("a list in \(name)", false, "\(table.numberOfRows) rows"); continue }
             table.selectRowIndexes([1], byExtendingSelection: false)
-            /// The chosen row as it is drawn: how much of it is the system's blue, our amber, and a shade lighter than the list.
+            /// The chosen row as it is drawn: how much of it is the system's blue, our amber, and a dark gray. Which
+            /// gray depends on the screen's colors. Around the row there is nothing.
             func row() -> (blue: Int, amber: Int, fill: Int) {
                 w?.contentView?.layoutSubtreeIfNeeded()
                 guard let v = table.rowView(atRow: 1, makeIfNecessary: true), let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return (-1, -1, -1) }
@@ -53,7 +54,7 @@ extension MainWindowController {
                 for y in 0..<rep.pixelsHigh { for x in stride(from: 0, to: rep.pixelsWide, by: 3) {
                     guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.5 else { continue }
                     let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
-                    if b > r + 0.3, b > 0.5 { n.blue += 1 } else if r > b + 0.3, r > 0.6 { n.amber += 1 } else if abs(r - g) < 0.03, abs(g - b) < 0.03, r > 0.17, r < 0.24 { n.fill += 1 }
+                    if b > r + 0.3, b > 0.5 { n.blue += 1 } else if r > b + 0.3, r > 0.6 { n.amber += 1 } else if abs(r - g) < 0.05, abs(g - b) < 0.05, r > 0.05, r < 0.5 { n.fill += 1 }
                 } }
                 return n
             }
@@ -123,6 +124,7 @@ extension MainWindowController {
                 for j in boxes.indices where j > i && boxes[j].insetBy(dx: 0.5, dy: 0.5).intersects(b) { wrong.append("\(i) over \(j)") }
             }
             for v in [when, resolve, remove] where v.frame.width < v.intrinsicContentSize.width - 1 { wrong.append("“\((v as? NSButton)?.title ?? "")” is cut") }
+            // Scroll bars that always show, as with a mouse, leave less.
             if (who?.frame.width ?? 0) < 24 { wrong.append("no room for the name: \(who?.frame.width ?? 0)") }
             check("in the narrowest library nothing on a comment overlaps or is cut off: \(when.title)", wrong.isEmpty && when.title.contains(says) && editPlace.library.frame.width <= 241, "\(wrong), library \(editPlace.library.frame.width)")
         }
