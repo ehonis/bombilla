@@ -237,7 +237,8 @@ final class PlanStrip: NSView, TakesKeys {
         }
         let at = place(d.x, moving: d.card).index
         guard abs(d.x - d.from) > 4, at != plan.rows.firstIndex(where: { $0.card.id == d.card }) else { return }
-        Task { await owner?.runTool("plan.move", .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
+        guard let owner, let session = owner.openSession else { return }
+        Task { _ = await owner.callTool("plan.move", in: session, .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
     }
 
     /// Shows the card's clips.
@@ -251,7 +252,8 @@ final class PlanStrip: NSView, TakesKeys {
     // MARK: dropping footage on a card
 
     override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
-        target = row(at: convert(s.draggingLocation, from: nil))?.card.id
+        let files = (owner?.project).flatMap { p in MediaPoolPanel.drop(s.draggingPasteboard, in: p).map { $0.promise(in: p) } } ?? .nothing
+        target = files == .nothing ? nil : row(at: convert(s.draggingLocation, from: nil))?.card.id
         needsDisplay = true
         return target == nil ? [] : .copy
     }
@@ -292,6 +294,7 @@ extension MainWindowController {
                 if !urls.isEmpty, let r = await callTool("media.import", in: session, .object(["paths": .array(urls.map { .string($0.path) })])) {
                     let files = (r["added"]?.arrayValue ?? []) + (r["alreadyInPool"]?.arrayValue ?? [])
                     ids += files.compactMap { $0["id"]?.stringValue }.map { EntityID($0) }
+                    sayFailed(r)
                 }
                 if !ids.isEmpty { _ = await perform(ids.map { AttachToCard(card: card, media: $0) }, in: session) }
             }
@@ -315,8 +318,7 @@ extension MainWindowController {
             if let range { args["to"] = .number(range.end.seconds) }
             if let clip { args["clip"] = .string(clip.raw) }
             Task {
-                guard let self, await self.runtime.editor.session === session else { return }
-                await self.runTool("comment.add", .object(args))
+                _ = await self?.callTool("comment.add", in: session, .object(args))
             }
         }
     }

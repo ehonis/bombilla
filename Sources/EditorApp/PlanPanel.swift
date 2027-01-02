@@ -247,9 +247,10 @@ final class PlanPanel: ControlPanel {
         }
         if !suggested, shot.suggested == nil, let a, !a.isHyperFrames {
             let button = action("take.add.\(t.id)", "Add at playhead") { [weak self] _ in
-                Task { await self?.owner?.addTake(t.id, of: shot.id) }
+                guard let owner = self?.owner, let session = owner.openSession else { return }
+                Task { await owner.addTake(t.id, of: shot.id, in: session) }
             }
-            button.isEnabled = owner?.mediaPanel.places[a.id] != .missing
+            (button.isEnabled, button.toolTip) = (owner?.fits(t) == true, owner?.unfit(t))
             line.addArrangedSubview(button)
         }
         line.addArrangedSubview(action(suggested ? "take.drop.\(t.id)" : "take.off.\(t.id)", suggested ? "Dismiss" : "Detach") { [weak self] _ in
@@ -281,7 +282,10 @@ final class PlanPanel: ControlPanel {
 
     func updateTakeAvailability() {
         guard let owner, let shot = project?.plan.first(where: { $0.id == open }) else { return }
-        for t in shot.takes { controls["take.add.\(t.id)"]?.isEnabled = owner.mediaPanel.places[t.asset] != .missing }
+        for t in shot.takes {
+            guard let button = controls["take.add.\(t.id)"] else { continue }
+            (button.isEnabled, button.toolTip) = (owner.fits(t), owner.unfit(t))
+        }
     }
 
     /// Every way to give a shot its footage, in one menu: look for it, a file that came in lately,
@@ -320,6 +324,9 @@ final class PlanPanel: ControlPanel {
 
     /// A shot that is on its way: it is the open one once it is there.
     func opens(_ id: EntityID) { coming = id }
+    /// It was refused, so nobody waits for it.
+    func gaveUp(_ id: EntityID) { if coming == id { coming = nil } }
+    var waitsForCard: Bool { coming != nil }
 
     func addCard() {
         let id = EntityID.random("card")

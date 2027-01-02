@@ -18,6 +18,13 @@ public struct FilmedShots: Equatable, Sendable {
         public var number: Int
         public var take: PlanCard.Take
         public var asset: MediaAsset
+
+        /// Whether the same pictures go in: this take with this range, of this very file. What the
+        /// card says and its place in the plan don't matter.
+        public func shows(theSameAs other: Waiting) -> Bool {
+            card.id == other.card.id && take.id == other.take.id && take.asset == other.take.asset
+                && take.from == other.take.from && take.to == other.take.to && asset.isFile(of: other.asset)
+        }
     }
 
     /// A card whose footage can't go in as a shot.
@@ -57,7 +64,7 @@ extension Project {
             var reason = FilmedShots.Unfit.Reason.noPicture
             for take in row.card.takes where take.suggested == nil {
                 guard let a = media[take.asset], a.info.video != nil, !a.isHyperFrames else { continue }
-                guard usualLength(of: a, take.range(of: a)) > .zero else { reason = .tooShort; continue }
+                guard hasFrame(of: a, take.range(of: a)) else { reason = .tooShort; continue }
                 out.waiting.append(.init(card: row.card, number: number, take: take, asset: a))
                 continue rows
             }
@@ -98,7 +105,10 @@ public struct AddShotsToCut: EditorCommand {
         var chosen: [EntityID: EntityID] = [:]
         for (i, id) in asked.enumerated() {
             let shot = try p.waits(id, in: waiting)
-            chosen[id] = takes?[i] ?? shot.take.id
+            if let take = takes?[i], take != shot.take.id {
+                throw EditorError(.conflict, "card \(id) goes in with take \(shot.take.id) now, not \(take); look at plan.compare again")
+            }
+            chosen[id] = shot.take.id
         }
         let order = p.plan.map(\.id).filter { chosen[$0] != nil }
         (cards, takes) = (order, order.map { chosen[$0]! })
@@ -108,22 +118,16 @@ public struct AddShotsToCut: EditorCommand {
 
     public func apply(to p: inout Project) throws {
         guard let cards, let takes, cards.count == takes.count, var at = start, let idSeed else { throw EditorError.invalid("\(Self.name) was not prepared") }
-        let waiting = p.filmedShots().waiting, track = try p.main().id
-        let shots = try zip(cards, takes).map { card, take in
-            let shot = try p.waits(card, in: waiting)
-            guard shot.take.id == take else {
-                throw EditorError(.conflict, "card \(card) goes in with take \(shot.take.id) now, not \(take); look at plan.compare again")
-            }
-            return shot
-        }
-        for (shot, id) in zip(shots, clips) {
-            let range = shot.take.range(of: shot.asset)
+        let track = try p.main().id
+        for ((card, take), id) in zip(zip(cards, takes), clips) {
+            guard let take = p.plan[try p.cardIndex(card)].takes.first(where: { $0.id == take }) else { throw EditorError.notFound("take", take) }
+            let asset = try p.asset(take.asset), range = take.range(of: asset)
             // At the end nothing can be in its way, so nothing moves and nothing is covered.
-            var add = AddClip(track: track, asset: shot.asset.id, start: at, sourceStart: range?.start, sourceDuration: range?.duration, mode: .place, id: id)
+            var add = AddClip(track: track, asset: asset.id, start: at, sourceStart: range?.start, sourceDuration: range?.duration, mode: .place, id: id)
             add.idSeed = idSeed + "p"
             try add.apply(to: &p)
             let (t, c) = try p.locate(clip: id)
-            p.tracks[t].clips[c].card = shot.card.id
+            p.tracks[t].clips[c].card = card
             at = p.tracks[t].clips[c].end
         }
     }

@@ -35,7 +35,7 @@ extension MainWindowController {
             show("The project changed. Open the new film to bring in footage.")
             return
         }
-        if !files.isEmpty { await importAndAppend(files) }
+        if !files.isEmpty { await importAndAppend(files, in: session) }
         if place == .footage {
             if let card { footagePlace.card.open(.init(title: card.name, path: card.path)) }
             else { footagePlace.card.chooseFolder() }

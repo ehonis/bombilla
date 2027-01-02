@@ -201,6 +201,10 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var isHyperFrames: Bool { kind == .hyperframes }
+
+    /// The same file in the same place. Marks and a name may differ. An id says less: it stays when
+    /// the file behind it is replaced, and when that is undone.
+    public func isFile(of other: MediaAsset) -> Bool { path == other.path && fingerprint == other.fingerprint && layer == other.layer }
     /// One picture for as long as it is placed: its source is endless.
     public var isImage: Bool { kind == .image || layer?.output == .still }
 

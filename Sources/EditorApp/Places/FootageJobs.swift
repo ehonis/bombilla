@@ -10,6 +10,7 @@ extension MainWindowController {
     /// Runs a tool that starts a job and waits for its result, telling how far it is.
     func follow(_ name: String, _ args: [String: JSONValue], progress: (_ id: String, _ part: Double, _ message: String) -> Void) async -> Result<JSONValue, ToolFailure> {
         guard let tool = runtime.tool(name) else { return .failure(ToolFailure(message: "no tool \(name)")) }
+        await beforeTool?()
         do {
             let r = try await tool.call(runtime.editor, arguments: .object(args))
             guard let id = r["jobId"]?.stringValue else { return .success(r) }
@@ -58,8 +59,8 @@ extension MainWindowController {
     }
 
     /// File › Copy Used Footage: says what would be copied, then does it.
-    func copyFootage(to folder: URL) async {
-        guard let plan = await callTool("footage.copy", .object(["folder": .string(folder.path), "dryRun": .bool(true)])) else { return }
+    func copyFootage(to folder: URL, in session: EditorSession) async {
+        guard let plan = await callTool("footage.copy", in: session, .object(["folder": .string(folder.path), "dryRun": .bool(true)])) else { return }
         let files = plan["files"]?.arrayValue ?? [], away = plan["notHere"]?.arrayValue?.compactMap(\.stringValue) ?? []
         let a = NSAlert()
         if files.isEmpty {
@@ -72,13 +73,15 @@ extension MainWindowController {
         a.informativeText = "Only what the film uses, whole files. Every copy is compared with its original, and the project then uses the copies." + (away.isEmpty ? "" : "\n\nNot connected, so not copied: " + away.joined(separator: ", ") + ".")
         a.addButton(withTitle: "Copy")
         a.addButton(withTitle: "Cancel")
-        guard await Sheets.run(a, on: window, about: self) == .alertFirstButtonReturn, let r = await followInStatus("Copying", "footage.copy", ["folder": .string(folder.path)], failed: "Couldn’t copy the footage.") else { return }
+        guard await Sheets.run(a, on: window, about: self) == .alertFirstButtonReturn, let r = await holding(session, {
+            await followInStatus("Copying", "footage.copy", ["folder": .string(folder.path)], failed: "Couldn’t copy the footage.")
+        }) else { return }
         show("Copied \(Int(r["copied"]?.doubleValue ?? 0)) files to \(folder.lastPathComponent)")
     }
 
     /// File › Find Missing Files.
-    func findFootage(in folder: URL?) async {
-        guard let r = await callTool("footage.find", .object(folder.map { ["folders": .array([.string($0.path)])] } ?? [:])) else { return }
+    func findFootage(in folder: URL?, for session: EditorSession) async {
+        guard let r = await callTool("footage.find", in: session, .object(folder.map { ["folders": .array([.string($0.path)])] } ?? [:])) else { return }
         let found = r["found"]?.arrayValue?.count ?? 0, left = r["stillMissing"]?.arrayValue?.compactMap { $0["name"]?.stringValue } ?? []
         show(left.isEmpty ? found == 0 ? "No file is missing." : "Found \(found) file\(found == 1 ? "" : "s")" : "Found \(found); still missing: " + left.joined(separator: ", "))
     }

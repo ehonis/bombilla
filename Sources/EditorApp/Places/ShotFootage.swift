@@ -61,7 +61,7 @@ final class ShotFootage: NSStackView {
         add.title = "Attach to shot \(number)"
         // On a card the button that imports attaches as well.
         add.isHidden = !owner.footagePlace.card.projectShown
-        add.isEnabled = !attaching && owner.footagePlace.card.projectShown && !owner.footagePlace.card.browser.grid.selection.isEmpty
+        add.isEnabled = !attaching && owner.footagePlace.card.projectShown && !owner.footagePlace.card.viewer.saysLooking && !owner.footagePlace.card.browser.grid.selection.isEmpty
         cancel.isEnabled = !attaching
     }
 
@@ -72,7 +72,7 @@ final class ShotFootage: NSStackView {
     }
 
     @objc func attach() {
-        guard let owner, let shot, let session, !attaching, add.isEnabled else { return }
+        guard let owner, let shot, let session, !attaching, add.isEnabled, !owner.footagePlace.card.viewer.isLooking else { return }
         let files = owner.footagePlace.card.browser.grid.selection
         attaching = true
         update()
@@ -104,7 +104,7 @@ extension MainWindowController {
         guard !asset.isHyperFrames else { throw EditorError.invalid("Choose a rendered file for this take.") }
         guard mediaPanel.places[asset.id] != .missing else { throw EditorError.invalid("\(asset.name) is missing. Locate it in Footage, then add this take.") }
         let item = Landing.Item(asset, clip: clip, range: take.range(of: asset))
-        guard item.length(in: p) > .zero else { throw EditorError.invalid("Mark at least one frame of this take.") }
+        guard p.hasFrame(of: asset, item.range) else { throw EditorError.invalid("Mark at least one frame of this take.") }
         return item
     }
 
@@ -119,8 +119,7 @@ extension MainWindowController {
     }
 
     /// Naming the card resolves two overlapping takes of the same file.
-    func addTake(_ take: EntityID, of card: EntityID) async {
-        guard let session = openSession else { return }
+    func addTake(_ take: EntityID, of card: EntityID, in session: EditorSession) async {
         _ = try? await inTurn { [self] in
             let from = playhead, mode = timelineSettings.landing
             let id = EntityID.random("clip"), ids = Landing.IDs()

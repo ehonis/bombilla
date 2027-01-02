@@ -25,15 +25,21 @@ extension PlanBoard {
         /// The shots before it and after it, the nearest first.
         var before: [EntityID] = [], after: [EntityID] = []
 
+        /// Between the same two shots.
+        func isSame(as other: Gap) -> Bool { before.first == other.before.first && after.first == other.after.first }
+
         init() {}
         init(_ ids: [EntityID], at i: Int) { (before, after) = (ids[..<i].reversed(), Array(ids[i...])) }
 
-        /// Where that is now. With a neighbor gone it is beside the nearest one that is left.
-        func index(in plan: [PlanCard]) -> Int {
+        /// Where that is now. With a neighbor gone it is beside the nearest one that is left, and behind
+        /// the shots that were dropped here `earlier`.
+        func index(in plan: [PlanCard], behind earlier: Set<EntityID> = []) -> Int {
             // After the last shot means at the end, whatever came there meanwhile.
             guard !after.isEmpty else { return plan.count }
             for k in 0..<max(before.count, after.count) {
-                if before.indices.contains(k), let i = plan.firstIndex(where: { $0.id == before[k] }) { return i + 1 }
+                if before.indices.contains(k), let i = plan.firstIndex(where: { $0.id == before[k] }) {
+                    return plan[(i + 1)...].firstIndex { !earlier.contains($0.id) } ?? plan.count
+                }
                 if after.indices.contains(k), let i = plan.firstIndex(where: { $0.id == after[k] }) { return i }
             }
             return plan.count
@@ -41,7 +47,7 @@ extension PlanBoard {
     }
 
     func read(_ board: NSPasteboard) -> Drop? {
-        guard let p = owner?.project, let files = MediaPoolPanel.drop(board, in: p) else { return nil }
+        guard let p = owner?.project, let files = MediaPoolPanel.drop(board, in: p), files.promise(in: p) != .nothing else { return nil }
         if case .files(let urls, let layers) = files, layers.isEmpty, urls.count == 1, let url = urls.first,
            UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true { return .reference(url) }
         return .takes(files)
@@ -93,20 +99,28 @@ extension PlanBoard {
 extension MainWindowController {
     /// Takes the files at once, for the project and the gap the person sees.
     func dropShots(_ board: NSPasteboard, at gap: PlanBoard.Gap) -> Bool {
-        guard let session = openSession, let p = project, let drop = MediaPoolPanel.drop(board, in: p) else { return false }
-        let files = Incoming(drop, in: p, prober: runtime.editor.prober) {}
-        Task { await addShots(files, at: gap, in: session) }
+        guard let session = openSession, let p = project, let drop = MediaPoolPanel.drop(board, in: p), drop.promise(in: p) != .nothing else { return false }
+        addShots(Incoming(drop, in: p, prober: runtime.editor.prober) {}, at: gap, in: session)
         return true
     }
 
     /// A shot per file, with the file as its take. New files come into the project in the same
-    /// undo step.
-    func addShots(_ files: Incoming, at gap: PlanBoard.Gap, in session: EditorSession) async {
-        await files.reading?.value
+    /// undo step. Files of several drops are read side by side, but go in in the order they were dropped.
+    @discardableResult
+    func addShots(_ files: Incoming, at gap: PlanBoard.Gap, in session: EditorSession) -> Task<Void, Never> {
+        planPlace.board.drops.add(at: gap, in: session) { [weak self] earlier in
+            await files.reading?.value
+            let behind = await earlier.wait()
+            return await self?.makeShots(files, at: gap, behind: behind, in: session) ?? []
+        }
+    }
+
+    /// The shots that were made.
+    private func makeShots(_ files: Incoming, at gap: PlanBoard.Gap, behind earlier: Set<EntityID>, in session: EditorSession) async -> [EntityID] {
         let cards = files.items.map { _ in EntityID.random("card") }
-        if let first = cards.first { planPanel.opens(first) }
+        if let first = cards.first, session === openSession { planPanel.opens(first) }
         let done = await perform(in: session) { p in
-            let (items, added) = files.ready(in: p), at = gap.index(in: p.plan)
+            let (items, added) = files.ready(in: p), at = gap.index(in: p.plan, behind: earlier)
             var commands: [any EditorCommand] = added.isEmpty ? [] : [AddMedia(assets: added)]
             for (k, item) in items.enumerated() {
                 let name = item.asset.layer == nil ? (item.asset.name as NSString).deletingPathExtension : item.asset.name
@@ -115,6 +129,9 @@ extension MainWindowController {
             }
             return commands
         }
+        let plan = done ? Set(await session.project.plan.map(\.id)) : [], made = cards.filter(plan.contains)
+        if made.isEmpty, let first = cards.first { planPanel.gaveUp(first) }
         if done, session === openSession, let p = project, let trouble = files.trouble(in: p) { show(trouble) }
+        return made
     }
 }

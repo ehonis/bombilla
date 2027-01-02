@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 @Suite struct ShotsToCutToolTests {
-    private func call(_ e: Editor, _ name: String, _ args: [String: JSONValue] = [:]) async throws -> JSONValue {
+    func call(_ e: Editor, _ name: String, _ args: [String: JSONValue] = [:]) async throws -> JSONValue {
         try await #require(ToolCatalog.named(name)).call(e, arguments: .object(args))
     }
 
@@ -45,7 +45,7 @@ import Testing
     }
 
     /// Two projects, each with a shot that waits: its first take is `first.mov`, its second `second.mov`.
-    private func film(_ e: Editor, _ dir: URL, _ name: String, files: [String]) async throws -> EditorSession {
+    func film(_ e: Editor, _ dir: URL, _ name: String, files: [String]) async throws -> EditorSession {
         let s = try await e.createProject(at: dir.appendingPathComponent(name).path, name: name, settings: ProjectSettings(width: 1080, height: 1920, frameRate: .fps30, dynamicRange: .sdr))
         let media = try ["first", "second"].map { n in
             let file = dir.appendingPathComponent(n + ".mov")
@@ -58,9 +58,9 @@ import Testing
         return s
     }
 
-    private func first(_ s: EditorSession) async throws -> EntityID { try #require(await s.project.plan.first?.takes.first?.id) }
+    func first(_ s: EditorSession) async throws -> EntityID { try #require(await s.project.plan.first?.takes.first?.id) }
 
-    private func editor(_ run: (Editor, URL) async throws -> Void) async throws {
+    func editor(_ run: (Editor, URL) async throws -> Void) async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-cut-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let e = Editor(settings: try UserSettingsStore(directory: dir), prober: NoProber())
@@ -76,7 +76,7 @@ import Testing
             try await s.apply([DetachFromCard(card: "card", takes: [try await first(s)])])
             let revision = await s.revision
             #expect(try await shots.add(in: e) == nil)
-            await #expect(throws: EditorError.self) { try await shots.add(in: e, ifRevision: revision) }
+            #expect(try await shots.add(in: e, ifRevision: revision) == nil)
             #expect(await s.revision == revision)
             #expect(await s.project.tracks == before)
             // Looked at again, the take it has now is the missing one.

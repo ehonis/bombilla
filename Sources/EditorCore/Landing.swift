@@ -396,7 +396,12 @@ extension String {
 
 extension Project {
     /// How long a whole file is on the timeline, in whole frames.
-    public func usualLength(of a: MediaAsset, _ range: TimeRange? = nil) -> Time {
-        range?.duration.snapped(to: settings.frameRate) ?? (a.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : a.info.duration).snapped(to: settings.frameRate)
+    public func usualLength(of a: MediaAsset, _ range: TimeRange? = nil) -> Time { rawLength(of: a, range).snapped(to: settings.frameRate) }
+
+    /// Whether there is a whole frame to show of it. Measured before rounding, which makes a frame of half a one.
+    public func hasFrame(of a: MediaAsset, _ range: TimeRange? = nil) -> Bool { rawLength(of: a, range) >= settings.frameRate.frameDuration }
+
+    private func rawLength(of a: MediaAsset, _ range: TimeRange?) -> Time {
+        range?.duration ?? (a.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : a.info.duration)
     }
 }

@@ -25,9 +25,16 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
     private(set) var reading: String?
     /// Where a seek on its way ends. Steps add up from there.
     private var wanted: Double?
-    /// Another file came in the place of the one that was open, and is still being looked for.
-    /// Whether it plays once it is here.
+    /// Where the file is isn't known yet, as when another one came in the place of the one that was
+    /// open. Whether it plays once it is found.
     private var coming: Bool?
+    private var slow: Task<Void, Never>?
+    /// Nothing was seen of this file yet, so nothing of it goes into the cut.
+    var isLooking: Bool { coming != nil }
+    /// It takes long enough to say so. A quick look changes nothing on the screen.
+    private(set) var saysLooking = false
+    /// There is something to play and to step through.
+    var canPlay: Bool { player != nil }
     var isOpen: Bool { item != nil }
     var isPlaying: Bool { (player?.rate ?? 0) != 0 }
     override var isFlipped: Bool { true }
@@ -94,7 +101,25 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         card?.viewerChanged()
         window?.makeFirstResponder(self)
         layoutSubtreeIfNeeded()
-        load(next, from: seconds ?? next.asset.marks?.start.seconds ?? 0)
+        if next.isSought { look(plays: true) } else { load(next, from: seconds ?? next.asset.marks?.start.seconds ?? 0) }
+    }
+
+    /// Waits for the disk to say where the file is. `update` goes on from there.
+    private func look(plays: Bool) {
+        coming = plays
+        slow = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, let self, isLooking, let item else { return }
+            saysLooking = true
+            screen.message = "Looking for \(item.name)…"
+            card?.viewerChanged()
+        }
+    }
+
+    private func found() {
+        slow?.cancel()
+        (slow, coming) = (nil, nil)
+        if saysLooking { (saysLooking, screen.message) = (false, "") }
     }
 
     private func load(_ it: FootageItem, from seconds: Double, plays: Bool = true) {
@@ -156,6 +181,8 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         }
         for v in [play, bar] { v.isHidden = false }
         needsLayout = true
+        // The footer names the keys that play it.
+        card?.viewerChanged()
         // Opened at its very end there would be nothing to watch.
         if seconds > 0.05, seconds < length - 0.05 { seek(seconds) }
         if plays { run() }
@@ -177,9 +204,10 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
 
     private func stop() {
         loading?.cancel()
+        found()
         player?.pause()
         if let ticks { player?.removeTimeObserver(ticks) }
-        (ticks, player, loading, reading, wanted, coming, length) = (nil, nil, nil, nil, nil, nil, 0)
+        (ticks, player, loading, reading, wanted, length) = (nil, nil, nil, nil, nil, 0)
         screen.clear()
         bar.range = nil
         for v in [play, bar] { v.isHidden = true }
@@ -211,11 +239,10 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         if !now.asset.isFile(of: item.asset) {
             let playing = isPlaying || coming == true
             stop()
-            coming = playing
+            look(plays: playing)
         }
-        // Where the new one is comes a moment later, from the disk.
-        if let plays = coming, now.local != nil || now.asset.layer != nil || now.place == .missing || now.source != nil {
-            coming = nil
+        if let plays = coming, !now.isSought {
+            found()
             load(now, from: now.asset.marks?.start.seconds ?? 0, plays: plays)
         }
         show(now)
@@ -322,7 +349,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
             if item.canMark, length > 0 { owner.mediaPanel.mark(item.asset, fraction: seconds / length, start: key.hasSuffix("i")) }
         } else if key == "escape" { close() }
         else if key == "return" {
-            if item.source == nil { card?.browser.grid.add() }
+            if item.source == nil { card?.addSelection() }
             else if !check.isHidden { card?.tick(only: item, !isChecked) }
         } else if key == "space" || binding?.tool == "player.toggle" { toggle() }
         else if binding?.tool == "player.shuttle" { shuttle(binding?.args?["action"]?.stringValue) }

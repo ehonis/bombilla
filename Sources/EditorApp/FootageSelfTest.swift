@@ -133,7 +133,7 @@ extension MainWindowController {
                   && item.string(forType: MediaPoolPanel.fileType) == id.raw && mediaPanel.finderURLs.isEmpty
                   && mediaPanel.menuForSelection().item(withTitle: "Show in Finder") == nil, "")
         }
-        await findFootage(in: away)
+        if let session = openSession { await findFootage(in: away, for: session) }
         ok = await until { self.mediaPanel.places[id] == .here }
         let path = await currentProject()?.media.first { $0.id == id }?.path ?? ""
         if let file = mediaPanel.selected.first {

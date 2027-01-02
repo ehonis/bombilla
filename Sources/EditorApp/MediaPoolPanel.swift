@@ -15,6 +15,8 @@ final class MediaPoolPanel: NSView {
     private(set) var originals: [EntityID: String] = [:]
     private var files: [EntityID: String] = [:]
     private var looking: Task<Void, Never>?
+    /// For the self-test: a disk that is slow to answer.
+    var beforeLooking: (() async -> Void)?
     static let layerType = NSPasteboard.PasteboardType("bombilla.layer")
     enum Place: String { case here = "", preview = "preview only", missing }
     private(set) var places: [EntityID: Place] = [:]
@@ -79,7 +81,8 @@ final class MediaPoolPanel: NSView {
     func lookAgain() {
         let assets = rows.filter { $0.layer == nil }, package = owner?.window?.representedURL
         looking?.cancel()
-        looking = Task { [weak self] in
+        looking = Task { [weak self, beforeLooking] in
+            await beforeLooking?()
             guard let (now, paths, found) = try? await MediaReads.files.run({ () -> ([EntityID: Place], [EntityID: String], [EntityID: String]) in
                 var now: [EntityID: Place] = [:], paths: [EntityID: String] = [:], found: [EntityID: String] = [:]
                 for a in assets {
@@ -166,8 +169,8 @@ final class MediaPoolPanel: NSView {
         let show = owner.here == .footage
         Task {
             let latest = await marked(files)
-            guard owner.openSession === session, !latest.isEmpty else { return }
-            await owner.addAtPlayhead(latest)
+            guard let session, owner.openSession === session, !latest.isEmpty else { return }
+            await owner.addAtPlayhead(latest, in: session)
             guard show, owner.here == .footage, owner.openSession === session else { return }
             edit()
             // The timeline had no room of its own until now.
@@ -240,13 +243,16 @@ final class MediaPoolPanel: NSView {
     }
 
     func locate(_ a: MediaAsset) {
+        if let session = owner?.openSession { locate(a, in: session) }
+    }
+
+    func locate(_ a: MediaAsset, in session: EditorSession) {
         guard let owner else { return }
-        let panel = NSOpenPanel(), session = owner.openSession
+        let panel = NSOpenPanel()
         panel.message = "Locate \(a.name)"
         Task {
             guard await Sheets.run(panel, on: owner.window, about: owner) == .OK, let url = panel.url else { return }
-            guard owner.openSession === session else { return }
-            await owner.locate(a, at: url)
+            await owner.locate(a, at: url, in: session)
         }
     }
 

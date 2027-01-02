@@ -21,6 +21,8 @@ struct FootageItem: Equatable {
     var sound: Bool { asset.info.video == nil }
     var canMark: Bool { source == nil && asset.kind == .file && length > 0 }
     var missing: Bool { place != .here }
+    /// The disk has not said yet where this file of the project is.
+    var isSought: Bool { source == nil && asset.layer == nil && local == nil && place != .missing }
     /// There is a file to open large.
     var plays: Bool { source?.problem == nil && place != .missing }
     var recordedTime: String {

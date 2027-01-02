@@ -29,6 +29,7 @@ final class PlanBoard: NSView, TakesKeys {
     var selected: EntityID? { owner?.planPanel.open }
     var picked: Int? { rows.firstIndex { $0.card.id == selected } }
     var dropLabel = ""
+    let drops = ShotDrops()
     var drop: Int? { didSet { needsDisplay = true } }
     /// Where a drop beside the shots puts new ones.
     var dropLine: NSRect? { didSet { if dropLine != oldValue { needsDisplay = true } } }
@@ -291,8 +292,10 @@ final class PlanBoard: NSView, TakesKeys {
 
     /// Keys can arrive faster than the window follows a command. Keep the
     /// requested order for navigation and apply each edit to the latest cut.
-    func change(_ id: EntityID, _ commands: @escaping (Project, Int) -> [any EditorCommand]) {
+    /// `making` is the shot the commands add, which opens once it is there.
+    func change(_ id: EntityID, making new: EntityID? = nil, _ commands: @escaping (Project, Int) -> [any EditorCommand]) {
         guard let owner else { return }
+        if let new { owner.planPanel.opens(new) }
         let session = owner.openSession
         queued += 1
         edit = Task { [edit] in
@@ -301,6 +304,7 @@ final class PlanBoard: NSView, TakesKeys {
                 guard let i = try? p.cardIndex(id) else { return [] }
                 return commands(p, i)
             }
+            if let new, !ok { owner.planPanel.gaveUp(new) }
             queued -= 1
             if queued == 0 {
                 requested = nil

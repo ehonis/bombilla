@@ -44,12 +44,12 @@ extension MainWindowController {
     /// Imports files and puts them on the timeline, the way a person expects:
     /// footage at the end of the main track, pictures and sound on a free
     /// track at the playhead. One undo step.
-    func importAndAppend(_ urls: [URL]) async {
-        await importAndAppend(.files(urls, []))
+    func importAndAppend(_ urls: [URL], in session: EditorSession) async {
+        await importAndAppend(.files(urls, []), in: session)
     }
 
-    func importAndAppend(_ drop: MediaPoolPanel.Drop) async {
-        guard let session = openSession, let p = project else { return show("Open or create a project first") }
+    func importAndAppend(_ drop: MediaPoolPanel.Drop, in session: EditorSession) async {
+        guard session === openSession, let p = project else { return show("Another project is open now, so nothing was added") }
         let files = Incoming(drop, in: p, prober: runtime.editor.prober) {}
         await files.reading?.value
         await place(files, in: session, footageAtEnd: true)
@@ -57,8 +57,7 @@ extension MainWindowController {
     }
 
     /// Puts files and layers of the library at the playhead.
-    func addAtPlayhead(_ assets: [MediaAsset]) async {
-        guard let session = openSession else { return }
+    func addAtPlayhead(_ assets: [MediaAsset], in session: EditorSession) async {
         await place(Incoming(library: assets), in: session, footageAtEnd: false)
     }
 

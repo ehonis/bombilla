@@ -5,7 +5,7 @@ import EditorKit
 
 /// Keeps something waiting until the test has changed what it wants to.
 @MainActor
-private final class Gate {
+final class Gate {
     private var isOpen = false, waiting: [CheckedContinuation<Void, Never>] = []
     func pass() async { if !isOpen { await withCheckedContinuation { waiting.append($0) } } }
     func open() {
@@ -16,7 +16,7 @@ private final class Gate {
 }
 
 /// A disk that answers when the test says so.
-private struct SlowProber: MediaProber {
+struct SlowProber: MediaProber {
     let gate: Gate, real: any MediaProber
     func probe(_ url: URL) async throws -> MediaInfo {
         await gate.pass()
@@ -51,20 +51,30 @@ extension MainWindowController {
         try await testOneSound(file, check)
         try await testReplaced(file, by: copies[0], check)
         try await back()
+        try await testLookingFor(file, by: copies[1], check)
+        try await back()
+        try await testSeenIsWhatGoesIn(file, check)
+        try await back()
+        try await testTwoDrops(copies, check)
+        try await back()
         try await testTypingInFootage(file, check)
         try await testActions(file, check)
         try await back()
+        try await testBusyFootage(file, dir, check)
+        try await back()
+        try testPromise(copies, check)
         try await testOtherProject(session, file, dir, copies, check)
+        try await testCopyOpens(file, dir, copies, check)
         check("nothing of this part is left in the film", project == before, "")
     }
 
-    private func lost(_ name: String, like file: MediaAsset) -> MediaAsset {
+    func lost(_ name: String, like file: MediaAsset) -> MediaAsset {
         var a = file
         (a.id, a.name, a.path, a.fingerprint, a.marks) = (.random("media"), name, "/nowhere/" + name, name, nil)
         return a
     }
 
-    private func film(_ card: EntityID, _ media: EntityID, _ from: Double, _ to: Double) -> AttachToCard {
+    func film(_ card: EntityID, _ media: EntityID, _ from: Double, _ to: Double) -> AttachToCard {
         AttachToCard(card: card, media: media, from: Time(seconds: from), to: Time(seconds: to))
     }
 
@@ -122,7 +132,7 @@ extension MainWindowController {
         func drop(at gap: PlanBoard.Gap, _ change: [any EditorCommand]) async -> [String] {
             guard let now = project else { return [] }
             let gate = Gate(), incoming = Incoming(urls: [files[0]], layers: [], in: now, prober: SlowProber(gate: gate, real: runtime.editor.prober)) {}
-            let adding = Task { await addShots(incoming, at: gap, in: session) }
+            let adding = addShots(incoming, at: gap, in: session)
             await perform(change, in: session)
             gate.open()
             await adding.value

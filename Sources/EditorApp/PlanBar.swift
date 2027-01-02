@@ -32,8 +32,8 @@ final class PlanBar: NSView {
             return n
         }
         target.onValueChange = { [weak self] n, final in
-            guard let self, final, Time(seconds: n) != (plan.target ?? .zero) else { return }
-            Task { await owner?.runTool("plan.target", .object(["length": .number(n)])) }
+            guard let self, final, Time(seconds: n) != (plan.target ?? .zero), let owner, let session = owner.openSession else { return }
+            Task { _ = await owner.callTool("plan.target", in: session, .object(["length": .number(n)])) }
         }
         input.setViews([name, target], in: .leading)
     }

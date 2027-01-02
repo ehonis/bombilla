@@ -88,7 +88,7 @@ final class CardView: NSView {
         (select.target, select.action) = (self, #selector(tickAll))
         (none.target, none.action) = (self, #selector(tickNone))
         (add.target, add.action) = (owner.mediaPanel, #selector(MediaPoolPanel.importFiles))
-        (toCut.target, toCut.action) = (browser.grid, #selector(FootageGrid.add))
+        (toCut.target, toCut.action) = (self, #selector(addSelection))
         toCut.look = .main
         toCut.toolTip = "Return"
         (showAdded.target, showAdded.action) = (self, #selector(revealImport))
@@ -398,10 +398,17 @@ final class CardView: NSView {
         return here.isEmpty ? .locate(files) : .add(here, missing: files.count - here.count)
     }
 
+    /// Return and the button. While the file in the viewer is being looked for there is nothing that was
+    /// seen of it, so nothing goes in.
+    @objc func addSelection() {
+        if !viewer.isLooking { browser.grid.add() }
+    }
+
     private func showSelection() {
         onSelection?()
         guard projectShown else { return }
         toCut.title = action.button
+        toCut.isEnabled = !viewer.saysLooking
         toCut.isHidden = toCut.title.isEmpty || !state.isHidden || mainWindow?.footagePlace.link.shot != nil
         onToCut?()
         writeNote()
@@ -411,11 +418,12 @@ final class CardView: NSView {
     /// The footer of the project: what Return does with the selection, then the keys, as far as they fit.
     private func writeNote() {
         guard projectShown else { return }
-        let files = browser.grid.items.filter { browser.grid.picked.contains($0.id) }, parts = action.words
+        let files = browser.grid.items.filter { browser.grid.picked.contains($0.id) }
+        let parts = viewer.saysLooking ? ["Looking for \(viewer.item?.name ?? "the file")…"] : action.words
         var keys = files.isEmpty ? ["Space plays", "I and O mark a range"] : []
         if files.contains(where: \.plays) { keys = ["Space plays"] + (files.count == 1 && files[0].asset.kind == .file ? ["I and O mark a range"] : []) }
         if let item = viewer.item {
-            keys = (item.length > 0 ? ["Space plays and pauses", "← → step"] : []) + (item.canMark ? ["I and O mark a range"] : []) + ["Esc closes"]
+            keys = (viewer.canPlay && item.length > 0 ? ["Space plays and pauses", "← → step"] : []) + (viewer.canPlay && item.canMark ? ["I and O mark a range"] : []) + ["Esc closes"]
         }
         note.lineBreakMode = .byTruncatingMiddle
         func width(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: [.font: Theme.body]).width + 6 }
@@ -427,7 +435,7 @@ final class CardView: NSView {
     /// The keys on a card or folder, where Space checks files and can't play them.
     private func sourceKeys(any: Bool) -> String {
         guard viewer.isOpen else { return (any ? " · Space toggles highlighted files" : "") + " · Double-click plays" }
-        return " · Space plays and pauses" + (viewer.check.isHidden ? "" : " · Return checks") + " · Esc closes"
+        return (viewer.canPlay ? " · Space plays and pauses" : "") + (viewer.check.isHidden ? "" : " · Return checks") + " · Esc closes"
     }
 
     private static func length(_ file: MediaAsset) -> String {

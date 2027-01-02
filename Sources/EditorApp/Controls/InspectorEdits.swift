@@ -32,7 +32,7 @@ enum InspectorEdits {
             defer { if owner.previewCount == seen { owner.endPreview() } }
             guard let session, let now = await owner.runtime.editor.session?.project, owner.openSession === session else { return false }
             guard let (tool, args) = make(now), result(of: tool, args, on: now) != now else { return true }
-            let done = await owner.callTool(tool, .object(args)) != nil
+            let done = await owner.callTool(tool, in: session, .object(args)) != nil
             if !done {
                 if owner.previewCount == seen { cancelPreview(in: owner) }
                 refused()

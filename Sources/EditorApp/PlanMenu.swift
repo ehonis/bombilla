@@ -12,7 +12,7 @@ extension PlanBoard: NSMenuItemValidation {
     }
 
     private func menu(shot i: Int) -> NSMenu {
-        let menu = NSMenu(), c = rows[i].card, id = c.id
+        let menu = NSMenu(), c = rows[i].card, id = c.id, session = owner?.openSession
         menu.autoenablesItems = false
         func add(_ title: String, _ on: Bool = true, _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
             let item = ShotAction(title, run)
@@ -28,7 +28,7 @@ extension PlanBoard: NSMenuItemValidation {
         // The first take that can go in. When that is a later one the item says so: another take is a choice.
         let takes = c.takes.filter { $0.suggested == nil }, n = takes.firstIndex { owner?.fits($0) == true }
         let adds = add(n.map { $0 > 0 ? "Add take \($0 + 1) at playhead" : "Add at playhead" } ?? "Add at playhead", n != nil) { [weak self] in
-            if let n { Task { await self?.owner?.addTake(takes[n].id, of: id) } }
+            if let n, let session { Task { await self?.owner?.addTake(takes[n].id, of: id, in: session) } }
         }
         if n != 0, let first = takes.first, let why = owner?.unfit(first) { adds.toolTip = n == nil ? why : "Take 1: " + why }
         _ = add("Find footage…") { [weak self] in self?.owner?.footagePlace.link.find(id) }
@@ -50,8 +50,7 @@ extension PlanBoard: NSMenuItemValidation {
     /// The same shot again, right after it: what was planned, without its footage and its check.
     func duplicate(_ id: EntityID) {
         let copy = EntityID.random("card")
-        owner?.planPanel.opens(copy)
-        change(id) { p, i in
+        change(id, making: copy) { p, i in
             let c = p.plan[i]
             let add = AddCard(what: c.what, shot: c.shot, camera: c.camera, length: c.length, feel: c.feel, notes: c.notes, mustHave: c.mustHave, index: i + 1, id: copy)
             return c.reference.map { [add, UpdateCard(id: copy, reference: $0)] } ?? [add]

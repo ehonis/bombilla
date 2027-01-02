@@ -153,9 +153,10 @@ extension MainWindowController {
                     for id in media { _ = try me.project?.asset(id) }
                     // The files take the search, the selection and the keyboard, in Footage as on the way there.
                     try me.leaveTyping()
-                    try me.goAsked(.footage, nil)
+                    // Before going there: a refusal leaves the window as it is.
                     let card = me.footagePlace.card
                     try card.free()
+                    try me.goAsked(.footage, nil)
                     if !media.isEmpty {
                         let playing = try card.show(media, play: play)
                         var out: [String: JSONValue] = ["place": .string(me.here.rawValue), "playing": .bool(playing),
@@ -410,6 +411,7 @@ extension MainWindowController {
 
     func call(_ name: String, _ args: [String: JSONValue]) async throws -> JSONValue {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { throw EditorError(.notFound, "no tool \(name)") }
+        await beforeTool?()
         return try await tool.call(runtime.editor, arguments: .object(args))
     }
 
@@ -889,7 +891,7 @@ extension MainWindowController {
             if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) { try? rep.representation(using: .png, properties: [:])?.write(to: png) }
             _ = try await call("player.seek", ["time": .number(1)])
             _ = await until { abs(self.runtime.player.currentTime.seconds - 1) < frame }
-            await importAndAppend([png])
+            if let session = openSession { await importAndAppend([png], in: session) }
             ok = await until {
                 guard let p = await self.currentProject(), let a = p.media.first(where: { $0.path == png.path }) else { return false }
                 return p.tracks.contains { t in t.kind == .overlay && t.clips.contains { $0.asset == a.id && abs($0.start.seconds - 1) < frame } }

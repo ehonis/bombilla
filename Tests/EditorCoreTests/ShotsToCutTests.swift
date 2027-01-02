@@ -110,6 +110,34 @@ import Testing
         #expect(throws: EditorError.self) { try run(&p, AddShotsToCut()) }
     }
 
+    /// Less than a frame is no shot, though rounding would make one of it. Exactly a frame is,
+    /// wherever it starts and after its seconds went through JSON.
+    @Test func aTakeNeedsAWholeFrame() throws {
+        for rate in [24, 25, 30, 60].compactMap({ FrameRate(fps: $0) }) {
+            var p = try project()
+            p.settings.frameRate = rate
+            let frame = rate.frameDuration.seconds, b = try p.asset("b")
+            func fits(_ from: Double, _ length: Double) throws -> Bool {
+                let attach = AttachToCard(card: "c2", media: "b", from: s(from), to: s(from + length))
+                var q = p
+                try run(&q, try CommandRegistry.decode(name: AttachToCard.name, arguments: CommandRegistry.encode(attach), stored: true))
+                q = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(q))
+                let filmed = q.filmedShots(), take = q.plan[1].takes[0]
+                let waits = filmed.waiting.contains { $0.card.id == "c2" }
+                #expect(waits != filmed.unfit.contains { $0.card.id == "c2" && $0.reason == .tooShort } && waits == q.hasFrame(of: b, take.range(of: b)))
+                if waits {
+                    try run(&q, AddShotsToCut(cards: ["c2"]))
+                    #expect(q.tracks[0].clips.last!.duration >= rate.frameDuration)
+                }
+                return waits
+            }
+            for from in [0, 1, 1.0 / 3, 7.77, frame, 11 * frame, 59 * frame] {
+                #expect(try fits(from, frame) && fits(from, 1.5 * frame))
+                #expect(try !fits(from, 0.9 * frame) && !fits(from, 0.6 * frame) && !fits(from, 0.3 * frame))
+            }
+        }
+    }
+
     @Test func aLockedMainTrackStaysAsItIs() throws {
         var p = try project()
         p.tracks[0].locked = true

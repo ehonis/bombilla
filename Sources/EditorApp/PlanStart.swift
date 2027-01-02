@@ -28,9 +28,8 @@ final class PlanStart: NSView {
 
     override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
     override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
-        let n = (owner?.project).flatMap { MediaPoolPanel.drop(s.draggingPasteboard, in: $0) }?.count ?? 0
-        dropLabel = n == 0 ? "" : "Add \(PlanToCut.shots(n))"
-        return n == 0 ? [] : .copy
+        dropLabel = (owner?.project).flatMap { p in MediaPoolPanel.drop(s.draggingPasteboard, in: p)?.promise(in: p).words } ?? ""
+        return dropLabel.isEmpty ? [] : .copy
     }
 
     override func draggingExited(_ s: NSDraggingInfo?) { dropLabel = "" }

@@ -118,38 +118,55 @@ final class PlanToCut: NSObject {
     }
 }
 
+extension PlanToCut {
+    /// Why none went in, for a person.
+    static func words(for error: any Error) -> String {
+        if let none = error as? ShotsToCut.NoneWait {
+            let unfit = unfit(none.unfit)
+            return unfit.isEmpty ? "The plan changed. None of those shots still needs adding." : sentences(["The plan changed"] + unfit) + "."
+        }
+        if error is CancellationError { return "Stopped. No shots were added." }
+        guard let e = error as? EditorError else { return "Couldn’t add the shots. \(error.localizedDescription)" }
+        if e == .otherProject { return "Another project is open now, so no shots were added." }
+        return switch e.code {
+        case .locked: "Main is locked. Unlock it, then add the shots."
+        case .notFound: "The files of these shots are missing. Locate them in Footage."
+        case .conflict, .staleRevision: "The plan kept changing, so no shots were added. Try again in a moment."
+        case .io: "The project couldn’t be saved, so no shots were added. Check its disk, then try again."
+        case .invalid: "Couldn’t add the shots: \(e.message)."
+        }
+    }
+}
+
 extension MainWindowController {
     /// Plan's whole way into the cut, as `plan.addToCut` does it, then Edit with what came in.
     /// The disks are asked before its turn, so no paste waits for one.
     func addShotsToCut(_ cards: [EntityID], in session: EditorSession) async {
         do {
-            while true {
-                let shots = try await ShotsToCut.look(in: session, cards: cards, orFewer: true)
-                if try await inTurn({ [self] in try await put(shots, in: session) }) { return }
+            _ = try await ShotsToCut.adding(in: session, cards: cards, orFewer: true) { shots in
+                try await inTurn { [self] in try await put(shots, in: session) }
             }
         } catch {
-            guard session === openSession else { return show("Another project is open now, so no shots were added.") }
-            let code = (error as? EditorError)?.code
-            show(code == .notFound ? "The files of these shots are missing. Locate them in Footage." : "Couldn’t add the shots. Check that Main is unlocked and try again.")
+            show(PlanToCut.words(for: session === openSession ? error : EditorError.otherProject))
             NSSound.beep()
         }
     }
 
-    /// False when the plan gives these shots other takes by now.
-    private func put(_ shots: ShotsToCut, in session: EditorSession) async throws -> Bool {
+    /// Nil when other pictures would go in by now than were looked for.
+    private func put(_ shots: ShotsToCut, in session: EditorSession) async throws -> ShotsToCut.Added? {
         let from = playhead
-        guard let added = try await shots.add(in: runtime.editor) else { return false }
+        guard let added = try await shots.add(in: runtime.editor) else { return nil }
         await load(session)
-        guard session === openSession, let p = project else { return true }
+        guard session === openSession, let p = project else { return added }
         let ids = Set(added.shots.map(\.clip)), clips = p.tracks.flatMap(\.clips).filter { ids.contains($0.id) }
         if here == .plan, go(to: .edit) { reveal(added: clips) }
         goOn(after: ids, to: endOnMain(of: ids), from: from, seed: added.result.applied.first?.args["idSeed"]?.stringValue ?? "")
         let open = p.comparePlan().missing.compactMap(\.number)
         var says = ["Added \(PlanToCut.shots(added.shots.count))."]
-        if !shots.away.isEmpty { says.append("\(PlanToCut.names(shots.away.map(\.asset.name))) missing.") }
-        says += PlanToCut.unfit(shots.unfit).map { $0 + "." }
+        if !added.away.isEmpty { says.append("\(PlanToCut.names(added.away.map(\.asset.name))) missing.") }
+        says += PlanToCut.unfit(added.unfit).map { $0 + "." }
         if open.count == 1 { says.append("Shot \(open[0]) is still to shoot.") } else if open.count > 1 { says.append("\(PlanToCut.shots(open.count)) are still to shoot.") }
         show(says.joined(separator: " "))
-        return true
+        return added
     }
 }
