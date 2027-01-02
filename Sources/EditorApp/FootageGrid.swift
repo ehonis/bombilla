@@ -332,7 +332,7 @@ extension FootageGrid: NSMenuItemValidation {
     @objc func cut(_ sender: Any?) {}
 
     @objc func delete(_ sender: Any?) {
-        guard ready, pool?.canRemove(selection) == true else { return }
+        guard ready, !selection.isEmpty else { return }
         pool?.confirm(selection)
     }
 

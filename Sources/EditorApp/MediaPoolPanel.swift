@@ -57,7 +57,9 @@ final class MediaPoolPanel: NSView {
         if p?.media != old?.media || changed { lookAgain() }
     }
 
-    private var used: Set<EntityID> {
+    private var used: Set<EntityID> { used(in: project) }
+
+    private func used(in project: Project?) -> Set<EntityID> {
         var ids = project?.mediaInUse ?? []
         for c in project?.plan ?? [] { ids.formUnion(c.takes.map(\.asset)) }
         ids.formUnion(project?.covers.map(\.asset) ?? [])
@@ -257,7 +259,13 @@ final class MediaPoolPanel: NSView {
         alert.addButton(withTitle: "Remove")
         Task {
             guard await Sheets.run(alert, on: owner?.window, about: owner) == .alertSecondButtonReturn else { return }
-            _ = await owner?.perform([RemoveMedia(ids: list.map(\.id))], in: session)
+            _ = await owner?.perform(in: session) { project in
+                let now = self.used(in: project)
+                if let file = list.first(where: { now.contains($0.id) }) {
+                    throw EditorError.invalid("“\(file.name)” is now in use. No files were removed.")
+                }
+                return [RemoveMedia(ids: list.map(\.id))]
+            }
         }
     }
 

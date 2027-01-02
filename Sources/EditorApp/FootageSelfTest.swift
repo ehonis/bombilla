@@ -316,16 +316,21 @@ extension MainWindowController {
             check("Select All in Media takes only filtered files and disables Cut",
                   library.grid.picked == [id] && timeline.selection == [selected.id] && cut.map(app.enabled) == false, "")
             for route in ["Delete", "Forward Delete", "Edit menu"] {
-                if route == "Edit menu", let delete, let action = delete.action, app.enabled(delete) {
-                    NSApp.sendAction(action, to: delete.target, from: delete)
-                } else if route == "Forward Delete" { press(117, "\u{F728}", []) }
-                else if route == "Delete" { await Hands.press("delete") }
+                // The sheet can be gone before its parent takes the keyboard again.
+                let active = await front(window)
+                let focused = window?.makeFirstResponder(library.grid) == true
+                let enabled = delete.map(app.enabled) == true
+                var sent = false
+                if route == "Edit menu", let delete, let action = delete.action, enabled {
+                    sent = NSApp.sendAction(action, to: delete.target, from: delete)
+                } else if route == "Forward Delete" { await Hands.press("forwarddelete", repeats: 3) }
+                else if route == "Delete" { await Hands.press("delete", repeats: 3) }
                 let asked = await until { self.window?.attachedSheet != nil }
                 if let sheet = window?.attachedSheet { window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
                 _ = await until { self.window?.attachedSheet == nil }
                 check("Cancel \(route) in Media leaves the film and marks alone", asked && revision == prior && timeline.selection == [selected.id]
-                      && timeline.markedRange?.end == Time(seconds: 0.5), "")
-                window?.makeFirstResponder(library.grid)
+                      && timeline.markedRange?.end == Time(seconds: 0.5),
+                      "active \(active), grid \(focused), enabled \(enabled), sent \(sent), asked \(asked), revision \(prior) → \(revision), selection \(timeline.selection), marks \(String(describing: timeline.markedRange))")
             }
             mediaPanel.select([])
             check("Delete is unavailable without picked footage", delete.map(app.enabled) == false, "")
@@ -335,6 +340,18 @@ extension MainWindowController {
         }
         try await testFootageKeys(id, check)
         library.showAll()
+        if let file = library.grid.items.first(where: { $0.used }), let app = NSApp.delegate as? AppDelegate {
+            mediaPanel.select([file.id])
+            _ = await front(window)
+            window?.makeFirstResponder(library.grid)
+            let disabled = app.menuItem(for: #selector(NSText.delete(_:))).map(app.enabled) == false
+            for key in ["delete", "forwarddelete"] {
+                let before = message?.1
+                await Hands.press(key, repeats: 3)
+                check("Held \(key) explains why a used file stays", disabled && message?.1 != before
+                      && message?.0 == "Every file is in use. Nothing to remove." && window?.attachedSheet == nil, message?.0 ?? "")
+            }
+        }
         testGroupDrag(mediaPanel.browser.grid, check)
         go(to: .footage)
         testGroupDrag(b.grid, check)
