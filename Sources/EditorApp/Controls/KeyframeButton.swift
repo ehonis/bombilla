@@ -6,6 +6,7 @@ import AppKit
 final class KeyframeButton: NSButton, Hovering {
     enum KeyframeState: Equatable {
         case off
+        /// Somewhere else in the clip, or in some of the clips selected.
         case animatedElsewhere
         case here
     }
@@ -17,6 +18,9 @@ final class KeyframeButton: NSButton, Hovering {
             updateAccessibility()
         }
     }
+
+    /// Some of the clips selected have a keyframe at the playhead, others not.
+    var isPartly = false { didSet { if isPartly != oldValue { updateAccessibility() } } }
 
     var hovered = false { didSet { needsDisplay = true } }
     var onClearAll: (() -> Void)?
@@ -34,9 +38,17 @@ final class KeyframeButton: NSButton, Hovering {
         self.target = target
         self.action = action
         self.identifier = .init(property)
-        self.toolTip = "Keyframe \(property) at the playhead"
         self.setAccessibilityLabel("Keyframe \(property)")
         updateAccessibility()
+    }
+
+    /// What the press is for: what it showed when it went down. A number typed
+    /// just before is set meanwhile, and its keyframe would turn adding into removing.
+    private(set) var pressedState: KeyframeState?
+    override func mouseDown(with e: NSEvent) {
+        pressedState = keyframeState
+        super.mouseDown(with: e)
+        pressedState = nil
     }
 
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
@@ -56,12 +68,16 @@ final class KeyframeButton: NSButton, Hovering {
     }
 
     private func updateAccessibility() {
-        let text = switch keyframeState {
-        case .off: "Off"
-        case .animatedElsewhere: "Animated at another time"
-        case .here: "Keyframe at playhead"
+        let name = identifier?.rawValue ?? ""
+        // What is, and what a click does about it.
+        let (text, does) = switch keyframeState {
+        case .off: ("No keyframes", "Click to animate \(name) from the playhead")
+        case .animatedElsewhere: (isPartly ? "Keyframe here on some of the clips" : "Keyframes at other times", isPartly ? "Click to add the missing ones" : "Click to add one at the playhead")
+        case .here: ("Keyframe at the playhead", "Click to remove it")
         }
         setAccessibilityValue(text)
+        setAccessibilityHelp(does)
+        toolTip = "\(text). \(does)"
     }
 
     override func draw(_ dirty: NSRect) {

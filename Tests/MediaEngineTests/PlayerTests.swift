@@ -86,6 +86,37 @@ struct PlayerTests {
         return nil
     }
 
+    /// What is held or dragged here goes into the player's table. A saved still
+    /// and an agent's frame have one of their own, also when the picture is the
+    /// same (SDR, full size), and so has whoever listens for late frames.
+    @Test func whatIsHeldStaysInThePlayer() async throws {
+        let r = try await rig()
+        var look = Look(id: "look_h", name: "h")
+        look.exposure = 40
+        try await r.session.apply([PutLook(look: look), AssignLook(look: look.id, clips: ["a"])])
+        await r.player.rebuild()
+        let mine = try #require(r.player.built), others = try await r.media.composition()
+        #expect(mine.live !== others.live && mine.late !== others.late)
+        #expect(mine.live.current("look_h") == LookUniforms(look) && others.live.current("look_h") == LookUniforms(look))
+
+        var held = await r.session.project
+        held.looks[0].enabled = false
+        r.player.previewLive(held)
+        let during = try await r.media.composition()
+        #expect(mine.live.current("look_h") == LookUniforms(held.looks[0]))
+        #expect(during.live.current("look_h") == LookUniforms(look))
+        // A change saved by someone else reaches both, without a rebuild.
+        var change = UpdateLook(id: "look_h")
+        change.exposure = -20
+        look.exposure = -20
+        try await r.session.apply([change])
+        await r.player.rebuild()
+        let after = try await r.media.composition()
+        #expect(r.player.built?.live === mine.live && after.live === others.live)
+        #expect(mine.live.current("look_h") == LookUniforms(look) && after.live.current("look_h") == LookUniforms(look))
+        try await r.editor.closeProject()
+    }
+
     @Test func lengthIsTheTimeline() async throws {
         let r = try await rig()
         #expect(r.player.duration == f(53))

@@ -18,13 +18,18 @@ public actor MediaContext {
         /// Without the clips whose files are nowhere, so the rest can be seen.
         public var partial = false
 
-        public init(sdr: Bool = false, small: Bool = false, partial: Bool = false) {
-            (self.sdr, self.small, self.partial) = (sdr, small, partial)
+        /// For the player alone, also where the picture is the same. What is held or
+        /// dragged goes into the table of its composition (`previewLive`), and no saved
+        /// still and no agent's frame may read that one.
+        public var player = false
+
+        public init(sdr: Bool = false, small: Bool = false, partial: Bool = false, player: Bool = false) {
+            (self.sdr, self.small, self.partial, self.player) = (sdr, small, partial, player)
         }
 
         /// The mode that gives the same picture for a project in `range`, so equal pictures share one build.
         func effective(in range: DynamicRange) -> PreviewMode {
-            PreviewMode(sdr: sdr && range == .hlg, small: small, partial: partial)
+            PreviewMode(sdr: sdr && range == .hlg, small: small, partial: partial, player: player)
         }
     }
 

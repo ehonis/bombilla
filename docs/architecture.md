@@ -171,7 +171,8 @@ After a crash the app loads `project.json` and replays the journal. The snapshot
 size (1000 lines or 16 MB) and when the project closes. There is no save
 button. Undo still reaches steps older than the snapshot; their undo and redo
 lines carry the project they give, since the journal no longer holds the step
-itself.
+itself. A journal can only be replayed by an app that knows its commands: one from before `look.duplicate` and
+`project.setAccent`'s `recolor` cannot recover a crash of this one.
 
 Times in tool arguments and commands are limited to 10^9 s (about 31 years),
 and so is the timeline. Values derived from them stay where seconds in JSON
@@ -584,6 +585,28 @@ A look holds the parameters below:
   the settings file; loading one copies it into the project as a new look
  .
 - Scope: a look is attached to a clip, to a list of clips or to a track.
+- **Clips share a look, and there is a way out.** A look on several clips is one grade, so a change shows in all of
+  them, and the panel says how many. `look.duplicate` (*Change Only This Clip*) gives clips a copy with every value,
+  the LUT and the picked colors. The ids of the copy's colors are made from the copy's own id, so a replay makes the same ones.
+  Paste Grade shares the look that was copied (`GradeClipboard.swift`) for the same reason: clips of one scene
+  change together until one is taken out. The clipboard holds the look itself, so it can be pasted after
+  the look was deleted, and only in its own project, as its LUT lies there. Without that file nothing is pasted.
+- **One clip is the active one** when several are picked (`ActiveClip.swift`): the one under the playhead, else the first in the
+  film, and one on a hidden track only when no other is picked. Its values show, Copy Grade copies it, and a slider changes its look, with every clip that shares it. When it has no
+  look and another one picked has, only it gets the new one, so nobody's own grade goes; when none has one, all of them get
+  one together. A look picked by name or pasted goes on all of them.
+- **A locked track keeps the looks it wears.** Assigning, duplicating and deleting a look are refused in `prepare`, whole or not at
+  all, when one clip or track they would change is locked. Old journals still replay, as `apply` does not ask. The values of a
+  look are not locked: a change of a look that a locked clip wears goes in, and shows on that clip too.
+- **What is held or dragged stays in the window.** The player has a build of its own (`PreviewMode.player`), also when its
+  picture is the same as the output's, so a comparison or a slider in the hand reaches no saved still and no agent's frame, and the
+  levels never read a frame made for somebody else. It costs nothing that could be measured: with 300 cuts of 4K at 60, an edit
+  and then an agent's frame took 70 ms with two builds and 64 to 78 ms with one, and the app held 980 MB either way.
+- **Levels** (`WaveformView.swift`) shows how bright the picture is from left to right. It reads the frames the player
+  draws anyway (`ShownLight.swift`): 512 × 480 points on a utility queue, the newest frame only, at most ten times a
+  second. The compositor only notes that a frame is done. Folded away, or with the window hidden, minimized or covered, it
+  reads nothing. The weights of red, green and blue are those of the output's color space. In HLG white lies at three
+  quarters, with the highlights an HDR display shows above it.
 - For agents: frame capture, histogram and waveform statistics, per-region
   averages, and a comparison of a timeline frame against a reference image
  . The agent reads the numbers, sets parameters, and reads again.
@@ -944,6 +967,8 @@ window, or when the person allowed it.
   session compares them in the same turn in which it makes the edit, and refuses
   when they differ. (`EditContext.session` is the project alone, for work that goes on through
   a change of version, such as an import.) A gap keeps the film it was picked in, a name being typed the one it was begun in.
+  The looks, the accent and the buttons of the Clip panel go the same way, and a menu with Copy
+  and Paste Grade keeps the film and the clips it was opened for.
 - An agent's steps in a row are a run: one undo for the person, however many
   steps it took. `edit.begin` starts a new run and names it; without it a run
   ends when someone else edits or after 2 minutes.
@@ -1364,7 +1389,12 @@ window, or when the person allowed it.
   to what is drawn on it.
 - Looks are chosen by eye (`LookGallery.swift`): each is a small picture of the
   current frame with that look on it. Pointing at one tries it on the picture
-  without an edit; a click applies it.
+  without an edit; a click applies it. A look whose values were all reset counts as the original, and one changed on
+  the clip has a dot after its name.
+- **The Clip panel answers where it was asked** (`ClipAnswer.swift`): one line under the row of the button pressed, with a
+  spinner while it works. It belongs to its project and its clip, track or film: when another one is picked it goes, and one that comes
+  late is dropped. It follows the job it started, by its id (`JobCenter.onStart`), and a failure says what to do. No job
+  id or tool name shows.
 - Footage and the Media pane in Edit use the same searchable browser. Source
   files precede layers in recording order and in Edit. Layer pictures and
   sound come from existing renders or native drawings. Browsing never
@@ -1817,7 +1847,14 @@ gradient, or three colors for cinematic scenes. Its derived values (ink by
 WCAG contrast on every stop, `--acc-hi` as the first stop mixed toward white
 unless the person picks it by hand) follow the hyperframes skill's picker
 exactly (tested against its JavaScript). The panel's preview is a web view
-with the kit's own CSS on three 1080 × 1920 stages (on the frame, a
-cinematic scene, a full-screen cutaway), so glass, glow and gradient text
-look as in the render.
+with flat graphics on 1080 × 1920 stages (a lower third, and as examples a counter and
+a highlighted word) over the film's own frame, as the render draws them.
+
+**Use in film** sets the accent and, in the same command (`recolor`), gives it to every
+layer that uses it: each color control named `accent`, and each that holds a
+color of the accent saved before (`AccentLayers.swift`). White, black and gray
+in an accent follow by name only, since half the titles wear them anyway. The panel
+counts the layers that would really change, and its tooltip names them. An agent's
+`project.setAccent` recolors only when it asks. Without a saved accent the panel starts from the
+color most of those controls hold.
 

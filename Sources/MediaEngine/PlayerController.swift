@@ -100,7 +100,7 @@ public final class PlayerController {
 
     /// How the player shows the project now: an HLG project may play as SDR.
     public var previewMode: MediaContext.PreviewMode {
-        .init(sdr: showsSDR, small: media.editor.settings.current.footage.playPreviews)
+        .init(sdr: showsSDR, small: media.editor.settings.current.footage.playPreviews, player: true)
     }
 
     /// The range of the picture being played.

@@ -130,6 +130,7 @@ public struct SetAccent: EditorCommand {
         Parameter("angle", .number, "Gradient angle in degrees; default 135"),
         Parameter("hiPercent", .number, "How far --acc-hi mixes the first color toward white, 30 to 95; default 72. Giving it alone goes back to the mix"),
         Parameter("hiColor", .string, "--acc-hi picked by hand as #RRGGBB, or auto to mix it from the first color"),
+        Parameter("recolor", .boolean, "Also give the new color to every layer that uses the accent: color controls named accent, and those that hold the accent saved before. Default false"),
     ])
 
     public var mode: String
@@ -137,13 +138,15 @@ public struct SetAccent: EditorCommand {
     public var angle: Double?
     public var hiPercent: Double?
     public var hiColor: String?
+    public var recolor: Bool?
 
-    public init(mode: String, stops: [String]? = nil, angle: Double? = nil, hiPercent: Double? = nil, hiColor: String? = nil) {
+    public init(mode: String, stops: [String]? = nil, angle: Double? = nil, hiPercent: Double? = nil, hiColor: String? = nil, recolor: Bool? = nil) {
         self.mode = mode
         self.stops = stops
         self.angle = angle
         self.hiPercent = hiPercent
         self.hiColor = hiColor
+        self.recolor = recolor
     }
 
     public func apply(to p: inout Project) throws {
@@ -151,7 +154,9 @@ public struct SetAccent: EditorCommand {
         guard let m = Accent.Mode(rawValue: mode) else { throw EditorError.invalid("mode is solid, gradient, three or none", parameter: "mode") }
         var hi = p.accent?.hiColor
         if let h = hiColor { hi = h.lowercased() == "auto" ? nil : h } else if hiPercent != nil { hi = nil }
-        p.accent = try Accent(mode: m, stops: stops ?? p.accent?.stops ?? [], angle: angle ?? p.accent?.angle ?? 135,
-                              hiPercent: hiPercent ?? p.accent?.hiPercent ?? 72, hiColor: hi).validated()
+        let new = try Accent(mode: m, stops: stops ?? p.accent?.stops ?? [], angle: angle ?? p.accent?.angle ?? 135,
+                             hiPercent: hiPercent ?? p.accent?.hiPercent ?? 72, hiColor: hi).validated()
+        if recolor == true { p.recolor(from: p.accent, to: new) }
+        p.accent = new
     }
 }

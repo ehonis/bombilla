@@ -86,6 +86,8 @@ class ControlPanel: NSView, HoldsControls {
 
     func rebuild() {
         let same = subjects == builtFor && project?.id == builtIn
+        // The same clips stay where they were scrolled to, others start at their heading.
+        let scroll = content.enclosingScrollView, top = Set(subjects) == Set(builtFor) && project?.id == builtIn ? scroll?.contentView.bounds.minY ?? 0 : 0
         // The control under the mouse stays until it is let go, unless
         // its clip is no longer the one shown: then the drag is given up.
         if same, PanelFocus.held(in: content) != nil { return rebuildAfterDrag() }
@@ -104,6 +106,11 @@ class ControlPanel: NSView, HoldsControls {
         rebuilding = false
         builtFor = subjects
         builtIn = project?.id
+        if let scroll, let doc = scroll.documentView, top > 0 || scroll.contentView.bounds.minY != 0 {
+            doc.layoutSubtreeIfNeeded()
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(top, doc.frame.height - scroll.contentView.bounds.height))))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
         if same { focus?.give(to: content) }
     }
 
@@ -196,9 +203,9 @@ class ControlPanel: NSView, HoldsControls {
         settling = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in MainActor.assumeIsolated { f() } }
     }
 
-    func title(_ s: String) -> NSTextField {
+    func title(_ s: String, _ font: NSFont = Theme.heading) -> NSTextField {
         let l = NSTextField(labelWithString: s)
-        l.font = Theme.heading
+        l.font = font
         l.textColor = Theme.text
         l.lineBreakMode = .byTruncatingMiddle
         return l
@@ -207,7 +214,7 @@ class ControlPanel: NSView, HoldsControls {
     /// Starts a group of controls: its name, with room above it.
     func section(_ s: String) {
         if let last = content.arrangedSubviews.last { content.setCustomSpacing(22, after: last) }
-        content.addArrangedSubview(title(s))
+        content.addArrangedSubview(title(s, Theme.section))
     }
 
     func label(_ s: String) -> NSTextField {

@@ -90,6 +90,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
 
     static func group(_ tool: String) -> String {
         if ["ui.landing", "ui.snap", "ui.tool", "ui.split", "ui.mark"].contains(tool) { return "Timeline" }
+        if ["ui.copyGrade", "ui.pasteGrade"].contains(tool) { return "Color" }
         if ["ui.copy", "ui.paste", "ui.duplicate", "ui.nudge"].contains(tool) { return "Clips" }
         if tool == "ui.addCard" || tool == "ui.moveCard" { return "Plan" }
         if tool == "ui.place" { return "Places" }
@@ -113,11 +114,15 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         ("Click a gap", "Delete then closes it"), ("Tab in a drag", "Plan shot: its next take"),
     ].map { (group: "Mouse", key: $0.0, action: $0.1) }
 
+    /// What is held in the Color place, where no command runs.
+    static let color: [(group: String, key: String, action: String)] = [("Color", "Hold \\", "See the original while it is held"),
+                                                                        ("Color", "⌘ Click, ⇧ Click", "Pick several clips in the strip")]
+
     func reload() {
         guard let app else { return }
-        let order = ["Places", "Playback", "Timeline", "Clips", "Selection", "Edit"]
+        let order = ["Places", "Playback", "Timeline", "Clips", "Color", "Selection", "Edit"]
         let bindings = app.runtime.keymap.current.working
-        var out = bindings.map { b in
+        var out: [(row: (group: String, key: String, action: String), binding: Keymap.Binding?)] = Self.color.map { ($0, nil) } + bindings.map { b in
             (row: (group: Self.group(b.tool), key: AppDelegate.glyphs(b.key), action: Self.describe(b, entries: app.entries)), binding: b)
         }
         // By name, and the places in the order of the rail, which is that of their keys.

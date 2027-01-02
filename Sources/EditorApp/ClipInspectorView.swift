@@ -10,13 +10,31 @@ import MediaEngine
 @MainActor
 final class ClipInspectorView: ControlPanel {
     var selection: [EntityID] = []
-    let resultLabel = NSTextField(wrappingLabelWithString: "")
+    /// What the button pressed last said, and the line it stands in (ClipAnswer.swift).
+    var answer: ClipAnswer?
+    let answerLine = AnswerLine()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        resultLabel.font = Theme.small
-        resultLabel.textColor = Theme.quiet
+        answerLine.panel = self
+        if let clip = content.enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            for moved in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(followAnswer), name: moved, object: clip)
+            }
+        }
         rebuild()
+    }
+
+    @objc private func followAnswer() { answerLine.follow() }
+
+    /// Details is open only while its answer is the one in the panel.
+    override func rebuild() {
+        super.rebuild()
+        guard answerLine.popup.isShown else { return }
+        if answerLine.superview == nil { return answerLine.popup.closeAtOnce() }
+        layoutSubtreeIfNeeded()
+        answerLine.follow()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -24,7 +42,10 @@ final class ClipInspectorView: ControlPanel {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // Another tab came to the front: its controls are about the real picture.
-        if window == nil { owner?.playerView.overlay.exitSpecialMode() }
+        if window == nil {
+            owner?.playerView.overlay.exitSpecialMode()
+            answerLine.popup.closeAtOnce()
+        }
         owner?.playerView.overlay.onModeChange = { [weak self] in self?.showPictureModes() }
         showPictureModes()
     }
@@ -32,6 +53,7 @@ final class ClipInspectorView: ControlPanel {
     func update(project p: Project?, selection: [EntityID]) {
         project = p
         self.selection = selection
+        dropOldAnswer()
         refresh()
     }
 
@@ -59,7 +81,7 @@ final class ClipInspectorView: ControlPanel {
         return all.contains { $0 != all[0] }
     }
 
-    private var track: Track? {
+    var track: Track? {
         guard let p = project, let id = selection.first, let (t, _) = try? p.locate(clip: id) else { return nil }
         return p.tracks[t]
     }
@@ -82,43 +104,33 @@ final class ClipInspectorView: ControlPanel {
         }
         if let clip, let asset {
             if asset.isHyperFrames {
-                buildHeader(clip, asset, kind: "HyperFrames")
+                buildHeader(clip, kind: "HyperFrames", name: asset.name)
                 buildHyperFrames(asset)
+                if let row = anchorRow(clip) { addFull(row) }
             } else {
                 buildClip(clip, asset)
             }
             if asset.info.video != nil { buildMask(clip) }
-            buildAnchor(clip)
             if asset.layer == nil, !asset.isHyperFrames { buildCredit(asset) }
         } else {
             addFull(note("Select a clip to change its speed, sound and crop, or to cover a face in it."))
         }
         buildTrackSound()
-        if !resultLabel.stringValue.isEmpty { addFull(resultLabel) }
+        placeAnswer()
     }
 
-    private func buildHeader(_ clip: Clip, _ asset: MediaAsset, kind: String) {
-        let count = selection.count
-        let heading = title(count > 1 ? "\(count) clips" : asset.name)
-        let pill = NSTextField(labelWithString: kind)
-        pill.font = Theme.font(10, .semibold)
-        pill.textColor = Theme.quiet
-        let pillWrap = NSView()
-        pillWrap.wantsLayer = true
-        pillWrap.layer?.backgroundColor = Theme.raised.cgColor
-        pillWrap.layer?.cornerRadius = 5
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        pillWrap.addSubview(pill)
-        NSLayoutConstraint.activate([
-            pill.leadingAnchor.constraint(equalTo: pillWrap.leadingAnchor, constant: 6),
-            pill.trailingAnchor.constraint(equalTo: pillWrap.trailingAnchor, constant: -6),
-            pill.topAnchor.constraint(equalTo: pillWrap.topAnchor, constant: 2),
-            pill.bottomAnchor.constraint(equalTo: pillWrap.bottomAnchor, constant: -2),
-        ])
-        let row = NSStackView(views: [heading, NSView(), pillWrap])
-        row.alignment = .centerY
-        row.spacing = 8
-        addFull(row)
+    /// The name, and under it in one quiet line what it is and how long. With
+    /// nothing selected it says which clip this is: the panel follows the playhead.
+    private func buildHeader(_ clip: Clip, kind: String, name: String) {
+        let count = selection.count, follows = owner?.timeline.selection.isEmpty == true
+        let length = String(format: "%.1f s", locale: Locale(identifier: "en_US"), clips.reduce(0) { $0 + $1.duration.seconds })
+        let line = note(count > 1 ? "\(length) together" : "\(follows ? "Under the playhead" : kind) · \(length)")
+        line.identifier = .init("clip.kind")
+        let head = NSStackView(views: [title(count > 1 ? "\(count) clips" : name), line])
+        head.orientation = .vertical
+        head.alignment = .leading
+        head.spacing = 2
+        addFull(head)
     }
 
     private func clipKindName(_ asset: MediaAsset) -> String {
@@ -126,7 +138,7 @@ final class ClipInspectorView: ControlPanel {
             switch layer.engine {
             case .text: return "Title"
             case .shape: return "Shape"
-            case .html, .script: return "Layer"
+            case .html, .script: return "Graphic"
             }
         }
         if asset.info.video == nil { return "Sound" }
@@ -140,10 +152,12 @@ final class ClipInspectorView: ControlPanel {
         let isCodeLayer = asset.layer != nil && !isNativeLayer
         let isFootage = asset.info.video != nil && asset.layer == nil && !asset.isHyperFrames
 
-        buildHeader(clip, asset, kind: clipKindName(asset))
+        buildHeader(clip, kind: clipKindName(asset), name: asset.name)
 
         // Layer controls (text, shape, html/script) come first
         if count == 1, asset.layer != nil { buildLayer(asset) }
+        // What a graphic moves with is one of its own values.
+        if asset.layer != nil, let row = anchorRow(clip) { addFull(row) }
 
         // Speed: shown for footage, audio, and timed code layers; hidden on still images & native text/shape layers
         if !asset.isImage, !isNativeLayer {
@@ -165,9 +179,6 @@ final class ClipInspectorView: ControlPanel {
             speedSec.addFull(speedCtl)
             addFull(speedSec)
         }
-
-        // Face covers (footage only, single selection)
-        if isFootage, count == 1 { buildCovers(clip, asset) }
 
         // Sound (clips with audio)
         if asset.info.audio != nil {
@@ -197,31 +208,36 @@ final class ClipInspectorView: ControlPanel {
         // Fit and crop (video clips, never native text/shape layers)
         if asset.info.video != nil, !isNativeLayer { buildCrop(clip, isCodeLayer: isCodeLayer) }
 
-        // Any single clip can show other media, a still or a title too.
-        let replace = count == 1 ? replaceMenu(asset) : nil
+        // Face covers (footage only, single selection)
+        if isFootage, count == 1 { buildCovers(clip, asset) }
 
-        // Slip and replace: only what runs has other parts to slip to.
-        if count == 1, !asset.isImage, !isNativeLayer {
-            let slipSec = FoldingSection(key: "clip.slip", title: replace == nil ? "Slip" : "Slip and replace", defaultOpen: false, showDivider: true)
-            let offsetLabel = NSTextField(labelWithString: String(format: "%.2fs", clip.sourceStart.seconds))
-            offsetLabel.font = Theme.digits(11, .medium)
-            offsetLabel.textColor = Theme.quiet
-            offsetLabel.alignment = .center
-            let rate = asset.info.video?.frameRate ?? 0
-            let frame = rate > 0 ? 1 / rate : (project?.settings.frameRate ?? .fps30).frameDuration.seconds
-            let jog = NSStackView(views: [
-                slipButton(-1.0, "−1s"), slipButton(-frame, "−1f"),
-                offsetLabel,
-                slipButton(frame, "+1f"), slipButton(1.0, "+1s"),
-            ])
-            jog.spacing = 4
-            jog.alignment = .centerY
-            slipSec.add(jog)
+        // Slip and replace: only what runs has other parts to slip to, and any
+        // single clip can show other media, a still or a title too.
+        let replace = count == 1 ? replaceMenu(asset) : nil, moves = asset.layer == nil ? anchorRow(clip) : nil
+        let slips = count == 1 && !asset.isImage && !isNativeLayer
+        if slips || replace != nil || moves != nil {
+            let name = slips ? (replace == nil ? "Slip" : "Slip and replace") : replace != nil ? "Replace" : "Moves with a marker"
+            let slipSec = FoldingSection(key: slips ? "clip.slip" : "clip.replace", title: name, defaultOpen: false, showDivider: true)
+            slipSec.isDirty = moves != nil && clips.contains { $0.anchor != nil }
+            if slips {
+                let offsetLabel = NSTextField(labelWithString: String(format: "%.2fs", clip.sourceStart.seconds))
+                offsetLabel.font = Theme.digits(11, .medium)
+                offsetLabel.textColor = Theme.quiet
+                offsetLabel.alignment = .center
+                let rate = asset.info.video?.frameRate ?? 0
+                let frame = rate > 0 ? 1 / rate : (project?.settings.frameRate ?? .fps30).frameDuration.seconds
+                let jog = NSStackView(views: [
+                    slipButton(-1.0, "−1s"), slipButton(-frame, "−1f"),
+                    offsetLabel,
+                    slipButton(frame, "+1f"), slipButton(1.0, "+1s"),
+                ])
+                jog.spacing = 4
+                jog.alignment = .centerY
+                slipSec.add(jog)
+            }
             if let replace { slipSec.add(replace) }
+            if let moves { slipSec.add(moves) }
             addFull(slipSec)
-        } else if let replace {
-            let row = NSStackView(views: [replace, NSView()])
-            addFull(row)
         }
 
         // Person matte (footage only)
@@ -240,7 +256,7 @@ final class ClipInspectorView: ControlPanel {
             }
             matteSec.addFull(seg)
             if asset.matte != nil {
-                matteSec.add(NSStackView(views: [button("Make", #selector(matteGenerate)), button("Status", #selector(matteStatus))]))
+                matteSec.add(NSStackView(views: [button("Make", #selector(matteGenerate)), button("How far is it?", #selector(matteStatus))]))
             }
             addFull(matteSec)
         }
@@ -270,7 +286,7 @@ final class ClipInspectorView: ControlPanel {
 
     private func buildHyperFrames(_ asset: MediaAsset) {
         addFull(note("A HyperFrames page. Your agent changes it through its files; here you can render what is out of date and check it."))
-        addFull(NSStackView(views: [button("Render", #selector(hfRender)), button("Status", #selector(hfStatus)),
+        addFull(NSStackView(views: [button("Render", #selector(hfRender)), button("How far is it?", #selector(hfStatus)),
                                     button("Check", #selector(hfCheck))]))
     }
 
@@ -302,69 +318,88 @@ final class ClipInspectorView: ControlPanel {
         run("clip.replaceMedia", ["id": .string(clip.id.raw), "asset": .string(id)])
     }
 
-    @objc private func matteGenerate() {
+    @objc private func matteGenerate(_ b: NSButton) {
         guard let asset else { return }
-        report("matte.generate", ["id": .string(asset.id.raw)]) { r in "Making the matte (job \(r["jobId"]?.stringValue ?? "")); the timeline picks it up chunk by chunk." }
+        ask("matte.generate", ["id": .string(asset.id.raw)], from: Self.key(b), "Cutting the person out") { _ in "Done. The film shows the cut-out now." }
     }
 
-    @objc private func matteStatus() {
+    @objc private func matteStatus(_ b: NSButton) {
         guard let asset else { return }
-        report("matte.status", ["id": .string(asset.id.raw)]) { r in
-            let files = r["mattes"]?.arrayValue ?? []
-            return files.map { f in
-                if let problem = f["problem"]?.stringValue { return "Matte: \(problem)" }
-                let chunks = f["chunks"]?.arrayValue ?? []
-                let made = chunks.filter { $0["state"]?.stringValue == "current" }.count
-                return "Matte: \(made) of \(chunks.count) chunks made" + (f["stability"]?["iouMedian"]?.doubleValue.map { String(format: ", frame-to-frame overlap %.3f", $0) } ?? "")
-            }.joined(separator: "\n")
+        ask("matte.status", ["id": .string(asset.id.raw)], from: Self.key(b), "Looking how far it is", Self.matteWords)
+    }
+
+    /// What `matte.status` found, in words.
+    static func matteWords(_ r: JSONValue) -> String {
+        let files = r["mattes"]?.arrayValue ?? []
+        guard let odd = files.first(where: { $0["problem"] != nil }) else {
+            return progress(files.flatMap { $0["chunks"]?.arrayValue ?? [] }, what: "The cut-out", button: "Make")
+        }
+        switch odd["problemCode"]?.stringValue {
+        case EditorError.Code.notFound.rawValue: return noMasks
+        case EditorError.Code.invalid.rawValue: return otherMasks
+        default: return unreadMatte
         }
     }
 
-    @objc private func hfRender() {
+    @objc private func hfRender(_ b: NSButton) {
         guard let asset else { return }
-        report("hf.render", ["id": .string(asset.id.raw)]) { r in "Rendering (job \(r["jobId"]?.stringValue ?? "")); each slice shows when done." }
+        ask("hf.render", ["id": .string(asset.id.raw)], from: Self.key(b), "Rendering") { _ in "Done. The film shows it as it is now." }
     }
 
-    @objc private func hfStatus() {
+    @objc private func hfStatus(_ b: NSButton) {
         guard let asset else { return }
-        report("hf.status", ["id": .string(asset.id.raw)]) { r in
-            let slices = r["slices"]?.arrayValue ?? []
-            var by: [String: Int] = [:]
-            for s in slices { by[s["state"]?.stringValue ?? "?", default: 0] += 1 }
-            return "Slices: " + by.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+        ask("hf.status", ["id": .string(asset.id.raw)], from: Self.key(b), "Looking how far it is") { r in
+            Self.progress(r["slices"]?.arrayValue ?? [], what: "The page", button: "Render")
         }
     }
 
-    @objc private func hfCheck() {
+    /// How much of what is made in parts is ready, in words.
+    private static func progress(_ parts: [JSONValue], what: String, button: String) -> String {
+        let ready = parts.filter { $0["state"]?.stringValue == "current" }.count
+        if parts.isEmpty { return "\(what) is not on the timeline." }
+        if ready == parts.count { return "\(what) is ready." }
+        return ready == 0 ? "\(what) is not made yet. Press \(button)." : "\(what) is \(Int(Double(ready) / Double(parts.count) * 100))% ready. \(button) does the rest."
+    }
+
+    @objc private func hfCheck(_ b: NSButton) {
         guard let asset else { return }
-        report("hf.check", ["id": .string(asset.id.raw)]) { r in
-            let out = (r["output"]?.stringValue ?? "").split(separator: "\n").suffix(6).joined(separator: "\n")
-            return (r["ok"]?.boolValue == true ? "Check passed" : "Check found problems") + (out.isEmpty ? "" : "\n" + out)
+        ask("hf.check", ["id": .string(asset.id.raw)], from: Self.key(b), "Checking the page",
+            details: { ($0["output"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }) { r in
+            // 127: the system knows no program of that name.
+            if r["status"]?.doubleValue == 127 { return Self.noHyperFrames }
+            return r["ok"]?.boolValue == true ? "No problems found." : "The page has problems. Ask your agent to check it and fix them."
         }
     }
 
-    @objc private func findSilence() {
-        report("audio.findSilence", trackArg) { r in
-            "\(Int(r["count"]?.doubleValue ?? 0)) pauses, \(String(format: "%.1f", r["removedSeconds"]?.doubleValue ?? 0)) s would go. Remove pauses cuts them in one undo step."
+    /// "1 pause (0.8 s)"
+    private static func pauses(_ r: JSONValue) -> String? {
+        let n = Int(r["count"]?.doubleValue ?? 0)
+        return n == 0 ? nil : "\(n) pause\(n == 1 ? "" : "s") (\(String(format: "%.1f", r["removedSeconds"]?.doubleValue ?? 0)) s)"
+    }
+
+    @objc private func findSilence(_ b: NSButton) {
+        ask("audio.findSilence", trackArg, from: Self.key(b), about: .track, "Looking for pauses") { r in
+            Self.pauses(r).map { "Found \($0). Remove pauses cuts them out." } ?? "No pauses found."
         }
     }
 
-    @objc private func applySilence() {
-        report("audio.applySilenceCuts", trackArg) { r in
-            "Removed \(Int(r["count"]?.doubleValue ?? 0)) pauses (\(String(format: "%.1f", r["removedSeconds"]?.doubleValue ?? 0)) s)." + ((NSApp.delegate as? AppDelegate)?.glyphs(tool: "history.undo", args: .object(["whole": .bool(true)])).map { " Undo with \($0)." } ?? "")
+    @objc private func applySilence(_ b: NSButton) {
+        ask("audio.applySilenceCuts", trackArg, from: Self.key(b), about: .track, "Cutting the pauses out") { r in
+            guard let cut = Self.pauses(r) else { return "No pauses found." }
+            return "Removed \(cut)." + ((NSApp.delegate as? AppDelegate)?.glyphs(tool: "history.undo", args: .object(["whole": .bool(true)])).map { " \($0) brings them back." } ?? "")
         }
     }
 
-    @objc private func normalize() {
-        report("audio.normalize", trackArg) { r in
-            String(format: "Gain %+.1f dB set: %.1f LUFS, peak %.1f dBFS", r["gainDB"]?.doubleValue ?? 0,
+    @objc private func normalize(_ b: NSButton) {
+        ask("audio.normalize", trackArg, from: Self.key(b), about: .track, "Evening out the loudness") { r in
+            String(format: "Volume changed by %+.1f dB. The loudness is %.1f LUFS now, the loudest moment %.1f dB.", r["gainDB"]?.doubleValue ?? 0,
                    r["expectedLUFS"]?.doubleValue ?? .nan, r["expectedPeakDBFS"]?.doubleValue ?? .nan)
         }
     }
 
-    @objc private func loudness() {
-        report("audio.loudness", [:]) { r in
-            String(format: "Timeline: %.1f LUFS integrated, peak %.1f dBFS", r["integratedLUFS"]?.doubleValue ?? .nan,
+    @objc private func loudness(_ b: NSButton) {
+        ask("audio.loudness", [:], from: Self.key(b), about: .film, "Measuring the film") { r in
+            String(format: "The film’s loudness is %.1f LUFS, its loudest moment %.1f dB.", r["integratedLUFS"]?.doubleValue ?? .nan,
                    r["samplePeakDBFS"]?.doubleValue ?? .nan)
         }
     }
@@ -380,15 +415,6 @@ final class ClipInspectorView: ControlPanel {
         if a.isEmpty, let t = track, t.kind != .overlay { a["track"] = .string(t.id.raw) }
         a["duration"] = .number(0.05)
         run("timeline.setJoinFades", a)
-    }
-
-    func report(_ tool: String, _ args: [String: JSONValue], _ text: @escaping @MainActor (JSONValue) -> String) {
-        resultLabel.stringValue = "\(tool)…"
-        if resultLabel.superview == nil { addFull(resultLabel) }
-        Task {
-            guard let r = await owner?.callTool(tool, .object(args)) else { resultLabel.stringValue = ""; return }
-            resultLabel.stringValue = text(r)
-        }
     }
 
     // MARK: small views
@@ -470,6 +496,9 @@ final class ClipInspectorView: ControlPanel {
         let b = SoftButton(title: t, target: self, action: a)
         b.bezelStyle = .rounded
         b.controlSize = .small
+        b.identifier = .init(NSStringFromSelector(a))
         return b
     }
+
+    private static func key(_ b: NSButton) -> String { b.identifier?.rawValue ?? "" }
 }

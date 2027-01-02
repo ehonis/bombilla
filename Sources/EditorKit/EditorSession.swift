@@ -53,7 +53,7 @@ public actor EditorSession {
     public private(set) var project: Project
     public private(set) var revision: Int
 
-    private let store: ProjectStore
+    private var store: ProjectStore
     private var undoStack: [Step] = []
     private var redoStack: [Step] = []
     private var records: [HistoryRecord] = []
@@ -122,6 +122,23 @@ public actor EditorSession {
         try store.compact(project, revision: revision)
         store.close()
     }
+
+    #if DEBUG
+    /// Takes a closed project up again with its undo history, which its files no
+    /// longer hold: for the checks of the window, which undo their steps also
+    /// when another project was opened in the middle. Fails while it is open
+    /// somewhere, and when it changed since.
+    public func reopen() throws {
+        let (store, snap, entries) = try ProjectStore.open(at: url)
+        guard snap.revision == revision, entries.isEmpty else {
+            store.close()
+            throw EditorError(.conflict, "the project changed since it was closed")
+        }
+        self.store = store
+        for i in undoStack.indices { undoStack[i].journaled = false }
+        for i in redoStack.indices { redoStack[i].journaled = false }
+    }
+    #endif
 
     // MARK: changes
 
@@ -347,6 +364,9 @@ public actor EditorSession {
     private func notify() { for c in watchers.values { c.yield(revision) } }
 
     public var canUndo: Bool { !undoStack.isEmpty }
+    /// The revision the next undo takes back: a caller that undoes only what it
+    /// did itself stops at the one it began with.
+    public var undoRevision: Int? { undoStack.last?.revision }
     public var canRedo: Bool { !redoStack.isEmpty }
 
     /// What the next whole-step undo or redo will reverse, for menu titles and tooltips.

@@ -31,6 +31,8 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     /// Values a drag settles on when it comes very close. Any wider and the
     /// values beside them could not be reached.
     var detents: [Double] = [] { didSet { needsDisplay = true } }
+    /// Off: it still snaps to them, without a mark for each.
+    var showsDetents = true { didSet { needsDisplay = true } }
     private static let snap: CGFloat = 1.25
     var fineStep: Double = 1
     var coarseStep: Double = 10
@@ -486,7 +488,7 @@ final class TrackSliderCell: NSSliderCell {
             barPath.fill()
             let x0 = x(v.neutral), x1 = knob.midX
             // Subtle detent notches for log2 speed/scale stops
-            for d in v.detents where abs(d - v.neutral) > 1e-6 && d > minValue && d < maxValue {
+            for d in v.detents where v.showsDetents && abs(d - v.neutral) > 1e-6 && d > minValue && d < maxValue {
                 let tx = x(d)
                 Theme.faint.withAlphaComponent(0.45 * alpha).setFill()
                 NSRect(x: tx - 0.5, y: bar.maxY + 2, width: 1, height: 3).fill()

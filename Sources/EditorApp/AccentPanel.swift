@@ -8,8 +8,8 @@ import WebKit
 /// The owner's accent color for motion graphics (the hyperframes skill's
 /// color gate, native): any RGB color, a two-stop gradient or three free
 /// colors, picked on the video's own frame with a live preview of the kit
-/// (on the frame, a cinematic scene, a full-screen cutaway). Saving runs
-/// project.setAccent, like an agent's call; agents read it with accent.get.
+/// on that frame. "Use in film" runs project.setAccent, like an agent's call,
+/// and gives the color to the layers that use it; agents read it with accent.get.
 @MainActor
 final class AccentPanel: NSView, HoldsControls {
     weak var owner: MainWindowController?
@@ -19,6 +19,13 @@ final class AccentPanel: NSView, HoldsControls {
     /// The hand-picked light color, kept while the mix is on.
     private var handHi = "#FFFFFF"
     private var saved: Accent?
+    /// Something was picked here. Until then the panel starts from the color the film wears.
+    private var touched = false
+    /// What the last press did, until something changes.
+    private var said: String?
+    private var saidOf: [MediaAsset] = []
+    private lazy var use = button("Use in film", #selector(useInFilm))
+    private lazy var clearButton = button("Clear", #selector(clear))
     /// The working pick as it was when a drag began: it is not in the project.
     private var before: (accent: Accent, handHi: String)?
 
@@ -78,13 +85,14 @@ final class AccentPanel: NSView, HoldsControls {
         let title = NSTextField(labelWithString: "Accent color")
         title.font = Theme.heading
         title.textColor = Theme.text
-        let hint = NSTextField(wrappingLabelWithString: "The color your titles, counters and wipes share. Pick from the video with the eyedropper.")
+        let hint = NSTextField(wrappingLabelWithString: "The color your titles, counters and wipes share. Pick it from the video with the eyedropper, then use it in the film.")
         hint.textColor = Theme.quiet
         hint.font = Theme.small
 
         mode.onSelect = { [weak self] idx in
             guard let self, Accent.Mode.allCases.indices.contains(idx) else { return }
             self.accent.mode = Accent.Mode.allCases[idx]
+            self.picked()
             self.refresh()
         }
         mode.setAccessibilityLabel("Accent mode")
@@ -117,6 +125,7 @@ final class AccentPanel: NSView, HoldsControls {
         dialWrap.alignment = .centerY
         angleRow = ParameterRow(label: "Angle", labelWidth: 86, control: dialWrap, number: angleField) { [weak self] in
             guard let self else { return }
+            self.picked()
             self.accent.angle = 135
             self.angleDial.angle = 135
             self.angleField.value = 135
@@ -136,6 +145,7 @@ final class AccentPanel: NSView, HoldsControls {
         hiField.follow(hiSlider, unit: "%", step: 1, limits: 30...95)
         hiAutoRow = ParameterRow(label: "How light", labelWidth: 86, control: hiSlider, number: hiField) { [weak self] in
             guard let self else { return }
+            self.picked()
             self.accent.hiPercent = 72
             self.hiSlider.doubleValue = 72
             self.hiField.value = 72
@@ -152,7 +162,7 @@ final class AccentPanel: NSView, HoldsControls {
         status.font = Theme.small
 
         let hiTitle = NSTextField(labelWithString: "Lighter version")
-        hiTitle.font = Theme.heading
+        hiTitle.font = Theme.section
         examples.target = self
         examples.action = #selector(examplesChanged)
         let frameButtons = NSStackView(views: [button("Image…", #selector(otherImage)), button("Playhead", #selector(playheadFrame))])
@@ -164,9 +174,15 @@ final class AccentPanel: NSView, HoldsControls {
         let frameRow = NSStackView(views: [preview, frameTools])
         frameRow.spacing = 14
         frameRow.alignment = .top
-        let keep = button("Save pick", #selector(save))
-        keep.look = .main
-        let buttons = NSStackView(views: [keep, button("Copy CSS", #selector(copyCSS)), button("Clear", #selector(clear))])
+        use.look = .main
+        use.toolTip = "Gives this color to every layer that uses the accent, and to new ones"
+        clearButton.toolTip = "Forget the accent. Layers keep their colors"
+        let more = SoftButton(image: Theme.symbol("ellipsis", 13, .medium, "More") ?? NSImage(), target: self, action: #selector(showMore(_:)))
+        more.look = .bare
+        more.side = 26
+        more.toolTip = "More"
+        more.setAccessibilityLabel("More")
+        let buttons = NSStackView(views: [use, clearButton, more])
         buttons.spacing = 6
 
         let stack = NSStackView(views: [title, hint, mode] + rows + [angleRow, hiTitle, hiMode, hiAutoRow, hiManualRow,
@@ -220,11 +236,40 @@ final class AccentPanel: NSView, HoldsControls {
     }
 
     private func statusText() -> String {
-        saved == nil ? "No accent saved yet." : (same(saved, accent) ? "Saved." : "Not saved yet.")
+        if let said { return said }
+        let users = project?.accentLayers ?? [], changes = project?.recolored(accent) ?? []
+        // The film wears this color, saved or not.
+        if isWorn { return users.isEmpty ? Self.onlyNew : "Used by \(Self.count(users))." }
+        if users.isEmpty { return "Not saved yet. No layer here uses an accent." }
+        return changes.isEmpty ? "Not saved yet. No layer changes." : "Not in the film yet. \(Self.count(changes)) will change."
+    }
+
+    private var isWorn: Bool { same(saved, accent) || (saved == nil && accent.mode == .solid && project?.accentInFilm == accent.acc) }
+
+    private static func count(_ layers: [MediaAsset]) -> String { layers.count == 1 ? "1 layer" : "\(layers.count) layers" }
+
+    /// The layers the line counts, by name: before a press the ones it will
+    /// change, after it the ones it did.
+    private var named: [MediaAsset] { said != nil ? saidOf : (isWorn ? project?.accentLayers : project?.recolored(accent)) ?? [] }
+
+    static let onlyNew = "Saved for new graphics. No layer here uses an accent."
+
+    /// The person changed the pick.
+    private func picked() {
+        touched = true
+        said = nil
     }
 
     func update(project p: Project?) {
+        if p?.id != project?.id { (touched, said) = (false, nil) }
+        if !same(p?.accent, accent) { said = nil }   // undone, or an agent's
         project = p
+        if p?.accent == nil, !touched, let worn = p?.accentInFilm, accent.stops[0] != worn || accent.mode != .solid {
+            accent.mode = .solid
+            accent.stops[0] = worn
+            saved = nil
+            show()
+        }
         if p?.accent != saved {
             saved = p?.accent
             before = nil
@@ -236,7 +281,17 @@ final class AccentPanel: NSView, HoldsControls {
             }
             show()
         }
-        status.stringValue = statusText()
+        showStatus()
+    }
+
+    private func showStatus() {
+        status.stringValue = project == nil ? "" : statusText()
+        let names = project == nil ? "" : named.map(\.name).joined(separator: "\n")
+        status.toolTip = names.isEmpty ? nil : names
+        status.setAccessibilityHelp(names.isEmpty ? nil : names)
+        clearButton.isEnabled = saved != nil
+        // Off once it is saved and every layer that uses it has it.
+        use.isEnabled = project.map { !same(saved, accent) || !$0.recolored(accent).isEmpty } ?? false
     }
 
     /// Shows the frame under the playhead behind the preview shapes.
@@ -286,13 +341,14 @@ final class AccentPanel: NSView, HoldsControls {
         metrics.stringValue = lines.joined(separator: "\n")
         metrics.textColor = ok ? Theme.quiet : Theme.wrong
         preview.accent = accent
-        if project != nil { status.stringValue = statusText() }
+        showStatus()
     }
 
     // MARK: actions
 
     /// Comes before every change of a control that can be dragged.
     private func changing(_ final: Bool) {
+        picked()
         if final { before = nil } else if before == nil { before = (accent, handHi) }
     }
 
@@ -319,6 +375,7 @@ final class AccentPanel: NSView, HoldsControls {
     }
 
     private func hiModeChanged(index: Int) {
+        picked()
         if index == 1 {
             if !accent.hiManual { handHi = accent.accHi }
             accent.hiColor = handHi
@@ -379,23 +436,38 @@ final class AccentPanel: NSView, HoldsControls {
         if let t = owner?.runtime.player.currentTime { playheadMoved(t) }
     }
 
-    @objc private func save() {
+    @objc private func useInFilm() {
         guard let owner else { return }
         var args: [String: JSONValue] = ["mode": .string(accent.mode.rawValue), "stops": .array(accent.used.map { .string($0) }),
-                                         "hiPercent": .number(accent.hiPercent), "hiColor": .string(accent.hiColor ?? "auto")]
+                                         "hiPercent": .number(accent.hiPercent), "hiColor": .string(accent.hiColor ?? "auto"), "recolor": .bool(true)]
         if accent.mode == .gradient { args["angle"] = .number(accent.angle) }
-        Task { await owner.runTool("project.setAccent", .object(args)) }
+        let changed = project?.recolored(accent) ?? [], users = project?.accentLayers ?? [], film = project?.id
+        owner.start { [self] in
+            // The answer is about this film, not about one opened in the meantime.
+            guard await owner.callTool("project.setAccent", .object(args)) != nil, film == project?.id else { return }
+            (said, saidOf) = (!changed.isEmpty ? "Changed \(Self.count(changed))." : users.isEmpty ? Self.onlyNew : nil, changed)
+            showStatus()
+            NSAccessibility.post(element: status, notification: .valueChanged)
+        }
     }
 
     @objc private func clear() {
         guard let owner else { return }
-        Task { await owner.runTool("project.setAccent", .object(["mode": .string("none")])) }
+        said = nil
+        owner.start { await owner.runTool("project.setAccent", .object(["mode": .string("none")])) }
+    }
+
+    @objc private func showMore(_ b: NSButton) {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Copy CSS", action: #selector(copyCSS), keyEquivalent: "").target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.maxY + 4), in: b)
     }
 
     @objc private func copyCSS() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(accent.css, forType: .string)
-        status.stringValue = "CSS copied."
+        (said, saidOf) = ("CSS copied.", [])
+        showStatus()
     }
 
     static func color(_ hex: String) -> NSColor {
@@ -414,8 +486,9 @@ private final class PassScrollWebView: WKWebView {
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 }
 
-/// One lower third over the picture. The examples use separate scenes so
-/// titles in the picture stay clear. WebKit draws the same CSS as the render.
+/// A lower third over the picture, and with the examples a counter and one
+/// highlighted word on the same frame: flat, as the film's own graphics are.
+/// WebKit draws the same CSS as the render.
 @MainActor
 final class AccentPreview: NSView, WKNavigationDelegate {
     var accent = Accent(mode: .solid, stops: ["#FF2D55"]) { didSet { push() } }
@@ -476,8 +549,8 @@ final class AccentPreview: NSView, WKNavigationDelegate {
     private func push() {
         guard loaded else { return }
         let a = accent
-        let vars = ["--acc": a.acc, "--acc2": a.acc2, "--acc-hi": a.accHi, "--acc-ink": a.ink,
-                    "--ang": "\(Int(a.mode == .gradient ? a.angle : 135))deg", "--c1": a.c1, "--c2": a.c2, "--c3": a.c3]
+        let fill = a.mode == .solid ? a.acc : "linear-gradient(\(Int(a.mode == .gradient ? a.angle : 135))deg, \(a.used.joined(separator: ", ")))"
+        let vars = ["--acc": a.acc, "--acc2": a.acc2, "--acc-hi": a.accHi, "--acc-ink": a.ink, "--fill": fill]
         let obj = vars.map { "\(Self.quoted($0.key)):\(Self.quoted($0.value))" }.joined(separator: ",")
         web.evaluateJavaScript("setVars({\(obj)})")
     }
@@ -486,117 +559,47 @@ final class AccentPreview: NSView, WKNavigationDelegate {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    /// The preview page: the kit's CSS on three 1080 × 1920 stages, scaled to fit.
+    /// The preview page: flat graphics on the film's own frame, drawn on
+    /// 1080 × 1920 stages and scaled to fit.
     static let page = #"""
     <!doctype html>
     <html lang="en"><head><meta charset="utf-8">
     <style>
-    :root { --acc: #FF0000; --acc2: #FF0000; --acc-hi: #FFB8B8; --acc-ink: #0A0A12; --ang: 135deg;
-      --c1: #FF0000; --c2: #FF0000; --c3: #FF0000;
-      --acc-grad: linear-gradient(var(--ang), var(--acc), var(--acc2));
-      --glow: color-mix(in srgb, var(--acc) 55%, transparent); --glass: rgba(12, 13, 20, .58); }
+    :root { --acc: #FF0000; --acc2: #FF0000; --acc-hi: #FFB8B8; --acc-ink: #0A0A12; --fill: #FF0000; }
     * { box-sizing: border-box; }
-    html, body { margin: 0; background: transparent; overflow: hidden; font-family: -apple-system, "SF Pro Display", sans-serif; }
+    html, body { margin: 0; background: transparent; overflow: hidden; font-family: "Helvetica Neue", -apple-system, sans-serif; }
     .wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
     .row2 { display: flex; gap: 10px; width: 100%; }
-    .vp { position: relative; border-radius: 12px; overflow: hidden; background: #000; flex: 0 0 auto; }
-    .cap { display: none; }
-    .stage { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; transform-origin: 0 0; overflow: hidden; }
+    .vp { position: relative; border-radius: 8px; overflow: hidden; background: #000; flex: 0 0 auto; }
+    .stage { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; transform-origin: 0 0; overflow: hidden; background: #242424; color: #fff; }
     .stage img.bg { position: absolute; inset: 0; width: 1080px; height: 1920px; object-fit: cover; }
-    #stCine { background: #05060D; color: #fff; }
-    #stCine .au { position: absolute; border-radius: 50%; filter: blur(120px); opacity: .55; }
-    #stCine .w { position: absolute; left: 60px; width: 960px; text-align: center; font-weight: 900; white-space: nowrap; line-height: 1.25; }
-    #stCine .gl { text-shadow: 0 0 18px var(--c1), 0 0 60px color-mix(in srgb, var(--c1) 60%, transparent), 0 0 120px color-mix(in srgb, var(--c2) 55%, transparent); }
-    #stCine .gr { background: linear-gradient(100deg, var(--c1), var(--c2) 55%, var(--c3)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 26px color-mix(in srgb, var(--c2) 75%, transparent)); }
-    #stCine .tl { position: absolute; width: 280px; height: 280px; border-radius: 68px; background: linear-gradient(160deg, rgba(255,255,255,.16), rgba(255,255,255,.04)); border: 3px solid rgba(255,255,255,.55); box-shadow: 0 0 40px color-mix(in srgb, var(--c2) 70%, transparent); }
-    #stCine .tl i { position: absolute; left: 60px; top: 60px; width: 160px; height: 160px; border-radius: 42px; background: linear-gradient(135deg, var(--c1), var(--c2)); }
-    #stCine .nd { position: absolute; width: 150px; height: 150px; border-radius: 75px; background: radial-gradient(circle at 35% 30%, #3A4660, #0B0E1A 64%); border: 5px solid var(--c1); box-shadow: 0 0 26px var(--c1), 0 0 80px color-mix(in srgb, var(--c1) 45%, transparent); text-align: center; line-height: 140px; font-size: 76px; font-weight: 900; }
-    #stCine .bx { position: absolute; left: 290px; top: 1560px; width: 500px; height: 150px; border-radius: 34px; background: linear-gradient(100deg, var(--c1), var(--c2)); color: var(--acc-ink); text-align: center; line-height: 150px; font-size: 96px; font-weight: 900; box-shadow: 0 0 40px color-mix(in srgb, var(--c2) 70%, transparent); }
-    .k { position: absolute; }
-    .k-vio { height: 96px; padding: 0 44px; border-radius: 48px; display: flex; align-items: center; gap: 16px; white-space: nowrap; font-weight: 700; font-size: 46px; background: var(--acc-grad); color: var(--acc-ink); box-shadow: 0 0 34px var(--glow); }
-    .k-gl { height: 80px; padding: 0 34px; border-radius: 40px; display: flex; align-items: center; gap: 14px; white-space: nowrap; font-weight: 700; font-size: 38px; color: #fff; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: 0 12px 30px rgba(0,0,0,.28); }
-    .k-gl svg * { fill: none; stroke: var(--acc); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-    .k-vio svg * { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-    .k-glass { border-radius: 36px; overflow: hidden; background: var(--glass); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); box-shadow: 0 30px 70px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.06); padding: 30px 34px; }
-    .k-glass::before, .k-gl::before, .k-orb.g::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
-      background: linear-gradient(140deg, rgba(255,255,255,.62), rgba(255,255,255,.10) 32%, rgba(255,255,255,.04) 62%, var(--acc) 100%);
-      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
-    .gv { background: var(--acc-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-    .k-orb { border-radius: 50%; background: var(--acc-grad); box-shadow: 0 0 0 9px color-mix(in srgb, var(--acc) 20%, transparent), 0 0 40px var(--glow); }
-    .k-orb.g { background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: 0 12px 30px rgba(0,0,0,.3); }
-    .k-orb svg { position: absolute; left: 22%; top: 22%; width: 56%; height: 56%; overflow: visible; }
-    .k-orb svg * { fill: none; stroke: var(--acc-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-    .k-orb.g svg * { stroke: var(--acc); }
-    .k-t { font-weight: 900; color: #fff; white-space: nowrap; }
-    .k-s { font-weight: 500; color: var(--acc-hi); white-space: nowrap; }
-    .k-big { left: 40px; right: 40px; text-align: center; font-weight: 900; font-size: 116px; line-height: 160px; white-space: nowrap; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.35); }
-    .k-big .gv { text-shadow: none; filter: drop-shadow(0 0 20px var(--glow)); }
-    .k-dash { fill: none; stroke: var(--acc-hi); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 1 20; filter: blur(1.6px) drop-shadow(0 0 7px var(--glow)); }
-    .k-cutsolid { position: absolute; inset: 0; background: var(--acc-grad); }
-    .k-cutsolid .k-big { color: var(--acc-ink); text-shadow: none; }
-    #sample { position: absolute; bottom: 230px; left: 80px; color: white; font-weight: 750; font-size: 94px; text-shadow: 0 3px 12px #000; }
-    #sample::after { content: ""; display: block; height: 15px; margin-top: 18px; background: var(--acc-grad); }
-    body:not(.examples) #kit, body:not(.examples) .row2, .examples #sample, .hide-k #sample, .hide-k #bgMain { display: none; }
-    #stMain { background: #242424; }
+    .g { position: absolute; left: 80px; text-shadow: 0 3px 24px rgb(0 0 0 / .45); white-space: nowrap; }
+    #lower { bottom: 230px; font-weight: 700; font-size: 94px; letter-spacing: -.02em; }
+    #lower::after { content: ""; display: block; height: 15px; margin-top: 18px; background: var(--fill); }
+    #counter { bottom: 200px; }
+    #counter b { display: block; font-size: 340px; line-height: .9; letter-spacing: -.05em; font-weight: 700; }
+    #counter i { display: block; width: 72%; height: 22px; margin: 36px 0 28px; background: var(--fill); }
+    #counter span { font-size: 82px; font-weight: 500; color: var(--acc-hi); }
+    #word { top: 1180px; font-size: 138px; line-height: 1.32; font-weight: 700; letter-spacing: -.03em; }
+    #word em { font-style: normal; text-shadow: none; color: var(--acc-ink); background: var(--fill); padding: 0 .18em; margin-left: -.18em; }
+    body:not(.examples) .row2, .hide-k #lower, .hide-k .bg { display: none; }
     </style></head><body>
     <div class="wrap">
-      <div class="vp" id="vpMain">
-        <div class="stage" id="stMain">
-          <img class="bg" id="bgMain" alt="" hidden>
-          <div id="sample">Lower third</div>
-          <div id="kit">
-          <svg class="lines" width="1080" height="1920" style="position:absolute;left:0;top:0;overflow:visible"><path class="k-dash" d="M 750 1230 C 780 1290 780 1330 720 1370"/></svg>
-          <div class="k k-vio" style="left:60px;top:1080px"><svg width="40" height="40" viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>Key word 123</div>
-          <div class="k k-glass" style="left:60px;top:700px;width:420px">
-            <div class="k-t gv" style="font-size:74px;line-height:96px">24%</div>
-            <div class="k-t" style="font-size:40px;line-height:58px">Text on glass</div>
-            <div class="k-s" style="font-size:30px;line-height:46px">Light subtitle</div>
-          </div>
-          <div class="k k-orb" style="left:900px;top:720px;width:140px;height:140px"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg></div>
-          <div class="k k-orb g" style="left:900px;top:930px;width:140px;height:140px"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg></div>
-          <div class="k k-gl" style="left:60px;top:1260px"><svg width="34" height="34" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Glass pill</div>
-          <div class="k k-big" style="top:1460px">This <span class="gv">word</span> matters</div>
-          </div>
-        </div>
-      </div>
+      <div class="vp" id="vpMain"><div class="stage" id="stMain"><img class="bg" alt="" hidden><div class="g" id="lower">Lower third</div></div></div>
       <div class="row2">
-        <div class="vp" id="vpCine"><span class="cap">Cinematic scene</span>
-          <div class="stage" id="stCine">
-            <div class="au" style="left:-200px;top:150px;width:800px;height:800px;background:var(--c1)"></div>
-            <div class="au" style="left:480px;top:650px;width:900px;height:900px;background:var(--c2)"></div>
-            <div class="au" style="left:60px;top:1300px;width:700px;height:700px;background:var(--c3);opacity:.4"></div>
-            <div class="w gl" style="top:290px;font-size:190px">Word</div>
-            <div class="tl" style="left:210px;top:620px"><i></i></div><div class="tl" style="left:590px;top:620px"><i style="background:linear-gradient(135deg,var(--c2),var(--c3))"></i></div>
-            <div class="w gr" style="top:960px;font-size:170px">Key</div>
-            <svg width="1080" height="1920" style="position:absolute;left:0;top:0"><defs><linearGradient id="cg" x1="0" x2="1"><stop offset="0" stop-color="var(--c1)"/><stop offset=".5" stop-color="var(--c2)"/><stop offset="1" stop-color="var(--c3)"/></linearGradient></defs>
-              <path d="M335 1380 H465 M615 1380 H745" stroke="url(#cg)" stroke-width="22" opacity=".8" style="filter:blur(12px)"/><path d="M335 1380 H465 M615 1380 H745" stroke="#fff" stroke-width="7"/></svg>
-            <div class="nd" style="left:185px;top:1305px">1</div><div class="nd" style="left:465px;top:1305px;border-color:var(--c2);box-shadow:0 0 26px var(--c2)">2</div><div class="nd" style="left:745px;top:1305px;border-color:var(--c3);box-shadow:0 0 26px var(--c3)">3</div>
-            <div class="bx">Box</div>
-          </div>
-        </div>
-        <div class="vp" id="vpCut"><span class="cap">Full-screen cutaway</span>
-          <div class="stage" id="stCut">
-            <div class="k-cutsolid">
-              <div class="k k-big" style="top:700px">Cutaway</div>
-              <div class="k k-glass" style="left:50%;top:960px;transform:translateX(-50%);width:640px;text-align:center">
-                <div class="k-t" style="font-size:52px;line-height:72px">Glass card</div>
-                <div class="k-s" style="font-size:34px;line-height:50px">Subtitle</div>
-              </div>
-              <div class="k k-orb g" style="left:470px;top:1260px;width:140px;height:140px"><svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg></div>
-            </div>
-          </div>
-        </div>
+        <div class="vp" id="vpCounter"><div class="stage"><img class="bg" alt="" hidden><div class="g" id="counter"><b>1840</b><i></i><span>meters up</span></div></div></div>
+        <div class="vp" id="vpWord"><div class="stage"><img class="bg" alt="" hidden><div class="g" id="word">One word<br>that <em>counts</em></div></div></div>
       </div>
     </div>
     <script>
     function setVars(v) { for (const k in v) document.documentElement.style.setProperty(k, v[k]); }
-    function setFrame(url) { const i = document.getElementById("bgMain"); i.src = url; i.hidden = false; }
+    function setFrame(url) { for (const i of document.querySelectorAll(".bg")) { i.src = url; i.hidden = false; } }
     function examples(on) { document.body.classList.toggle("examples", on); }
     function hideKit(on) { document.getElementById("stMain").classList.toggle("hide-k", on); }
     function fit() {
-      const W = document.documentElement.clientWidth, main = W, small = (W - 10) / 2;
+      const W = document.documentElement.clientWidth, small = (W - 10) / 2;
       const size = (id, w) => { const vp = document.getElementById(id); vp.style.width = w + "px"; vp.style.height = w * 16 / 9 + "px"; vp.querySelector(".stage").style.transform = "scale(" + (w / 1080) + ")"; };
-      size("vpMain", main); size("vpCine", small); size("vpCut", small);
+      size("vpMain", W); size("vpCounter", small); size("vpWord", small);
     }
     new ResizeObserver(fit).observe(document.documentElement); fit();
     </script>

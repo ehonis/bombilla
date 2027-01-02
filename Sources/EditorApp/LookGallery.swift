@@ -72,7 +72,10 @@ final class LookGallery: NSView, TakesKeys {
     /// The last one used.
     var selected: String?
     /// The look the clip has now, by name; nil is none.
-    private var chosen: String? { didSet { if chosen != oldValue { canvas.needsDisplay = true } } }
+    private(set) var chosen: String? { didSet { if chosen != oldValue { canvas.needsDisplay = true } } }
+    /// That look was changed on the clip since it was picked.
+    private(set) var isChanged = false { didSet { if isChanged != oldValue { canvas.needsDisplay = true } } }
+    private var worn: Look?
     private var frame_: Frame?
     private var pictures: [String: CGImage] = [:]
     private var making: Task<Void, Never>?
@@ -187,13 +190,13 @@ final class LookGallery: NSView, TakesKeys {
     override func accessibilityLabel() -> String? { "Looks" }
     override func accessibilityValue() -> Any? {
         if window?.firstResponder === self { return cursor == 0 ? "Original" : names[cursor - 1] }
-        return chosen ?? "Original"
+        return (chosen ?? "Original") + (isChanged ? ", changed" : "")
     }
     override func accessibilityChildren() -> [Any]? {
         guard hasFrame else { return [] }
         return (0...names.count).map { i in
             let name = i == 0 ? nil : names[i - 1]
-            return ChoiceElement.picture(name ?? "Original", selected: name == chosen, frame: tile(i), in: self) { [weak self] in
+            return ChoiceElement.picture((name ?? "Original") + (name == chosen && isChanged ? ", changed" : ""), selected: name == chosen, frame: tile(i), in: self) { [weak self] in
                 guard let self, hasFrame, (name == nil || names.contains(name ?? "")) else { return }
                 let index = name.flatMap { names.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
                 cursor = index
@@ -213,6 +216,7 @@ final class LookGallery: NSView, TakesKeys {
         cursor = min(cursor, names.count)
         looks = Dictionary(names.compactMap { n in read(n).map { (n, $0) } }, uniquingKeysWith: { a, _ in a })
         if let s = selected, !names.contains(s) { selected = nil }
+        light(worn)
         pictures = pictures.filter { $0.key.isEmpty }
         invalidateIntrinsicContentSize()
         updateCanvasFrame()
@@ -222,11 +226,23 @@ final class LookGallery: NSView, TakesKeys {
 
     func look(_ name: String) -> Look? { looks[name] }
 
-    /// The cached ungraded frame for the current clip, if ready.
+    /// Lights the look the clip wears. One that was reset is the original,
+    /// whatever name it kept.
+    private func light(_ look: Look?) {
+        worn = look
+        chosen = look.flatMap { $0.resetting(nil) == $0 ? nil : $0.name }
+        func values(_ l: Look?) -> Look? {
+            guard var l else { return nil }
+            (l.id, l.enabled) = ("", true)
+            for i in l.picked.indices { l.picked[i].id = "" }
+            return l
+        }
+        isChanged = chosen.flatMap { looks[$0] }.map { values($0) != values(look) } ?? false
+    }
 
-    /// Shows the looks on this clip; nil when none is picked.
-    func show(on f: Frame?, chosen name: String?) {
-        chosen = name
+    /// Shows the looks on this clip, and which one it wears.
+    func show(on f: Frame?, look: Look?) {
+        light(look)
         guard f.map({ !$0.same(frame_) }) ?? (frame_ != nil) else { return }
         frame_ = f
         let portrait = f.map { $0.project.settings.height > $0.project.settings.width } ?? false
@@ -386,8 +402,14 @@ private final class LookGalleryCanvas: NSView {
                                                        .foregroundColor: on ? (focused ? Theme.you : Theme.text) : Theme.quiet])
             // Portraits leave room on both sides for names like “Cold morning”.
             let label = portrait && owner.layoutMode == .strip ? r.insetBy(dx: -3, dy: 0) : r
-            says.draw(with: NSRect(x: label.minX, y: cell.maxY + 3, width: label.width, height: 15),
+            let dot: CGFloat = on && i > 0 && owner.isChanged ? 9 : 0
+            says.draw(with: NSRect(x: label.minX, y: cell.maxY + 3, width: label.width - dot, height: 15),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            if dot > 0 {
+                let w = min(ceil(says.size().width), label.width - dot)
+                Theme.you.setFill()
+                NSBezierPath(ovalIn: NSRect(x: label.minX + (label.width - dot + w) / 2 + 4, y: cell.maxY + 8, width: 5, height: 5)).fill()
+            }
         }
     }
 

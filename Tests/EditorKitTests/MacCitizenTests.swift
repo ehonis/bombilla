@@ -140,7 +140,7 @@ import Testing
         // Only free keys are added. K already belongs to the person's split.
         let added = Keymap.capcut.bindings.filter { $0.key != "k" }
         var migrated = old
-        for tool in ["ui.place", "ui.mark", "player.shuttle", "ui.fullPicture", "ui.addCard", "ui.moveCard"] {
+        for tool in ["ui.place", "ui.mark", "player.shuttle", "ui.fullPicture", "ui.addCard", "ui.moveCard", "ui.copyGrade", "ui.pasteGrade"] {
             migrated.bindings += added.filter { $0.tool == tool }
         }
         migrated.bindings += added.filter { ["shift+cmd+b", "alt+cmd+a"].contains($0.key) }

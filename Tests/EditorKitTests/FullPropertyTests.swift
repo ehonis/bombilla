@@ -240,7 +240,7 @@ struct FullPropertyTests {
                 }
             }
             // A new id for a command that creates something.
-            if param == "id", ["clip.add", "track.add", "marker.add", "look.create", "look.addPickedColor", "version.add", "cover.add", "plan.add", "comment.add"].contains(command) {
+            if param == "id", ["clip.add", "track.add", "marker.add", "look.create", "look.duplicate", "look.addPickedColor", "version.add", "cover.add", "plan.add", "comment.add"].contains(command) {
                 return chance(0.6) ? "made_\(Int.random(in: 0..<40, using: &g))" : (pick(all)?.raw ?? "made_0")
             }
             return pick(pool)?.raw ?? "nope_x"

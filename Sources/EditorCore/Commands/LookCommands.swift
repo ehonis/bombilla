@@ -251,7 +251,7 @@ public struct PutInputColor: EditorCommand {
 
 public struct AssignLook: EditorCommand {
     public static let name = "look.assign"
-    public static let spec = CommandSpec(short: "apply look", badge: "Grade", "Use a look on clips or whole tracks, or clear it (omit look). A clip's own look wins over its track's. Graphics tracks are left alone unless named.", [
+    public static let spec = CommandSpec(short: "apply look", badge: "Grade", "Use a look on clips or whole tracks, or clear it (omit look). A clip's own look wins over its track's. When one of them is locked nothing changes. Graphics tracks are left alone unless named.", [
         Parameter("look", .id, "Look id; omit to remove looks from the given clips or tracks"),
         Parameter("clips", .array(.id), "Clip ids"),
         Parameter("tracks", .array(.id), "Track ids"),
@@ -265,6 +265,11 @@ public struct AssignLook: EditorCommand {
         self.look = look
         self.clips = clips
         self.tracks = tracks
+    }
+
+    /// Refused here and not in `apply`: a journal from before this rule replays.
+    public mutating func prepare(in p: Project) throws {
+        try p.ensureUnlocked(clips: clips ?? [], tracks: tracks ?? [])
     }
 
     public func apply(to p: inout Project) throws {
@@ -294,6 +299,10 @@ public struct RemoveLook: EditorCommand {
     public var id: EntityID
 
     public init(id: EntityID) { self.id = id }
+
+    public mutating func prepare(in p: Project) throws {
+        for t in p.tracks where t.look == id || t.clips.contains(where: { $0.look == id }) { try t.ensureUnlocked() }
+    }
 
     public func apply(to p: inout Project) throws {
         let i = try p.lookIndex(id)

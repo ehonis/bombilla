@@ -226,15 +226,16 @@ extension ClipInspectorView {
 
     // MARK: anchor, credit
 
-    func buildAnchor(_ clip: Clip) {
-        guard let p = project, !p.markers.isEmpty else { return }
+    /// The marker the clips go along with; nil while the film has none.
+    func anchorRow(_ clip: Clip) -> NSView? {
+        guard let p = project, !p.markers.isEmpty else { return nil }
         let row = NSStackView(views: [fixed(label("Moves with"), 90), markerPopup("anchor", clip.anchor, p) { [weak self] m in
             guard let self else { return }
             self.run("clip.setAnchor", ["ids": self.ids, "marker": m.map { .string($0.raw) } ?? .null])
         }])
         row.spacing = 8
         row.alignment = .centerY
-        addFull(row)
+        return row
     }
 
     /// Where someone else's file came from. Collapsed unless audio or populated.

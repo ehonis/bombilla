@@ -209,11 +209,15 @@ extension MainWindowController {
         sharePlace.form.show(progress, says)
     }
 
-    /// The film without its looks while a key is held, and with them again.
+    /// The film without its looks while a key or the button is held, and with
+    /// them again. Both let go together, whoever says so: a button that stayed
+    /// down would swallow the next press.
     func look(without: Bool) {
-        guard without != isWithoutLooks, let p = project else { return }
+        guard without != isWithoutLooks else { return }
+        guard let p = project else { isWithoutLooks = false; inspector.hold.letGo(); return }
         isWithoutLooks = without
         guard without else {
+            inspector.hold.letGo()
             // Also after a quick tap, with the picture without them still on its way:
             // the end waits for it, and leaves alone a drag that has begun by then.
             preview(p)

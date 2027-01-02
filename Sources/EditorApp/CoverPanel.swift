@@ -9,7 +9,7 @@ extension ClipInspectorView {
     func buildCovers(_ clip: Clip, _ asset: MediaAsset) {
         guard let p = project, asset.layer == nil else { return }
         let covers = p.covers.filter { $0.asset == asset.id }
-        let sec = FoldingSection(key: "clip.covers", title: "Cover a face", defaultOpen: true, showDivider: true)
+        let sec = FoldingSection(key: "clip.covers", title: "Cover a face", defaultOpen: !covers.isEmpty, showDivider: true)
         sec.isDirty = !covers.isEmpty
 
         let actionBar = NSStackView(views: [
@@ -17,7 +17,7 @@ extension ClipInspectorView {
             press("cover.box", "Box by hand", "A box that stays where you put it, for what the tracker cannot see") { [weak self] in
                 self?.run("cover.add", ["clip": .string(clip.id.raw)])
             },
-            press("cover.check", "Check", "Looks for faces that show anywhere on the timeline") { [weak self] in self?.checkFaces() },
+            press("cover.check", "Check for faces", "Looks for faces that still show, in the whole film") { [weak self] in self?.checkFaces() },
         ])
         actionBar.spacing = 6
         sec.add(actionBar)
@@ -98,8 +98,7 @@ extension ClipInspectorView {
     }
 
     private func track(_ clip: Clip) {
-        report("face.track", ["clip": .string(clip.id.raw)]) { r in
-            guard r["jobId"] == nil else { return "Still looking for the face; the box appears when it is done." }
+        ask("face.track", ["clip": .string(clip.id.raw)], from: "cover.track", "Looking for a face") { r in
             let open = r["uncovered"]?.arrayValue ?? []
             let others = Int(r["otherPeople"]?.doubleValue ?? 0)
             let left = open.isEmpty ? "No face shows now." : "A face still shows \(Self.places(open))."
@@ -108,10 +107,9 @@ extension ClipInspectorView {
     }
 
     private func checkFaces() {
-        report("face.check", [:]) { r in
-            guard r["jobId"] == nil else { return "Still looking; press Check again in a moment." }
+        ask("face.check", [:], from: "cover.check", about: .film, "Looking for faces") { r in
             let open = r["uncovered"]?.arrayValue ?? []
-            return open.isEmpty ? "No face shows anywhere on the timeline." : "A face shows \(Self.places(open))."
+            return open.isEmpty ? "No face shows in the film." : "A face shows \(Self.places(open))."
         }
     }
 

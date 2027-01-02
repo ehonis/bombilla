@@ -136,8 +136,10 @@ public enum MatteTools {
                                          "timelineTimes": .array(timelineTimes(p, asset: a.id, source: r.t).map { .number($0) })])
                             })
                         }
+                        try MatteStore.ensureImportedFit(a, package: session.url)
                     } catch let e as EditorError {
                         o["problem"] = .string(e.message)
+                        o["problemCode"] = .string(e.code.rawValue)
                     }
                     out.append(.object(o))
                 }

@@ -36,6 +36,9 @@ final class LateFrames: @unchecked Sendable {
 
     func drew(_ t: Time) { lock.withLock { tell }?(t) }
 
+    /// Only the film in the player has a listener: stills and exports have none.
+    var isPlayers: Bool { lock.withLock { tell != nil } }
+
     /// A new landing: what was drawn before it does not count.
     func landing() { lock.withLock { open = nil } }
 
