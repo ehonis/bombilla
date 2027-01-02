@@ -32,6 +32,8 @@ extension MainWindowController {
         }
         click(.share)
         check("Share without a project has posts and accounts, with no Export", welcome.isHidden && rail.selected == .share && sharePlace.tabs == ["Post", "Queue", "Sent", "Accounts"] && sharePlace.tab != "Export", sharePlace.tab)
+        // A new app is there already. After another part Share is on the tab that part looked at last.
+        sharePlace.tab = "Post"
         let posts = (NSApp.delegate as? AppDelegate)?.posting
         check("the empty Post page has no drafts column", posts?.showsList == false,
               "\(sharePlace.tab), \(posts?.page.rawValue ?? "none"), open \(posts?.draft?.title ?? "none"), \(posts?.posts.filter(\.isDraft).map(\.title) ?? [])")

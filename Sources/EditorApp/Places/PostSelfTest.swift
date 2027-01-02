@@ -12,7 +12,7 @@ extension MainWindowController {
         #if DEBUG
         guard ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"] == "connected", let app = NSApp.delegate as? AppDelegate, let posting = app.posting, let window,
               let film = project?.media.first(where: { $0.info.video != nil && !$0.isImage })?.path else { return }
-        let agent = EditContext(author: Author(kind: .agent, name: "self-test", id: "self-test")), before = window.frame, tab = sharePlace.tab
+        let agent = EditContext(author: Author(kind: .agent, name: "self-test", id: "self-test")), before = window.frame
         /// A tool of the app or of the editor, as an agent calls it.
         func ask(_ name: String, _ args: [String: JSONValue]) async throws -> JSONValue {
             guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { throw EditorError(.notFound, "no tool \(name)") }
@@ -283,12 +283,7 @@ extension MainWindowController {
 
         sharePlace.pretend = nil
         posting.onlooker.pretendedInput = nil
-        // Leaves an empty Post page, without a thrown away draft, and Share where it was, not on what was sent.
-        posting.turn(to: .sent)
         for id in drafts { _ = try? await ask("post.discard", ["id": .string(id)]) }
-        posting.turn(to: .sent)
-        posting.turn(to: .post)
-        sharePlace.tab = tab
         for a in app.accounts.list { try await app.accounts.accounts.setAgentRule(a.id, AgentRule()) }
         window.setFrame(before, display: true)
         go(to: .edit)
