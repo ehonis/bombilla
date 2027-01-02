@@ -515,7 +515,10 @@ in one batch take about a quarter of a second.
   that list it) takes titles, sounds and markers along, each by what the moment of
   footage under its start moved. Music stays: a sound under more than one shot,
   or longer than its own. So do locked tracks, and what lay on a part that is
-  gone. The answer lists the new starts in `follow`. For the person's own edits
+  gone. A shot's own sound that is cut to start before it or end after it goes
+  with it. A marker and the clips anchored to it go together or not at all.
+  `follow` is true or false, never an object; the answer lists the new starts in
+  it, so leave them out when you send the command again. For the person's own edits
   this is `timeline.follow`, the button beside Snapping, which `ui_follow` sets.
 - Locked tracks refuse every edit until `track_set` unlocks them.
 - A clip's speed is the ratio of its source length to its timeline length.

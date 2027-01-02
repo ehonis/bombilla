@@ -991,6 +991,9 @@ window, or when the person allowed it.
   fit before the next one; further away it starts at the mouse and the next one
   moves (`Way.pull`). It used to go back as far as it took, which held a title
   seconds away from the hand. Without a `pull` (an agent's `clip.move`) it still does. A clip put back where the order stays the same changes nothing.
+  Music never makes way by hand (`Way.follows`): it is in the way like a locked
+  clip, and what is held takes the nearest place beside it, however far that is.
+  With no such place the label says so before the drop, which changes nothing.
   ⌥ goes in exactly at the mouse, splits the clip there and moves everything
   after it. *Overwrite* cuts away what is covered and moves nothing; until the
   mouse lets go that part looks out over the clip, hatched and struck out, and
@@ -1004,11 +1007,28 @@ window, or when the person allowed it.
   What the person selected and dragged goes where they put it. Left alone are
   locked tracks, *music* (a sound under more than one shot, or longer than its
   own), a picture over the whole film, and what lay on a shot that is gone. Where
-  two then meet, the later one makes room. The switch beside Snapping
+  two then meet, the later one makes room. A sound of the same file in step with
+  exactly one shot is that shot's own, cut to start early or end late, and goes
+  with it although it lies under two.
+- **Each of them is placed once per gesture** (`Gesture`), however many commands
+  the gesture is: from where it was before the first one, to where the whole
+  leaves the moment under it. Working it out command by command moved a title
+  twice when it was held together with its shot, and let an exact insert
+  lose its place half way. What stays (`Project.staying`) is an obstacle from
+  the start rather than put back afterwards. A marker and the clips anchored to
+  it go as a whole; if one of them can't (music, a locked track, something in the
+  way, the start of the film) none does. Only when a held clip is put right on
+  them do they go on, and then together. Both halves of a cut know which clip they
+  came from, so footage that is in the film twice is never mistaken for the
+  other. `GesturePropertyTests` makes random films and gestures and checks this.
+- **The result is stored, not the rule.** The switch beside Snapping
   (`timeline.follow`, on) speaks for edits by hand; an agent asks with `follow`,
   off unless it does. `prepare` works the new starts out and stores them in that
-  same field, so a journal from before this replays as it did, one undo takes
+  same field, on the last command of the gesture, so a journal from before this replays as it did, one undo takes
   all of it back, and the drag's label ("3 clips follow") counts what will land.
+  From outside `follow` is only true or false: an agent can't send starts. An
+  older Bombilla can't read the starts in a journal that isn't compacted yet, so
+  close the project here, which empties the journal, before you open it in an older one.
   It used to be that no edit touched another track; people then moved every title
   by hand after each change to the cut.
 - **Selected clips move together.** On each destination track, touching clips
