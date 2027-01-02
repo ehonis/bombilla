@@ -13,7 +13,7 @@ extension MainWindowController {
             layerStates = s
             for (id, state) in s where state != before[id] || mediaPanel.layers.due.contains(id) {
                 switch state {
-                case .ready, .failed: mediaPanel.layers.look(id)
+                case .ready, .failed: mediaPanel.layers.rendered(id, isNew: state != before[id])
                 case .rendering, .notAllowed: break
                 }
             }

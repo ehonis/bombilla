@@ -293,11 +293,13 @@ extension MainWindowController {
         let w = AppBox(value: self)
         return [
             Tool("ui.stage", .manage, "Debug-only: stage a sheet, inline rename or focus ring for visual inspection.", [
-                Parameter("what", .oneOf(["exportPreset", "otherMacs", "renameTrack", "focusSlider", "focusButton", "focusTile", "focusCard", "focusRail", "contrast", "keysPicked", "keysFocused", "keysSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch", "mediaSearch", "narrowLibrary", "clear"]), "State to show", required: true),
+                Parameter("what", .oneOf(["exportPreset", "otherMacs", "renameTrack", "focusSlider", "focusButton", "focusTile", "focusCard", "focusRail", "contrast", "keysPicked", "keysFocused", "keysSearch", "settingsSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch", "mediaSearch", "narrowLibrary", "clear"]), "State to show", required: true),
             ]) { _, args in
                 let what = try args.requiredString("what")
                 return await MainActor.run {
                     let mw = w.value
+                    // Only the app in front shows where the keyboard is.
+                    NSApp.activate(ignoringOtherApps: true)
                     mw.window?.makeKeyAndOrderFront(nil)
                     switch what {
                     case "exportPreset":
@@ -328,7 +330,7 @@ extension MainWindowController {
                         mw.exportButton.needsDisplay = true
                     case "contrast":
                         Accessibility.staged.toggle()
-                    case "keysPicked", "keysFocused", "keysSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch":
+                    case "keysPicked", "keysFocused", "keysSearch", "settingsSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch":
                         mw.stageList(what)
                     case "mediaSearch":
                         mw.showTab("Media")

@@ -1331,7 +1331,8 @@ window, or when the person allowed it.
   when it cannot be read as a word. The original waits behind Details whenever the line says less.
 - No system blue in lists and search fields of our own: the chosen row is a shade lighter (`QuietRow`),
   with the amber ring while its list has the keyboard, and every search is a `SoftSearchField`. That one
-  stays an `NSSearchField`, which ⌘F, Esc and VoiceOver ask for.
+  stays an `NSSearchField`, which ⌘F, Esc and VoiceOver ask for. A field's ring shows only while its
+  window has the keyboard (`FocusRing.isLit`).
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and
@@ -1481,6 +1482,8 @@ window, or when the person allowed it.
   the layer's render as soon as there is one, in view or not, so Footage and the library start
   with pictures. Only what was rendered already is read: browsing never runs a script or opens a
   page. Until then a tile says how far the render is. The pictures go with their layer, and with the film.
+  A layer is looked at again when what it is drawn from changed, a marker it follows too, and only the
+  tiles in view are looked at side by side: the others take turns.
 - A file’s optional marks live on its media asset. A library drag carries
   the asset id alongside the URL. The timeline, picture and plan use the
   marked range. Finder drops use whole files. Selection, drag and import

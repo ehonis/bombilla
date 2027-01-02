@@ -67,15 +67,31 @@ extension MainWindowController {
             check("the chosen row in \(name) is a quiet one, with the amber ring only while the list has the keyboard",
                   here.blue == 0 && away.blue == 0 && here.fill > 500 && away.fill > 500 && here.amber > away.amber + 200, "with the keyboard \(here), without \(away)")
             check("  and its search field has the amber ring then", amber, "\(field.layer?.borderWidth ?? 0)")
+            try await ringOnlyInFront(field, in: w, name, check)
             w?.makeFirstResponder(table)
             _ = await until { (field as? SoftSearchField)?.isEditingText == false }
             check("  and gives it back", field.layer?.borderColor != Theme.you.cgColor && field.currentEditor() == nil, "")
         }
         check("both lists of keys are laid out alike", shortcuts.table.headerView == nil && shortcuts.table.rowHeight == s.keysTable.rowHeight && shortcuts.change.title == "Change key…", "\(shortcuts.table.rowHeight)")
-        func group(_ title: String) -> String { shortcuts.rows.first { $0.action == title }?.group ?? "none" }
         let groups = ["ui.fullPicture", "ui.loop", "ui.followPlayhead", "ui.follow", "ui.deleteRange", "ui.comment", "ui.select"].map(ShortcutsWindow.group)
         check("what plays is under Playback and what cuts under Timeline", groups == ["Playback", "Playback", "Playback", "Timeline", "Timeline", "Timeline", "Selection"], groups.joined(separator: ", "))
+        // Any other field keeps to the same rule: here the value of a setting.
+        app.showSettings(keys: false)
+        if await front(s.window), let box = s.list.rows.lazy.compactMap({ $0.control as? SoftField }).first(where: { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }) {
+            try await ringOnlyInFront(box, in: s.window, "a value in Settings", check)
+        } else { check("a value to type in Settings", false, "") }
         _ = await front(window)
+    }
+
+    /// A field keeps its place while another window is in front, but not its ring: that says where the keys go.
+    private func ringOnlyInFront(_ field: NSTextField, in w: NSWindow?, _ name: String, _ check: (String, Bool, String) -> Void) async throws {
+        func lit() -> Bool { field.layer?.borderColor == Theme.you.cgColor && field.layer?.borderWidth == FocusRing.width && field.layer?.backgroundColor == Theme.ground.cgColor }
+        w?.makeFirstResponder(field)
+        let there = await until { lit() }, left = await front(window)
+        let gone = await until(1) { !lit() && field.layer?.borderColor != Theme.you.cgColor }, kept = field.currentEditor() != nil
+        let returned = await front(w), again = await until(1) { lit() }
+        check("  the ring of a field goes while another window is in front, and is back with its own (\(name))", there && left && gone && kept && returned && again,
+              "lit \(there), left \(left), gone \(gone), still typing \(kept), returned \(returned), lit again \(again)")
     }
 
     // MARK: names
@@ -99,15 +115,20 @@ extension MainWindowController {
                 _ = try await self.call("comment.add", ["id": .string(id), "text": .string("Is this the right moment?"), "time": .number(from)].merging(from == to ? [:] : ["to": .number(to)]) { $1 })
             }
         }
-        for (id, by, from, to) in [("looks_agent", bot, 0.5, 1.2), ("looks_short", "Claude", 0.2, 0.2), ("looks_cut", bot, last.start.seconds + 0.1, last.end.seconds - 0.1)] {
+        let cut = (last.start.seconds + 0.1, last.end.seconds - 0.1)
+        for (id, by, from, to) in [("looks_agent", bot, 0.5, 1.2), ("looks_range", "Claude Code", 0.5, 1.2), ("looks_short", "Claude Code", 0.2, 0.2), ("looks_cut", bot, cut.0, cut.1), ("looks_cut_named", "Claude Code", cut.0, cut.1)] {
             try await says(id, by, from, to)
         }
         stageNarrowLibrary()
         go(to: .edit, tab: "Comments")
         _ = await until { self.commentsPanel.controls["comment.go.looks_cut"] != nil }
         commentsPanel.refresh()
+        // Scroll bars that always show, as with a mouse, leave the least room.
+        let scroll = commentsPanel.controls["comment.go.looks_cut"]?.enclosingScrollView, style = scroll?.scrollerStyle
+        scroll?.scrollerStyle = .legacy
+        defer { if let style { scroll?.scrollerStyle = style } }
         window?.contentView?.layoutSubtreeIfNeeded()
-        for (id, says) in [("looks_agent", "–"), ("looks_short", "00:"), ("looks_cut", "Cut from the film")] {
+        for (id, says) in [("looks_agent", "–"), ("looks_range", "–"), ("looks_short", "00:"), ("looks_cut", "Cut from the film"), ("looks_cut_named", "Cut from the film")] {
             if id == "looks_cut" {
                 // Every clip goes, or another one that shows the same moment would keep the comment.
                 _ = try await call("clip.remove", ["ids": .array(before.tracks.flatMap(\.clips).filter { $0.asset == last.asset }.map { .string($0.id.raw) })])
@@ -124,9 +145,13 @@ extension MainWindowController {
                 for j in boxes.indices where j > i && boxes[j].insetBy(dx: 0.5, dy: 0.5).intersects(b) { wrong.append("\(i) over \(j)") }
             }
             for v in [when, resolve, remove] where v.frame.width < v.intrinsicContentSize.width - 1 { wrong.append("“\((v as? NSButton)?.title ?? "")” is cut") }
-            // Scroll bars that always show, as with a mouse, leave less.
-            if (who?.frame.width ?? 0) < 24 { wrong.append("no room for the name: \(who?.frame.width ?? 0)") }
-            check("in the narrowest library nothing on a comment overlaps or is cut off: \(when.title)", wrong.isEmpty && when.title.contains(says) && editPlace.library.frame.width <= 241, "\(wrong), library \(editPlace.library.frame.width)")
+            let room = who?.frame.width ?? 0, whole = who?.cell?.cellSize.width ?? 0
+            if room < min(whole - 0.5, 120) { wrong.append("no room for the name: \(room) of \(whole)") }
+            // Only a name that needs it has a line of its own.
+            let own = who.map { $0.frame.minY >= when.frame.maxY } ?? false
+            if id == "looks_short", own { wrong.append("a short one takes two lines") }
+            if let answer = c["comment.reply.\(id)"], remove.convert(remove.bounds, to: nil).minY < answer.convert(answer.bounds, to: nil).maxY { wrong.append("its buttons stand under the reply") }
+            check("in the narrowest library nothing on a comment overlaps or is cut off: \(when.title), \(who?.stringValue ?? "")", wrong.isEmpty && when.title.contains(says) && editPlace.library.frame.width <= 241, "\(wrong), library \(editPlace.library.frame.width), bar \(scroll?.verticalScroller?.frame.width ?? 0)")
         }
         for _ in 0..<10 where await currentProject() != before { _ = try? await call("history.undo", [:]) }
         _ = await until { self.project == before }
@@ -247,15 +272,96 @@ extension MainWindowController {
         let gone = await until { self.mediaPanel.layers.looks[sound] == nil && self.project?.media.contains { $0.id == sound } == false }
         check("the look of a layer goes with it", gone && mediaPanel.layers.looks[wipe] != nil, "\(mediaPanel.layers.looks.keys)")
         let film = project
-        mediaPanel.layers.follow(nil, from: film)
+        mediaPanel.update(project: nil)
         let empty = mediaPanel.layers.looks.isEmpty
-        mediaPanel.layers.follow(film, from: nil)
+        mediaPanel.update(project: film)
         let back = await until(10) { self.mediaPanel.layers.looks[wipe]?.picture != nil && self.mediaPanel.layers.looks[text]?.picture != nil }
         check("no look stays of a film that was closed, and one that opens has them before anyone asks", empty && back, "empty \(empty), back \(mediaPanel.layers.looks.keys)")
         for _ in 0..<8 where await currentProject() != before { _ = try? await call("history.undo", [:]) }
         _ = await until { self.project == before }
         _ = await until(20) { self.timeline.layerStates[wipe] == .ready }
+        try await testLooksFollow(check)
         go(to: .edit)
+    }
+
+    /// What a layer looked like goes as soon as it looks different, and no look is asked for twice.
+    private func testLooksFollow(_ check: (String, Bool, String) -> Void) async throws {
+        go(to: .edit, tab: "Words")
+        let before = await currentProject(), layers = mediaPanel.layers
+        func make(_ name: String, _ start: Double, _ more: [String: JSONValue]) async throws -> EntityID {
+            let r = try await call("layer.create", ["name": .string(name), "width": .number(108), "height": .number(192), "start": .number(start)].merging(more) { $1 })
+            return EntityID(r["layer"]?["id"]?.stringValue ?? "")
+        }
+        /// The middle of its look: how red and how green.
+        func color(_ id: EntityID) -> (r: Double, g: Double) {
+            let c = (layers.looks[id]?.picture).flatMap { NSBitmapImageRep(cgImage: $0) }.flatMap { $0.colorAt(x: $0.pixelsWide / 2, y: $0.pixelsHigh / 2)?.usingColorSpace(.sRGB) }
+            return c.map { (Double($0.redComponent), Double($0.greenComponent)) } ?? (-1, -1)
+        }
+        func isRed(_ id: EntityID) -> Bool { color(id).r > 0.7 && color(id).g < 0.3 }
+        func isGreen(_ id: EntityID) -> Bool { color(id).g > 0.5 && color(id).r < 0.3 }
+        func ready(_ id: EntityID) -> Bool { timeline.layerStates[id] == .ready && !layers.due.contains(id) }
+
+        // (a) Red while its marker is early, green when it is late. Nothing of the layer itself changes.
+        let page = "<!DOCTYPE html><div style='position:absolute;inset:0;background:hsl(calc(var(--hit) * 200) 100% 40%)'></div>"
+        let hue = try await make("Hue", 0, ["engine": .string("html"), "files": .object(["index.html": .string(page)]), "duration": .number(1),
+                                            "params": .array([.object(["name": .string("hit"), "kind": .string("time"), "value": .number(0)])])])
+        _ = try await call("marker.add", ["time": .number(0), "name": .string("turn")])
+        let marker = await currentProject()?.markers.first { $0.name == "turn" }?.id ?? ""
+        _ = try await call("layer.linkParam", ["id": .string(hue.raw), "param": .string("hit"), "marker": .string(marker.raw)])
+        let red = await until(20) { ready(hue) && isRed(hue) }
+        _ = try await call("marker.set", ["id": .string(marker.raw), "time": .number(0.6)])
+        let green = await until(20) { ready(hue) && isGreen(hue) }
+        _ = try await call("history.undo", [:])
+        let back = await until(5) { ready(hue) && isRed(hue) }
+        check("a layer that follows a marker is looked at again when the marker goes back", red && green && back, "red \(red), green \(green), red again \(back): \(color(hue))")
+
+        // A render the window never heard of: its states come and go while it is busy.
+        let still = #"import sys, json, zlib, struct; c = bytes.fromhex(json.load(open(sys.argv[2]))["tint"][1:]); d = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b)); open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + d(b"IHDR", struct.pack(">IIBBBBB", 108, 192, 8, 2, 0, 0, 0)) + d(b"IDAT", zlib.compress((b"\0" + c * 108) * 192)) + d(b"IEND", b""))"#
+        let card = try await make("Card", 0, ["engine": .string("script"), "output": .string("still"), "files": .object(["card.py": .string(still)]), "command": .array(["python3", "card.py", "{out}", "{params}"].map { .string($0) }),
+                                              "params": .array([.object(["name": .string("tint"), "kind": .string("text"), "value": .string("#FF0000")])])])
+        let first = await until(20) { ready(card) && isRed(card) }
+        _ = try await call("layer.setParams", ["id": .string(card.raw), "values": .object(["tint": .string("#00FF00")])])
+        _ = await until { layers.due.contains(card) }
+        usleep(1_500_000)
+        let heard = await until(10) { ready(card) && isGreen(card) }
+        check("a short render that a busy window did not hear of ends with the new look", first && heard, "\(first), \(color(card)), due \(layers.due)")
+
+        // (b) Undone while its look is being read: the look of before is not kept. Both renders are there already.
+        var held = false, go = false
+        layers.beforeReading = {
+            guard !held else { return }
+            held = true
+            while !go { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        layers.look(card)
+        let reading = await until { held }
+        _ = try await call("history.undo", [:])
+        let undone = await until { self.project?.media.first { $0.id == card }?.layer?["tint"] == .text("#FF0000") }
+        go = true
+        let now = await until(5) { ready(card) && isRed(card) }
+        layers.beforeReading = nil
+        check("a layer changed while it is looked at is looked at again", heard && reading && undone && now, "reading \(reading), undone \(undone), \(color(card)), due \(layers.due)")
+
+        // One that fails, beside one that renders in several pieces.
+        _ = try await call("layer.setParams", ["id": .string(card.raw), "values": .object(["tint": .string("broken")])])
+        let failed = await until(20) { if case .failed = self.timeline.layerStates[card] { layers.looks[card] == nil } else { false } }
+        let start = layers.begun
+        let long = try await make("Long", 0, ["engine": .string("html"), "files": .object(["index.html": .string(page)]), "duration": .number(14),
+                                              "params": .array([.object(["name": .string("hit"), "kind": .string("number"), "value": .number(0)])])])
+        var steps: Set<String> = []
+        let done = await until(60) {
+            if let s = self.timeline.layerStates[long] { steps.insert("\(s)") }
+            return ready(long) && layers.looks[long] != nil
+        }
+        _ = await until { layers.due.isEmpty }
+        let looks = (layers.begun[card, default: 0] - start[card, default: 0], layers.begun[long, default: 0])
+        check("a render in several pieces asks for few looks, and for none of a layer that failed", failed && done && steps.count > 3 && looks.0 == 0 && looks.1 <= 4 && layers.due.isEmpty,
+              "failed \(failed), \(steps.count) states, looks at the failed one \(looks.0), at the long one \(looks.1), due \(layers.due)")
+        _ = try await call("layer.setParams", ["id": .string(card.raw), "values": .object(["tint": .string("#FF0000")])])
+        let works = await until(20) { ready(card) && isRed(card) }
+        check("a layer that failed is looked at again once it works", works, "\(color(card))")
+        for _ in 0..<20 where await currentProject() != before { _ = try? await call("history.undo", [:]) }
+        _ = await until { self.project == before }
     }
 
     #if DEBUG
@@ -272,9 +378,10 @@ extension MainWindowController {
             s.window?.makeFirstResponder(what == "shortcutsFocused" ? s.table : what == "shortcutsSearch" ? s.filter : nil)
             return
         }
-        app.showSettings(keys: true)
+        app.showSettings(keys: what != "settingsSearch")
         guard let s = app.settingsWindow else { return }
         s.window?.makeKeyAndOrderFront(nil)
+        if what == "settingsSearch" { s.window?.makeFirstResponder(s.filter); return }
         if what == "addKey" {
             s.window?.contentView?.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Add…" }?.performClick(nil)
             // A sheet has no name of its own, and `ui.screenshot` goes by names.

@@ -45,6 +45,18 @@ enum FocusRing {
         return w.firstResponder === view
     }
 
+    /// A field typed in has its ring while its window is the key one, and again when it is back.
+    static func isLit(_ field: NSTextField, typing: Bool) -> Bool { typing && field.window?.isKeyWindow == true }
+
+    /// Calls `changed` on the field when its window gets or loses the keyboard. For `viewDidMoveToWindow`.
+    static func follow(_ field: NSTextField, _ changed: Selector) {
+        let nc = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            nc.removeObserver(field, name: name, object: nil)
+            if let w = field.window { nc.addObserver(field, selector: changed, name: name, object: w) }
+        }
+    }
+
     static func draw(
         on view: NSView,
         in rect: NSRect? = nil,

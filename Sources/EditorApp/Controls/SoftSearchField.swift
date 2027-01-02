@@ -57,11 +57,15 @@ final class SoftSearchField: NSSearchField, Hovering {
         set { placeholderAttributedString = newValue.map { NSAttributedString(string: $0, attributes: [.font: Theme.body, .foregroundColor: Theme.quiet]) } }
     }
 
-    private func restyle() {
-        layer?.backgroundColor = (isEditingText ? Theme.ground : hovered && isEnabled ? Theme.controlHover : Theme.control).cgColor
-        layer?.borderWidth = isEditingText ? FocusRing.width : Accessibility.hairlineWidth
-        layer?.borderColor = (isEditingText ? Theme.you : Accessibility.hairline).cgColor
+    @objc private func restyle() {
+        let lit = FocusRing.isLit(self, typing: isEditingText)
+        layer?.backgroundColor = (lit ? Theme.ground : hovered && isEnabled ? Theme.controlHover : Theme.control).cgColor
+        layer?.borderWidth = lit ? FocusRing.width : Accessibility.hairlineWidth
+        layer?.borderColor = (lit ? Theme.you : Accessibility.hairline).cgColor
     }
+
+    override var isEnabled: Bool { didSet { restyle() } }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); FocusRing.follow(self, #selector(restyle)); restyle() }
 
     override var intrinsicContentSize: NSSize { NSSize(width: super.intrinsicContentSize.width, height: 26) }
 

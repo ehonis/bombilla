@@ -51,11 +51,12 @@ final class MediaPoolPanel: NSView {
     func update(project p: Project?) {
         let old = project
         project = p
+        // Before the rest: a marker or a clip that moved changes what a layer shows, and nothing else here.
+        layers.follow(p, from: old)
         guard p?.media != old?.media || p?.tracks != old?.tracks || p?.plan != old?.plan || p?.versions != old?.versions || p?.id != old?.id else { return }
         let changed = p?.id != old?.id
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
         if changed { places = [:]; files = [:]; originals = [:] }
-        if changed || p?.media != old?.media { layers.follow(p, from: old) }
         if p?.media != old?.media {
             // Another file now: neither it nor its preview is where the one before was.
             let now = Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }

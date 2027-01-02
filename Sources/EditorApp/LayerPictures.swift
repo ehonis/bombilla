@@ -27,8 +27,12 @@ final class LayerPictures {
     private var ahead: [EntityID] = []
     private var walk: Task<Void, Never>?
     /// Changed, and not seen yet as they are now. A busy window hears only the last of several
-    /// states, so a short render can go by without a word: these are looked at with each one.
+    /// states, so a short render can go by without a word: with each one these are looked at in
+    /// their turn. One that failed, or that there is no room for, is not waited for.
     private(set) var due: Set<EntityID> = []
+    /// How many looks were begun, and what holds one up, both for the self-test.
+    private(set) var begun: [EntityID: Int] = [:]
+    var beforeReading: (() async -> Void)?
     /// A layer looks different now.
     var onNew: ((EntityID) -> Void)?
     weak var pool: MediaPoolPanel?
@@ -47,9 +51,9 @@ final class LayerPictures {
         if !same {
             walk?.cancel()
             looking.values.forEach { $0.cancel() }
-            (walk, ahead, looking, looks, asked, due) = (nil, [], [:], [:], [], [])
-        }
-        func layers(_ p: Project?) -> [EntityID: CodeLayer] { Dictionary((p?.media ?? []).compactMap { a in a.layer.map { (a.id, $0) } }) { first, _ in first } }
+            (walk, ahead, looking, looks, asked, due, begun) = (nil, [], [:], [:], [], [], [:])
+        } else if p?.media == old?.media, p?.media.contains(where: { $0.layer.map(Given.hasMarker) == true }) != true { return }
+        func layers(_ p: Project?) -> [EntityID: Given] { Dictionary((p?.media ?? []).compactMap { a in Given(a, p).map { (a.id, $0) } }) { first, _ in first } }
         let now = layers(p), before = same ? layers(old) : [:]
         for id in before.keys where now[id] == nil {
             looking.removeValue(forKey: id)?.cancel()
@@ -57,27 +61,55 @@ final class LayerPictures {
             put(nil, for: id)
         }
         let changed = (p?.media ?? []).map(\.id).filter { now[$0] != nil && now[$0] != before[$0] }
+        // A look that began before the change would keep what it was.
+        for id in changed { looking.removeValue(forKey: id)?.cancel() }
         due.formUnion(changed)
         lookAhead(changed)
     }
 
-    /// Looks at one that is in view, or that was just rendered.
+    /// What a layer is drawn from. Only a time on a marker hangs on the tracks as well.
+    private struct Given: Equatable {
+        let layer: CodeLayer, info: MediaInfo, times: [LayerParam]
+
+        init?(_ a: MediaAsset, _ p: Project?) {
+            guard let layer = a.layer else { return nil }
+            (self.layer, info, times) = (layer, a.info, Self.hasMarker(layer) ? p?.resolvedParams(a) ?? [] : [])
+        }
+
+        static func hasMarker(_ l: CodeLayer) -> Bool { l.params.contains { $0.marker != nil } }
+    }
+
+    /// Its render is there or has failed: news, or said again while it is still due.
+    func rendered(_ id: EntityID, isNew: Bool) {
+        if isNew {
+            looking.removeValue(forKey: id)?.cancel()
+            due.insert(id)
+        }
+        let seen = [pool?.browser.grid, pool?.full?.grid].contains { $0?.tiles.values.contains { $0.item.id == id } == true }
+        if seen, looking[id] == nil { look(id) } else { lookAhead([id]) }
+    }
+
+    /// Looks at one that is in view. One that is being looked at already is left alone.
     func look(_ id: EntityID) {
+        guard looking[id] == nil else { return }
         ahead.removeAll { $0 == id }
-        looking[id]?.cancel()
+        begun[id, default: 0] += 1
         looking[id] = Task { [weak self] in
             await self?.find(id)
             if !Task.isCancelled { self?.looking[id] = nil }
         }
     }
 
-    func lookAhead(_ ids: [EntityID]) {
+    private func lookAhead(_ ids: [EntityID]) {
         ahead += ids.filter { !ahead.contains($0) }
         guard walk == nil, !ahead.isEmpty else { return }
         walk = Task { [weak self] in
             while let self, !Task.isCancelled, let id = ahead.first {
                 ahead.removeFirst()
-                guard looking[id] == nil, looks[id] != nil || looks.count < Self.most else { continue }
+                // That look may have begun before the render was there: then it is still due.
+                await looking[id]?.value
+                guard !Task.isCancelled, due.contains(id) else { continue }
+                guard looks[id] != nil || looks.count < Self.most else { due.remove(id); continue }
                 look(id)
                 await looking[id]?.value
                 try? await Task.sleep(for: .milliseconds(pool?.owner?.runtime.player.isPlaying == true ? 250 : 5))
@@ -96,27 +128,32 @@ final class LayerPictures {
             return
         }
         let pieces = await engine.pieces(asset, in: p, package: package)
+        await beforeReading?()
         guard !Task.isCancelled else { return }
         let fps = max(1, asset.info.video?.frameRate ?? 1), middle = asset.info.duration.seconds * fps / 2
         let failed = if case .failed = owner.layerStates[id] { true } else { false }
         func away(_ q: LayerHost.Piece) -> Double { abs(Double(q.from + q.to) / 2 - middle) }
-        guard let part = pieces.filter({ $0.current != nil || $0.stale != nil && !failed }).min(by: { away($0) < away($1) }),
+        // A part that no clip shows is never rendered again: an old one must not stand for the new ones.
+        let current = pieces.filter { $0.current != nil }
+        guard let part = (current.isEmpty && !failed ? pieces.filter { $0.stale != nil } : current).min(by: { away($0) < away($1) }),
               let url = part.current ?? part.stale else {
             // What it was before the change that fails now is not how it looks.
-            if failed { put(nil, for: id) }
+            if failed { due.remove(id); put(nil, for: id) }
             return
         }
         if layer.output == .audio {
             var file = asset
             file.path = url.path
             file.fingerprint = file.path
-            guard let levels = try? await AnalysisTools.levels.envelope(for: file).peakDB, !Task.isCancelled else { return }
+            let levels = try? await AnalysisTools.levels.envelope(for: file).peakDB
+            guard !Task.isCancelled else { return }
             if part.current != nil { due.remove(id) }
-            put(Look(levels: Self.few(levels)), for: id)
+            if let levels { put(Look(levels: Self.few(levels)), for: id) }
         } else {
-            guard let image = await Filmstrips.picture(of: url, at: Double(part.to - part.from) / (2 * fps)), !Task.isCancelled else { return }
+            let image = await Filmstrips.picture(of: url, at: Double(part.to - part.from) / (2 * fps))
+            guard !Task.isCancelled else { return }
             if part.current != nil { due.remove(id) }
-            put(Look(picture: image), for: id)
+            if let image { put(Look(picture: image), for: id) }
         }
     }
 
