@@ -191,6 +191,17 @@ extension Keymap {
             ?? (Self.reserved[k] == nil ? nil : Self.usual(k))
     }
 
+    /// A hand-edited file can spell the same key more than one way.
+    public func displaced(by binding: Binding, at key: String?) throws -> [Binding] {
+        guard bindings.contains(binding) else { throw EditorError.invalid("That shortcut has changed. Select it again.") }
+        if let no = refusal(binding.key, tool: nil, args: nil) { throw EditorError.invalid(no) }
+        guard let key else { return [] }
+        let target = Self.normalize(key)
+        if let item = Self.reserved[target] { throw EditorError.invalid("That key stays with \(item). Choose another key.") }
+        if let no = refusal(key, tool: binding.tool, args: binding.args) { throw EditorError.invalid(no) }
+        return bindings.filter { Self.normalize($0.key) == target }
+    }
+
     /// The key of a tool with these arguments.
     public func key(for tool: String, _ args: JSONValue? = nil) -> String? {
         func matches(_ b: Binding) -> Bool { b.tool == tool && (b.args ?? .object([:])) == (args ?? .object([:])) }
@@ -259,16 +270,17 @@ public final class KeymapStore: @unchecked Sendable {
 
     /// Recheck the row the person saw under the same lock that writes it.
     /// An agent can change either key while the question is open.
-    public func replace(_ binding: Keymap.Binding, with key: String?) throws {
+    public func replace(_ binding: Keymap.Binding, with key: String?, displacing shown: [Keymap.Binding] = []) throws {
         try update { map in
-            guard let i = map.bindings.firstIndex(of: binding) else {
-                throw EditorError.invalid("That shortcut has changed. Select it again.")
+            guard try map.displaced(by: binding, at: key) == shown else {
+                throw EditorError.invalid("The other shortcut changed. Check its action and try again.")
             }
-            if let no = map.refusal(binding.key, tool: nil, args: nil) { throw EditorError.invalid(no) }
-            guard let key else { map.bindings.remove(at: i); map.name = "custom"; return }
-            if let no = map.refusal(key, tool: binding.tool, args: binding.args) { throw EditorError.invalid(no) }
-            guard map.binding(key: key) == nil else { throw EditorError.invalid("That key is already in use. Choose another key.") }
-            map.bindings[i].key = Keymap.normalize(key)
+            let old = Keymap.normalize(binding.key), new = key.map(Keymap.normalize)
+            map.bindings.removeAll {
+                let k = Keymap.normalize($0.key)
+                return k == old || k == new
+            }
+            if let new { map.bindings.append(.init(new, binding.tool, binding.args)) }
             map.name = "custom"
         }
     }

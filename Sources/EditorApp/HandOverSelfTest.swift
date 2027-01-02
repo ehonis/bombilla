@@ -280,10 +280,12 @@ extension MainWindowController {
         let asked = await until { w?.attachedSheet?.isKeyWindow == true && w?.attachedSheet?.firstResponder is NSTextView }
         (w?.attachedSheet?.firstResponder as? NSTextView)?.insertText("cmd+q", replacementRange: NSRange(location: NSNotFound, length: 0))
         if let ok = w?.attachedSheet?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "OK" }) { await Hands.click(ok) }
+        let refused = await shortcutAlert(w, containing: "Quit Bombilla")
+        if let sheet = w?.attachedSheet { w?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
         let closed = await until { w?.attachedSheet == nil }
         try? await Task.sleep(for: .milliseconds(300))
         let keys = try await call("keymap.get", [:])["bindings"]?.arrayValue?.compactMap { $0["key"]?.stringValue } ?? []
-        check("choosing ⌘Q for a command in Settings is refused and leaves its key", asked && closed && keys.contains("cmd+b") && !keys.contains("cmd+q"), "asked \(asked), answered \(closed), ⌘B kept \(keys.contains("cmd+b"))")
+        check("choosing ⌘Q for a command in Settings is refused and leaves its key", asked && refused && closed && keys.contains("cmd+b") && !keys.contains("cmd+q"), "asked \(asked), refused \(refused), answered \(closed), ⌘B kept \(keys.contains("cmd+b"))")
         settings.keyFilter.stringValue = ""
         settings.filterKeys()
         w?.close()

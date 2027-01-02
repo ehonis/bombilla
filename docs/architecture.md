@@ -1208,8 +1208,9 @@ window, or when the person allowed it.
   supplies its action phrase and the small label beside the agent's playhead.
   Tooltips resolve
   shortcuts from the live keymap through one helper, and keymap changes over
-  MCP refresh menus, tooltips and both shortcut lists immediately. Settings checks
-  the binding that was shown and writes its change under one lock. Restoring
+  MCP refresh menus, tooltips and both shortcut lists immediately. Change Key
+  asks before taking a shortcut from another action. Settings checks both
+  bindings as shown and writes the change under one lock. Restoring
   defaults asks first, and applies only to the bindings the person confirmed.
 - Project questions and open/save panels attach as window-scoped sheets
   (`Sheets.swift`); track, marker and version renames happen in place, comments

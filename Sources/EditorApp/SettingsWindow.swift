@@ -315,7 +315,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         Task {
             guard let key = await ask("New key for \(actionName(b))", "For example cmd+b, q, shift+left, cmd+shift+z.", b.key)?.trimmingCharacters(in: .whitespaces),
                   !key.isEmpty, Keymap.normalize(key) != Keymap.normalize(b.key) else { return }
-            replace(b, with: key)
+            await replace(b, with: key)
         }
     }
 
@@ -339,13 +339,29 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     @objc private func removeBinding() {
         guard let b = pickedBinding else { return }
-        replace(b, with: nil)
+        Task { await replace(b, with: nil) }
     }
 
-    private func replace(_ binding: Keymap.Binding, with key: String?) {
-        do { try mainWindow?.runtime.keymap.replace(binding, with: key) }
-        catch { mainWindow?.show("\(error)"); NSSound.beep() }
+    private func replace(_ binding: Keymap.Binding, with key: String?) async {
+        guard let store = mainWindow?.runtime.keymap, let window else { return }
+        do {
+            let taken = try store.current.displaced(by: binding, at: key)
+            if let key, !taken.isEmpty {
+                let name = ShortcutsWindow.keyName(Keymap.normalize(key))
+                let actions = taken.map(actionName).joined(separator: ", ")
+                guard await Sheets.sure("Use \(name) for \(actionName(binding))?", "\(actions) will lose \(name).", "Use \(name)", on: window) else { return }
+            }
+            try store.replace(binding, with: key, displacing: taken)
+        } catch { await showKeyError(error) }
         reloadKeys()
+    }
+
+    private func showKeyError(_ error: Error) async {
+        let alert = NSAlert()
+        alert.messageText = "Shortcuts unchanged"
+        alert.informativeText = (error as? EditorError)?.message ?? error.localizedDescription
+        alert.addButton(withTitle: "OK")
+        _ = await Sheets.run(alert, on: window)
     }
 
     @objc private func resetKeys() {
@@ -355,7 +371,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             let info = count == 1 ? "Your change to one key will be lost." : "Your changes to \(count) keys will be lost."
             guard await Sheets.sure("Restore the default keys?", info, "Restore Defaults", on: window) else { return }
             do { try mainWindow?.runtime.keymap.reset(ifUnchanged: shown) }
-            catch { mainWindow?.show("\(error)"); NSSound.beep() }
+            catch { await showKeyError(error) }
             reloadKeys()
         }
     }
