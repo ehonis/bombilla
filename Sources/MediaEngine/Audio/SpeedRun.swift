@@ -68,7 +68,7 @@ struct SpeedRun: Hashable, Sendable {
     func write(to url: URL) async throws {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw EditorError(.io, "\(path) has no sound") }
-        let lead = PitchStretcher.lead(at: speed), rate = PitchStretcher.rate
+        let lead = PitchStretcher.lead, rate = PitchStretcher.rate
         // Real sound before and after, so the run starts and ends as if it were longer.
         let from = Time(ticks: sourceStart.ticks - Int64((Double(lead) * speed / rate * Double(Time.ticksPerSecond)).rounded()))
         let to = sourceEnd + Time(seconds: 0.4 * max(1, speed))
@@ -81,18 +81,18 @@ struct SpeedRun: Hashable, Sendable {
             try ct.insertTimeRange(CMTimeRange(start: cm(a), end: cm(b)), of: track, at: .zero)
             source = try ClipSound(try await AudioReader.open(plain), after: Int(((a - from).seconds * rate).rounded()))
         }
-        try stretch(source, lead: lead, to: url)
+        try stretch(source, to: url)
     }
 
     private var sourceEnd: Time { sourceStart + sourceDuration }
 
-    private func stretch(_ source: ClipSound?, lead: Int, to url: URL) throws {
+    private func stretch(_ source: ClipSound?, to url: URL) throws {
         defer { source?.close() }
         let format = AVAudioFormat(standardFormatWithSampleRate: PitchStretcher.rate, channels: 2)!
         let stretcher = try PitchStretcher(speed: speed, format: format) { into, frames in try source?.next(into, frames) }
         let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384)!
-        var skip = lead + PitchStretcher.lag(at: speed)
+        var skip = PitchStretcher.lead
         var left = Int((duration.seconds * PitchStretcher.rate).rounded(.up)) + 4_800
         while left > 0 {
             try Task.checkCancellation()

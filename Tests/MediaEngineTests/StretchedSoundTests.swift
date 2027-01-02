@@ -158,7 +158,7 @@ struct StretchedSoundTests {
         for (i, c) in p.tracks[1].clips.enumerated() {
             let (from, to) = (c.start.seconds + 0.02, c.end.seconds - 0.02)
             #expect(abs(20 * log10(Self.level(b, from, to) / Self.level(a, from, to)) - 6) < 0.1, "clip \(i)")
-            if i != 3 { #expect(ClickFilm.lags(c, b).allSatisfy { abs($0 ?? 9999) <= (c.speed == 1 ? 1 : 480) }, "clip \(i)") }
+            if i != 3 { #expect(ClickFilm.lags(c, b).allSatisfy { abs($0 ?? 9999) <= (c.speed == 1 ? 1 : 160) }, "clip \(i)") }
         }
         #expect(abs(20 * log10(Self.level(a, 3.2, 3.8) / AudioRenderTests.full)) < 0.5, "one channel is as loud in both")
         try await Self.plays(loud)

@@ -16,17 +16,10 @@ final class PitchStretcher {
     static let rate = 48_000.0
     private static let block = 512
 
-    /// How late the unit is, in samples of its output, measured with clicks at
-    /// speeds from 0.25 to 8 on macOS 27. Slowed down, it puts a click over
-    /// noise earlier than one over silence (by 650 samples at half speed), so
-    /// this is the middle between the two.
-    static func lag(at speed: Double) -> Int {
-        Int((speed < 1 ? -300 * (1 / speed - 1) : 400 * (1 - 1 / speed)).rounded())
-    }
-
     /// Output to make and throw away before the part that is wanted: the unit
-    /// fills its window, and its speed settles.
-    static func lead(at speed: Double) -> Int { 8192 + max(0, -lag(at: speed)) }
+    /// fills its window, and its speed settles. After that its sound is where
+    /// it belongs, with no delay to take off.
+    static let lead = 8192
 
     /// Gives the next samples of the source, one buffer per channel.
     typealias Source = (_ into: UnsafeMutableAudioBufferListPointer, _ frames: Int) throws -> Void
@@ -75,6 +68,10 @@ final class PitchStretcher {
         try set(kAudioUnitProperty_OfflineRender, kAudioUnitScope_Global, &offline, 4)
         try set(kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
         try check(AudioUnitInitialize(unit))
+        // On, as it is at first, it moves what it takes for attacks: at twice
+        // the speed the loudness of speech followed the source at 0.85, and at
+        // 0.99 without it, the same as AVFoundation's own (measured).
+        try check(AudioUnitSetParameter(unit, kNewTimePitchParam_EnableTransientPreservation, kAudioUnitScope_Global, 0, 0, 0))
         try setSpeed(speed)
     }
 

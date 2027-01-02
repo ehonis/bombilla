@@ -66,19 +66,28 @@ struct ClickFilm {
     }
 
     /// How many samples late each click of a clip is; nil where there is none.
+    /// A change of speed softens a click, and its highest point wanders, so
+    /// there the middle of its energy counts.
     static func lags(_ c: Clip, _ a: [Float]) -> [Int?] {
         var out = [Int?]()
         for s in stride(from: 0.25, to: c.sourceEnd.seconds - 0.05, by: 0.5) where s > c.sourceStart.seconds + 0.05 {
             let want = Int(((c.start.seconds + (s - c.sourceStart.seconds) / c.speed) * rate).rounded()), w = Int(min(6000, 11_000 / c.speed))
             let near = max(0, want - w)..<min(a.count, want + w)
             guard let best = near.max(by: { abs(a[$0]) < abs(a[$1]) }), abs(a[best]) > 0.02 else { out.append(nil); continue }
-            out.append(best - want)
+            guard c.speed != 1 else { out.append(best - want); continue }
+            var all = 0.0, middle = 0.0
+            for i in max(0, best - 2500)..<min(a.count, best + 2500) {
+                let e = Double(a[i] * a[i])
+                all += e
+                middle += e * Double(i - want)
+            }
+            out.append(Int((middle / all).rounded()))
         }
         return out
     }
 
     /// Every click of the track that is not where it belongs.
-    static func outOfStep(_ t: Track, _ a: [Float], outside: Int = 1, inside: Int = 480) -> [String] {
+    static func outOfStep(_ t: Track, _ a: [Float], outside: Int = 1, inside: Int = 160) -> [String] {
         t.clips.flatMap { c in
             let most = c.speed == 1 ? outside : inside
             return lags(c, a).filter { $0.map { abs($0) > most } ?? true }.map { "\(c.id) at \(c.speed)x: \($0.map { "\($0) samples late" } ?? "no click")" }
@@ -115,7 +124,7 @@ struct SpeedSoundTests {
         defer { film.done() }
         let p = film.project(try await film.source(64), [(1, 1, 1), (2, 60, speed), (62, 1, 1)])
         let built = try await film.media.composition(for: p)
-        #expect(ClickFilm.outOfStep(p.tracks[1], try await ClickFilm.read(built.composition, built.audioMix), inside: 160) == [])
+        #expect(ClickFilm.outOfStep(p.tracks[1], try await ClickFilm.read(built.composition, built.audioMix)) == [])
     }
 
     @Test(arguments: [0.5, 0.8, 0.95, 1.1, 1.22, 1.5, 2])
