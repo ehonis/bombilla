@@ -1,6 +1,6 @@
 import AVFoundation
 import EditorCore
-import EditorKit
+@testable import EditorKit
 import Foundation
 @testable import MediaEngine
 import Testing
@@ -109,6 +109,74 @@ struct StretchedSoundTests {
         let after = try await sounds.files([run], project: film.id, need: .ready)
         #expect(after.pending && after.problem?.message.contains("bad.mov") == true)
         #expect(files(film).isEmpty)
+    }
+
+    /// The same project open in the editor, as the player and the loudness see it.
+    func open(_ p: Project, _ film: ClickFilm) async throws {
+        await film.media.editor.adoptForTesting(try EditorSession.create(at: film.folder.appendingPathComponent("p.bombilla"), project: p))
+    }
+
+    /// The player hears why a sound is missing, and has it once it can be made.
+    @Test func aFailureReachesThePlayerAndPasses() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        try await open(film.project(try await film.source(8), [(1, 1, 1), (2, 2, 2)]), film)
+        // A file where the folder should be: nothing can be written.
+        let inTheWay = StretchedSounds.cacheRoot.appendingPathComponent(film.id.raw)
+        try FileManager.default.createDirectory(at: StretchedSounds.cacheRoot, withIntermediateDirectories: true)
+        try Data().write(to: inTheWay)
+        let (told, tell) = AsyncStream<Void>.makeStream()
+        await film.media.sounds.setOnChange { tell.yield() }
+        await film.media.sounds.setPatience(0.3)
+        var changes = told.makeAsyncIterator()
+        #expect(try await film.media.composition().sounds.problem == nil)
+        await changes.next()
+        let failed = try await film.media.composition()
+        #expect(failed.sounds.problem != nil)
+        try FileManager.default.removeItem(at: inTheWay)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        #expect(try await film.media.composition().sounds.problem == nil, "tried again")
+        await changes.next()
+        #expect(try await !film.media.composition().sounds.pending)
+    }
+
+    /// A file somebody else deleted: the open film does not go on with a hole in it.
+    @Test func aFileDeletedByOthersIsNoticed() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        try await open(film.project(try await film.source(8), [(1, 1, 1), (2, 2, 2)]), film)
+        let one = try await film.media.composition(sound: .exact)
+        #expect(try await film.media.composition(sound: .exact).composition === one.composition)
+        for u in StretchedSounds.cached(film.id.raw) { try FileManager.default.removeItem(at: u) }
+        let two = try await film.media.composition(sound: .exact)
+        #expect(two.composition !== one.composition && two.sounds.isWhole && files(film).count == 1)
+    }
+
+    /// A file just made, which no composition plays yet: the one that waits
+    /// for it holds it, or a full cache would throw it away and make it again for ever.
+    @Test func whatThePlayerWaitsForIsHeld() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = film.project(try await film.source(8), [(1, 1, 1), (2, 2, 2)])
+        let (told, tell) = AsyncStream<Void>.makeStream()
+        await film.media.sounds.setOnChange { tell.yield() }
+        let early = try await film.media.composition(for: p, sound: .ready)
+        for await _ in told { break }
+        let made = StretchedSounds.cached(film.id.raw).map(\.lastPathComponent), held = await film.media.sounds.held
+        #expect(made.count == 1 && made.allSatisfy { m in held.contains { $0.hasSuffix(m) } })
+        #expect(early.sounds.pending)
+    }
+
+    /// An export that waits for a lot of sound does not hold up an edit in the player.
+    @Test func thePlayerDoesNotWaitForAnExport() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let src = try await film.source(64), long = film.project(src, (0..<12).map { (Double($0) * 0.1, 60, 1.22) })
+        let exported = Task { _ = try await film.media.composition(for: long); return Date() }
+        while await film.media.sounds.changes == 0 { await Task.yield() }
+        _ = try await film.media.composition(for: film.project(src, [(1, 1, 1), (2, 1, 2)]), sound: .ready)
+        let shown = Date()
+        #expect(try await exported.value > shown)
     }
 
     @Test(arguments: [0.5, 1.22, 2])

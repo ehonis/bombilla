@@ -38,6 +38,9 @@ public actor MediaContext {
     /// Previews that differ build apart: a builder keeps state while it builds, and
     /// the player and a tool may ask for their compositions at once.
     private let previewBuilder = CompositionBuilder()
+    /// What waits for the sound of sped clips builds apart too, or the player
+    /// would show an edit only when an export has all of its sound.
+    private let waitingBuilder = CompositionBuilder()
     private var cached: [PreviewMode: (session: UUID, revision: Int, project: Project, files: [String], renders: Int, sounds: Int, built: BuiltComposition)] = [:]
 
     public init(editor: Editor) {
@@ -59,7 +62,8 @@ public actor MediaContext {
         // Which files are read: a card may have been pulled out, a preview made.
         let files = project.here(package: session.url, small: mode.small).media.map(\.path)
         if let c = cached[mode], c.session == session.instanceID, c.renders == renders, c.files == files,
-           !c.built.sounds.pending || sound != .exact && c.sounds == changes, c.sounds == changes || c.built.sounds.isWhole {
+           // Files of the cache can go at any time, and sound that could not be made is tried again later.
+           c.built.sounds.isWhole, c.built.sounds.retry > Date(), !c.built.sounds.pending || sound != .exact && c.sounds == changes {
             if c.revision == revision { return c.built }
             // Only colors or covers changed: same composition, new
             // values in its table. The picture changes without a rebuild or a flash.
@@ -69,11 +73,17 @@ public actor MediaContext {
                 return c.built
             }
         }
-        let built = try await (mode == PreviewMode() ? builder : previewBuilder).build(
+        let built = try await builder(mode, sound).build(
             mode.partial ? project.withoutMissing(package: session.url) : project, package: session.url, hyperframes: hyperframes,
             layers: layers, mattes: mattes, sounds: sounds, sound: sound, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
+        // One that waited may be behind what the player has by now.
+        if let c = cached[mode], c.session == session.instanceID, c.revision > revision { return built }
         cached[mode] = (session.instanceID, revision, project, files, renders, changes, built)
         return built
+    }
+
+    private func builder(_ mode: PreviewMode, _ sound: StretchedSounds.Need) -> CompositionBuilder {
+        sound == .exact ? waitingBuilder : mode == PreviewMode() ? builder : previewBuilder
     }
 
     /// The composition with the layers it shows in `during` rendered first, so
@@ -120,6 +130,7 @@ public actor MediaContext {
         cached = [:]
         await builder.letGo()
         await previewBuilder.letGo()
+        await waitingBuilder.letGo()
         await sounds.letGo()
     }
 
@@ -127,9 +138,10 @@ public actor MediaContext {
     /// `preview` only its pictures are wanted, so no sound is made for it.
     public func composition(for project: Project, preview: PreviewMode? = nil, sound: StretchedSounds.Need? = nil) async throws -> BuiltComposition {
         let mode = (preview ?? PreviewMode()).effective(in: project.settings.dynamicRange)
-        return try await (mode == PreviewMode() ? builder : previewBuilder).build(
+        let sound = sound ?? (preview == nil ? .exact : .pictures)
+        return try await builder(mode, sound).build(
             project, package: await editor.session?.url, hyperframes: hyperframes,
-            layers: layers, mattes: mattes, sounds: sounds, sound: sound ?? (preview == nil ? .exact : .pictures),
+            layers: layers, mattes: mattes, sounds: sounds, sound: sound,
             matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
     }
 }

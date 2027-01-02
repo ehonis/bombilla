@@ -688,7 +688,7 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
     from each other (a split) share one, so a cut changes no sample. They are
     written beside their place and moved there when whole, and made again when
     missing, so nothing of them is in a project.
-  - Export and loudness wait for them. The player does not: a clip whose
+  - Export and loudness wait for them, in a composition builder of their own. The player does not: a clip whose
     sound is not there yet is silent, everything else is in step, and the
     player is rebuilt once when it is. That takes 29 ms for a clip of 3 s, 0.42 s
     for a minute and 4.2 s for ten (debug build); a film of 98 clips of 2.9 s, all at 1.22,

@@ -20,14 +20,22 @@ public actor StretchedSounds {
         case exact
     }
 
-    /// The files a composition plays. They are kept for as long as it lives.
+    /// The files a composition plays. They are kept for as long as it lives,
+    /// and so are the ones it still waits for once they are made.
     final class Lease: Sendable {
         let files: [SpeedRun: URL]
+        let wanted: Set<String>
         /// Some were not there yet.
         let pending: Bool
         /// Why one cannot be made, if so.
         let problem: EditorError?
-        init(_ files: [SpeedRun: URL] = [:], pending: Bool = false, problem: EditorError? = nil) { (self.files, self.pending, self.problem) = (files, pending, problem) }
+        /// When to try that one again.
+        let retry: Date
+        init(_ files: [SpeedRun: URL] = [:], wanted: [URL] = [], problem: EditorError? = nil, retry: Date = .distantFuture) {
+            (self.files, self.problem, self.retry) = (files, problem, retry)
+            self.wanted = Set(wanted.map(\.path)).union(files.values.map(\.path))
+            pending = self.wanted.count > files.count
+        }
         var isWhole: Bool { files.values.allSatisfy { FileManager.default.fileExists(atPath: $0.path) } }
     }
     private struct Weak { weak var lease: Lease? }
@@ -39,10 +47,12 @@ public actor StretchedSounds {
     /// What the player waits for, and how many of those are being made.
     private var queue: [(run: SpeedRun, url: URL)] = []
     private var busy = 0
-    private var failures: [String: (error: EditorError, at: Date)] = [:]
+    private var failures: [String: (error: EditorError, retry: Date)] = [:]
+    /// How long what failed is left alone.
+    private var patience = 30.0
     private var untold = false
     private var told = Date.distantPast
-    /// Goes up whenever files came or went: a composition built before may be old.
+    /// Goes up whenever files came or went, or could not be made: a composition built before may be old.
     private(set) var changes = 0
 
     static let parallel = 3
@@ -51,6 +61,7 @@ public actor StretchedSounds {
 
     /// Called when the player can play more than it does.
     public func setOnChange(_ f: @escaping @Sendable () async -> Void) { onChange = f }
+    func setPatience(_ seconds: Double) { patience = seconds }
 
     public static var cacheRoot: URL { Caches.folder("sound") }
     static func url(_ run: SpeedRun, project: EntityID) -> URL {
@@ -77,17 +88,17 @@ public actor StretchedSounds {
     }
 
     private func ready(_ runs: [SpeedRun], _ all: [SpeedRun: URL]) -> Lease {
-        var there: [SpeedRun: URL] = [:], missing: [(SpeedRun, URL)] = [], problem: EditorError?, seen = Set<SpeedRun>()
+        var there: [SpeedRun: URL] = [:], missing: [(SpeedRun, URL)] = [], problem: EditorError?, retry = Date.distantFuture, seen = Set<SpeedRun>()
         for run in runs where seen.insert(run).inserted {
             let url = all[run]!
             if FileManager.default.fileExists(atPath: url.path) { there[run] = url; touch(url); continue }
             // Not again at every edit: it was tried a moment ago.
-            if let f = failures[run.key], f.at.timeIntervalSinceNow > -30 { problem = f.error } else { missing.append((run, url)) }
+            if let f = failures[run.key], f.retry > Date() { (problem, retry) = (f.error, min(retry, f.retry)) } else { missing.append((run, url)) }
         }
         // What an edit made unnecessary is not made any more.
         queue = missing.map { (run: $0.0, url: $0.1) }
         pump()
-        return hold(Lease(there, pending: there.count < all.count, problem: problem))
+        return hold(Lease(there, wanted: Array(all.values), problem: problem, retry: retry))
     }
 
     private func hold(_ l: Lease) -> Lease {
@@ -104,7 +115,8 @@ public actor StretchedSounds {
             busy += 1
             Task {
                 do { try await self.make(run, to: url); self.untold = true } catch is CancellationError {} catch {
-                    self.failures[run.key] = (error as? EditorError ?? EditorError(.io, error.localizedDescription), Date())
+                    self.failures[run.key] = (error as? EditorError ?? EditorError(.io, error.localizedDescription), Date().addingTimeInterval(self.patience))
+                    self.changes += 1
                     self.untold = true
                 }
                 await self.finished()
@@ -181,10 +193,13 @@ public actor StretchedSounds {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
     }
 
+    /// Files some composition plays or waits for, and those being made.
+    var held: Set<String> { Set(leases.compactMap(\.lease).flatMap(\.wanted)).union(making.keys) }
+
     /// Deletes what was not used for longest once there is too much, never what a composition plays.
     private func prune() {
         let limit = Int((settings?.current.sound ?? .init()).cacheGB * 1e9)
-        let keep = Set(leases.compactMap(\.lease).flatMap { $0.files.values.map(\.path) }).union(making.keys)
+        let keep = held
         let projects = (try? FileManager.default.contentsOfDirectory(atPath: Self.cacheRoot.path)) ?? []
         var files = projects.flatMap(Self.cached).map { u -> (url: URL, size: Int, date: Date) in
             let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
