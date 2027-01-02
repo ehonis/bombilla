@@ -88,11 +88,8 @@ extension MainWindowController {
     func takeItem(_ take: PlanCard.Take, clip: EntityID = .random("clip"), in p: Project) throws -> Landing.Item {
         let asset = try p.asset(take.asset)
         guard !asset.isHyperFrames else { throw EditorError.invalid("Choose a rendered file for this take.") }
-        guard mediaPanel.places[asset.id] != .missing else { throw EditorError.invalid("Locate the file before adding this take.") }
-        // The full range of a still is a day long. Place it like a library still.
-        let wholeStill = asset.isImage && take.from == .zero && take.to == asset.info.duration
-        let range = TimeRange(start: take.from, duration: take.to - take.from)
-        let item = Landing.Item(asset, clip: clip, range: wholeStill ? nil : range)
+        guard mediaPanel.places[asset.id] != .missing else { throw EditorError.invalid("\(asset.name) is missing. Locate it in Footage, then add this take.") }
+        let item = Landing.Item(asset, clip: clip, range: take.range(of: asset))
         guard item.length(in: p) > .zero else { throw EditorError.invalid("Mark at least one frame of this take.") }
         return item
     }
@@ -100,20 +97,28 @@ extension MainWindowController {
     /// Naming the card resolves two overlapping takes of the same file.
     func addTake(_ take: EntityID, of card: EntityID) async {
         guard let session = openSession else { return }
-        let at = timeline.pendingSeek ?? runtime.player.currentTime, mode = timelineSettings.landing
-        let id = EntityID.random("clip"), ids = Landing.IDs()
-        guard await perform(in: session, { p in
-            guard let shot = p.plan.first(where: { $0.id == card && $0.suggested == nil }),
-                  let t = shot.takes.first(where: { $0.id == take && $0.suggested == nil }) else { return [] }
-            let item = try takeItem(t, clip: id, in: p)
-            return Landing.addAtPlayhead([item], at, mode, ids: ids, in: p) + [AttachToCard(card: card, clips: [id])]
-        }), session === openSession, let clip = clip(project, id), here == .plan, go(to: .edit) else { return }
-        mediaPanel.select([clip.asset])
-        timeline.select([id])
-        timeline.reveal([id])
-        if let track = project?.tracks.first(where: { $0.clips.contains { $0.id == id } }),
-           let point = timeline.point(at: clip.start, track: track.id) {
-            timeline.scrollToVisible(NSRect(x: point.x, y: point.y - 20, width: 1, height: 40))
+        _ = try? await inTurn { [self] in
+            let from = playhead, mode = timelineSettings.landing
+            let id = EntityID.random("clip"), ids = Landing.IDs()
+            guard await perform(in: session, { p in
+                guard let shot = p.plan.first(where: { $0.id == card && $0.suggested == nil }),
+                      let t = shot.takes.first(where: { $0.id == take && $0.suggested == nil }) else { return [] }
+                let item = try takeItem(t, clip: id, in: p)
+                return Landing.addAtPlayhead([item], from, mode, ids: ids, in: p) + [AttachToCard(card: card, clips: [id])]
+            }), session === openSession, let clip = clip(project, id) else { return }
+            if here == .plan, go(to: .edit) { reveal(added: [clip]) }
+            goOn(after: [id], to: endOnMain(of: [id]), from: from, seed: ids.seed)
         }
+    }
+
+    /// Edit with clips that came from Plan: picked, their files in the library too, and their track in view.
+    func reveal(added clips: [Clip]) {
+        let ids = clips.map(\.id)
+        mediaPanel.select(clips.map(\.asset))
+        timeline.select(ids)
+        timeline.reveal(Set(ids))
+        guard let first = clips.first, let track = project?.tracks.first(where: { $0.clips.contains { $0.id == first.id } }),
+              let point = timeline.point(at: first.start, track: track.id) else { return }
+        timeline.scrollToVisible(NSRect(x: point.x, y: point.y - 20, width: 1, height: 40))
     }
 }

@@ -23,8 +23,8 @@ struct Clipboard {
     }
 }
 
-/// A paste that took the playhead along. Undoing it takes the playhead back,
-/// so the next one goes where that one was; redoing it goes on again.
+/// A paste, or footage added to the film, that took the playhead along. Undoing it takes
+/// the playhead back, so the next one goes where that one was; redoing it goes on again.
 struct Pasted {
     /// What its command made its ids from. Its clips do not tell it apart: another
     /// paste may bring one of them back under the id it had.
@@ -33,8 +33,18 @@ struct Pasted {
 }
 
 extension HistoryRecord {
-    /// The seeds of its pastes.
-    var pasted: [String] { (commands ?? []).filter { $0.name == PasteClips.name }.compactMap { $0.args["idSeed"]?.stringValue } }
+    /// Whether `paste` came in with it. A clip that was added has the seed of its step
+    /// and its own number behind it (`Landing.add`).
+    func brought(_ paste: Pasted) -> Bool {
+        (commands ?? []).contains {
+            guard let seed = $0.args["idSeed"]?.stringValue else { return false }
+            return switch $0.name {
+            case PasteClips.name, AddShotsToCut.name: seed == paste.seed
+            case AddClip.name: seed.hasPrefix(paste.seed + "p")
+            default: false
+            }
+        }
+    }
 }
 
 extension MainWindowController {
@@ -145,17 +155,21 @@ extension MainWindowController {
             let from = playhead, mode = mode ?? timelineSettings.landing, ids = Landing.IDs()
             let made = try await land { Landing.paste(board.clips, kinds: board.kinds, at: t ?? from, mode, looks: board.looks, ids: ids, in: $0) }
             let ends = project?.tracks.flatMap { $0.clips.filter { made.contains($0.id) }.map(\.end) } ?? []
-            // While it plays the playhead is the film's.
-            if t == nil, !runtime.player.isPlaying, let to = ends.max() {
-                timeline.go(to: to)
-                timeline.reveal(made, upTo: to)
-                pastes = pastes.suffix(99) + [Pasted(seed: ids.seed, from: from, to: to)]
-            }
+            if t == nil { goOn(after: made, to: ends.max(), from: from, seed: ids.seed) }
             // In the version they were copied in, a look that was changed since is no surprise.
             let differ = board.version == project?.version ? [] : project.map { Landing.changed(board.looks, in: $0) } ?? []
             if !differ.isEmpty { show("\(differ.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) look\(differ.count == 1 ? "s" : "") different in this version") }
             return .object(["clips": .array(made.sorted().map { .string($0.raw) }), "looksDiffer": .array(differ.map { .string($0) })])
         }
+    }
+
+    /// What comes next goes behind what was just put in: the playhead goes to its end,
+    /// and undo takes it back. While it plays the playhead is the film's.
+    func goOn(after made: Set<EntityID>, to end: Time?, from: Time, seed: String) {
+        guard !runtime.player.isPlaying, let end else { return }
+        timeline.go(to: end)
+        timeline.reveal(made, upTo: end)
+        pastes = pastes.suffix(99) + [Pasted(seed: seed, from: from, to: end)]
     }
 
     /// The copies are selected, so the next ones go behind them; the playhead stays.
@@ -169,11 +183,11 @@ extension MainWindowController {
     }
 
     /// Where the person sees the playhead: a seek may still be on its way there.
-    private var playhead: Time { timeline.pendingSeek ?? runtime.player.currentTime }
+    var playhead: Time { timeline.pendingSeek ?? runtime.player.currentTime }
 
     /// Edits by key, one after another: the second of two quick ones starts
     /// from the playhead and the selection the first one left.
-    private func inTurn<T: Sendable>(_ work: @escaping @MainActor () async throws -> T) async throws -> T {
+    func inTurn<T: Sendable>(_ work: @escaping @MainActor () async throws -> T) async throws -> T {
         let before = turn
         let mine = Task { @MainActor in
             await before?.value
@@ -200,7 +214,7 @@ extension MainWindowController {
         return made
     }
 
-    /// After an undo or a redo of a paste the playhead is where it was then,
+    /// After an undo or a redo of a paste or an addition the playhead is where it was then,
     /// unless it was moved in between. Of that very step: its clips also come and
     /// go with other ones, as when a deletion, a change of version or an agent's move is undone.
     func followPastes(_ news: [HistoryRecord], in session: EditorSession) {
@@ -210,7 +224,7 @@ extension MainWindowController {
         // Two quick undos can arrive together, and overlapping window loads
         // can deliver the same undo twice.
         for step in news where step.revision > prior.revision {
-            guard step.op != .apply, case let seeds = step.pasted, let paste = pastes.last(where: { seeds.contains($0.seed) }) else { continue }
+            guard step.op != .apply, let paste = pastes.last(where: step.brought) else { continue }
             let (was, to) = step.op == .redo ? (paste.from, paste.to) : (paste.to, paste.from)
             // A film that got shorter has pulled it back to its end already.
             guard !runtime.player.isPlaying, playhead == was || playhead == Time.min(was, p.duration) else { continue }

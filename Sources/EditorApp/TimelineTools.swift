@@ -62,16 +62,26 @@ extension MainWindowController {
         await place(Incoming(library: assets), in: session, footageAtEnd: false)
     }
 
+    /// One after another: the second of two quick ones starts from the playhead the first one left.
     private func place(_ files: Incoming, in session: EditorSession, footageAtEnd: Bool) async {
-        let playhead = timeline.pendingSeek ?? runtime.player.currentTime, mode = timelineSettings.landing, ids = Landing.IDs()
-        guard await perform(in: session, { p in
-            let end = p.tracks.first { $0.kind == .main }?.end
-            return files.commands(in: p) { Landing.addAtPlayhead($0, playhead, mode, footageAt: footageAtEnd ? end : nil, ids: ids, in: p) }
-        }) else { return }
-        if let p = project, let trouble = files.trouble(in: p) { show(trouble) }
-        let clips = Set(files.items.map(\.clip)).filter { (try? project?.locate(clip: $0)) != nil }
-        guard !clips.isEmpty else { return }
-        timeline.select(clips.sorted())
-        timeline.reveal(clips)
+        _ = try? await inTurn { [self] in
+            let from = playhead, mode = timelineSettings.landing, ids = Landing.IDs()
+            guard await perform(in: session, { p in
+                let end = p.tracks.first { $0.kind == .main }?.end
+                return files.commands(in: p) { Landing.addAtPlayhead($0, from, mode, footageAt: footageAtEnd ? end : nil, ids: ids, in: p) }
+            }) else { return }
+            if let p = project, let trouble = files.trouble(in: p) { show(trouble) }
+            let clips = Set(files.items.map(\.clip)).filter { clip(project, $0) != nil }
+            guard !clips.isEmpty else { return }
+            timeline.select(clips.sorted())
+            timeline.reveal(clips)
+            if !footageAtEnd { goOn(after: clips, to: endOnMain(of: clips), from: from, seed: ids.seed) }
+        }
+    }
+
+    /// Where the footage among `clips` ends. A title, a still or a sound lies over or under the
+    /// film, so it leaves the playhead alone: nil.
+    func endOnMain(of clips: Set<EntityID>) -> Time? {
+        project?.tracks.filter { $0.kind == .main }.flatMap(\.clips).filter { clips.contains($0.id) }.map(\.end).max()
     }
 }

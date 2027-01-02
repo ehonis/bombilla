@@ -153,7 +153,10 @@ final class MediaPoolPanel: NSView {
             let latest = await marked(files)
             guard owner.openSession === session, !latest.isEmpty else { return }
             await owner.addAtPlayhead(latest)
-            if show, owner.here == .footage, owner.openSession === session { edit() }
+            guard show, owner.here == .footage, owner.openSession === session else { return }
+            edit()
+            // The timeline had no room of its own until now.
+            owner.timeline.reveal(owner.timeline.selection, upTo: owner.playhead)
         }
     }
 
