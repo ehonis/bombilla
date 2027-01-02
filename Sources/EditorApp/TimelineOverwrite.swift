@@ -21,10 +21,10 @@ extension TimelineView {
         drop = nil
         mouseInWindow = nil
         openLanes = []
+        takeKeyboard()
         if at.way.mode == .overwrite, !files.unread.isEmpty {
             pendingOverwrite = PendingOverwrite(files: files, at: at, session: session)
             owner?.dragSettingsChanged(updating: false)
-            window?.makeFirstResponder(self)
             Task {
                 await files.reading?.value
                 guard pendingOverwrite?.files === files, let project else { return }
@@ -51,8 +51,8 @@ extension TimelineView {
         var corrected = preview
         pendingOverwrite?.ready = true
         corrected.hand = []
-        corrected.note = "Return to apply · Escape to cancel   " + corrected.note
         show(corrected, glides: true)
+        placeWaiting()
         needsDisplay = true
         findFilms()
     }
@@ -77,6 +77,7 @@ extension TimelineView {
         guard let pendingOverwrite else { return }
         pendingOverwrite.files.reading?.cancel()
         self.pendingOverwrite = nil
+        placeWaiting()
         endDrag()
         if explain { owner?.show(Self.changedDrop) }
     }
@@ -91,6 +92,7 @@ extension TimelineView {
 
     private func applyDrop(_ files: Incoming, _ at: DropPoint, _ preview: Plan, _ session: EditorSession) {
         pendingOverwrite = nil
+        placeWaiting()
         let count = dragCount
         show(preview.landed, glides: true)
         needsDisplay = true

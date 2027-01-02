@@ -47,6 +47,7 @@ final class TimelineView: NSView {
                     self?.owner?.planStrip.needsDisplay = true
                     self?.hoverAgain()
                     self?.placeTips()
+                    if self?.waiting != nil { self?.placeWaiting() }
                 }
             }
         }
@@ -254,6 +255,8 @@ final class TimelineView: NSView {
     /// What is being dragged in from outside.
     var drop: Incoming?
     var pendingOverwrite: PendingOverwrite?
+    /// Its question, while it waits for an answer.
+    var waiting: WaitingLabel?
     /// The ids of what this drag makes.
     private(set) var ids = Landing.IDs()
     /// The new tracks this drag has shown.
@@ -974,6 +977,8 @@ final class TimelineView: NSView {
         drawPlayhead()
         drawAim()
         drawBox()
+        // Nothing runs through what is to be read.
+        drawLabel()
         if whole { films.end() }
     }
 

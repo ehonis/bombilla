@@ -1037,6 +1037,9 @@ window, or when the person allowed it.
   into the library meanwhile is used from there, and when another project was
   opened nothing is placed. If an early Finder overwrite would cut a different
   range, the corrected hatching stays until Return applies it or Escape cancels.
+  The label then has both answers as buttons as well (`WaitingLabel`, a view over
+  the timeline, so the playhead does not run through it). A drop takes the
+  keyboard: Return went to Finder, whose window was still the active one.
   Scrubbing and edits that leave the proposed clips and losses unchanged
   keep that preview. Leaving Edit or changing the result dismisses it with
   a message. A known length or a Make room drop needs no confirmation.

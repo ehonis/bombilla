@@ -23,6 +23,11 @@ extension TimelineView {
                            pull: Time(seconds: Double(Self.pull / pps)))
     }
 
+    /// Making room, a clip comes back from the mouse no further than this to
+    /// fit in front of the next one. Else that one moves: a clip that jumps
+    /// away from the hand looks broken.
+    static let pull: CGFloat = 24
+
     var snaps: Bool { owner?.timelineSettings.snapping ?? true && !modifiers.contains(.control) }
 
     /// What is under the mouse. A new track, once shown, stays for the rest of
@@ -259,7 +264,7 @@ extension TimelineView {
     }
 
     /// Over everything: a track that takes nothing, the edge a drag caught on,
-    /// the way to a landing place out of sight, and the label.
+    /// and the way to a landing place out of sight.
     func drawPlan() {
         guard let plan, isCarrying || pendingOverwrite != nil else { return }
         if let id = plan.refused, let r = rows.first(where: { $0.track.id == id }) {
@@ -271,7 +276,11 @@ extension TimelineView {
         }
         if let t = plan.snappedTo { drawGuide(x(t), plan) }
         if plan.lifted { drawWay(plan) }
-        guard !plan.label.isEmpty else { return }
+    }
+
+    /// What the drag does, in words. One that waits for an answer says it itself.
+    func drawLabel() {
+        guard let plan, isCarrying || pendingOverwrite != nil, waiting == nil, !plan.label.isEmpty else { return }
         let bad = plan.limited || plan.refused != nil
         let text = NSMutableAttributedString(string: plan.label, attributes: [.foregroundColor: bad ? Theme.wrong : Theme.text, .font: Theme.digits(12, .semibold)])
         if !plan.note.isEmpty { text.append(NSAttributedString(string: "  " + plan.note, attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(12)])) }
