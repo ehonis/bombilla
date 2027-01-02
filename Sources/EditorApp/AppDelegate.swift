@@ -607,7 +607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Overwrite", "ui.landing", ["mode": .string(Landing.Mode.overwrite.rawValue)]),
             .separator(),
             tool("Snapping", "ui.snap"),
-            tool("Titles and Sounds Follow Their Shot", "ui.follow"),
+            tool("Titles and Sounds Move with Their Shot", "ui.follow"),
             tool("Pointer", "ui.tool", ["tool": .string("select")]),
             tool("Blade", "ui.tool", ["tool": .string("blade")]),
             .separator(),

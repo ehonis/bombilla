@@ -7,6 +7,7 @@ import EditorKit
 extension MainWindowController {
     func testLooks(_ app: AppDelegate, _ check: (String, Bool, String) -> Void) async throws {
         try await testQuietLists(app, check)
+        testOneName(app, check)
         try await testCommentHeads(check)
     }
 
@@ -72,6 +73,15 @@ extension MainWindowController {
         let groups = ["ui.fullPicture", "ui.loop", "ui.followPlayhead", "ui.follow", "ui.deleteRange", "ui.comment", "ui.select"].map(ShortcutsWindow.group)
         check("what plays is under Playback and what cuts under Timeline", groups == ["Playback", "Playback", "Playback", "Timeline", "Timeline", "Timeline", "Selection"], groups.joined(separator: ", "))
         _ = await front(window)
+    }
+
+    // MARK: names
+
+    private func testOneName(_ app: AppDelegate, _ check: (String, Bool, String) -> Void) {
+        let names = [SettingName("timeline.follow").label, app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.follow" }?.title ?? "", timelineBar.along.image?.accessibilityDescription ?? ""]
+        let other = SettingName("timeline.followPlayhead").label
+        check("titles that move with their shot have one name in Settings, the menu and the timeline's bar",
+              Set(names.map { $0.lowercased() }).count == 1 && names[0].count > 10 && !names[0].lowercased().hasPrefix("follow") && other == "Follow playhead", (names + [other]).joined(separator: " | "))
     }
 
     // MARK: comments

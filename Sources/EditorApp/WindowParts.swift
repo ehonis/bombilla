@@ -155,7 +155,7 @@ final class TimelineBar: NSView, HoldsControls {
         magnet.setButtonType(.pushOnPushOff)
         magnet.target = self
         magnet.action = #selector(magnetPressed)
-        along.image = Theme.symbol("link", 14, .medium, "Titles, sounds and markers move with their shot")
+        along.image = Theme.symbol("link", 14, .medium, "Titles and sounds move with their shot")
         along.side = 30
         along.setButtonType(.pushOnPushOff)
         along.target = self
@@ -267,7 +267,7 @@ final class TimelineBar: NSView, HoldsControls {
     func showAlong(_ on: Bool, key: String) {
         along.state = on ? .on : .off
         light(along, on)
-        along.toolTip = (on ? "Move with shots: titles, sounds and markers go with their shot. Music stays" : "Move with shots is off: titles, sounds and markers stay when their shot moves") + key
+        along.toolTip = (on ? "Titles and sounds move with their shot, and so do markers. Music stays" : "Titles and sounds stay where they are when their shot moves, and so do markers") + key
     }
 
     /// What is switched on is a filled button, as Make room beside it. Amber is for what is picked.
