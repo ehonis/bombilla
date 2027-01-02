@@ -303,6 +303,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// File › Project Settings: the project's own popover.
     @objc func projectSettings(_ sender: Any?) { window.projectPopup.open(at: window.topRow.project, .minY) }
 
+    #if DEBUG
+    /// The pretended platforms of this run: the self-test counts what reaches them.
+    private(set) static var pretended: FakePlatforms?
+    #endif
+
     private func makeAccounts(_ settings: UserSettingsStore) -> AccountsModel {
         // A settings folder of its own, as in tests, has sign-ins of its own.
         let secrets = KeychainStore(home: settings.directory == UserSettingsStore.usualDirectory ? nil : settings.directory)
@@ -311,6 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Pretended platforms, to look at the app without an account; "connected" signs in to each.
         if let how = ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"], settings.directory != UserSettingsStore.usualDirectory {
             let fake = FakePlatforms()
+            Self.pretended = fake
             let model = AccountsModel(Accounts(book: book, secrets: MemorySecrets(), fake: fake)) { await fake.browser($0) }
             if how == "connected" {
                 Task {

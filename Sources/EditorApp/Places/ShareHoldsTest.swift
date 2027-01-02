@@ -232,6 +232,92 @@ extension MainWindowController {
         }
     }
 
+    /// B5f, B5g, S12 and S13: an agent prepares a draft again right after the person took a destination out, or added one with
+    /// words of its own. Until they choose Keep or Discard nobody sends it, and nobody is told that it is on the screen.
+    func undecided(_ check: (String, Bool, String) -> Void, _ film: URL, _ folder: URL) async throws {
+        guard let app = NSApp.delegate as? AppDelegate, let posting = drafts, let platforms = AppDelegate.pretended else { return }
+        let book = posting.poster.book, file = try another(film, "Undecided", in: folder)
+        func now(_ p: Post) -> Post? { try? book.post(p.id) }
+        /// What an agent is told when it is refused, or nil.
+        func refusal(_ name: String, _ args: [String: JSONValue]) async -> String? {
+            guard let tool = uiTools.first(where: { $0.name == name }) else { return "no tool" }
+            do {
+                _ = try await EditContext.$current.withValue(EditContext(author: Author(kind: .agent, name: "self-test", id: "self-test"))) { try await tool.call(runtime.editor, arguments: .object(args)) }
+                return nil
+            } catch { return (error as? EditorError)?.message ?? "\(error)" }
+        }
+        func decides(_ s: String?) -> Bool { s?.contains("Keep as a new draft") == true && s?.contains("Discard") == true }
+        func rules(_ r: AgentRule) async throws { for a in app.accounts.list { try await app.accounts.accounts.setAgentRule(a.id, r) }; app.accounts.reload() }
+        try await rules(AgentRule(posts: .whenAsked, upTo: .public, perDay: 50))
+        for what in ["B5d words of a destination that was prepared again", "B5f a destination that was taken out", "B5g words of a destination that was added"] {
+            let adds = what.hasPrefix("B5g"), writes = what.hasPrefix("B5d")
+            var p = try draft("Undecided", with: file)
+            let second = p.parts[1]
+            if adds { p.parts.removeLast(); try book.save(draft: p) }
+            go(to: .share, tab: "Post")
+            posting.open(p.id)
+            _ = await until(5) { !posting.files.isEmpty && posting.draft == now(p) }
+            if adds, let more = posting.more.first(where: { $0.platform == .instagram }) {
+                posting.add(more)
+                posting.draft?.parts[1].caption = "typed"
+            } else if writes { posting.draft?.parts[1].caption = "typed" } else { posting.draft?.parts.removeLast() }
+            let mine = posting.draft
+            try book.edit(draft: p.id) { d in
+                d.parts = [p.parts[0], second].map { var n = Part(platform: $0.platform, account: $0.account, file: $0.file); n.fingerprint = $0.fingerprint; return n }
+                (d.title, d.by) = ("theirs", "Claude")
+            }
+            let theirs = now(p), calls = await platforms.calls.count
+            func asks() async {
+                go(to: .edit)
+                let said = await refusal("ui.post", ["id": .string(p.id)])
+                check("S13 ui.post does not say that a draft is shown while its page is kept aside (\(what.prefix(3)))", decides(said) && posting.inView == nil && posting.draft == mine && here == .share, "\(said ?? "shown") \(posting.inView ?? "none")")
+            }
+            // The tool that sends finds out by itself that the page has to be kept aside, and here it is already.
+            if writes { await asks() }
+            let told = await refusal("post.send", ["ids": .array([.string(p.id)]), "asked": .string("post it"), "withoutLook": .bool(true)])
+            try? await Task.sleep(for: .milliseconds(300))
+            let quiet = await platforms.calls.count == calls
+            check("\(what): the page is kept aside when an agent prepared the draft again, and the stored one is as the agent left it", posting.isGone && posting.draft == mine && now(p) == theirs && !posting.ready, "gone \(posting.isGone) \(posting.draft?.parts.map { $0.caption ?? "none" } ?? []) \(now(p)?.parts.count ?? -1)")
+            check("\(what): no agent sends that draft before the person chose, also where it may send unseen", decides(told) && quiet && now(p)?.isDraft == true, "\(told ?? "it went") quiet \(quiet)")
+            if now(p)?.isDraft == false { continue }
+            if !writes { await asks() }
+            var kept: String?
+            if adds {
+                posting.keep()
+                _ = await until(5) { posting.draft.flatMap(now) != nil && posting.leave() }
+                check("B5g kept, the words are in a draft of their own", posting.draft?.id != p.id && posting.draft.flatMap(now)?.parts.last?.caption == "typed" && now(p) == theirs, "\(posting.draft?.parts.map { $0.caption ?? "none" } ?? [])")
+                kept = posting.draft?.id
+            } else { posting.discard() }
+            let shown = await refusal("ui.post", ["id": .string(p.id)])
+            check("S13 after \(adds ? "Keep" : "Discard") the same call shows the draft the agent prepared (\(what.prefix(3)))", shown == nil && posting.inView == p.id && posting.draft?.title == "theirs" && posting.draft?.parts.count == 2, "\(shown ?? "shown") \(posting.inView ?? "none")")
+            posting.discard()
+            if let kept { try? book.discard(kept) }
+        }
+        try await rules(AgentRule(posts: .afterLook, upTo: .public, perDay: 50))
+
+        // The large picture is of a film that goes somewhere.
+        let option = try another(film, "Option", in: folder), new = try another(film, "Prepared", in: folder), p = try draft("Large", with: file)
+        go(to: .share, tab: "Post")
+        posting.open(p.id)
+        _ = await until(5) { !posting.files.isEmpty && posting.draft == now(p) }
+        for part in posting.draft?.parts ?? [] { posting.pick(file.path, for: part.id) }
+        await posting.add([option.path])
+        posting.flush()
+        let before = posting.preview?.path
+        posting.draft?.caption = "typed"
+        try book.edit(draft: p.id) { d in
+            d.parts = d.parts.map { var n = Part(platform: $0.platform, account: $0.account, file: new.path); n.fingerprint = new.mark; return n }
+        }
+        posting.flush()
+        let unread = posting.files.map(\.path) == [option.path] && posting.preview == nil
+        let read = await until(6) { posting.files.count == 2 }
+        check("S12 the large picture is of a film that goes somewhere, and not of one that is only there to choose", before == file.path && unread && read && posting.preview?.path == new.path && Set(posting.files.map(\.path)) == [option.path, new.path], "unread \(unread) \(posting.preview?.name ?? "none") of \(posting.files.map(\.name))")
+        for i in posting.draft?.parts.indices ?? 0..<0 { posting.draft?.parts[i].file = "" }
+        check("S12 with no film in any destination it is the first of them", posting.preview != nil && posting.preview == posting.files.first, posting.preview?.name ?? "none")
+        posting.discard()
+        try? book.discard(p.id)
+    }
+
     /// How long the window stood still at most while `work` was done.
     private func stillness(_ work: () async -> Void) async -> Double {
         var last = Date(), most = 0.0

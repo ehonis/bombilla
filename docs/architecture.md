@@ -429,9 +429,11 @@ settings folder, a draft first and the history afterwards.
   posts it takes the draft as it is on disk, puts on it what this window changed since it last saw it (`Post.take`), and shows as
   stored only what was written. Where two changed the same words the person's stay, and the page says so. A part is known by its id
   alone. When one the person changed is gone, because an agent prepared the draft again or removed it, nobody guesses which part
-  takes its words: nothing of theirs is written, and the page comes off the draft. So it does when the draft was
-  discarded, which is never written again. What was typed stays on that page and can be kept as a new draft; the stored one goes on
-  without it, with its place in the queue and the film it waits for. What the app puts in by itself at the opening is no change of
+  takes its words: nothing of theirs is written, and the page comes off the draft. So it does when the person took a
+  destination out and the agent's draft has a new one, when both added the same one and it says something else, and when the draft was
+  discarded, which is never written again. Until the person chooses Keep or Discard, `post.send` refuses that draft
+  (it asks the window before it reads the draft, and again before the first one goes), and `ui.post` doesn't say that it is shown.
+  What was typed stays on that page and can be kept as a new draft; the stored one goes on without it, with its place in the queue and the film it waits for. What the app puts in by itself at the opening is no change of
   theirs. An agent's `post.prepare` is refused when the draft changed while its files were read. While the posts cannot be written
   the text stays too, and is tried again every two seconds. With the page out of sight only what is stored changes.
 - **What is shown is what is used.** A finished file is kept as a `ShownFile`, its path and its mark. Opening, sharing,
@@ -803,6 +805,8 @@ trimmed, split, masked, faded and given effects by hand.
   the others were removed, `Project.lastVersion` keeps the id of the one that was left: a film
   exported from one of them is not taken for a film of this one, and the next `version.add`
   gives the edit its id back. Older projects, already down to one, have no such id and count as never divided.
+  An id can be used again once its version is gone, also by an undo. So each version has a second identity
+  (`Version.made`, drawn in `prepare`), and what is held for a cut, an export's record or an edit, goes by both (`Project.openCut`).
 
 ### Whose code runs
 

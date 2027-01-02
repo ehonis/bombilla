@@ -60,15 +60,33 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
 
     /// Puts on what one writer changed since the draft was as in `known`. All else stays as it is
     /// here, whoever wrote it, and what both changed is the writer's (`another`). Nil, with nothing
-    /// put on, when a part they changed is not here any more: nobody can say which one is it now.
+    /// put on, where nobody can say what they meant: a part they changed is not here any more, one they
+    /// took out is gone here too and there is a new one, or one they added is here as well and says something else.
     /// A mark is no change of theirs, nor is the video an empty part gets from another one, unless they chose it (`chosen`).
     public mutating func take(_ mine: Post, since known: Post, chosen: Set<String> = []) -> Met? {
-        let before = Set(known.parts.map(\.id)), there = parts
+        let before = Set(known.parts.map(\.id)), there = parts, new = there.filter { !before.contains($0.id) }
+        func theyChose(_ p: Part) -> Bool { chosen.contains(p.id) || !known.parts.contains { $0.file == p.file } }
         for var was in known.parts where !there.contains(where: { $0.id == was.id }) {
-            guard let p = mine.parts.first(where: { $0.id == was.id }) else { continue }
+            guard let p = mine.parts.first(where: { $0.id == was.id }) else {
+                if new.isEmpty { continue }
+                return nil
+            }
             was.fingerprint = p.fingerprint
-            if was.file.isEmpty, !chosen.contains(p.id), known.parts.contains(where: { $0.file == p.file }) { was.file = p.file }
+            if was.file.isEmpty, !theyChose(p) { was.file = p.file }
             if p != was { return nil }
+        }
+        var added = mine.parts.filter { !before.contains($0.id) }
+        for p in added {
+            // Somebody else added the same meanwhile.
+            let same = new.filter { $0.platform == p.platform && $0.account == p.account && ($0.platform != .youtube || $0.file == p.file) }
+            guard !same.isEmpty else { continue }
+            let anyFile = p.file.isEmpty || !theyChose(p)
+            let equal = same.contains { o in
+                guard o.title == p.title, o.caption == p.caption, o.audience == p.audience else { return false }
+                return anyFile || o.file == p.file
+            }
+            if !equal { return nil }
+            added.removeAll { $0.id == p.id }
         }
         var met = Met.nothing
         func put<R, V: Equatable>(_ key: WritableKeyPath<R, V>, on now: inout R, _ mine: R, _ known: R) {
@@ -89,11 +107,7 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
             // The mark is the video's: of another one by now it says nothing.
             else if p.fingerprint != was.fingerprint, parts[at].file == p.file { parts[at].fingerprint = p.fingerprint }
         }
-        for p in mine.parts where !before.contains(p.id) {
-            // Somebody else added the same meanwhile.
-            guard !there.contains(where: { !before.contains($0.id) && $0.platform == p.platform && $0.account == p.account && ($0.platform != .youtube || $0.file == p.file) }) else { continue }
-            parts.append(p)
-        }
+        parts += added
         return met
     }
 

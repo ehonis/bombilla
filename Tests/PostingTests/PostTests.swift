@@ -820,6 +820,69 @@ private actor Films {
         #expect(now.take(opened, since: known) == .nothing && now.parts[2].file == "/short" && now.title == "theirs")
     }
 
+    /// B5f: what the person took out and an agent prepared again meanwhile does not come back by itself.
+    @Test func aDestinationTakenOutDoesNotComeBack() throws {
+        let known = Post(title: "A", parts: [Part(platform: .youtube, account: "y", file: "/a"), Part(platform: .tiktok, account: "t", file: "/a")])
+        func part(_ p: Platform, _ account: String) -> Part { Part(platform: p, account: account, file: "/a") }
+        var mine = known
+        mine.title = "mine"
+        mine.parts.remove(at: 1)
+        for fresh in [[part(.youtube, "y"), part(.tiktok, "t")], [known.parts[0], part(.tiktok, "t")], [known.parts[0], part(.tiktok, "t2")], [known.parts[0], part(.youtube, "y")]] {
+            var now = known
+            now.parts = fresh
+            let there = now
+            #expect(now.take(mine, since: known) == nil && now == there)
+        }
+        // Both took it out and nothing came: it is out.
+        var now = known
+        now.parts.remove(at: 1)
+        #expect(now.take(mine, since: known) == .nothing && now.parts.map(\.id) == [known.parts[0].id] && now.title == "mine")
+        // It is there as it was, beside a new one: only it goes.
+        now = known
+        now.parts.append(part(.instagram, "i"))
+        #expect(now.take(mine, since: known) == .nothing && now.parts.map(\.platform) == [.youtube, .instagram])
+        // Stored before the agent came, it is nothing that is open.
+        now = known
+        now.parts = [part(.youtube, "y"), part(.tiktok, "t")]
+        let there = now
+        #expect(now.take(mine, since: mine) == .nothing && now == there)
+    }
+
+    /// B5g: what the person set in a destination they added is not dropped for the one an agent added meanwhile.
+    @Test func whatIsSetInAnAddedPartIsNotDropped() throws {
+        let known = Post(title: "A", parts: [Part(platform: .youtube, account: "y", file: "/a")])
+        /// Both add a part for the same account: nil when the page is kept aside, else how many parts there are.
+        func both(_ p: Platform, _ file: String = "/a", theirs: (inout Part) -> Void = { _ in }, chosen: Bool = false, _ I: (inout Part) -> Void) -> Int? {
+            var a = Part(platform: p, account: "x", file: "/a"), b = Part(platform: p, account: "x", file: file), mine = known, now = known
+            theirs(&a)
+            I(&b)
+            mine.title = "mine"
+            mine.parts.append(b)
+            now.parts.append(a)
+            let there = now
+            guard now.take(mine, since: known, chosen: chosen ? [b.id] : []) != nil else {
+                #expect(now == there)
+                return nil
+            }
+            #expect(now.title == "mine" && now.parts.contains(a))
+            return now.parts.count
+        }
+        #expect(both(.tiktok) { $0.caption = "mine" } == nil)
+        #expect(both(.tiktok, theirs: { $0.caption = "theirs" }) { $0.caption = "mine" } == nil)
+        #expect(both(.youtube) { $0.title = "mine" } == nil)
+        #expect(both(.youtube) { $0.privacy = .public } == nil)
+        #expect(both(.youtube, theirs: { $0.privacy = .public }) { $0.publishAt = Date(timeIntervalSince1970: 2_000_000_000); $0.privacy = .public } == nil)
+        #expect(both(.instagram, "/mine") { _ in } == nil)
+        #expect(both(.instagram, theirs: { $0.file = "/b" }, chosen: true) { _ in } == nil)
+        // The same in all that a person sets is there once, whatever its mark, and so is one that got its video by itself.
+        #expect(both(.tiktok) { $0.fingerprint = "seen" } == 2)
+        #expect(both(.tiktok, theirs: { $0.caption = "same" }) { $0.caption = "same" } == 2)
+        #expect(both(.instagram, theirs: { $0.file = "/b" }) { _ in } == 2)
+        #expect(both(.instagram, "") { _ in } == 2)
+        // Another video for the channel is another part.
+        #expect(both(.youtube, "/b") { $0.title = "mine" } == 3)
+    }
+
     /// B5b: nothing that changes a draft brings back one that was discarded.
     @Test func aDiscardedDraftStaysDiscarded() async throws {
         let d = try Desk(), post = Post(title: "A", parts: [Part(platform: .youtube, file: "/a")])

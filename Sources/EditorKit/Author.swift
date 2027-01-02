@@ -44,7 +44,7 @@ public struct EditContext: Sendable {
     public struct Film: Sendable, Equatable {
         /// `EditorSession.instanceID`.
         public var session: UUID
-        public var version: EntityID
+        public var version: Project.Cut
 
         public init(_ session: EditorSession, _ p: Project) { (self.session, version) = (session.instanceID, p.openCut) }
     }

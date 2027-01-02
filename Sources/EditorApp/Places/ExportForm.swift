@@ -239,7 +239,7 @@ final class ExportModel {
 
     private func run(_ to: URL, over: Bool, newDraft: Bool) {
         guard let session = owner.openSession, let film = owner.project, film.id.raw == given else { return }
-        let version = film.version ?? film.lastVersion
+        let cut = film.openCut
         // The notice comes when they are elsewhere. They are asked once, by the Mac, and only for an export of their own.
         Notices.ask()
         if newDraft {
@@ -250,7 +250,7 @@ final class ExportModel {
             posting.waitForExport()
         }
         follow(to, over: over, preset: preset, on: mac, draft: draft, in: session, for: posting?.exportStarts()) { now, _ in
-            guard (now.version ?? now.lastVersion) == version else { throw Self.another }
+            guard now.openCut == cut else { throw Self.another }
         }
     }
 

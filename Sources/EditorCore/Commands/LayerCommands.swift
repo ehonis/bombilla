@@ -264,6 +264,8 @@ public struct AddVersion: EditorCommand {
 
     public var name: String?
     public var id: EntityID?
+    /// Becomes `Version.made`. Always drawn anew, whatever a caller sent: done twice, only what is applied counts.
+    public var idSeed: String?
     /// Id of the version the edit so far becomes, the first time. One that was left of others keeps its own.
     private func firstID(_ id: EntityID) -> EntityID { EntityID(id.raw + "_before") }
 
@@ -279,18 +281,19 @@ public struct AddVersion: EditorCommand {
             try requireUnusedID(id, in: p)
         } else { id = .random("version") }
         if p.versions.isEmpty, p.lastVersion == nil { try requireUnusedID(firstID(id!), in: p) }
+        idSeed = IDGenerator.newSeed()
     }
 
     public func apply(to p: inout Project) throws {
         if p.versions.isEmpty {
-            p.versions = [Version(id: p.lastVersion ?? firstID(id!), name: "A", state: p.versionState)]
-            (p.version, p.lastVersion) = (p.versions[0].id, nil)
+            p.versions = [Version(id: p.lastVersion ?? firstID(id!), made: p.lastMade, name: "A", state: p.versionState)]
+            (p.version, p.lastVersion, p.lastMade) = (p.versions[0].id, nil, nil)
         }
         guard p.versions.count < 26 else { throw EditorError.invalid("a project holds up to 26 versions; remove one first") }
         let used = Set(p.versions.map(\.name))
         let letter = (0..<26).map { String(UnicodeScalar(65 + UInt8($0))) }.first { !used.contains($0) }
         p.keepVersion()
-        p.versions.append(Version(id: id!, name: name.flatMap { $0.isEmpty ? nil : $0 } ?? letter ?? "New", state: p.versionState))
+        p.versions.append(Version(id: id!, made: idSeed, name: name.flatMap { $0.isEmpty ? nil : $0 } ?? letter ?? "New", state: p.versionState))
         p.version = id
     }
 }
@@ -350,7 +353,7 @@ public struct RemoveVersion: EditorCommand {
         guard let i = p.versions.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("version", id) }
         guard id != p.version else { throw EditorError.invalid("this version is being edited; go to another one first", parameter: "id") }
         p.versions.remove(at: i)
-        if p.versions.count == 1 { (p.versions, p.version, p.lastVersion) = ([], nil, p.version) }
+        if p.versions.count == 1 { (p.versions, p.version, p.lastVersion, p.lastMade) = ([], nil, p.version, p.openCut.made) }
     }
 }
 

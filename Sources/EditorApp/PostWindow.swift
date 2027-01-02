@@ -75,7 +75,9 @@ final class PostModel {
         #if DEBUG
         if delayPicture { return nil }
         #endif
-        return files.first
+        // Of a destination, when one has any: a film that is only there to choose from goes nowhere.
+        let used = draft?.parts.map(\.file).filter { !$0.isEmpty } ?? []
+        return used.isEmpty ? files.first : files.first { used.contains($0.path) }
     }
     /// An agent changed the draft that is open.
     private(set) var notice: String?
@@ -113,7 +115,12 @@ final class PostModel {
     /// The open draft that somebody discarded, or prepared again (`by`) without a part that is written in.
     private var gone: (id: String, by: String?)?
     /// What is written in it stays on the page, and is stored only as another draft.
-    var isGone: Bool { draft != nil && draft?.id == gone?.id }
+    var isGone: Bool { aside != nil }
+    /// The draft whose page is kept aside until the person chooses Keep or Discard.
+    var aside: String? { draft?.id == gone?.id ? draft?.id : nil }
+    nonisolated static func undecided(_ id: String) -> EditorError {
+        EditorError(.conflict, "the person has changes in \(id) that are not decided: it was changed or discarded while they were in it. Ask them to choose “Keep as a new draft” or Discard under Share, then look at it with post_get")
+    }
     var goneText: String {
         (gone?.by.map { "\($0) prepared this draft again, or removed a destination you were writing in." } ?? "This draft was discarded meanwhile.").capitalizedFirst + " What you wrote is still here."
     }
@@ -290,8 +297,8 @@ final class PostModel {
         show(p)
     }
 
-    /// The post that is really shown, for an agent that asked for one.
-    var inView: String? { showsQueue ? nil : draft?.id ?? sent?.id }
+    /// The post that is really shown, for an agent that asked for one. A page that is aside is none.
+    var inView: String? { showsQueue || isGone ? nil : draft?.id ?? sent?.id }
 
     /// `looked`: the person opened it, and sees its videos as they are now.
     private func show(_ p: Post, looked: Bool = true) {

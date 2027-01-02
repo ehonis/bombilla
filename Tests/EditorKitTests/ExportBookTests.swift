@@ -197,6 +197,67 @@ import Testing
         try await old.close()
     }
 
+    /// B7c: an id can be used again once its version is gone. The film of the first is not one of the second.
+    @Test func anIdUsedTwiceIsAnotherFilm() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let u = try file("film.mp4", "film", in: dir), url = dir.appendingPathComponent("p.bombilla"), s = try EditorSession.create(at: url, project: film())
+        let early = try record(await s.project, u)
+        // What a caller sends for its second identity does not count.
+        let add = StoredCommand(name: "version.add", args: .object(["id": .string("chosen"), "idSeed": .string("sent")]))
+        try await s.applyStored([add])
+        let first = await s.project, a = first.versions[0].id, ofFirst = try record(first, u)
+        #expect(first.versions[0].made == nil && first.versions[1].made != nil && first.versions[1].made != "sent" && ofFirst.isShown(in: first))
+        // Undone and done again it is the same one.
+        func shown(_ rs: ExportRecord...) async -> [Bool] { let now = await s.project; return rs.map { $0.isShown(in: now) } }
+        try await s.undo()
+        #expect(await shown(early, ofFirst) == [true, false])
+        try await s.redo()
+        #expect(await s.project == first)
+        // Taken out, and then undone, and each time made once more with that id.
+        try await s.apply([SwitchVersion(id: a), RemoveVersion(id: "chosen")])
+        #expect(await shown(early, ofFirst) == [true, false])
+        try await s.applyStored([add])
+        let second = await s.project, ofSecond = try record(second, u)
+        for _ in 0..<3 { try await s.undo() }
+        try await s.applyStored([add])
+        let third = await s.project
+        for (now, others) in [(second, [ofFirst]), (third, [ofFirst, ofSecond])] {
+            #expect(now.version == "chosen" && now.versions.map(\.id) == first.versions.map(\.id))
+            for r in others { #expect(!r.isShown(in: now) && r.film(in: now) == nil && !r.changed(at: now)) }
+            #expect(try record(now, u).isShown(in: now) && early.isShown(in: try #require(now.showing(a))))
+        }
+        // One that is left of several is still itself, also once there are several again, and read from its files.
+        let ofThird = try record(third, u)
+        try await s.apply([RemoveVersion(id: a)])
+        #expect(await shown(ofThird, ofSecond, early) == [true, false, false])
+        try await s.apply([AddVersion(id: "more"), SwitchVersion(id: "chosen")])
+        #expect(await shown(ofThird, ofSecond) == [true, false])
+        let there = await s.project
+        await s.abandonForTesting()
+        let again = try await EditorSession.open(at: url)
+        #expect(await again.project == there)
+        try await again.close()
+        // The digest is of what is seen, not of when a version was made.
+        #expect(try second.renderDigest() == third.renderDigest())
+    }
+
+    /// B7c: what was made before versions had a second identity goes on as it was.
+    @Test func aVersionFromBeforeKeepsItsFilms() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let u = try file("film.mp4", "film", in: dir)
+        var p = film()
+        try JSONDecoder().decode(AddVersion.self, from: Data(#"{"id":"old"}"#.utf8)).apply(to: &p)
+        #expect(p.version == "old" && p.versions.allSatisfy { $0.made == nil })
+        let text = String(decoding: try JSONEncoder().encode(record(p, u)), as: UTF8.self), r = try JSONDecoder().decode(ExportRecord.self, from: Data(text.utf8))
+        #expect(!text.contains("made") && r.isShown(in: p))
+        try run(SwitchVersion(id: p.versions[0].id), &p)
+        try run(RemoveVersion(id: "old"), &p)
+        try run(AddVersion(id: "old"), &p)
+        #expect(!r.isShown(in: p))
+    }
+
     @Test func aCopyOfTheProjectIsNotTheProject() throws {
         let dir = tempDir(), fm = FileManager.default, p = film()
         defer { try? fm.removeItem(at: dir) }

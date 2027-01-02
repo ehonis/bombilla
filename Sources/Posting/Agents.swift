@@ -129,10 +129,10 @@ extension [Post] {
 extension Poster {
     /// Posts drafts for an agent, within what the person allows it. `asked` are
     /// the person's words; `withoutLook`, that they were to go out unseen.
-    public func send(_ ids: [String], by who: String, asked: String, withoutLook: Bool, before: @Sendable () async -> Void = {}) async throws -> [Post] {
+    public func send(_ ids: [String], by who: String, asked: String, withoutLook: Bool, before: @Sendable () async throws -> Void = {}) async throws -> [Post] {
         let asked = asked.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !asked.isEmpty else { throw EditorError.invalid("asked is what the person said when they told you to post this. If they did not, show it with ui_post and wait", parameter: "asked") }
-        await before()
+        try await before()
         let drafts = try ids.map { id in
             var p = try book.post(id)
             guard p.isDraft else { throw EditorError(.conflict, "\(id) was sent already") }
@@ -193,8 +193,9 @@ extension Poster {
 
 extension PostTools {
     /// The one tool that sends. The app adds it to its own, since only the app
-    /// has a `Poster`. `before` writes what the window has not written yet.
-    public static func send(_ poster: Poster, before: @escaping @Sendable () async -> Void = {}, after: @escaping @Sendable ([Post], String) async -> Void = { _, _ in }) -> Tool {
+    /// has a `Poster`. `before` writes what the window has not written yet, and refuses a draft in
+    /// which the person has something to decide.
+    public static func send(_ poster: Poster, before: @escaping @Sendable ([String]) async throws -> Void = { _ in }, after: @escaping @Sendable ([Post], String) async -> Void = { _, _ in }) -> Tool {
         Tool("post.send", .manage, "Post drafts from post_prepare, when the person told you to post them. Being told to prepare or stage one is not that: stage it, show it with ui_post, and wait until they say to post it. Works only for accounts where they let agents post (agents in account_list), and only for the exact version they looked at. It is out in public at once on Instagram, and nothing takes it back from here.", [
             Parameter("ids", .array(.string), "Drafts to post, in this order. When one cannot go, none does", required: true),
             Parameter("asked", .string, "What the person said that asks you to post this, in their words. It is kept with the post and shown to them", required: true),
@@ -202,7 +203,7 @@ extension PostTools {
         ]) { _, args in
             guard let list = args.values["ids"]?.arrayValue, !list.isEmpty, case let ids = list.compactMap(\.stringValue), ids.count == list.count else { throw EditorError.invalid("ids is a list of post ids", parameter: "ids") }
             let who = EditContext.current.author.name ?? "an agent"
-            let posts = try await poster.send(ids, by: who, asked: try args.requiredString("asked"), withoutLook: try args.bool("withoutLook") ?? false, before: before)
+            let posts = try await poster.send(ids, by: who, asked: try args.requiredString("asked"), withoutLook: try args.bool("withoutLook") ?? false) { try await before(ids) }
             await after(posts, who)
             return .object(["posts": .array(posts.map { p in .object(["id": .string(p.id), "title": .string(p.title), "state": .string("sent")]) }),
                             "next": .string("On its way, not posted yet. post_get tells what became of it, with links. If something fails, the person goes on with it under Share")])

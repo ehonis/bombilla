@@ -466,7 +466,8 @@ say that something is posted before `post_get` does.
    under Share, to its end: after any change, show it again. Show each one with its own `id`; the list of
    the queue is not a look, only the sheet behind *Review and post…* is. Otherwise they send it themselves. `withoutLook` is for one
    case: they told you to stage and post in one go, and the account has `whenAsked`. A refusal says
-   what to do. Do not look for a way around one.
+   what to do. Do not look for a way around one. A draft that changed while the person was in it waits for them:
+   ask them to choose *Keep as a new draft* or *Discard* under Share, then read it with `post_get`.
    Each time you change what the window shows or its size, their look starts over: show the post, then leave
    the window alone while they read.
 6. `post_get` tells what became of each platform, with links; `post_list` is the

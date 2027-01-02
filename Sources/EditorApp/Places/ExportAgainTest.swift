@@ -238,6 +238,32 @@ extension MainWindowController {
         _ = try await call("history.undo", [:])
         _ = await until(5) { self.project?.versions.isEmpty == true }
 
+        // B7c: an id can be used again, and then it names another film.
+        let chosen = EntityID("version_chosen")
+        func twice() async { _ = try? await call("history.undo", [:]); await perform([AddVersion(name: "Different", id: chosen)], in: openSession) }
+        await perform([AddVersion(id: chosen)], in: openSession)
+        _ = await until(5) { self.project?.version == chosen }
+        d = try draft("Used twice")
+        posting.open(d.id)
+        let its = form.whyNotAgain(d.record) == nil, runs = desk.started.count
+        desk.before = twice
+        _ = await until(5) { form.canExportAgain }
+        form.again(d.record, into: d.id, over: d.old.path)
+        _ = await until(8) { !form.checking && !form.isBusy && posting.wait == nil }
+        desk.before = nil
+        check("B7c a later version with the same id stops a film by the time the export takes the cut", its && project?.version == chosen && desk.started.count == runs && stored(d.id)?.file == d.old.path && posting.draftProblem != nil, "its own \(its) \(desk.started.count - runs) \(stored(d.id)?.file ?? "none")")
+        if form.isBusy { _ = await end("stopped") }
+        d = try draft("Used twice before")
+        posting.open(d.id)
+        await twice()
+        _ = await until(5) { form.canExportAgain }
+        form.again(d.record, into: d.id, over: d.old.path)
+        check("B7c neither is it offered there, nor started by a click", form.whyNotAgain(d.record)?.contains("removed") == true && !form.isBusy && !form.checking && desk.started.count == runs, form.whyNotAgain(d.record) ?? "offered")
+        _ = await until(8) { !form.checking }
+        if form.isBusy { _ = await end("stopped") }
+        _ = try await call("history.undo", [:])
+        _ = await until(5) { self.project?.versions.isEmpty == true }
+
         // Nothing but the film the job made, of the cut it was asked for, and only for the draft that waits for it.
         d = try draft("Swapped late")
         posting.open(d.id)
@@ -297,6 +323,7 @@ extension MainWindowController {
         }
         try await others(check, film, folder)
         try await replaced(check, film, folder)
+        try await undecided(check, film, folder)
         try await silent(check, film, folder)
         await sheets(check, film)
         try await connecting(check, film, folder)

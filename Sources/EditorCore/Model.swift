@@ -493,8 +493,12 @@ public struct Project: Codable, Equatable, Sendable {
     /// Which version this was, where the others were removed: what was made from one of them is not
     /// of this one.
     public var lastVersion: EntityID?
+    /// Its `Version.made`.
+    public var lastMade: String?
+    /// One cut of a project, told from a later one that was given the same id.
+    public struct Cut: Equatable, Sendable { public var id: EntityID, made: String? }
     /// Names the cut that is open: its version, or the one that was left of several, or the project that never had any.
-    public var openCut: EntityID { version ?? lastVersion ?? id }
+    public var openCut: Cut { Cut(id: version ?? lastVersion ?? id, made: version == nil ? lastMade : versions.first { $0.id == version }?.made) }
 
     public init(id: EntityID, name: String, settings: ProjectSettings) {
         self.formatVersion = Self.formatVersion
@@ -527,6 +531,7 @@ public struct Project: Codable, Equatable, Sendable {
         versions = try c.decodeIfPresent([Version].self, forKey: .versions) ?? []
         version = try c.decodeIfPresent(EntityID.self, forKey: .version)
         lastVersion = try c.decodeIfPresent(EntityID.self, forKey: .lastVersion)
+        lastMade = try c.decodeIfPresent(String.self, forKey: .lastMade)
     }
 
     /// The look that applies to a clip: its own, else its track's.

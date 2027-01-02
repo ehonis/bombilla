@@ -13,6 +13,8 @@ public struct ExportRecord: Codable, Equatable, Sendable, Identifiable {
     public var preset: String?
     public var format: ExportPreset?
     public var version: String?, versionName: String?
+    /// Its `Version.made`.
+    public var made: String?
     /// `Project.renderDigest()` of the cut that was exported.
     public var digest: String
     /// Size and time of the file.
@@ -27,6 +29,7 @@ public struct ExportRecord: Codable, Equatable, Sendable, Identifiable {
         (self.project, self.package, self.path, self.date) = (project.id.raw, package?.path, path, date)
         (self.preset, self.format, self.digest, self.fingerprint, self.mark, self.on) = (preset, format, digest, fingerprint, mark, on)
         version = (project.version ?? project.lastVersion)?.raw
+        made = project.openCut.made
         versionName = project.versions.first { $0.id == project.version }?.name
     }
 
@@ -36,8 +39,8 @@ public struct ExportRecord: Codable, Equatable, Sendable, Identifiable {
 
     /// The project with the version this was made from in front; nil where that one is gone.
     public func film(in now: Project) -> Project? {
-        guard now.versions.isEmpty else { return now.versions.first { isOf($0.id) }.flatMap { now.showing($0.id) } }
-        return now.lastVersion.map(isOf) ?? (version == nil) ? now : nil
+        guard now.versions.isEmpty else { return now.versions.first { isOf($0.id, $0.made) }.flatMap { now.showing($0.id) } }
+        return now.lastVersion.map { isOf($0, now.lastMade) } ?? (version == nil) ? now : nil
     }
 
     /// Whether `now` shows the version this was made from: only then does an export give this film
@@ -59,7 +62,7 @@ public struct ExportRecord: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// A film without versions became the first of them (`AddVersion`).
-    private func isOf(_ id: EntityID) -> Bool { version.map { $0 == id.raw } ?? id.raw.hasSuffix("_before") }
+    private func isOf(_ id: EntityID, _ made: String?) -> Bool { made == self.made && version.map { $0 == id.raw } ?? id.raw.hasSuffix("_before") }
 }
 
 /// What was exported, kept in the settings folder: one file for each project.

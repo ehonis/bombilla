@@ -14,7 +14,7 @@ extension Project {
         var p = self
         p.name = ""
         (p.plan, p.planTarget, p.comments, p.transcripts) = ([], nil, [], [])
-        (p.versions, p.version, p.lastVersion, p.accent) = ([], nil, nil, nil)
+        (p.versions, p.version, p.lastVersion, p.lastMade, p.accent) = ([], nil, nil, nil, nil)
         p.media = mediaOnTimeline
         for i in p.media.indices {
             (p.media[i].name, p.media[i].marks, p.media[i].credit, p.media[i].info.recorded) = ("", nil, nil, nil)
