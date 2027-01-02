@@ -14,6 +14,8 @@ public final class PlayerController {
     public private(set) var revision = -1
     public private(set) var playbackError: Error?
     public var lastError: String? { playbackError.map { String(describing: $0) } }
+    /// A clip that stays silent because its sound cannot be made; the film plays.
+    public private(set) var soundProblem: SoundProblem?
     /// Called on the main actor after each rebuild.
     public var onRebuild: (() -> Void)?
     /// An explicit step or jump, separate from scrubbing and playback.
@@ -61,7 +63,7 @@ public final class PlayerController {
             player.replaceCurrentItem(with: nil)
             built = nil
             frameRate = .fps60
-            playbackError = nil
+            (playbackError, soundProblem) = (nil, nil)
             revision = -1
             return
         }
@@ -75,7 +77,7 @@ public final class PlayerController {
         }
         observedSession = id
         moves.changedSession(to: id)
-        playbackError = nil
+        (playbackError, soundProblem) = (nil, nil)
         forgetSeek()
         late = nil
         loopRate = 0
@@ -172,11 +174,13 @@ public final class PlayerController {
             }
             await install(built, from: from)
             revision = from
-            playbackError = missing ?? built.sounds.problem
+            playbackError = missing
+            soundProblem = built.soundProblem
         } catch is CancellationError {
             return
         } catch {
             playbackError = error
+            soundProblem = nil
             await settleEnd(from: from)
         }
         onRebuild?()
@@ -198,13 +202,17 @@ public final class PlayerController {
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
         // asked for that time last.
-        let kept = (wanted ?? restartTime ?? rawTime).snapped(to: built.frameRate)
+        let stands = rawTime
+        var kept = (wanted ?? restartTime ?? stands).snapped(to: built.frameRate)
+        // Playing goes on from the next frame, never from one already passed.
+        if player.rate > 0, wanted == nil, restartTime == nil, kept < stands { kept = Time.min(kept + built.frameRate.frameDuration, Time.max(kept, duration)) }
         restartTime = nil
         wanted = kept
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
         item.audioMix = built.audioMix
         item.audioTimePitchAlgorithm = .spectral
+        settling = item
         player.replaceCurrentItem(with: item)
         self.built = built
         frameRate = built.frameRate
@@ -212,7 +220,10 @@ public final class PlayerController {
         built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
         watchLoop()
         let target = Time.min(kept, duration), ask = asks
-        if await exactSeek(target), ask == asks, target == kept, wanted == kept {
+        let landed = await exactSeek(target)
+        // A newer seek, still on its way, keeps showing where it goes.
+        if landed || ask == asks { settled(item) }
+        if landed, ask == asks, target == kept, wanted == kept {
             wanted = nil
             await revealNavigation(at: target)
         }
@@ -294,8 +305,13 @@ public final class PlayerController {
 
     /// The playhead: where a seek or a rebuild still on its way is going,
     /// else where the player stands. While an item is being replaced the
-    /// player itself reads 0 for a moment; the playhead never jumps there.
-    public var currentTime: Time { player.rate == 0 ? wanted ?? restartTime ?? rawTime : rawTime }
+    /// player itself reads 0 for a moment, playing or not; the playhead never
+    /// jumps there.
+    public var currentTime: Time { player.rate == 0 || settling != nil ? wanted ?? restartTime ?? rawTime : rawTime }
+
+    /// A new item until a seek has landed on it.
+    private var settling: AVPlayerItem?
+    private func settled(_ item: AVPlayerItem?) { if item === settling { settling = nil } }
 
     /// Where the player's current item actually stands.
     private var rawTime: Time { time(player.currentTime()) }
@@ -362,8 +378,10 @@ public final class PlayerController {
         let t = rate < 0 ? end : Time.min(range.start, end)
         forgetSeek()
         restartTime = t
-        player.seek(to: cm(t), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, asks] _ in
+        let item = player.currentItem
+        player.seek(to: cm(t), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, asks, weak item] landed in
             Task { @MainActor in
+                if landed { self?.settled(item) }
                 if self?.asks == asks { self?.restartTime = nil }
             }
         }
@@ -521,9 +539,11 @@ public final class PlayerController {
                 let ask = self.asks
                 // With no item, replaceItem will land the seek on the new one.
                 guard self.built != nil, let goal = self.wanted.map({ Time.min($0, self.duration) }) else { break }
+                let item = self.player.currentItem
                 let landed = await self.exactSeek(goal)
-                if landed { self.seeksLanded += 1 }
-                if landed, ask == self.asks, self.wanted == goal {
+                if landed { self.seeksLanded += 1; self.settled(item) }
+                // Landed on an item that is gone by now: the new one is still on its way there.
+                if landed, ask == self.asks, self.wanted == goal, item === self.player.currentItem {
                     self.wanted = nil
                     await self.revealNavigation(at: goal)
                 }
@@ -641,6 +661,7 @@ extension MediaTools {
                     "displayHDR": player.displayHDR.map { .bool($0) } ?? .null,
                     "droppedFrames": .number(Double(player.droppedFrames)),
                     "error": player.lastError.map { .string($0) } ?? .null,
+                    "soundError": player.soundProblem.map { .string($0.message) } ?? .null,
                 ])
             }
         }

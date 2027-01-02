@@ -735,6 +735,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 parts.append("Couldn’t play this film. Check that its files open and try again.")
             }
         }
+        if project != nil, let sound = runtime.player.soundProblem { parts.append(sound.text) }
         toast.text = parts.joined(separator: "\n")
     }
 

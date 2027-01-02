@@ -314,7 +314,7 @@ public actor LayerHost {
     /// Deletes the oldest renders once the project's cache is too large.
     private func prune() {
         guard let (p, package) = followed else { return }
-        let limit = Int(settings.current.layers.cacheGB * 1e9), keep = Set(needed(p, package: package).flatMap { $0.pieces.compactMap { $0.current?.path } })
+        let limit = UserSettings.cacheBytes(settings.current.layers.cacheGB), keep = Set(needed(p, package: package).flatMap { $0.pieces.compactMap { $0.current?.path } })
         guard let e = FileManager.default.enumerator(at: Self.cacheFolder(project: p.id), includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]) else { return }
         var files: [(url: URL, size: Int, date: Date)] = []
         for case let u as URL in e {

@@ -337,7 +337,7 @@ and the design that follows from it:
 - The only rendered media the editor writes are HyperFrames slices, export
   segments and the sound of clips at another speed. The last is kept up to
   `sound.cacheGB` (default 4) for all projects together, least recently used first
-  to go and never what a composition still plays.
+  to go and never what a composition still plays, in this Bombilla or another.
 
 ## Accounts
 
@@ -663,7 +663,7 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
   volume ramps are scaled by its largest gain and an audio tap multiplies the
   track by that gain again, so each clip ends at exactly its own gain.
 - **Speed.** The sound of a clip at another speed is stretched once, with its
-  pitch kept, into a 48 kHz float stereo file as long as the clip. Every
+  pitch kept, into a 48 kHz float file as long as the clip. Every
   composition plays that file unscaled, so the player, both export formats and
   the loudness all have the same sound at the same time, and a fast clip cannot
   move what comes after it.
@@ -682,20 +682,39 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
     stays within 70 samples through a minute, at 0.5, 1.1, 1.22 and 2. Its transient
     preservation is off: with it the loudness of speech at 2× followed the
     source at 0.85, without it at 0.99, as AVFoundation's did.
+  - Around the clip the stretcher is given silence: it looks some 20 ms around,
+    and sound that was cut away was heard at the edges. A word that starts
+    right at the cut starts as loud as with AVFoundation, mostly within 1 dB in
+    its first 20 ms. Its end fades a little, by up to 2.4 dB in the last
+    20 ms, but it is heard: AVFoundation ran late there and lost the last
+    15 ms of it (-36 dB or less at most speeds). The clip's own sound
+    mirrored at its edges was worse, up to 4.5 dB down for a tone.
+  - A file has as many channels as its source, two at most. In two, one channel
+    measures 3 LU louder, and `audio_normalize` would turn a fast clip down.
   - Files are in `~/Library/Caches/Bombilla/sound/<project>/`, named by a SHA-256 of the
-    source's path and fingerprint, the source range, the length, the stretcher's version and
-    that of macOS. Gains, fades and mutes are not in them. Clips that carry on
+    source's path, its size and date now (not what the project remembers, so a
+    file replaced in its place is heard), its channels, the source range, the length,
+    the stretcher's version and that of macOS. Gains, fades and mutes are not in them. Clips that carry on
     from each other (a split) share one, so a cut changes no sample. They are
     written beside their place and moved there when whole, and made again when
-    missing, so nothing of them is in a project.
+    missing, of the wrong length or not to be opened, so nothing of them is in a project.
+  - Whoever plays files of a project holds a shared `flock` on its folder, and
+    only a folder nobody else holds is trimmed. So the app and the command
+    line leave each other's files alone, and a program that ends lets go.
   - Export and loudness wait for them, in a composition builder of their own. The player does not: a clip whose
     sound is not there yet is silent, everything else is in step, and the
-    player is rebuilt once when it is. That takes 29 ms for a clip of 3 s, 0.42 s
+    player is rebuilt once all of them are there, and every 3 s while there are
+    more to make. A rebuild while playing holds the playhead until the new
+    item has landed. That takes 29 ms for a clip of 3 s, 0.42 s
     for a minute and 4.2 s for ten (debug build); a film of 98 clips of 2.9 s, all at 1.22,
-    1.0 s the first time and 3.5 ms for each build after (0.8 ms
+    1.0 s the first time and 3.7 ms for each build after (0.8 ms
     before). Rendering its sound for an export takes 0.71 s (0.75 s before).
-  - The files have a composition track of their own beside the track's other
-    clips. On one track with two kinds of sound (compressed and not, or two
+  - A cancelled export makes no more of them, except one the player waits for too.
+  - A clip whose sound cannot be made is silent and the film plays. The window
+    and `player_state.soundError` name the clip and the reason, and it is tried
+    again every 30 s for as long as it is wanted. An export stops with that reason.
+  - The files have composition tracks of their own, one for each number of channels,
+    beside the track's other clips. On one track with two kinds of sound (compressed and not, or two
     sample rates) the tap for gains above 0 dB stops the player at 0 s and
     the reader for good (measured); without a tap the mix plays.
   - Faster than 32× or slower than 1/32× a clip is silent.

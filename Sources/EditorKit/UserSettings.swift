@@ -98,6 +98,10 @@ public struct UserSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// Bytes in a cache limit, whatever number was saved: one too large for an
+    /// Int crashed, and one below nothing is nothing.
+    public static func cacheBytes(_ gigabytes: Double) -> Int { gigabytes > 0 ? Int(min(gigabytes, 1e6) * 1e9) : 0 }
+
     /// The sound made for clips at another speed.
     public struct SoundSettings: Codable, Equatable, Sendable {
         /// Kept up to this size for all projects together; what the open film plays always stays.

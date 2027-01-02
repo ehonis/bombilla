@@ -24,7 +24,8 @@ struct StretchedSoundTests {
     }
 
     static func level(_ a: [Float], _ from: Double, _ to: Double) -> Double {
-        let s = a[Int(from * 48_000)..<min(a.count, Int(to * 48_000))]
+        let first = min(a.count, max(0, Int(from * 48_000))), s = a[first..<max(first, min(a.count, Int(to * 48_000)))]
+        guard !s.isEmpty else { return 0 }
         return (s.reduce(0) { $0 + Double($1 * $1) } / Double(s.count)).squareRoot()
     }
 
@@ -82,9 +83,9 @@ struct StretchedSoundTests {
 
     /// The name of a file says everything its samples depend on.
     @Test func anythingThatChangesTheSoundChangesTheKey() {
-        let r = SpeedRun(path: "/a.mov", fingerprint: "1", sourceStart: Time(seconds: 1), sourceDuration: Time(seconds: 2), duration: Time(seconds: 1))
+        let r = SpeedRun(path: "/a.mov", stamp: "1", channels: 2, sourceStart: Time(seconds: 1), sourceDuration: Time(seconds: 2), duration: Time(seconds: 1))
         var all = [r]
-        for change in [{ $0.path = "/b.mov" }, { $0.fingerprint = "2" }, { $0.sourceStart = .zero }, { $0.sourceDuration = Time(seconds: 3) }, { $0.duration = Time(seconds: 2) }] as [(inout SpeedRun) -> Void] {
+        for change in [{ $0.path = "/b.mov" }, { $0.stamp = "2" }, { $0.channels = 1 }, { $0.sourceStart = .zero }, { $0.sourceDuration = Time(seconds: 3) }, { $0.duration = Time(seconds: 2) }] as [(inout SpeedRun) -> Void] {
             var other = r
             change(&other)
             all.append(other)
@@ -99,7 +100,7 @@ struct StretchedSoundTests {
         defer { film.done() }
         let bad = film.folder.appendingPathComponent("bad.mov")
         try Data("no sound".utf8).write(to: bad)
-        let run = SpeedRun(path: bad.path, fingerprint: "x", sourceStart: .zero, sourceDuration: Time(seconds: 2), duration: Time(seconds: 1))
+        let run = SpeedRun(path: bad.path, stamp: try #require(FileStamp(bad.path)).text, channels: 2, sourceStart: .zero, sourceDuration: Time(seconds: 2), duration: Time(seconds: 1))
         let sounds = film.media.sounds
         await #expect(throws: EditorError.self) { _ = try await sounds.files([run], project: film.id, need: .exact) }
         let (told, tell) = AsyncStream<Void>.makeStream()
@@ -107,7 +108,7 @@ struct StretchedSoundTests {
         #expect(try await sounds.files([run], project: film.id, need: .ready).pending)
         for await _ in told { break }
         let after = try await sounds.files([run], project: film.id, need: .ready)
-        #expect(after.pending && after.problem?.message.contains("bad.mov") == true)
+        #expect(after.pending && after.problems[run]?.kind == .source && after.problems[run]?.error.message.contains("bad.mov") == true)
         #expect(files(film).isEmpty)
     }
 
@@ -129,15 +130,15 @@ struct StretchedSoundTests {
         await film.media.sounds.setOnChange { tell.yield() }
         await film.media.sounds.setPatience(0.3)
         var changes = told.makeAsyncIterator()
-        #expect(try await film.media.composition().sounds.problem == nil)
+        #expect(try await film.media.composition().soundProblem == nil)
         await changes.next()
-        let failed = try await film.media.composition()
-        #expect(failed.sounds.problem != nil)
+        let why = try #require(try await film.media.composition().soundProblem)
+        #expect(why.clip == "c1" && why.name == "src" && why.others == 0 && why.why.kind == .cache)
+        #expect(why.text.contains("“src” at 0:01 has no sound") && why.text.contains("Bombilla/sound"), "\(why.text)")
         try FileManager.default.removeItem(at: inTheWay)
-        try await Task.sleep(nanoseconds: 350_000_000)
-        #expect(try await film.media.composition().sounds.problem == nil, "tried again")
         await changes.next()
-        #expect(try await !film.media.composition().sounds.pending)
+        let now = try await film.media.composition()
+        #expect(now.soundProblem == nil && !now.sounds.pending, "tried again by itself")
     }
 
     /// A file somebody else deleted: the open film does not go on with a hole in it.

@@ -11,18 +11,33 @@ struct ClickFilm {
     static let rate = 48_000.0
     let folder: URL
     let media: MediaContext
+    let settings: UserSettingsStore
     /// A project id of its own, so its made sounds can be thrown away.
     let id = EntityID("speed-\(UUID().uuidString)")
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-speed-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        media = MediaContext(editor: Editor(settings: try UserSettingsStore(directory: folder.appendingPathComponent("home")), prober: AVMediaProber()))
+        settings = try UserSettingsStore(directory: folder.appendingPathComponent("home"))
+        media = MediaContext(editor: Editor(settings: settings, prober: AVMediaProber()))
     }
 
     func done() {
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.removeItem(at: Caches.folder("sound/\(id.raw)"))
+    }
+
+    /// Six seconds of 440 Hz where `heard` says so, and silence elsewhere.
+    func tone(channels: Int = 2, hz: Double = 440, name: String = "tone", seconds: Double = 6, _ heard: (Double) -> Bool = { _ in true }) async throws -> MediaAsset {
+        let u = folder.appendingPathComponent("\(name).wav"), fmt = AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: AVAudioChannelCount(channels))!
+        let n = Int(Self.rate * seconds), b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
+        b.frameLength = AVAudioFrameCount(n)
+        for i in 0..<n {
+            let t = Double(i) / Self.rate, v = heard(t) ? Float(0.4 * sin(2 * .pi * hz * t)) : 0
+            for c in 0..<channels { b.floatChannelData![c][i] = v }
+        }
+        try { try AVAudioFile(forWriting: u, settings: fmt.settings).write(from: b) }()
+        return MediaAsset(id: EntityID(name), path: u.path, name: name, fingerprint: name, info: try await AVMediaProber().probe(u))
     }
 
     /// Clicks over faint noise, as the sound of a movie file like a camera's.
@@ -44,14 +59,16 @@ struct ClickFilm {
         return MediaAsset(id: "src", path: movie.path, name: "src", fingerprint: "clicks-\(seconds)-\(aac)", info: try await AVMediaProber().probe(movie))
     }
 
-    /// Clips one after another on a sound track: from, length in the file, speed.
+    /// Clips one after another on a sound track: from, about how long in the
+    /// file, and the speed, which is exact: a clip lasts whole frames, and
+    /// takes as much of the file as that is at its speed.
     func project(_ a: MediaAsset, _ pieces: [(from: Double, length: Double, speed: Double)]) -> Project {
         var p = Project(id: id, name: "speed", settings: ProjectSettings(width: 320, height: 240, frameRate: .fps30, dynamicRange: .sdr))
         p.media = [a]
         var t = Track(id: "sound", kind: .audio, name: "Sound"), at = Time.zero
         for (i, q) in pieces.enumerated() {
             let d = Time(seconds: q.length / q.speed).snapped(to: .fps30)
-            t.clips.append(Clip(id: EntityID("c\(i)"), asset: a.id, start: at, duration: d, sourceStart: Time(seconds: q.from), sourceDuration: q.speed == 1 ? d : Time(seconds: q.length)))
+            t.clips.append(Clip(id: EntityID("c\(i)"), asset: a.id, start: at, duration: d, sourceStart: Time(seconds: q.from), sourceDuration: Time(seconds: d.seconds * q.speed)))
             at = at + d
         }
         p.tracks = [Track(id: "main", kind: .main, name: "Main"), t]
@@ -72,7 +89,7 @@ struct ClickFilm {
         var out = [Int?]()
         for s in stride(from: 0.25, to: c.sourceEnd.seconds - 0.05, by: 0.5) where s > c.sourceStart.seconds + 0.05 {
             let want = Int(((c.start.seconds + (s - c.sourceStart.seconds) / c.speed) * rate).rounded()), w = Int(min(6000, 11_000 / c.speed))
-            let near = max(0, want - w)..<min(a.count, want + w)
+            let near = max(0, want - w)..<max(0, want - w, min(a.count, want + w))
             guard let best = near.max(by: { abs(a[$0]) < abs(a[$1]) }), abs(a[best]) > 0.02 else { out.append(nil); continue }
             guard c.speed != 1 else { out.append(best - want); continue }
             var all = 0.0, middle = 0.0
@@ -155,6 +172,46 @@ struct SpeedSoundTests {
         let built = try await film.media.composition(for: p), a = try await ClickFilm.read(built.composition, built.audioMix)
         #expect(ClickFilm.outOfStep(p.tracks[1], a) == [])
         #expect(zip(a, want).allSatisfy { abs($0 - $1) < 0.002 }, "only the other track is added, at a thousandth")
+    }
+
+    /// What was cut away is not heard: a tone stops and starts again right at
+    /// the edges of a clip of the silence between. The stretcher looks around
+    /// what it stretches, and it used to be given the tone.
+    @Test(arguments: [0.5, 0.8, 1.22, 2])
+    func whatWasCutAwayIsNotHeard(_ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let a = try await film.tone { $0 < 1 || $0 >= 3 }
+        let p = film.project(a, [(1, 2, speed)])
+        let b = try await film.media.composition(for: p), s = try await ClickFilm.read(b.composition, b.audioMix)
+        #expect(s.count >= Int(p.duration.seconds * ClickFilm.rate) && s.allSatisfy { $0 == 0 }, "up to \(s.map(abs).max() ?? 0)")
+    }
+
+    /// A word that starts right at the cut keeps its start, and its end: the
+    /// silence around it must not fade it in.
+    @Test(arguments: [0.5, 0.8, 1.22, 2])
+    func aWordAtTheCutKeepsItsEdges(_ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = film.project(try await film.tone { $0 >= 1 && $0 < 3 }, [(1, 2, speed)])
+        let b = try await film.media.composition(for: p), s = try await ClickFilm.read(b.composition, b.audioMix), end = p.duration.seconds
+        let mid = StretchedSoundTests.level(s, end / 2 - 0.1, end / 2 + 0.1)
+        for (from, to) in [(0, 0.02), (end - 0.02, end)] {
+            let db = 20 * log10(StretchedSoundTests.level(s, from, to) / mid)
+            #expect(abs(db) < 3, "\(db) dB at \(from) s")
+        }
+    }
+
+    /// The export itself asks for the sound and waits for it: nothing is made
+    /// before, and the finished film has every click.
+    @Test func anExportWithNothingMadeYetIsInStep() async throws {
+        let film = try ClickFilm(), x = try ExportTests()
+        defer { film.done() }
+        let p = film.project(try await film.source(8), [(2, 1, 1), (3, 3, 2), (6, 1, 1)]), url = film.folder.appendingPathComponent("film.mp4")
+        _ = try await ExportEngine.run(project: p, revision: 1, preset: x.preset, options: x.options, to: url, media: film.media, cacheFolder: x.cache) { _, _, _ in }
+        let a = try await ClickFilm.read(AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
+        // AAC takes the highest point of a click a few samples off.
+        #expect(ClickFilm.outOfStep(p.tracks[1], a, outside: 128) == [])
     }
 
     @Test(arguments: [ExportPreset.AudioCodec.aac, .pcm])

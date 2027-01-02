@@ -24,17 +24,19 @@ extension ExportEngine {
         (e.domain == AVFoundationErrorDomain && e.code == AVError.Code.diskFull.rawValue)
             || (e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC))
             || (e.domain == NSCocoaErrorDomain && e.code == CocoaError.fileWriteOutOfSpace.rawValue)
+            || (e.domain == NSOSStatusErrorDomain && e.code == Int(dskFulErr))
+    }
+
+    static func outOfSpace(_ error: Error) -> Bool {
+        (error as? EditorError) == cacheFull || causes(error).contains(where: diskFull)
     }
 
     /// A sibling may report the full disk after another segment has stopped.
     static func segmentFailure(_ first: Error, cancelling group: inout ThrowingTaskGroup<Void, Error>) async -> Error {
         group.cancelAll()
-        func full(_ error: Error) -> Bool {
-            (error as? EditorError) == cacheFull || causes(error).contains(where: diskFull)
-        }
-        var outOfSpace = full(first)
+        var outOfSpace = Self.outOfSpace(first)
         while let result = await group.nextResult() {
-            if case .failure(let error) = result, full(error) { outOfSpace = true }
+            if case .failure(let error) = result, Self.outOfSpace(error) { outOfSpace = true }
         }
         if Task.isCancelled { return CancellationError() }
         return outOfSpace ? cacheFull : first

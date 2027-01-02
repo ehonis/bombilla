@@ -35,6 +35,8 @@ public struct BuiltComposition: @unchecked Sendable {
     public var preroll: Preroll?
     /// The sound files of its clips at another speed.
     var sounds = StretchedSounds.Lease()
+    /// Set when a clip's sound cannot be made; the rest plays.
+    public var soundProblem: SoundProblem?
 
     public final class Preroll: @unchecked Sendable {
         public let shift: Time
@@ -97,9 +99,13 @@ public enum BuildError: Error, CustomStringConvertible {
 public actor CompositionBuilder {
     private struct Source {
         var fingerprint: String
+        /// The file as it was when it was opened.
+        var stamp: String?
         var asset: AVURLAsset
         var video: AVAssetTrack?
         var audio: AVAssetTrack?
+        /// Of its sound, two at most.
+        var channels: Int
         var rotation: Int
         var space: FrameSpace?
         var segments: [AVAssetTrackSegment] = []
@@ -131,8 +137,8 @@ public actor CompositionBuilder {
     private var sliceTracks: [String: (asset: AVURLAsset, track: AVAssetTrack, segments: [AVAssetTrackSegment])] = [:]
     /// The ones the build going on asked for; the others are let go.
     private var slicesUsed: Set<String> = []
-    /// Sound of clips at another speed, by path, opened once.
-    private var soundTracks: [String: (asset: AVURLAsset, track: AVAssetTrack)] = [:]
+    /// Sound of clips at another speed, by path, opened once. A file made again is another file.
+    private var soundTracks: [String: (inode: UInt64, asset: AVURLAsset, track: AVAssetTrack)] = [:]
     /// Depth compositions in use and when their outline is lit.
     private var hfDepth: [EntityID: [ClosedRange<Double>]] = [:]
     /// Still pictures in use, decoded once: the frame the compositor draws.
@@ -165,13 +171,14 @@ public actor CompositionBuilder {
         // One after another: a build keeps what it loads in this actor, and
         // an export and a tool may ask at the same time.
         let before = last, sounds = sounds ?? StretchedSounds()
-        let mine = Task {
+        let mine = Task<Unchecked<BuiltComposition>, Error> {
             await before?.value
+            try Task.checkCancellation()
             return Unchecked(try await self.make(p.here(package: package, small: small), package: package, hyperframes: hyperframes, layers: layers, mattes: mattes, sounds: sounds, sound: sound,
                                                  matteSettings: matteSettings, sdrPreview: sdrPreview))
         }
         last = Task { _ = try? await mine.value }
-        return try await mine.value.value
+        return try await withTaskCancellationHandler { try await mine.value.value } onCancel: { mine.cancel() }
     }
 
     private func make(_ p: Project, package: URL?, hyperframes: HyperFramesHost?, layers: LayerHost?, mattes: MatteStore?,
@@ -259,6 +266,7 @@ public actor CompositionBuilder {
                                      audioMix: audioMix, duration: duration, frameRate: fps, hdr: hdr, sdrPreview: sdrPreview,
                                      buildSeconds: Date().timeIntervalSince(t0), live: table, late: late)
         built.sounds = lease
+        built.soundProblem = SoundProblem(p, places, lease)
         built.inOrderOnly = visual.flatMap(\.inOrderOnly).sorted { $0.start < $1.start }
         for v in visual { if let m = v.matte { built.matteTracks[v.track.id] = m } }
         let unreachable = visual.flatMap(\.unreachable)
@@ -273,13 +281,17 @@ public actor CompositionBuilder {
                                        sounds: sounds, sound: sound, matteSettings: matteSettings, sdrPreview: sdrPreview)
             built.preroll = .init(shift: shift, stretches: unreachable, built: other)
         }
+        // Some of what it reads is left out when it cannot be opened, also because nobody waits any more.
+        try Task.checkCancellation()
         return built
     }
 
     // MARK: private
 
     private func load(_ a: MediaAsset) async throws {
-        if let s = sources[a.id], s.fingerprint == a.fingerprint, s.asset.url.path == a.path { return }
+        // A file replaced at the same path is another file, whatever the project remembers.
+        let stamp = FileStamp(a.path)?.text
+        if let s = sources[a.id], s.fingerprint == a.fingerprint, s.asset.url.path == a.path, stamp == nil || s.stamp == stamp { return }
         guard FileManager.default.fileExists(atPath: a.path), !Disks.isLeaving(a.path) else { throw BuildError.missingFile(a.id, a.path) }
         let asset = AVURLAsset(url: URL(fileURLWithPath: a.path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         do {
@@ -293,8 +305,10 @@ public actor CompositionBuilder {
                 rotation = Int((atan2(t.b, t.a) * 180 / .pi).rounded())
             }
             let segments = try await v?.load(.segments) ?? []
-            sources[a.id] = Source(fingerprint: a.fingerprint, asset: asset, video: v, audio: au, rotation: rotation, space: space, segments: segments)
+            let sound = try await au?.load(.formatDescriptions).compactMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame } ?? []
+            sources[a.id] = Source(fingerprint: a.fingerprint, stamp: stamp, asset: asset, video: v, audio: au, channels: Int(min(2, max(1, sound.max() ?? 1))), rotation: rotation, space: space, segments: segments)
         } catch {
+            try Task.checkCancellation()
             throw BuildError.unreadable(a.id, error.localizedDescription)
         }
     }
@@ -386,7 +400,7 @@ public actor CompositionBuilder {
 
     /// The earlier source time to decode a clip from, if it needs one.
     private func decodeStart(_ c: Clip, _ src: Source) -> (start: Time, keyframe: Time)? {
-        let key = "\(src.fingerprint)@\(c.sourceStart.ticks)"
+        let key = "\(src.fingerprint)|\(src.stamp ?? "")@\(c.sourceStart.ticks)"
         if let known = decodeStarts[key] { return known }
         let t = src.video.flatMap { DecodeStart.leadIn($0, segments: src.segments, at: cm(c.sourceStart)) }.map { (time($0.start), time($0.keyframe)) }
         if decodeStarts.count > 20_000 { decodeStarts.removeAll() }
@@ -419,34 +433,61 @@ public actor CompositionBuilder {
     private func loadSounds(_ p: Project, from store: StretchedSounds, need: StretchedSounds.Need) async throws -> ([EntityID: SpeedRun.Place], StretchedSounds.Lease) {
         var places: [EntityID: SpeedRun.Place] = [:], runs: [SpeedRun] = []
         for t in p.tracks where p.hears(t) {
-            let of = SpeedRun.places(t.clips) { id in sources[id].flatMap { s in s.audio == nil ? nil : (s.asset.url.path, s.fingerprint) } }
+            let of = SpeedRun.places(t.clips) { id in
+                guard let s = sources[id], s.audio != nil, let stamp = s.stamp else { return nil }
+                return (s.asset.url.path, stamp, s.channels)
+            }
             places.merge(of) { a, _ in a }
             runs += t.clips.compactMap { of[$0.id]?.run }
         }
-        let lease = try await store.files(runs, project: p.id, need: need)
-        let paths = Set(lease.files.values.map(\.path))
-        soundTracks = soundTracks.filter { paths.contains($0.key) && FileManager.default.fileExists(atPath: $0.key) }
-        let new = lease.files.values.filter { soundTracks[$0.path] == nil }
-        let opened = try await withThrowingTaskGroup(of: Unchecked<(AVURLAsset, AVAssetTrack)>?.self) { group in
-            for url in new {
+        var lease = try await store.files(runs, project: p.id, need: need)
+        var spoiled = try await openSounds(lease)
+        if !spoiled.isEmpty {
+            // Of the right length and still no sound file: made again, once.
+            await store.discard(spoiled, project: p.id)
+            lease = try await store.files(runs, project: p.id, need: need)
+            spoiled = try await openSounds(lease)
+            if let run = spoiled.first, need == .exact { throw StretchedSounds.unopenable(run).error }
+        }
+        return (places, lease)
+    }
+
+    /// Opens the files of a lease that are not open yet, and gives back those that cannot be.
+    private func openSounds(_ lease: StretchedSounds.Lease) async throws -> [SpeedRun] {
+        var kept: [String: (inode: UInt64, asset: AVURLAsset, track: AVAssetTrack)] = [:], new: [(run: SpeedRun, url: URL, inode: UInt64)] = []
+        for (run, url) in lease.files {
+            let inode = FileStamp(url.path)?.inode ?? 0
+            if let t = soundTracks[url.path], t.inode == inode { kept[url.path] = t } else { new.append((run, url, inode)) }
+        }
+        typealias Opened = (run: SpeedRun, inode: UInt64, asset: AVURLAsset, track: AVAssetTrack?)
+        let opened = await withTaskGroup(of: Unchecked<Opened>.self, returning: [Opened].self) { group in
+            for n in new {
                 group.addTask {
-                    let a = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-                    return try await a.loadTracks(withMediaType: .audio).first.map { Unchecked((a, $0)) }
+                    let asset = AVURLAsset(url: n.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+                    let track = try? await asset.loadTracks(withMediaType: .audio).first
+                    return Unchecked((n.run, n.inode, asset, track))
                 }
             }
-            return try await group.reduce(into: [Unchecked<(AVURLAsset, AVAssetTrack)>]()) { if let o = $1 { $0.append(o) } }
+            var all: [Opened] = []
+            for await o in group { all.append(o.value) }
+            return all
         }
-        for o in opened { soundTracks[o.value.0.url.path] = (o.value.0, o.value.1) }
-        return (places, lease)
+        try Task.checkCancellation()
+        var spoiled: [SpeedRun] = []
+        for o in opened {
+            if let track = o.track { kept[o.asset.url.path] = (o.inode, o.asset, track) } else { spoiled.append(o.run) }
+        }
+        soundTracks = kept
+        return spoiled
     }
 
     /// Lays the sound of a track's clips, never scaled: a clip at another
     /// speed plays its own file, made at that speed, and is silent while there
-    /// is none. Those files get a composition track of their own, because a
-    /// gain above 0 dB (a tap) on a track of two kinds of sound stops the
-    /// player and the reader for good (measured). A track of gaps alone cannot
-    /// be read, so when nothing is heard the files as they are hold it, and
-    /// it is turned down to nothing.
+    /// is none. Those files get composition tracks of their own, one for each
+    /// number of channels, because a gain above 0 dB (a tap) on a track of two
+    /// kinds of sound stops the player and the reader for good (measured). A
+    /// track of gaps alone cannot be read, so when nothing is heard the files
+    /// as they are hold it, and it is turned down to nothing.
     private func insertSound(_ clips: [Clip], in comp: AVMutableComposition, _ places: [EntityID: SpeedRun.Place],
                              _ lease: StretchedSounds.Lease) throws -> [(track: AVMutableCompositionTrack, heard: Bool)] {
         func lay(_ piece: (Clip) -> (of: AVAssetTrack, from: Time, length: Time)?) throws -> AVMutableCompositionTrack? {
@@ -465,11 +506,12 @@ public actor CompositionBuilder {
             guard c.sourceDuration == c.duration, let src = sources[c.asset]?.audio else { return nil }
             return (src, c.sourceStart, c.duration)
         }
-        let made = try lay { c in
-            guard let place = places[c.id], let url = lease.files[place.run], let file = soundTracks[url.path] else { return nil }
+        let made = try [1, 2].map { (channels: Int) -> AVMutableCompositionTrack? in try lay { c in
+            guard let place = places[c.id], place.run.channels == channels, let url = lease.files[place.run], let file = soundTracks[url.path] else { return nil }
             return (file.track, place.offset, c.duration)
-        }
-        if asIs != nil || made != nil { return [asIs, made].compactMap { $0.map { ($0, true) } } }
+        } }
+        let heard = ([asIs] + made).compactMap { $0 }
+        if !heard.isEmpty { return heard.map { ($0, true) } }
         let held = try lay { c in sources[c.asset]?.audio.map { ($0, c.sourceStart, Time.min(c.sourceDuration, c.duration)) } }
         return held.map { [($0, false)] } ?? []
     }

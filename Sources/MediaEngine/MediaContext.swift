@@ -60,10 +60,13 @@ public actor MediaContext {
         let mode = preview.effective(in: project.settings.dynamicRange)
         let renders = await layers.renders, changes = await sounds.changes
         // Which files are read: a card may have been pulled out, a preview made.
-        let files = project.here(package: session.url, small: mode.small).media.map(\.path)
+        // And whether they are still the same: one may have been replaced where it was.
+        let files = project.here(package: session.url, small: mode.small).media.map { a in
+            a.isHyperFrames || a.layer != nil ? a.path : a.path + "|" + (FileStamp(a.path)?.text ?? "")
+        }
         if let c = cached[mode], c.session == session.instanceID, c.renders == renders, c.files == files,
-           // Files of the cache can go at any time, and sound that could not be made is tried again later.
-           c.built.sounds.isWhole, c.built.sounds.retry > Date(), !c.built.sounds.pending || sound != .exact && c.sounds == changes {
+           // Files of the cache can go at any time.
+           c.built.sounds.isWhole, !c.built.sounds.pending || sound != .exact && c.sounds == changes {
             if c.revision == revision { return c.built }
             // Only colors or covers changed: same composition, new
             // values in its table. The picture changes without a rebuild or a flash.

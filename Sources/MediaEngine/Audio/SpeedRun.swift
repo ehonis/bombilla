@@ -9,7 +9,11 @@ import Foundation
 /// run, so a cut changes no sound and makes no file.
 struct SpeedRun: Hashable, Sendable {
     var path: String
-    var fingerprint: String
+    /// The file as it is there now: a project may remember an older one.
+    var stamp: String
+    /// As many as AVFoundation would give, up to two: made stereo, one
+    /// channel would measure 3 LU louder than the same clip at its own speed.
+    var channels: Int
     var sourceStart: Time
     var sourceDuration: Time
     var duration: Time
@@ -18,13 +22,26 @@ struct SpeedRun: Hashable, Sendable {
     /// of macOS, so its version counts as well.
     static let version: String = {
         let v = ProcessInfo.processInfo.operatingSystemVersion
-        return "stretch-1|\(v.majorVersion).\(v.minorVersion)"
+        return "stretch-2|\(v.majorVersion).\(v.minorVersion)"
     }()
 
     var speed: Double { Double(sourceDuration.ticks) / Double(duration.ticks) }
     var key: String {
-        let all = "\(Self.version)|\(path)|\(fingerprint)|\(sourceStart.ticks)|\(sourceDuration.ticks)|\(duration.ticks)"
+        let all = "\(Self.version)|\(path)|\(stamp)|\(channels)|\(sourceStart.ticks)|\(sourceDuration.ticks)|\(duration.ticks)"
         return SHA256.hash(data: Data(all.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// How many samples its file has: its length, and a little more at the
+    /// end that no clip reaches.
+    var frames: Int { Int((duration.seconds * PitchStretcher.rate).rounded(.up)) + 4_800 }
+    /// Without the file's header.
+    var bytes: Int { frames * 4 * channels }
+
+    /// Whether a file is this run's, whole: a shorter one would end the sound
+    /// early without a word. A header takes 4 KB.
+    func isHeld(by url: URL) -> Bool {
+        guard let s = FileStamp(url.path) else { return false }
+        return Int(s.size) >= bytes && Int(s.size) < bytes + 65_536
     }
 
     /// Where in its run a clip's sound starts.
@@ -32,7 +49,7 @@ struct SpeedRun: Hashable, Sendable {
 
     /// The runs of a track's clips, by clip. Muted clips have none, and
     /// neither has a speed the stretcher cannot do (a held frame, say).
-    static func places(_ clips: [Clip], file: (EntityID) -> (path: String, fingerprint: String)?) -> [EntityID: Place] {
+    static func places(_ clips: [Clip], file: (EntityID) -> (path: String, stamp: String, channels: Int)?) -> [EntityID: Place] {
         var out: [EntityID: Place] = [:], run: SpeedRun?, members: [(id: EntityID, offset: Time)] = [], last: Clip?
         func close() {
             if let run { for m in members { out[m.id] = Place(run: run, offset: m.offset) } }
@@ -53,7 +70,7 @@ struct SpeedRun: Hashable, Sendable {
                 }
             }
             close()
-            run = SpeedRun(path: f.path, fingerprint: f.fingerprint, sourceStart: c.sourceStart, sourceDuration: c.sourceDuration, duration: c.duration)
+            run = SpeedRun(path: f.path, stamp: f.stamp, channels: f.channels, sourceStart: c.sourceStart, sourceDuration: c.sourceDuration, duration: c.duration)
             (members, last) = ([(c.id, .zero)], c)
         }
         close()
@@ -62,18 +79,16 @@ struct SpeedRun: Hashable, Sendable {
 
     // MARK: making its file
 
-    /// Writes the run's sound: 48 kHz float stereo whatever the source is, as
-    /// these files share a composition track, and a little more at the end
-    /// that no clip reaches.
+    /// Writes the run's sound as 48 kHz float. Before and after the run the
+    /// stretcher is given silence: sound that was cut away must not be heard
+    /// at the edges, which it would be, as the unit looks some 20 ms around.
     func write(to url: URL) async throws {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw EditorError(.io, "\(path) has no sound") }
-        let lead = PitchStretcher.lead, rate = PitchStretcher.rate
-        // Real sound before and after, so the run starts and ends as if it were longer.
-        let from = Time(ticks: sourceStart.ticks - Int64((Double(lead) * speed / rate * Double(Time.ticksPerSecond)).rounded()))
-        let to = sourceEnd + Time(seconds: 0.4 * max(1, speed))
+        let rate = PitchStretcher.rate
+        let from = Time(ticks: sourceStart.ticks - Int64((Double(PitchStretcher.lead) * speed / rate * Double(Time.ticksPerSecond)).rounded()))
         let has = try await track.load(.timeRange)
-        let a = Time.max(.zero, Time.max(from, time(has.start))), b = Time.min(to, time(has.end))
+        let a = Time.max(sourceStart, time(has.start)), b = Time.min(sourceEnd, time(has.end))
         var source: ClipSound?
         if b > a {
             let plain = AVMutableComposition()
@@ -88,12 +103,15 @@ struct SpeedRun: Hashable, Sendable {
 
     private func stretch(_ source: ClipSound?, to url: URL) throws {
         defer { source?.close() }
-        let format = AVAudioFormat(standardFormatWithSampleRate: PitchStretcher.rate, channels: 2)!
+        let format = AVAudioFormat(standardFormatWithSampleRate: PitchStretcher.rate, channels: AVAudioChannelCount(channels))!
         let stretcher = try PitchStretcher(speed: speed, format: format) { into, frames in try source?.next(into, frames) }
-        let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        func saved<T>(_ work: () throws -> T) throws -> T {
+            do { return try work() } catch { throw SoundFailure.saving(error, in: url.deletingLastPathComponent(), needs: bytes) }
+        }
+        let file = try saved { try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false) }
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384)!
         var skip = PitchStretcher.lead
-        var left = Int((duration.seconds * PitchStretcher.rate).rounded(.up)) + 4_800
+        var left = frames
         while left > 0 {
             try Task.checkCancellation()
             try stretcher.fill(buffer)
@@ -102,7 +120,7 @@ struct SpeedRun: Hashable, Sendable {
             guard keep > 0 else { continue }
             if drop > 0 { for c in 0..<Int(format.channelCount) { memmove(buffer.floatChannelData![c], buffer.floatChannelData![c] + drop, keep * 4) } }
             buffer.frameLength = AVAudioFrameCount(keep)
-            try file.write(from: buffer)
+            try saved { try file.write(from: buffer) }
             left -= keep
         }
     }
