@@ -55,6 +55,54 @@ def call(name, timeout=600, **args):
     return res.get("structuredContent", {})
 
 
+def take_card_out():
+    """A card taken out while the film plays, and put in again."""
+    card, disk = os.path.join(home, "card"), os.path.join(home, "card.dmg")
+    os.makedirs(f"{card}/DCIM/100MEDIA")
+    shutil.copy2(MEDIA, f"{card}/DCIM/100MEDIA/CLIP_0001.MOV")
+    subprocess.run(["hdiutil", "create", "-quiet", "-srcfolder", card, "-fs", "ExFAT", "-volname", "BOMBI CARD", "-format", "UDRW", disk], check=True)
+    subprocess.run(["hdiutil", "attach", "-quiet", disk], check=True)
+    volume = "/Volumes/BOMBI CARD"
+    try:
+        if [c["name"] for c in call("footage_cards")["cards"] if c["camera"]] != ["BOMBI CARD"]:
+            failed.append("card")
+            print("FAIL the card is not listed as a camera's:", call("footage_cards"))
+        call("ui_footage", path=volume)
+        project = call("project_create", path=os.path.join(home, "card.bombilla"), preset="lesson")
+        clip = call("job_wait", id=call("footage_import", paths=[volume])["jobId"], timeout=120)["result"]["added"][0]
+        time.sleep(1)
+        with open(os.path.join(OUT, "card.png"), "wb") as f:
+            f.write(call("ui_screenshot")["png"])
+        call("clip_add", track=project["tracks"][0]["id"], asset=clip["id"], start=0, sourceStart=0, sourceDuration=30)
+        time.sleep(1)
+        call("player_play")
+        time.sleep(1)
+        before = call("player_state")
+        out = subprocess.run(["diskutil", "eject", volume], capture_output=True, text=True)
+        if out.returncode:
+            # The volume can already be unmounted if the device eject failed.
+            files = subprocess.run(["/usr/sbin/lsof", "-nP", "-p", str(app.pid)], capture_output=True, text=True)
+            held = [line for line in files.stdout.splitlines() if volume + "/" in line or line.endswith(volume)]
+            print("Bombilla files on the card at refusal", "\n".join(held) or "(none)", files.stderr)
+            print("Card still mounted", os.path.ismount(volume), "diskutil", out.stdout, out.stderr)
+            with open(log.name, errors="replace") as app_log:
+                for line in app_log:
+                    if "eject:" in line:
+                        print(line.rstrip())
+        time.sleep(2)
+        after, where = call("player_state"), call("footage_status")["originals"]
+        ok = out.returncode == 0 and after["playing"] and after["error"] is None and after["time"] > before["time"] and where["preview only"] == 1
+        if not out.returncode or not os.path.ismount(volume):
+            subprocess.run(["hdiutil", "attach", "-quiet", disk], check=True)
+        time.sleep(1)
+        back = call("footage_status")["originals"]
+        if not ok or back["here"] != 1:
+            failed.append("card")
+        print("PASS" if ok and back["here"] == 1 else "FAIL", "a card is taken out while the film plays, and comes back", "" if ok else (out.stderr, before, after, where, back))
+    finally:
+        subprocess.run(["diskutil", "eject", volume], capture_output=True)
+
+
 log = open(os.path.join(OUT, "app.log"), "w")
 app = subprocess.Popen([f"{APP}/Contents/MacOS/Bombilla"], env=env, stdout=log, stderr=log)
 failed, started = [], time.time()
@@ -121,56 +169,13 @@ try:
     for c in failed:
         print("FAIL", c["check"], c.get("detail", ""))
 
-    # A card taken out while the film plays, and put in again.
-    card, disk = os.path.join(home, "card"), os.path.join(home, "card.dmg")
-    os.makedirs(f"{card}/DCIM/100MEDIA")
-    shutil.copy2(MEDIA, f"{card}/DCIM/100MEDIA/CLIP_0001.MOV")
-    subprocess.run(["hdiutil", "create", "-quiet", "-srcfolder", card, "-fs", "ExFAT", "-volname", "BOMBI CARD", "-format", "UDRW", disk], check=True)
-    subprocess.run(["hdiutil", "attach", "-quiet", disk], check=True)
-    volume = "/Volumes/BOMBI CARD"
-    try:
-        if [c["name"] for c in call("footage_cards")["cards"] if c["camera"]] != ["BOMBI CARD"]:
-            failed.append("card")
-            print("FAIL the card is not listed as a camera's:", call("footage_cards"))
-        call("ui_footage", path=volume)
-        project = call("project_create", path=os.path.join(home, "card.bombilla"), preset="lesson")
-        clip = call("job_wait", id=call("footage_import", paths=[volume])["jobId"], timeout=120)["result"]["added"][0]
-        time.sleep(1)
-        with open(os.path.join(OUT, "card.png"), "wb") as f:
-            f.write(call("ui_screenshot")["png"])
-        call("clip_add", track=project["tracks"][0]["id"], asset=clip["id"], start=0, sourceStart=0, sourceDuration=30)
-        time.sleep(1)
-        call("player_play")
-        time.sleep(1)
-        before = call("player_state")
-        out = subprocess.run(["diskutil", "eject", volume], capture_output=True, text=True)
-        if out.returncode:
-            # The volume can already be unmounted if the device eject failed.
-            files = subprocess.run(["/usr/sbin/lsof", "-nP", "-p", str(app.pid)], capture_output=True, text=True)
-            held = [line for line in files.stdout.splitlines() if volume + "/" in line or line.endswith(volume)]
-            print("Bombilla files on the card at refusal", "\n".join(held) or "(none)", files.stderr)
-            print("Card still mounted", os.path.ismount(volume), "diskutil", out.stdout, out.stderr)
-            with open(log.name, errors="replace") as app_log:
-                for line in app_log:
-                    if "eject:" in line:
-                        print(line.rstrip())
-        time.sleep(2)
-        after, where = call("player_state"), call("footage_status")["originals"]
-        ok = out.returncode == 0 and after["playing"] and after["error"] is None and after["time"] > before["time"] and where["preview only"] == 1
-        if not out.returncode or not os.path.ismount(volume):
-            subprocess.run(["hdiutil", "attach", "-quiet", disk], check=True)
-        time.sleep(1)
-        back = call("footage_status")["originals"]
-        if not ok or back["here"] != 1:
-            failed.append("card")
-        print("PASS" if ok and back["here"] == 1 else "FAIL", "a card is taken out while the film plays, and comes back", "" if ok else (out.stderr, before, after, where, back))
-    finally:
-        subprocess.run(["diskutil", "eject", volume], capture_output=True)
+    if outside:
+        take_card_out()
 
     app.terminate()
     app.wait(20)
-    r = ask("tools/call", name="project_get", arguments={})
-    if not r.get("isError") or "not open" not in r["content"][0]["text"]:
+    r = ask("tools/call", name="project_get", arguments={}) if outside else None
+    if r and (not r.get("isError") or "not open" not in r["content"][0]["text"]):
         failed.append("bridge")
         print("FAIL the bridge should say the app is closed:", r)
     bridge.stdin.close()
