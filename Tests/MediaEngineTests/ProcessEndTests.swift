@@ -58,15 +58,16 @@ struct ProcessEndTests {
     /// The same wait, for a Mac that cannot be reached and for an ssh that does not stop.
     @Test func timedAnotherMacThatDoesNotAnswerIsNotWaitedFor() async throws {
         let ssh = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-ssh-\(UUID().uuidString)")
-        defer { unsetenv("BOMBILLA_SSH"); try? FileManager.default.removeItem(at: ssh) }
+        defer { try? FileManager.default.removeItem(at: ssh) }
         func put(_ script: String) throws {
             try ("#!/bin/sh\n" + script).write(to: ssh, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
         }
-        setenv("BOMBILLA_SSH", ssh.path, 1)
         var settings = UserSettings.defaults()
         settings.macs["studio"] = UserSettings.OtherMac(ssh: "nobody", tool: "/bombilla")
-        let link = try MacLink("studio", settings: settings)
+        var other = try MacLink("studio", settings: settings)
+        other.ssh = ssh.path
+        let link = other
 
         try put("read line; exit 255\n")
         let wrong = await Self.lanes(6, of: 50) { _ in
@@ -85,8 +86,8 @@ struct ProcessEndTests {
 
     // MARK: helpers
 
-    /// It and its child ignore the request to stop. Says who they are, also in the file SAID.
-    static let deaf = ["/bin/sh", "-c", "trap '' TERM; sleep 30 & echo $$ $! | tee \"${SAID:-/dev/null}\"; while :; do sleep 1; done"]
+    /// It and its child ignore the request to stop, for at most a minute. Says who they are, also in the file SAID.
+    static let deaf = ["/bin/sh", "-c", "trap '' TERM; sleep 30 & echo $$ $! | tee \"${SAID:-/dev/null}\"; for i in $(seq 60); do sleep 1; done"]
 
     static func ids(_ s: String) -> [Int32] { s.split(whereSeparator: \.isWhitespace).compactMap { Int32($0) } }
     static func ids(_ f: URL) -> [Int32] { ids((try? String(contentsOf: f, encoding: .utf8)) ?? "") }
