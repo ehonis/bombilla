@@ -120,11 +120,13 @@ public struct MacLink: Sendable {
             try? into.fileHandleForWriting.close()
             try Task.checkCancellation()
             guard let result else {
-                p.waitUntilExit()
-                throw EditorError(.io, Self.explain(name, mac, status: p.terminationStatus, said: said.text))
+                // It has closed its output, so nothing more can come.
+                let status = await p.finish(within: 5)
+                try Task.checkCancellation()
+                throw EditorError(.io, Self.explain(name, mac, status: status, said: said.text))
             }
             do { return try result.decode(T.self) } catch { throw EditorError(.io, "\(name) runs another version of Bombilla; install the same on both") }
-        } onCancel: { running.value.terminate() }
+        } onCancel: { running.value.stop() }
     }
 
     private static func explain(_ name: String, _ mac: UserSettings.OtherMac, status: Int32, said: String) -> String {
@@ -158,12 +160,9 @@ public struct MacLink: Sendable {
         (p.standardInput, p.standardOutput, p.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice, problems)
         let said = Tail(problems.fileHandleForReading)
         do { try p.run() } catch { throw EditorError(.io, "rsync could not be started: \(error.localizedDescription)") }
-        while p.isRunning {
-            if Task.isCancelled { p.terminate() }
-            await withCheckedContinuation { c in DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { c.resume() } }
-        }
+        let status = await p.finish()
         try Task.checkCancellation()
-        guard p.terminationStatus == 0 else { throw EditorError(.io, "\(what) \(name) failed: \(said.text.split(separator: "\n").suffix(3).joined(separator: " "))") }
+        guard status == 0 else { throw EditorError(.io, "\(what) \(name) failed: \(said.text.split(separator: "\n").suffix(3).joined(separator: " "))") }
     }
 
     /// The end of what a program writes, read as it comes so it never waits for us.
