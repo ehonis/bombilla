@@ -11,6 +11,8 @@ public final class EditorRuntime {
     public let editor: Editor
     public let media: MediaContext
     public let player: PlayerController
+    /// The tools a key may run (`Keymap.tool`), without those of the app window.
+    public let keyTools: Set<String>
     public let keymap: KeymapStore
     public let jobs = JobCenter()
     public let voice = VoiceRecorder()
@@ -38,6 +40,7 @@ public final class EditorRuntime {
         Task { await m.mattes.setOnChange { await m.invalidate(); await MainActor.run { Task { await pl.value.rebuild() } } } }
         Task { await m.layers.setOnChange { await m.invalidate(); await MainActor.run { Task { await pl.value.rebuild() } } } }
         Task { await m.followLayers { await MainActor.run { pl.value.currentTime } } }
+        keyTools = names
         let withKeys = base + keymap.tools(validTools: { names })
         tools = withKeys + AgentTools.make(tools: withKeys)
     }

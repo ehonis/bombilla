@@ -537,19 +537,21 @@ final class CardView: NSView {
                 added.filter { Previews.made($0, package: package) == nil }.count
             }) ?? 0 : 0
             guard mainWindow.openSession === session else { return }
-            var report = "\(ids.count) of \(requested.count) added."
+            var report = "\(ids.count) of \(requested.count) added.", whole: String?
             switch result {
             case .success(let r):
                 for key in ["failed", "withoutPreview"] {
                     if let reason = r[key]?.objectValue?.values.compactMap(\.stringValue).sorted().first { report += " " + reason.capitalizedFirst }
                 }
             case .failure(let error):
-                report = (error.message == "stopped" ? "Import stopped." : error.message.capitalizedFirst) + " " + report
+                let line = mainWindow.plain("footage.import", error.message, code: error.code, .object(args))
+                report = (error.message == "stopped" ? "Import stopped." : line.text + (line.text.hasSuffix("…") ? "" : ".")) + " " + report
+                if line.hidden { whole = error.message }
             }
             if bare > 0 { report += " \(bare) without previews. Connect the originals and choose Manage › Make previews." }
             if ids.count < requested.count { report += " Check the source and retry the remaining files." }
             outcome.stringValue = report
-            outcome.toolTip = report
+            outcome.toolTip = [report, whole].compactMap(\.self).joined(separator: "\n\n")
             mainWindow.mediaPanel.lookAgain()
             // With a file left behind the person stays here, where the report says which.
             await mainWindow.footagePlace.link.attach(imported: added, to: shot, in: session, done: added.count == requested.count)

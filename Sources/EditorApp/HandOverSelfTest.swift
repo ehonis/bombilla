@@ -193,28 +193,39 @@ extension MainWindowController {
     /// S16: Escape closes a sheet from every place the keyboard can be in it.
     func testEscape(_ check: (String, Bool, String) -> Void) async throws {
         guard let app = NSApp.delegate as? AppDelegate else { return }
-        for i in 0..<3 {
-            _ = await front(window)
+        // macOS closes a popover when another app comes to the front. Then, and only then, it is opened again.
+        var left = 0
+        let watch = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { left += 1 } }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        func open(_ i: Int) async -> (ok: Bool, left: Bool, field: String, said: String) {
+            left = 0
+            let came = await front(window)
             app.projectSettings(nil)
-            guard await until(2, { self.projectPopup.isShown }),
-                  let popup = projectPopup.window,
-                  let panel = popup.contentView?.allSubviews.compactMap({ $0 as? ProjectPanel }).first else {
-                check("Project Settings opens from the project name", false, "")
-                projectPopup.close()
-                break
-            }
-            let field = [panel.name, panel.across, panel.down][i]
+            defer { projectPopup.close() }
+            guard await until(2, { self.projectPopup.isShown }), let popup = projectPopup.window,
+                  let panel = popup.contentView?.allSubviews.compactMap({ $0 as? ProjectPanel }).first else { return (false, left > 0, "its first field", "did not open") }
+            let field = [panel.name, panel.across, panel.down][i], name = field.accessibilityLabel() ?? "field"
             let ready = await until { popup.isVisible && !popup.ignoresMouseEvents && field.window === popup }
+            // The cursor is in the name at once: nobody types into nothing.
+            let first = await until { panel.name.currentEditor() != nil }
             let hit = ready && Hands.clickInPopover(field)
             let typing = await until { field.currentEditor() != nil }
-            let key = NSApp.keyWindow === popup
+            let active = NSApp.isActive, shown = projectPopup.isShown
             await Hands.press("escape")
             let closed = await until { !self.projectPopup.isShown }
-            check("Escape closes Project Settings from \(field.accessibilityLabel() ?? "field")", hit && typing && closed,
-                  "ready \(ready), hit \(hit), typing \(typing), key window \(key), closed \(closed)")
-            projectPopup.close()
-            _ = await until { !self.projectPopup.isShown }
-            await pause(0.25)
+            return (first && hit && typing && shown && closed, left > 0, name, "came \(came), active \(active), ready \(ready), cursor in the name \(first), hit \(hit), typing \(typing), shown \(shown), closed \(closed)")
+        }
+        for i in 0..<3 {
+            var tries: [String] = [], ok = false, name = "", again = false
+            repeat {
+                let r = await open(i)
+                // Only what came to the front during the attempt excuses it, not what came after.
+                (ok, again, name) = (r.ok, r.left, r.field)
+                tries.append(r.said)
+                _ = await until { !self.projectPopup.isShown }
+                await pause(0.25)
+            } while !ok && again && tries.count < 4
+            check("Escape closes Project Settings from \(name)", ok, tries.joined(separator: "; another app came to the front: "))
         }
         let sheets: [(String, () -> Void)] = [
             ("Save Export Preset", { app.saveExportPreset(nil) }), ("Other Macs", { app.otherMacs(nil) }),
@@ -285,23 +296,21 @@ extension MainWindowController {
         let rect = table.frameOfCell(atColumn: 0, row: 0)
         _ = await front(w)
         await Hands.click(table, at: NSPoint(x: rect.midX, y: rect.midY))
-        let key = (table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTextField)?.stringValue
+        let key = table.view(atColumn: 0, row: 0, makeIfNecessary: true)?.firstSubview(of: Keycap.self)?.label.stringValue
         check("⌘B is visible and clickable in Settings › Keys", table.visibleRect.intersects(rect) && key == "⌘B"
               && settings.pickedBinding?.key == "cmd+b" && change.isEnabled, "\(rect) in \(table.visibleRect)")
         change.performClick(nil)
-        // A sheet has the keyboard a moment before it is in its place on the screen, and a click then lands beside it (seen in CI).
-        let asked = await until {
-            guard let sheet = w?.attachedSheet else { return false }
-            return sheet.isKeyWindow && sheet.firstResponder is NSTextView && NSWindow.place(of: sheet.windowNumber) == sheet.frame
-        }
-        (w?.attachedSheet?.firstResponder as? NSTextView)?.insertText("cmd+q", replacementRange: NSRange(location: NSNotFound, length: 0))
-        if let ok = w?.attachedSheet?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "OK" }) { await Hands.click(ok) }
+        let asked = await until { settings.recorder.isListening && w?.isKeyWindow == true }
+        await Hands.press("cmd+q")
         let refused = await shortcutAlert(w, containing: "Quit Bombilla")
+        // As it was when the wait ended: this failed in CI now and then, and nobody knows why.
+        let words = w?.attachedSheet?.contentView?.allSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.filter { !$0.isEmpty }.joined(separator: " / ")
+        let then = "listening \(settings.recorder.isListening), sheet \(words ?? "none"), active \(NSApp.isActive), Settings key \(w?.isKeyWindow == true), sheet key \(w?.attachedSheet?.isKeyWindow == true), key window \(NSApp.keyWindow?.title ?? "none")"
         if let sheet = w?.attachedSheet { w?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
         let closed = await until { w?.attachedSheet == nil }
         try? await Task.sleep(for: .milliseconds(300))
         let keys = try await call("keymap.get", [:])["bindings"]?.arrayValue?.compactMap { $0["key"]?.stringValue } ?? []
-        check("choosing ⌘Q for a command in Settings is refused and leaves its key", asked && refused && closed && keys.contains("cmd+b") && !keys.contains("cmd+q"), "asked \(asked), refused \(refused), answered \(closed), ⌘B kept \(keys.contains("cmd+b"))")
+        check("choosing ⌘Q for a command in Settings is refused and leaves its key", asked && refused && closed && keys.contains("cmd+b") && !keys.contains("cmd+q"), "asked \(asked), refused \(refused), answered \(closed), ⌘B kept \(keys.contains("cmd+b"))" + (refused ? "" : "; " + then))
         settings.keyFilter.stringValue = ""
         settings.filterKeys()
         w?.close()

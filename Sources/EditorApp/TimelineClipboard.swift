@@ -140,8 +140,7 @@ extension MainWindowController {
         start { [self, given] in
             // What it says when nothing happens is for a person, without the tool's name.
             do { _ = try await uiTools.first { $0.name == own }?.call(runtime.editor, arguments: given) } catch {
-                show(EditorError.words(of: error))
-                NSSound.beep()
+                sayFailure(own, error, given)
             }
         }
         return true

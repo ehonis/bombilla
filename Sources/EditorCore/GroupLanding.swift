@@ -124,7 +124,7 @@ extension MoveClip {
         // The hole they leave on Main is the nearest place again. Without a word the agent would take it for done.
         let same = ripple != true && !block.isEmpty && goal == own && held.allSatisfy { key in (try? p.locate(clip: key)).map { p.tracks[$0.track].clips[$0.clip].start == positions[key]! + by } == true }
         if same, start != p.tracks[own].clips[index].start {
-            throw EditorError.invalid("nothing would move: the nearest place where they fit together is where they are. Pass ripple: true to let the main track close up behind them, or another start", parameter: "start")
+            throw EditorError.invalid("nothing would move: the nearest place where they fit together is where they are. Pass ripple true to let the main track close up behind them, or another start", parameter: "start")
         }
         start = positions[id]! + by
         starts = along.map { positions[$0]! + by }

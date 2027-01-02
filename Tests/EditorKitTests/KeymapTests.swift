@@ -45,4 +45,33 @@ import Testing
         #expect(throws: EditorError.self) { try map.displaced(by: q, at: "command+c") }
         #expect(throws: EditorError.self) { try map.displaced(by: q, at: "cmd+q") }
     }
+
+    @Test func aMovedKeyStaysInItsPlaceAndAnotherActionOnTheOldOneStays() throws {
+        let store = KeymapStore(settings: try UserSettingsStore(directory: tempDir()))
+        var map = store.current
+        let q = try #require(map.binding(key: "q")), place = try #require(map.bindings.firstIndex(of: q))
+        map.bindings.append(.init("Q", "ui.snap"))
+        try store.save(map)
+        try store.replace(q, with: "ctrl+j")
+        #expect(store.current.bindings[place] == .init("ctrl+j", q.tool, q.args))
+        #expect(store.current.binding(key: "q")?.tool == "ui.snap")
+    }
+
+    @Test func aNewKeyAsksForItsHolder() throws {
+        let store = KeymapStore(settings: try UserSettingsStore(directory: tempDir()))
+        let new = Keymap.Binding("cmd+b", "clip.freezeFrame", .object(["time": .string("$playhead")]))
+        #expect(throws: EditorError.self) { try store.add(new) }
+        #expect(throws: EditorError.self) { try store.add(.init("cmd+q", "ui.snap")) }
+        let holders = try store.current.holders(of: "command+b", for: new)
+        #expect(holders == [.init("cmd+b", "ui.split")])
+        try store.add(new, displacing: holders)
+        #expect(store.current.binding(key: "cmd+b") == new)
+        #expect(store.current.key(for: "ui.split") == nil)
+    }
+
+    @Test func aFunctionKeyCannotBeAShortcut() {
+        #expect(!Keymap.canBePressed("\u{F708}"))
+        #expect(!Keymap.canBePressed("tab"))
+        #expect(Keymap.canBePressed("shift+left") && Keymap.canBePressed("cmd+=") && Keymap.canBePressed("ctrl+ö"))
+    }
 }

@@ -245,10 +245,19 @@ extension EffectsInspectorView {
     }
 
     /// Back to the middle at full size, and no longer animated.
-    private func resetTransform() {
+    func resetTransform() {
         var a: [String: JSONValue] = ["ids": ids]
         for p in KeyframeProperty.allCases { a[p.rawValue] = .number(Self.first(p)) }
         batch(clips.filter { !$0.keyframes.isEmpty }.map { ("clip.removeKeyframes", ["clip": .string($0.id.raw)]) } + [("clip.setTransform", a)], final: true)
+    }
+
+    /// The same for where the picture stands, its size and its turn. What it shows
+    /// through, and an animation of that, stays.
+    func resetPlace() {
+        var a: [String: JSONValue] = ["ids": ids]
+        for p in KeyframeProperty.place { a[p.rawValue] = .number(Self.first(p)) }
+        let keys = clips.flatMap { c in KeyframeProperty.place.filter { c.keyframes[$0.rawValue] != nil }.map { ("clip.removeKeyframes", ["clip": JSONValue.string(c.id.raw), "property": .string($0.rawValue)]) } }
+        batch(keys + [("clip.setTransform", a)], final: true)
     }
 
     @objc private func toggleKeyframe(_ b: KeyframeButton) {
@@ -277,4 +286,9 @@ extension EffectsInspectorView {
         preferredEasing = choice
         batch(keys.changes(to: choice), final: true)
     }
+}
+
+extension KeyframeProperty {
+    /// Where the picture stands, its size and its turn.
+    static let place: [KeyframeProperty] = [.x, .y, .scale, .rotation]
 }

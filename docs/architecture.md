@@ -1058,7 +1058,7 @@ window, or when the person allowed it.
   a trim or a change of speed goes ahead, the sound stays where it was, and the
   edit says so (`ApplyResult.stayed`). The label says it while the mouse still holds
   it. Where there is little room names are cut, never the reason. An agent's error names
-  the command of the batch, and what a person reads leaves that out (`EditorError.words`).
+  the command of the batch, and what a person reads leaves that out (`PlainWords.swift`).
 - **Each of them is placed once per gesture** (`Gesture`), however many commands
   the gesture is: from where it was before the first one, to where the whole
   leaves the moment under it. Working it out command by command moved a title
@@ -1296,8 +1296,39 @@ window, or when the person allowed it.
   the editor it closes the project and leaves Welcome, as `⇧⌘W` does, and the
   app stays open without a window. While an export, an import, a copy or a post
   is running, closing and quitting ask first (`Leaving.swift`), and work that
-  is stopped takes its temporary files with it. `⇧⌘R` reveals the project in Finder, and `⇧⌘Y`
-  opens History.
+  is stopped takes its temporary files with it. `⇧⌘R` shows the project in Finder, and `⇧⌘Y`
+  opens History. Menu titles are in title case, buttons and headings in sentence
+  case. ⌘F goes to the search field of what is in front, and Escape there clears it
+  and gives the list the keys; a note or the words come back as they were, and a late
+  answer changes nothing. ⌘S sets the number or text being typed and says that the film
+  saves by itself. It never adds anything: a comment or a reply stays in its field, and a
+  number that cannot be read keeps what was typed, and the line says so.
+  Only Return adds a comment or a reply (`CommentDrafts.swift`). One that is left, by a
+  click or because an agent went to another place, waits in its field with an edge in the
+  person's color. It is kept in the window, by film and by card or comment, until it is
+  added, dropped with Escape or its comment is gone. View lists the panels of the place in front, numbered
+  as they stand on screen (⌥⌘1, ⌥⌘2…). The card's items are in the File menu of Plan
+  and Footage only.
+- Recent films are in Open Recent and the Dock menu, where macOS shows them even when
+  the app is closed. Clear Menu empties both and leaves the open film. An app with a
+  `BOMBILLA_HOME` of its own stays out of the Mac's list (`RecentFilms.swift`). A film
+  dropped on Welcome opens.
+- When the window comes back from behind another app the keys go to what had them, else
+  to the list of the place or the timeline (`KeysComeBack.swift`). AppKit would give them
+  to the rail, where the arrows change the place. Only Tab puts them there.
+- What failed is said in plain words (`PlainWords.swift`). Errors are written for agents
+  (rule 4) and read part by part: a part with the name of a tool, a parameter or a setting,
+  as they are registered, or an id is left out, and every other part stays, wherever it
+  stands. Only with nothing left does the person read "Couldn’t change the speed". A
+  message too long for the line keeps its end, where the way out stands. Which one of
+  several commands it was ("command 2 (clip.add): ") is left out first. Many parameters are
+  ordinary words ("to", "mode", "start"), and count in three shapes only: `pass overwrite`,
+  `mode is push` (also `must be`, `is one of`) and `mode "push"`, the last two with a value that
+  parameter takes. Anything else is taken for English. A message for agents that fits none of them
+  is written anew, in `PeopleWordsTest` with the real messages and the line each becomes; the rule
+  gets no fourth shape. Files go by their name where
+  it is sure where the path ends, nothing in quotes is changed, and a word is an id only
+  when it cannot be read as a word. The original waits behind Details whenever the line says less.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and
@@ -1313,13 +1344,14 @@ window, or when the person allowed it.
   screen); times show hours from an hour on. Sound shows as CapCut-style
   bars: across sound clips, along the bottom of picture clips.
 - Every menu item and key runs a tool from the same catalog agents use. Menu
-  items whose live keymap binding uses ⌘, ⌃ or ⌥ carry real AppKit key
-  equivalents (single-key bindings such as Q and M show as right-aligned hints),
-  and Undo, Redo, Cut, Copy, Paste, Delete and Select All route through the
+  items show their live keymap binding in the key column, single keys such as Q and M
+  too. The menu bar (`MenuBar.swift`) only takes keys with ⌘, ⌃, ⌥ or fn, so a single
+  key still goes to what has the keyboard first and is typed in a text field.
+  Undo, Redo, Cut, Copy, Paste, Delete and Select All route through the
   responder chain so ⌘Z undoes typing inside text fields and project edits
-  everywhere else. Timeline edits count only while the editor
-  is in front with no sheet or popover on it and nobody typing. Menus, keys
-  and `runEntry` ask `takesCommands` and the current place's `keyCounts`.
+  everywhere else. Timeline edits count only while the editor is in front with
+  no sheet or popover on it and nobody typing. Menus, keys and `runEntry` ask
+  `takesCommands` and the current place's `keyCounts`.
   In Plan, ⌘N finishes the field being typed and adds one card, even when
   held. ⌥⌘← and ⌥⌘→ move a card outside text fields. Elsewhere ⌘N opens
   New Project. The person's own bindings take precedence. `NSMenuItemValidation`
@@ -1331,10 +1363,26 @@ window, or when the person allowed it.
   supplies its action phrase and the small label beside the agent's playhead.
   Tooltips resolve
   shortcuts from the live keymap through one helper, and keymap changes over
-  MCP refresh menus, tooltips and both shortcut lists immediately. Change Key
-  asks before taking a shortcut from another action. Settings checks both
-  bindings as shown and writes the change under one lock. Restoring
+  MCP refresh menus, tooltips and both shortcut lists immediately. Restoring
   defaults asks first, and applies only to the bindings the person confirmed.
+- A key is changed by pressing it (`KeyRecorder`): "Press a key…" stands in its
+  place, Escape ends that, and while it waits even ⌘Q goes to it. Taking a key
+  from another action asks first. Settings checks both bindings as shown and
+  writes the change under one lock. The row keeps its place, and an action that
+  lost its key stays in the list. Add… is one sheet: a list of what the menus can
+  do, and the same recorder. Tool names and arguments wait under Advanced; without it an
+  action that has no words of its own is a "Custom action", and is not in Add's list.
+  `Keymap.tool` is the one rule for what a key may run, for the sheet, the list and
+  `keymap.set`, in both spellings of a name: the editor's and the window's tools, never one that posts or changes the
+  keys. A key held while it is recorded does nothing more until it is let go (`HeldKey`).
+- Settings draws what the settings say (`UserSettings.kinds`): a switch, a menu, a
+  number with its unit or a text, from the type of each field and the rule beside
+  it in `SettingKind.swift`. `settings.set`, an export preset and the size of a project ask the
+  same rules, so a new setting needs no work in the window. Every value that changes is checked, also
+  inside an object, and an old one that wouldn't pass never blocks another. A refusal stands
+  under its row. The window follows the settings while it is open: what is being typed
+  stays, and Escape shows what is stored by then. Lists, raw
+  values and what the app remembers by itself show with Advanced on.
 - Project questions and open/save panels attach as window-scoped sheets
   (`Sheets.swift`); track, marker and version renames happen in place, comments
   open in a small popover at the playhead, and Save Export Preset / Other Macs
@@ -1441,7 +1489,7 @@ window, or when the person allowed it.
   the name to rename); markers are flags under the ruler's times that edges snap
   to, one flag for all on a frame of the film as its rate is now; I and O, or ⌥-drag on the ruler, mark a range that Delete removes from
   every track;
-  right-click menus on clips, headers, the ruler and markers. Footage
+  right-click menus on clips, headers, the ruler, markers and the picture. Footage
   dropped on the picture goes to the end of the main track, pictures and sound
   to a free overlay or audio track at the playhead. Return or a double-click in
   the library adds footage exactly at the playhead. Make room splits Main there
@@ -1453,7 +1501,9 @@ window, or when the person allowed it.
   CapCut; a user `keymap.json` next to the settings file replaces it, and
   the `keymap` tools change it. A bound key is taken from the menu item that
   had it, except the keys of the Mac and of typing (⌘Q, ⌘H, ⌘, and ⌘Z X C V A),
-  which `keymap.set` refuses, as it does a key that cannot be pressed. A keymap
+  which `keymap.set` refuses, as it does a key that cannot be pressed. What a key may run
+  (`Keymap.tool`) is asked again when it is pressed, for a file written by hand. A key for a tool that
+  changes between two menu items (G) does that whichever item it stands on. A keymap
   saved with one still opens, without it.
 - The person sees agent work live: timeline edits, and jobs with progress.
 

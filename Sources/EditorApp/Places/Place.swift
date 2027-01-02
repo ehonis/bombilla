@@ -75,6 +75,8 @@ protocol Place: AnyObject {
     func update()
     /// It is in the window and has its size, or another one.
     func resized()
+    /// The keys of its parts, in their order, for their tooltips.
+    func label(_ keys: [String?])
 }
 
 extension Place {
@@ -90,6 +92,7 @@ extension Place {
     func didHide() {}
     func update() {}
     func resized() {}
+    func label(_ keys: [String?]) { heading?.tabs?.label(keys) }
 }
 
 /// The top of a place that is not all picture: its name, one line of what is
@@ -186,6 +189,8 @@ final class TabbedPane: Pane {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func label(_ keys: [String?]) { choice.label(keys) }
 
     /// A number beside a tab's name: comments that wait.
     func count(_ n: Int, on name: String) {

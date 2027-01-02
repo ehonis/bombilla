@@ -39,13 +39,13 @@ public enum LUTTools {
                 let ids = (try args.strings("media") ?? []).map { EntityID($0) }
                 guard !ids.isEmpty else { throw EditorError.invalid("give at least one media id", parameter: "media") }
                 let kind = try args.requiredString("input"), path = try args.string("path")
-                guard kind == "lut" || path == nil else { throw EditorError.invalid("path goes with input lut", parameter: "path") }
+                guard kind == "lut" || path == nil else { throw EditorError.invalid("path goes with input \"lut\"", parameter: "path") }
                 let input: InputColor?
                 switch kind {
                 case "normal": input = nil
                 case "dlogm": input = InputColor(kind: .dlogm)
                 case "lut":
-                    guard let path else { throw EditorError.invalid("input lut needs path, a .cube file", parameter: "path") }
+                    guard let path else { throw EditorError.invalid("input \"lut\" needs path, a .cube file", parameter: "path") }
                     let p = await session.project
                     for id in ids { _ = try p.asset(id) }
                     input = InputColor(kind: .lut, lut: try bring(path, into: session))

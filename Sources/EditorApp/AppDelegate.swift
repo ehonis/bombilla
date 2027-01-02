@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runtime = EditorRuntime(settings: settings)
         // Before the window and the server: `post.send` is among their tools.
         accounts = makeAccounts(settings)
+        films = settings.directory == UserSettingsStore.usualDirectory ? RecentFilms() : .none
         posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts)
         FoldingSection.settings = settings
         window = MainWindowController(runtime: runtime)
@@ -62,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await window.followSessions() }
         Task { await window.followLayers() }
         followKeymap()
+        fillDock()
         // A project opened from Finder, else the last one.
         if let asked = openAtLaunch {
             run("project.open", ["path": .string(asked)])
@@ -135,18 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func startFilm(in place: PlaceName?, files: [URL] = [], card: Footage.Card? = nil) {
-        let panel = NSSavePanel()
-        panel.title = "New Project"
-        panel.nameFieldStringValue = "Untitled.bombilla"
-        if let type = UTType(filenameExtension: "bombilla") { panel.allowedContentTypes = [type] }
-        let presets = runtime.editor.settings.current.projectPresets.keys.sorted()
-        let popup = SoftPopUp(frame: .zero, pullsDown: false)
-        popup.fill(presets, choose: "reel")
-        popup.sizeToFit()
-        let label = NSTextField(labelWithString: "Preset:")
-        let stack = NSStackView(views: [label, popup])
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        panel.accessoryView = stack
+        let popup = NewFilm.shapes(runtime.editor.settings.current.projectPresets), panel = NewFilm.panel(popup)
         Task {
             guard await Sheets.run(panel, on: window.window) == .OK, let url = panel.url else { return }
             await window.startFilm(at: url, preset: popup.chosen ?? "reel", in: place, files: files, card: card)
@@ -176,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Files are used where they are, never copied. Footage goes to the end of the main track; pictures and sound go on a free track at the playhead. You can also drop files on the timeline or the picture."
         Task {
             guard await Sheets.run(panel, on: window.window, about: window) == .OK else { return }
-            guard let session else { return window.show("Open or create a project first") }
+            guard let session else { return window.show("Open a project first") }
             if poolOnly { await window.importToPool(panel.urls, in: session) }
             else { await window.importAndAppend(panel.urls, in: session) }
         }
@@ -219,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func copyFootage(_ sender: Any?) {
-        guard let session = window.openSession else { window.show("open or create a project first"); return }
+        guard let session = window.openSession else { window.show("Open a project first"); return }
         Task {
             guard let f = await folder("Where to copy the footage the film uses. A folder of its own is best.", "Copy Here") else { return }
             await window.copyFootage(to: f, in: session)
@@ -227,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func findFootage(_ sender: Any?) {
-        guard let session = window.openSession else { window.show("open or create a project first"); return }
+        guard let session = window.openSession else { window.show("Open a project first"); return }
         Task {
             guard let f = await folder("Where to look for files that moved. The folders in it are searched too.", "Look Here") else { return }
             await window.findFootage(in: f, for: session)
@@ -365,11 +356,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         run("project.open", ["path": .string(path)])
     }
 
-    @objc func showTab(_ sender: NSMenuItem) {
-        guard let label = sender.representedObject as? String else { return }
-        window.showTab(label)
-    }
-
     @objc func zoomIn(_ sender: Any?) { window.timeline.zoom(by: 1.5) }
     @objc func zoomOut(_ sender: Any?) { window.timeline.zoom(by: 1 / 1.5) }
     @objc func zoomToFit(_ sender: Any?) { window.timeline.zoomToFit() }
@@ -387,8 +373,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// AppKit adds its own rows to Edit and Window after installation.
     private(set) var menuItems = Set<NSMenuItem>()
     private(set) var entries: [NSMenuItem] = []
-    /// Where the keys stand in each menu.
-    var tabStops: [ObjectIdentifier: CGFloat] = [:]
+    /// View's items for the panels of the place that is shown.
+    private(set) var panelItems: [NSMenuItem] = []
+    private(set) weak var panelHeading: NSMenuItem?
+    /// The Mac's list of recent films.
+    var films = RecentFilms.none
     /// The items with a key of their own, and that key: the person's keymap may take it.
     private(set) var fixedKeys: [(item: NSMenuItem, key: String, mods: NSEvent.ModifierFlags)] = []
     private(set) weak var undoMenuItem: NSMenuItem?
@@ -397,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func runEntry(_ sender: NSMenuItem) {
         guard let e = sender.representedObject as? Entry else { return }
         guard window.takesCommands(whileTyping: e.whileTyping), window.keyCounts(e.tool) else { return }
-        window.runBinding(tool: e.tool, args: e.args)
+        window.runBinding(tool: e.tool, args: arguments(of: e))
     }
 
     /// "cmd+shift+z" → "⇧⌘Z".
@@ -413,7 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: menu
 
-    private weak var recentMenu: NSMenu?
+    private(set) weak var recentMenu: NSMenu?
 
     private(set) var shortcutsWindow: ShortcutsWindow?
     @objc func showShortcuts(_ sender: Any?) {
@@ -426,8 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func showSettings(keys: Bool) {
         showSettings(nil)
-        if keys { settingsWindow?.showKeys() }
-        else { (settingsWindow?.window?.contentView as? NSTabView)?.selectTabViewItem(withIdentifier: "settings") }
+        settingsWindow?.show(keys: keys)
     }
 
     @objc func openAgentGuide(_ sender: Any?) {
@@ -445,7 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Timeline, Playback, View, Window, Help. Items that edit run their tool
     /// through the keymap's arguments; their titles show the current key.
     private func buildMenu() -> NSMenu {
-        let main = NSMenu()
+        let main = MenuBar()
         entries = []
         menuItems.removeAll()
         fixedKeys = []
@@ -518,15 +506,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recentMenu = recentSub
         menu("File", [
             item("New Project…", #selector(newProject(_:)), "n"),
-            tool("New Shot", "ui.addCard"),
-            tool("Move Shot Left", "ui.moveCard", ["by": .number(-1)]),
-            tool("Move Shot Right", "ui.moveCard", ["by": .number(1)]),
             item("Open Project…", #selector(openProject(_:)), "o"),
             recent,
             .separator(),
+            tool("New Shot", "ui.addCard"),
+            tool("Move Shot Left", "ui.moveCard", ["by": .number(-1)]),
+            tool("Move Shot Right", "ui.moveCard", ["by": .number(1)]),
+            .separator(),
             std("Close", #selector(NSWindow.performClose(_:)), "w"),
             item("Close Project", #selector(closeProject(_:)), "w", [.command, .shift]),
-            item("Reveal Project in Finder", #selector(revealProject(_:)), "r", [.command, .shift]),
+            item("Save", #selector(saveProject(_:)), "s"),
+            item("Show Project in Finder", #selector(revealProject(_:)), "r", [.command, .shift]),
             item("Project Settings…", #selector(projectSettings(_:)), ";", [.command, .option]),
             .separator(),
             item("Import Media…", #selector(importMedia(_:)), "i"),
@@ -568,6 +558,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             responderTool("Select All", #selector(NSText.selectAll(_:)), "ui.select", ["ids": .string("$all")]),
             tool("Select From the Playhead On", "ui.select", ["ids": .string("$later")]),
             tool("Deselect All", "ui.select", ["ids": .array([])]),
+            .separator(),
+            std("Find", #selector(MainWindowController.find(_:)), "f"),
         ])
 
         menu("Insert", [item("Text", #selector(insertLayer(_:)), "t")] + ["rectangle", "ellipse", "line", "arrow", "triangle"].map { s in
@@ -610,7 +602,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Add Audio Track", "track.add", ["kind": .string("audio")]),
             .separator(),
             tool("Split All Tracks", "ui.split", ["all": .bool(true)]),
-            tool("Switch Between Make Room and Overwrite", "ui.landing"),
+            .separator(),
+            tool("Make Room", "ui.landing", ["mode": .string(Landing.Mode.makeRoom.rawValue)]),
+            tool("Overwrite", "ui.landing", ["mode": .string(Landing.Mode.overwrite.rawValue)]),
+            .separator(),
             tool("Snapping", "ui.snap"),
             tool("Titles and Sounds Follow Their Shot", "ui.follow"),
             tool("Pointer", "ui.tool", ["tool": .string("select")]),
@@ -625,11 +620,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu("Playback", [
             tool("Play / Pause", "player.toggle"),
-            tool("Play backward", "player.shuttle", ["action": .string("reverse")]),
-            tool("Stop playback", "player.shuttle", ["action": .string("stop")]),
-            tool("Play forward", "player.shuttle", ["action": .string("forward")]),
-            tool("Follow playhead", "ui.followPlayhead"),
-            tool("Full-screen picture", "ui.fullPicture"),
+            tool("Play Backward", "player.shuttle", ["action": .string("reverse")]),
+            tool("Stop Playback", "player.shuttle", ["action": .string("stop")]),
+            tool("Play Forward", "player.shuttle", ["action": .string("forward")]),
+            tool("Follow Playhead", "ui.followPlayhead"),
+            tool("Full-Screen Picture", "ui.fullPicture"),
             tool("Loop", "ui.loop"),
             .separator(),
             tool("Back One Frame", "player.step", ["frames": .number(-1)]),
@@ -643,7 +638,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Go to End", "player.jump", ["to": .string("end")]),
         ]).delegate = self
 
-        var view: [NSMenuItem] = [item("Command palette…", #selector(showPalette(_:)), "k"), .separator()] + PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
+        var view: [NSMenuItem] = [item("Command Palette…", #selector(showPalette(_:)), "k"), .separator()] + PlaceName.allCases.map { tool($0.title, "ui.place", ["place": .string($0.rawValue)]) } + [
             .separator(),
             tool("Library", "ui.place", ["place": .string("edit"), "library": .string("toggle")]),
             tool("Inspector", "ui.place", ["place": .string("edit"), "inspector": .string("toggle")]),
@@ -653,12 +648,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Zoom to Fit", "ui.zoom", ["to": .string("fit")]),
             .separator(),
         ]
-        for (i, t) in MainWindowController.tabLabels.enumerated() where !["Plan", "Color"].contains(t) {
-            let m = item("\(t)", #selector(showTab(_:)), String(i + 1), [.command, .option])
-            m.representedObject = t
-            view.append(m)
-        }
-        view += [
+        let heading = NSMenuItem.sectionHeader(title: "Panels")
+        panelHeading = heading
+        panelItems = (1...5).map { item("", #selector(showTab(_:)), String($0), [.command, .option]) }
+        view += [heading] + panelItems + [
             .separator(),
             std("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]
@@ -695,6 +688,9 @@ extension AppDelegate: NSMenuDelegate {
             switch entry.tool {
             case "ui.followPlayhead": on = window.timelineSettings.followPlayhead
             case "ui.snap": on = window.timelineSettings.snapping
+            case "ui.landing":
+                on = entry.args?["mode"]?.stringValue == window.timelineSettings.landing.rawValue
+                title(item, entry.title)
             case "ui.follow": on = window.timelineSettings.follow
             case "ui.tool": on = entry.args?["tool"]?.stringValue == window.timeline.tool.rawValue
             case "ui.loop": on = runtime.player.loop != nil
@@ -705,20 +701,7 @@ extension AppDelegate: NSMenuDelegate {
             }
             item.state = on ? .on : .off
         }
-        guard menu === recentMenu else { return }
-        menu.removeAllItems()
-        for p in runtime.editor.settings.current.recentProjects where FileManager.default.fileExists(atPath: p) {
-            let i = NSMenuItem(title: (p as NSString).lastPathComponent, action: #selector(openRecent(_:)), keyEquivalent: "")
-            i.target = self
-            i.representedObject = p
-            i.toolTip = p
-            menu.addItem(i)
-        }
-        if menu.items.isEmpty {
-            let i = NSMenuItem(title: "No recent projects", action: nil, keyEquivalent: "")
-            i.isEnabled = false
-            menu.addItem(i)
-        }
+        if menu === recentMenu { listRecent(in: menu) }
     }
 }
 

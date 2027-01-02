@@ -173,6 +173,15 @@ extension Keymap {
         return named.contains(last) || (last.count == 1 && last.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil)
     }
 
+    /// The one rule for what a key may run: the tool's own name, also when it was written
+    /// the way MCP does (`clip_setSpeed`), or nil when no key runs it. `names` are the
+    /// editor's tools. ui.* tools belong to the app window (bombilla has none to act on).
+    /// Posting, and the tools that change the keys themselves, are not among them.
+    public static func tool(_ written: String, among names: Set<String>) -> String? {
+        let name = written.contains(".") ? written : written.replacingOccurrences(of: "_", with: ".", options: [], range: written.range(of: "_"))
+        return names.contains(name) || name.hasPrefix("ui.") ? name : nil
+    }
+
     private static func usual(_ key: String) -> Binding? { capcut.bindings.first { $0.key == key } }
 
     /// Why `key` cannot run `tool` (nil: be free again), or nil when it can.
@@ -208,11 +217,21 @@ extension Keymap {
     public func displaced(by binding: Binding, at key: String?) throws -> [Binding] {
         guard bindings.contains(binding) else { throw EditorError.invalid("That shortcut has changed. Select it again.") }
         if let no = refusal(binding.key, tool: nil, args: nil) { throw EditorError.invalid(no) }
-        guard let key else { return [] }
+        return try key.map { try holders(of: $0, for: binding) } ?? []
+    }
+
+    /// Who has `key` now, before it goes to an action that has no key there yet.
+    public func holders(of key: String, for binding: Binding) throws -> [Binding] {
         let target = Self.normalize(key)
         if let item = Self.reserved[target] { throw EditorError.invalid("That key stays with \(item). Choose another key.") }
         if let no = refusal(key, tool: binding.tool, args: binding.args) { throw EditorError.invalid(no) }
         return bindings.filter { Self.normalize($0.key) == target }
+    }
+
+    /// Whether a pressed key can be used: one with a name, or one that writes a character.
+    public static func canBePressed(_ key: String) -> Bool {
+        // The function keys write characters nobody can read.
+        isKey(key) && !key.unicodeScalars.contains { (0xF700...0xF8FF).contains($0.value) }
     }
 
     /// The key of a tool with these arguments.
@@ -289,11 +308,31 @@ public final class KeymapStore: @unchecked Sendable {
                 throw EditorError.invalid("The other shortcut changed. Check its action and try again.")
             }
             let old = Keymap.normalize(binding.key), new = key.map(Keymap.normalize)
+            // The new key stands where the old one did, so the list keeps its order.
+            let place = map.bindings.firstIndex(of: binding) ?? map.bindings.count
+            if let new, map.bindings.indices.contains(place) { map.bindings[place] = .init(new, binding.tool, binding.args) }
+            var at = -1
             map.bindings.removeAll {
+                at += 1
+                if new != nil, at == place { return false }
                 let k = Keymap.normalize($0.key)
-                return k == old || k == new
+                // Another action on another spelling of the old key keeps it: nobody was asked about that one.
+                return k == new || k == old && $0.tool == binding.tool && $0.args == binding.args
             }
-            if let new { map.bindings.append(.init(new, binding.tool, binding.args)) }
+            map.name = "custom"
+        }
+    }
+
+    /// Gives an action one more key. `shown` is who loses it, as the person saw it.
+    public func add(_ binding: Keymap.Binding, displacing shown: [Keymap.Binding] = []) throws {
+        try update { map in
+            guard try map.holders(of: binding.key, for: binding) == shown else {
+                throw EditorError.invalid("The other shortcut changed. Check its action and try again.")
+            }
+            let new = Keymap.normalize(binding.key)
+            let place = map.bindings.firstIndex { Keymap.normalize($0.key) == new }
+            map.bindings.removeAll { Keymap.normalize($0.key) == new }
+            map.bindings.insert(.init(new, binding.tool, binding.args), at: min(place ?? map.bindings.count, map.bindings.count))
             map.name = "custom"
         }
     }
@@ -344,9 +383,7 @@ public final class KeymapStore: @unchecked Sendable {
                     if let no = k.refusal(written, tool: try args.string("tool"), args: args.values["args"]) { throw EditorError.invalid(no, parameter: "key") }
                     k.bindings.removeAll { Keymap.normalize($0.key) == key }
                     if let tool = try args.string("tool") {
-                        let name = tool.contains(".") ? tool : tool.replacingOccurrences(of: "_", with: ".", options: [], range: tool.range(of: "_"))
-                        // ui.* tools belong to the app window (bombilla has no window to act on).
-                        guard valid.contains(name) || name.hasPrefix("ui.") else { throw EditorError.invalid("no tool \(tool)", parameter: "tool") }
+                        guard let name = Keymap.tool(tool, among: valid) else { throw EditorError.invalid("no tool \(tool) that a key can run", parameter: "tool") }
                         k.bindings.append(.init(key, name, args.values["args"]))
                     }
                     k.name = "custom"

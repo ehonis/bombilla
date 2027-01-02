@@ -39,7 +39,7 @@ extension PlanBoard: NSMenuItemValidation {
             for (label, delta) in [("Move left", -1), ("Move right", 1)] {
                 let item = add(label, rows.indices.contains(i + delta)) { [weak self] in self?.move(delta) }
                 let key = owner?.runtime.keymap.current.key(for: "ui.moveCard", .object(["by": .number(Double(delta))]))
-                KeyChord.apply(key, baseTitle: label, to: item, tabStop: 120)
+                KeyChord.apply(key, baseTitle: label, to: item)
             }
         }
         menu.addItem(.separator())

@@ -1,58 +1,76 @@
 import AppKit
 import EditorCore
 import EditorKit
-import MediaEngine
 
-/// Bombilla › Settings (⌘,): every user setting as a searchable
-/// list (double-click a value to change it, through settings.set), and the
-/// key bindings (keymap.set, keymap.reset). Same tools an agent uses.
+/// Bombilla › Settings (⌘,): General has every user setting with the control
+/// its kind asks for, Keys the key bindings. Both write what settings.set and
+/// keymap.set write for an agent.
 @MainActor
 final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     weak var mainWindow: MainWindowController?
 
-    let settingsTable = NSTableView()
-    let keysTable = NSTableView()
+    let tabs = SoftTabs(labels: ["General", "Keys"], trackingMode: .selectOne, target: nil, action: nil)
+    private let general = NSView(), keys = NSView()
+
+    let list = SettingList()
     let filter = NSSearchField()
+    private let noSettings = NSTextField(labelWithString: "No matching settings.")
     private(set) var leaves: [(key: String, value: JSONValue)] = []
-    private var shown: [(key: String?, label: String, value: JSONValue, unit: String)] = []
+    private lazy var paths = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(applyFilter))
+
+    let keysTable = KeysTable()
     let keyFilter = NSSearchField()
     private let empty = NSTextField(labelWithString: "")
     private lazy var change = SoftButton(title: "Change key…", target: self, action: #selector(changeKey))
+    private lazy var add = SoftButton(title: "Add…", target: self, action: #selector(addBinding))
     private lazy var remove = SoftButton(title: "Remove", target: self, action: #selector(removeBinding))
     private lazy var reset = SoftButton(title: "Restore defaults", target: self, action: #selector(resetKeys))
-    private lazy var paths = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(applyFilter))
     private lazy var details = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(filterKeys))
-    private var visible: [Keymap.Binding] = []
+    /// What the list shows. An action that lost its key stands there with an empty one.
+    private(set) var visible: [Keymap.Binding] = []
     private(set) var bindings: [Keymap.Binding] = []
+    /// Stands in the key's place while a new one is waited for.
+    let recorder = KeyRecorder()
+    private(set) var changing: Keymap.Binding?
+    private(set) var adding: AddKeySheet?
+    private var focus: NSKeyValueObservation?
+    private var follow: Task<Void, Never>?
+    /// Why a value was refused, by the setting's path: rows come and go with a search.
+    private var refusals: [String: (why: String, over: JSONValue)] = [:]
+    /// The list changed while someone typed in it; it is drawn again when they are done.
+    private var late = false
 
     init(mainWindow: MainWindowController) {
         self.mainWindow = mainWindow
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520), styleMask: [.titled, .closable, .resizable],
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 560), styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Settings"
         w.contentMinSize = NSSize(width: 600, height: 360)
         Theme.dress(w)
         super.init(window: w)
 
-        let tabs = NSTabView(frame: w.contentLayoutRect)
-        // Settings
-        for (id, title, width) in [("key", "Setting", 300.0), ("value", "Value", 340.0)] {
-            let c = NSTableColumn(identifier: .init(id))
-            c.title = title
-            c.width = width
-            settingsTable.addTableColumn(c)
+        let content = NSView()
+        tabs.tray = Theme.pane
+        tabs.selectedSegment = 0
+        tabs.target = self
+        tabs.action = #selector(pickTab)
+        tabs.setAccessibilityLabel("Settings")
+        for v in [tabs, general, keys] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(v)
         }
-        settingsTable.dataSource = self
-        settingsTable.delegate = self
-        settingsTable.target = self
-        settingsTable.doubleAction = #selector(editSetting)
-        filter.placeholderString = "Find a setting or path"
+        NSLayoutConstraint.activate([
+            tabs.topAnchor.constraint(equalTo: content.topAnchor, constant: 12), tabs.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+        ] + [general, keys].flatMap { [
+            $0.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 12), $0.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            $0.leadingAnchor.constraint(equalTo: content.leadingAnchor), $0.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+        ] })
+
+        // General
+        filter.placeholderString = "Find a setting"
         filter.delegate = self
-        let sNote = NSTextField(labelWithString: "Double-click a value to change it.")
-        sNote.textColor = Theme.quiet
-        let footer = NSStackView(views: [sNote, NSView(), paths])
-        settingsTable.tableColumns.last?.resizingMask = .autoresizingMask
-        addTab("Settings", to: tabs, filter, settingsTable, footer)
+        paths.toolTip = "Also show lists, raw values and the key each setting has for agents"
+        lay(out: general, filter, list, NSStackView(views: [NSView(), paths]), noSettings)
 
         // Keys
         for (id, title, width) in [("key", "Key", 142.0), ("action", "Action", 310.0), ("group", "Group", 125.0)] {
@@ -65,157 +83,229 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         keysTable.delegate = self
         keysTable.target = self
         keysTable.doubleAction = #selector(changeKey)
+        keysTable.onReturn = { [weak self] in self?.changeKey() }
         keysTable.tableColumns[1].resizingMask = .autoresizingMask
         keysTable.setAccessibilityLabel("Key bindings")
+        keysTable.headerView = nil
+        keysTable.rowHeight = 30
+        Theme.dress(keysTable)
+        keysTable.addSubview(recorder)
+        recorder.isHidden = true
+        // Rows that are drawn again come after it, and putting it in again would take its keyboard.
+        recorder.wantsLayer = true
+        recorder.layer?.zPosition = 1
+        recorder.onKey = { [weak self] key in self?.recorded(key) }
+        recorder.onCancel = { [weak self] in self?.stopChanging() }
         keyFilter.placeholderString = "Find a key or an action"
         keyFilter.delegate = self
-        let add = SoftButton(title: "Add…", target: self, action: #selector(addBinding))
-        let kBar = NSStackView(views: [change, add, remove, NSView(), details, reset])
-        addTab("Keys", to: tabs, keyFilter, keysTable, kBar)
+        lay(out: keys, keyFilter, keysTable, NSStackView(views: [change, add, remove, NSView(), details, reset]), empty)
         updateActions()
-        w.contentView = tabs
+
+        w.contentView = content
+        w.autorecalculatesKeyViewLoop = true
+        show(keys: false)
+        // Tab reaches controls that are scrolled out of sight.
+        focus = w.observe(\.firstResponder) { [weak self] w, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.late { DispatchQueue.main.async { if self.late { self.draw(now: false) } } }
+                guard let view = (w.firstResponder as? NSTextView)?.delegate as? NSView ?? w.firstResponder as? NSView,
+                      let row = sequence(first: view, next: \.superview).first(where: { $0 is SettingRow }), row.isDescendant(of: self.list) else { return }
+                row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -8))
+            }
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(cameForward), name: NSWindow.didBecomeKeyNotification, object: w)
+        // An agent sets them too, also while this window is open.
+        let changes = mainWindow.runtime.editor.settings.changes()
+        follow = Task { [weak self] in
+            for await _ in changes {
+                guard let self else { return }
+                if self.window?.isVisible == true { self.reloadSettings() }
+            }
+        }
         WindowState.attach(w, name: "Settings", directory: mainWindow.runtime.editor.settings.directory)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// A tab first shown after the window opens can give a stack only
-    /// its fitting size. Reserve all space between search and footer for the list.
-    private func addTab(_ title: String, to tabs: NSTabView, _ search: NSSearchField, _ table: NSTableView, _ bar: NSStackView) {
-        let item = NSTabViewItem(identifier: title.lowercased())
-        item.label = title
-        let page = NSView(frame: tabs.contentRect)
-        page.autoresizingMask = [.width, .height]
+    /// A page: what to look for, the list, and a bar under it.
+    private func lay(out page: NSView, _ search: NSSearchField, _ body: NSView, _ bar: NSStackView, _ none: NSTextField) {
         let scroll = NSScrollView()
-        scroll.documentView = table
         scroll.hasVerticalScroller = true
-        table.rowHeight = 26
-        Theme.dress(table)
-        for view in [search, scroll, bar] as [NSView] {
+        scroll.drawsBackground = false
+        scroll.documentView = body
+        if body === list {
+            body.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                body.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), body.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+                body.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            ])
+        } else {
+            scroll.wantsLayer = true
+            scroll.layer?.cornerRadius = Theme.cardRadius
+            scroll.layer?.masksToBounds = true
+        }
+        none.textColor = Theme.quiet
+        for view in [search, scroll, bar, none] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             page.addSubview(view)
+        }
+        for view in [search, scroll, bar] as [NSView] {
             view.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: 14).isActive = true
             view.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -14).isActive = true
         }
         NSLayoutConstraint.activate([
-            search.topAnchor.constraint(equalTo: page.topAnchor, constant: 8),
-            scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
-            bar.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
+            search.topAnchor.constraint(equalTo: page.topAnchor),
+            scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 10),
+            bar.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
             bar.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: -14),
+            none.centerXAnchor.constraint(equalTo: scroll.centerXAnchor), none.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
         ])
-        if table === keysTable {
-            empty.textColor = Theme.quiet
-            empty.translatesAutoresizingMaskIntoConstraints = false
-            page.addSubview(empty)
-            empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor).isActive = true
-            empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor).isActive = true
-        }
-        item.view = page
-        tabs.addTabViewItem(item)
     }
+
+    var showsKeys: Bool { tabs.selectedSegment == 1 }
+    /// The search field of the page in front.
+    var search: NSSearchField { showsKeys ? keyFilter : filter }
+
+    func show(keys on: Bool) {
+        if !on { recorder.cancel() }
+        tabs.selectedSegment = on ? 1 : 0
+        (general.isHidden, keys.isHidden) = (on, !on)
+    }
+
+    @objc private func pickTab() { show(keys: showsKeys) }
 
     /// Brings the Keys tab to the front.
     func showKeys(select key: String? = nil) {
-        (window?.contentView as? NSTabView)?.selectTabViewItem(withIdentifier: "keys")
+        show(keys: true)
         if let key {
             keyFilter.stringValue = ""
             filterKeys()
-            if let i = visible.firstIndex(where: { $0.key == key }) {
-                window?.layoutIfNeeded()
-                keysTable.selectRowIndexes([i], byExtendingSelection: false)
-                keysTable.scrollRowToVisible(i)
-                window?.makeFirstResponder(keysTable)
-            }
+            select { $0.key == key }
         }
     }
 
+    private func select(_ which: (Keymap.Binding) -> Bool) {
+        if !visible.contains(where: which), !keyFilter.stringValue.isEmpty {
+            keyFilter.stringValue = ""
+            filterKeys()
+        }
+        guard let i = visible.firstIndex(where: which) else { return }
+        window?.layoutIfNeeded()
+        keysTable.selectRowIndexes([i], byExtendingSelection: false)
+        keysTable.scrollRowToVisible(i)
+        window?.makeFirstResponder(keysTable)
+    }
+
     func reload() {
-        guard let mainWindow else { return }
         reloadKeys()
-        Task {
-            if let s = await mainWindow.callTool("settings.get", .object([:])) {
-                var out: [(String, JSONValue)] = []
-                func walk(_ v: JSONValue, _ path: String) {
-                    if case .object(let o) = v, !o.isEmpty {
-                        for k in o.keys.sorted() { walk(o[k]!, path.isEmpty ? k : "\(path).\(k)") }
-                    } else {
-                        out.append((path, v))
-                    }
-                }
-                walk(s, "")
-                leaves = out.map { (key: $0.0, value: $0.1) }
-                applyFilter()
+        reloadSettings()
+    }
+
+    deinit { follow?.cancel() }
+
+    /// An agent may have set something while the window was closed.
+    @objc private func cameForward() { reloadSettings() }
+
+    private func reloadSettings() {
+        guard let tree = try? mainWindow?.runtime.editor.settings.publicJSON() else { return }
+        var out: [(key: String, value: JSONValue)] = []
+        func walk(_ v: JSONValue, _ path: String) {
+            if case .object(let o) = v, !o.isEmpty {
+                for k in o.keys.sorted() { walk(o[k]!, path.isEmpty ? k : "\(path).\(k)") }
+            } else {
+                out.append((path, v))
             }
         }
+        walk(tree, "")
+        leaves = out
+        draw(now: false)
+    }
+
+    private var typesInList: Bool {
+        ((window?.firstResponder as? NSTextView)?.delegate as? NSView)?.isDescendant(of: list) == true
     }
 
     func controlTextDidChange(_ obj: Notification) {
         if obj.object as? NSSearchField === keyFilter { filterKeys() } else { applyFilter() }
     }
 
-    @objc func applyFilter() {
-        let q = filter.stringValue.lowercased()
-        shown = []
-        var last = ""
-        let named = leaves.map { (path: $0.key, value: $0.value, name: SettingName($0.key)) }
-        for (path, value, name) in named.sorted(by: { $0.name.group < $1.name.group }) {
-            guard q.isEmpty || "\(path) \(name.group) \(name.label)".lowercased().contains(q) else { continue }
-            if name.group != last {
-                shown.append((nil, name.group, .null, ""))
-                last = name.group
+    /// Return in the search field goes on to what was found, and Esc back to everything.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        let leaves = command == #selector(NSResponder.cancelOperation(_:))
+        guard leaves || command == #selector(NSResponder.insertNewline(_:)) else { return false }
+        if leaves { (control as? NSSearchField)?.clearSearch() }
+        if control === keyFilter {
+            if keysTable.selectedRow < 0, !visible.isEmpty { keysTable.selectRowIndexes([0], byExtendingSelection: false) }
+            window?.makeFirstResponder(keysTable)
+        } else {
+            window?.makeFirstResponder(nil)
+        }
+        return true
+    }
+
+    // MARK: settings
+
+    private var drawn: [String] = []
+
+    @objc func applyFilter() { draw(now: true) }
+
+    /// Shows the settings as they are. Other rows than now, for a setting that came or
+    /// went, would take the field away from someone who types in one: unless `now` they wait.
+    private func draw(now: Bool) {
+        guard let settings = mainWindow?.runtime.editor.settings else { return }
+        let q = filter.stringValue.lowercased(), advanced = paths.state == .on
+        let kinds = settings.current.kinds()
+        let found = leaves.map { (path: $0.key, value: $0.value, name: SettingName($0.key), kind: kinds[$0.key] ?? .json) }.filter { item in
+            guard q.isEmpty || "\(item.path) \(item.name.group) \(item.name.label)".lowercased().contains(q) else { return false }
+            return advanced || item.kind != .json && !UserSettings.remembered.contains { item.path == $0 || item.path.hasPrefix($0 + ".") }
+        }
+        noSettings.isHidden = !found.isEmpty
+        // The rows that stand already keep their place, their keyboard and their refusal.
+        let wanted = found.map(\.path) + [advanced ? "advanced" : ""]
+        late = wanted != drawn && !now && typesInList
+        if wanted != drawn, !late {
+            drawn = wanted
+            var groups: [(title: String, rows: [SettingRow])] = []
+            let ordered = found.enumerated().sorted { a, b in
+                let (x, y) = (a.element.name.place, b.element.name.place)
+                return x == y ? a.offset < b.offset : x < y
             }
-            shown.append((path, paths.state == .on ? path : name.label, value, name.unit))
+            for item in ordered.map(\.element) {
+                let row = SettingRow(path: item.path, name: item.name, kind: item.kind, advanced: advanced,
+                                     save: { [weak self] in self?.save(item.path, $0) }, edit: { [weak self] in self?.editJSON($0) })
+                // Said about the value that stood there; another one came in its place meanwhile.
+                if let said = refusals[item.path], said.over == item.value { row.refuse(said.why, again: true) }
+                row.onRefusal = { [weak self, weak row] why in self?.refusals[item.path] = why.flatMap { w in row.map { (w, $0.value) } } }
+                if groups.last?.title != item.name.group { groups.append((item.name.group, [])) }
+                groups[groups.count - 1].rows.append(row)
+            }
+            list.fill(groups)
         }
-        settingsTable.reloadData()
+        let values = Dictionary(uniqueKeysWithValues: leaves.map { ($0.key, $0.value) })
+        for row in list.rows { if let v = values[row.path] { row.show(v) } }
     }
 
-    private func actionName(_ b: Keymap.Binding) -> String {
-        ShortcutsWindow.describe(b, entries: (NSApp.delegate as? AppDelegate)?.entries ?? [])
-    }
-
-    /// Refresh only the list. The search field or a sheet may have the keyboard.
-    func reloadKeys() {
-        guard let latest = mainWindow?.runtime.keymap.current.bindings, latest != bindings || bindings.isEmpty else { return }
-        let selected = pickedBinding, origin = keysTable.visibleRect.origin
-        bindings = latest
-        filterKeys()
-        if let selected, let index = visible.firstIndex(of: selected) {
-            keysTable.selectRowIndexes([index], byExtendingSelection: false)
+    private func save(_ key: String, _ value: JSONValue) -> String? {
+        do {
+            try mainWindow?.runtime.editor.settings.set(key: key, value: value)
+            mainWindow?.refreshStatus()
+            reloadSettings()
+            return nil
+        } catch {
+            // The row says which setting it is.
+            let said = PlainWords.message(error), prefix = key + ": "
+            return mainWindow?.plain("settings.set", said.hasPrefix(prefix) ? String(said.dropFirst(prefix.count)) : said).text ?? PlainWords.sentence(said)
         }
-        keysTable.scroll(origin)
-        updateActions()
     }
 
-    @objc func filterKeys() {
-        let q = keyFilter.stringValue.lowercased()
-        keysTable.deselectAll(nil)
-        visible = bindings.filter { b in
-            q.isEmpty || "\(b.key) \(ShortcutsWindow.keyName(b.key)) \(actionName(b)) \(b.tool) \(ShortcutsWindow.group(b.tool))".lowercased().contains(q)
+    /// Lists have no control of their own.
+    private func editJSON(_ row: SettingRow) {
+        Task {
+            guard let input = await Sheets.askText("Change \(SettingName(row.path).label)", info: "Written as JSON.", value: row.json, on: window) else { return }
+            guard let v = try? JSONValue.parse(Data(input.utf8)) else { return row.refuse("That was not JSON, so nothing was changed") }
+            row.set(v)
         }
-        empty.stringValue = bindings.isEmpty ? "No keys yet. Add one or restore defaults." : "No matching keys."
-        empty.isHidden = !visible.isEmpty
-        keysTable.reloadData()
-        updateActions()
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) { updateActions() }
-
-    private func updateActions() {
-        change.isEnabled = pickedBinding != nil
-        remove.isEnabled = pickedBinding != nil
-        reset.isEnabled = changedKeys > 0
-    }
-
-    private var changedKeys: Int {
-        let defaults = Keymap.capcut.bindings
-        let added = bindings.filter { !defaults.contains($0) }
-        let removed = defaults.filter { !bindings.contains($0) }
-        var changed = Set((added + removed).map(\.key))
-        // A shortcut moved to a free key is one change.
-        for old in removed where !bindings.contains(where: { $0.key == old.key }) {
-            if added.contains(where: { $0.tool == old.tool && $0.args == old.args }) { changed.remove(old.key) }
-        }
-        return changed.count
     }
 
     static func text(_ v: JSONValue) -> String {
@@ -228,145 +318,191 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
     }
 
-    // MARK: tables
+    // MARK: the list of keys
 
-    func numberOfRows(in tableView: NSTableView) -> Int { tableView === settingsTable ? shown.count : visible.count }
-
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        tableView !== settingsTable || shown[row].key != nil
+    private func actionName(_ b: Keymap.Binding) -> String {
+        let entries = (NSApp.delegate as? AppDelegate)?.entries ?? []
+        return ShortcutsWindow.words(b, entries: entries) ?? (details.state == .on ? ShortcutsWindow.written(b) : ShortcutsWindow.describe(b, entries: entries))
     }
+
+    /// Refresh only the list. The search field, the recorder or a sheet may have the keyboard.
+    func reloadKeys() {
+        guard let latest = mainWindow?.runtime.keymap.current.bindings, latest != bindings || bindings.isEmpty else { return }
+        let selected = pickedBinding, origin = keysTable.visibleRect.origin
+        bindings = latest
+        filterKeys()
+        if let selected, let index = visible.firstIndex(of: selected) {
+            keysTable.selectRowIndexes([index], byExtendingSelection: false)
+        }
+        keysTable.scroll(origin)
+        updateActions()
+    }
+
+    /// The bindings, and where the defaults have them the actions that lost their last key.
+    private var rows: [Keymap.Binding] {
+        var out = bindings
+        for (i, b) in Keymap.capcut.bindings.enumerated() where !out.contains(where: { $0.tool == b.tool && $0.args == b.args }) {
+            let before = Keymap.capcut.bindings[..<i].last { d in out.contains { $0.tool == d.tool && $0.args == d.args } }
+            let at = before.flatMap { d in out.lastIndex { $0.tool == d.tool && $0.args == d.args } }.map { $0 + 1 } ?? 0
+            out.insert(.init("", b.tool, b.args), at: at)
+        }
+        return out
+    }
+
+    @objc func filterKeys() {
+        let q = keyFilter.stringValue.lowercased()
+        keysTable.deselectAll(nil)
+        visible = rows.filter { b in
+            q.isEmpty || "\(b.key) \(ShortcutsWindow.keyName(b.key)) \(actionName(b)) \(details.state == .on ? b.tool : "") \(ShortcutsWindow.group(b.tool))".lowercased().contains(q)
+        }
+        empty.stringValue = bindings.isEmpty ? "No keys yet. Add one or restore defaults." : "No matching keys."
+        empty.isHidden = !visible.isEmpty
+        keysTable.reloadData()
+        placeRecorder()
+        updateActions()
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) { updateActions() }
+
+    private func updateActions() {
+        change.isEnabled = pickedBinding != nil
+        remove.isEnabled = pickedBinding?.key.isEmpty == false
+        reset.isEnabled = changedKeys > 0
+    }
+
+    private var changedKeys: Int {
+        let defaults = Keymap.capcut.bindings
+        var added = bindings.filter { !defaults.contains($0) }
+        let removed = defaults.filter { !bindings.contains($0) }
+        var changed = Set((added + removed).map(\.key))
+        // A shortcut moved to a free key is one change. Each new key makes up for one old one.
+        for old in removed where !bindings.contains(where: { $0.key == old.key }) {
+            guard let i = added.firstIndex(where: { $0.tool == old.tool && $0.args == old.args }) else { continue }
+            added.remove(at: i)
+            changed.remove(old.key)
+        }
+        return changed.count
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { visible.count }
 
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
-        let key = col?.identifier.rawValue
-        let f = NSTextField(labelWithString: "")
-        f.lineBreakMode = .byTruncatingTail
-        if tableView === settingsTable {
-            let item = shown[row]
-            if item.key == nil {
-                guard key == "key" else { return nil }
-                f.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
-                f.setAccessibilityLabel(item.label)
-                f.stringValue = item.label
-                f.font = Theme.font(15, .semibold)
-                f.textColor = Theme.text
-            } else if key == "key" {
-                f.stringValue = item.label
-                f.toolTip = item.key
-            } else {
-                switch item.value {
-                case .bool(let on): f.stringValue = on ? "On" : "Off"
-                case .number: f.stringValue = Self.text(item.value) + (item.unit.isEmpty ? "" : " " + item.unit)
-                case .string("makeRoom") where item.key == "timeline.landing": f.stringValue = "Make room"
-                case .array(let values) where paths.state != .on && values.allSatisfy({ $0.stringValue != nil }):
-                    f.stringValue = values.isEmpty ? "None" : values.map(Self.text).joined(separator: ", ")
-                default: f.stringValue = Self.text(item.value)
-                }
-            }
+        let b = visible[row], cell = NSTableCellView()
+        let view: NSView
+        if col?.identifier.rawValue == "key", !b.key.isEmpty {
+            view = Keycap(ShortcutsWindow.keyName(b.key))
         } else {
-            let b = visible[row]
-            switch key {
-            case "key": f.stringValue = ShortcutsWindow.keyName(b.key)
-            case "group": f.stringValue = ShortcutsWindow.group(b.tool)
-            default: f.stringValue = details.state == .on ? b.tool + (b.args.map { "  " + Self.text($0) } ?? "") : actionName(b)
+            let words = switch col?.identifier.rawValue {
+            case "key": "No key"
+            case "group": ShortcutsWindow.group(b.tool)
+            default: details.state == .on ? ShortcutsWindow.written(b) : actionName(b)
             }
+            let f = NSTextField(labelWithString: words)
+            f.lineBreakMode = .byTruncatingTail
+            f.toolTip = f.stringValue
+            if b.key.isEmpty { f.textColor = Theme.quiet }
+            f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            view = f
         }
-        if f.toolTip == nil { f.toolTip = f.stringValue }
-        return f
+        view.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.centerYAnchor.constraint(equalTo: cell.centerYAnchor), view.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            view.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor),
+        ])
+        return cell
     }
-
-    // MARK: settings
-
-    /// Asks for a text in a sheet on this window and returns it, or nil when cancelled.
-    private func ask(_ title: String, _ info: String, _ value: String) async -> String? {
-        await Sheets.askText(title, info: info, value: value, on: window)
-    }
-
-    @objc private func editSetting() {
-        let i = settingsTable.clickedRow >= 0 ? settingsTable.clickedRow : settingsTable.selectedRow
-        guard i >= 0, i < shown.count, let mainWindow else { return }
-        guard let key = shown[i].key else { return }
-        let old = shown[i].value, label = shown[i].label, unit = shown[i].unit
-        Task {
-            let hint = old.boolValue != nil ? "Enter On or Off." : "Use the same type of value as before."
-            guard let input = await ask("Change \(label)", unit.isEmpty ? hint : "Enter a number in \(unit).", Self.text(old)) else { return }
-            let value: JSONValue
-            switch old {
-            case .number:
-                guard let n = Double(input.trimmingCharacters(in: .whitespaces)) else { mainWindow.show("\(key) needs a number"); return }
-                value = .number(n)
-            case .bool:
-                switch input.lowercased().trimmingCharacters(in: .whitespaces) {
-                case "true", "yes", "1", "on": value = .bool(true)
-                case "false", "no", "0", "off": value = .bool(false)
-                default: mainWindow.show("Enter On or Off for \(label)."); return
-                }
-            case .string: value = .string(input)
-            default:
-                guard let v = try? JSONValue.parse(Data(input.utf8)) else { mainWindow.show("\(key) needs JSON"); return }
-                value = v
-            }
-            await mainWindow.runTool("settings.set", .object(["key": .string(key), "value": value]))
-            reload()
-        }
-    }
-
-    // MARK: keys
 
     var pickedBinding: Keymap.Binding? {
         let i = keysTable.selectedRow
         return visible.indices.contains(i) ? visible[i] : nil
     }
 
+    // MARK: changing keys
+
     @objc private func changeKey() {
         guard let b = pickedBinding else { return }
-        Task {
-            guard let key = await ask("New key for \(actionName(b))", "For example cmd+b, q, shift+left, cmd+shift+z.", b.key)?.trimmingCharacters(in: .whitespaces),
-                  !key.isEmpty, Keymap.normalize(key) != Keymap.normalize(b.key) else { return }
-            await replace(b, with: key)
-        }
+        recorder.cancel()
+        changing = b
+        recorder.key = b.key.isEmpty ? nil : b.key
+        placeRecorder()
+        keysTable.scrollRowToVisible(keysTable.selectedRow)
+        recorder.listen()
+    }
+
+    /// Keeps the recorder on its row; one that is gone has nothing to change.
+    private func placeRecorder() {
+        guard let changing else { recorder.isHidden = true; return }
+        guard let row = visible.firstIndex(of: changing) else { return recorder.cancel() }
+        let cell = keysTable.frameOfCell(atColumn: 0, row: row)
+        recorder.frame = NSRect(x: cell.minX - 2, y: cell.midY - 12, width: max(118, min(cell.width, 130)), height: 24)
+        recorder.isHidden = false
+    }
+
+    private func stopChanging() {
+        changing = nil
+        // Before it is hidden: the window would take the keyboard from it.
+        if window?.firstResponder === recorder { window?.makeFirstResponder(keysTable) }
+        recorder.isHidden = true
+    }
+
+    private func recorded(_ key: String) {
+        guard let b = changing else { return }
+        stopChanging()
+        window?.makeFirstResponder(keysTable)
+        guard key != Keymap.normalize(b.key) else { return }
+        Task { await give(b, key) }
     }
 
     @objc private func addBinding() {
+        guard let window, window.attachedSheet == nil, let app = NSApp.delegate as? AppDelegate else { return }
+        recorder.cancel()
+        let sheet = AddKeySheet(app: app, advanced: details.state == .on)
+        adding = sheet
         Task {
-            guard let key = await ask("Key", "For example ctrl+m or shift+s.", "")?.trimmingCharacters(in: .whitespaces), !key.isEmpty,
-                  let tool = await ask("Tool for \(key)", "A tool name, for example timeline.split or clip.setSpeed.", "")?.trimmingCharacters(in: .whitespaces), !tool.isEmpty,
-                  let argsText = await ask("Arguments", "JSON object, may use $playhead, $selection, $selectedTracks, $copied, $all. Leave empty for none.", "")
-            else { return }
-            var args: JSONValue?
-            if !argsText.trimmingCharacters(in: .whitespaces).isEmpty {
-                guard let v = try? JSONValue.parse(Data(argsText.utf8)) else { mainWindow?.show("the arguments are not JSON"); return }
-                args = v
-            }
-            var values: [String: JSONValue] = ["key": .string(key), "tool": .string(tool)]
-            values["args"] = args
-            await mainWindow?.runTool("keymap.set", .object(values))
-            reloadKeys()
+            let chosen = await sheet.ask(on: window)
+            if adding === sheet { adding = nil }
+            if let chosen { await give(.init("", chosen.tool, chosen.args), chosen.key) }
         }
     }
 
     @objc private func removeBinding() {
-        guard let b = pickedBinding else { return }
-        Task { await replace(b, with: nil) }
+        guard let b = pickedBinding, !b.key.isEmpty else { return }
+        // The button goes off with the row, and a Space still held must not land in the search field.
+        window?.makeFirstResponder(keysTable)
+        Task { await give(b, nil) }
     }
 
-    private func replace(_ binding: Keymap.Binding, with key: String?) async {
+    /// Gives an action a key in place of the one it has (none: an empty one), or takes that away.
+    private func give(_ binding: Keymap.Binding, _ key: String?) async {
         guard let store = mainWindow?.runtime.keymap, let window else { return }
         do {
-            let taken = try store.current.displaced(by: binding, at: key)
-            if let key, !taken.isEmpty {
-                let name = ShortcutsWindow.keyName(Keymap.normalize(key))
-                let actions = taken.map(actionName).joined(separator: ", ")
-                guard await Sheets.sure("Use \(name) for \(actionName(binding))?", "\(actions) will lose \(name).", "Use \(name)", on: window) else { return }
+            let more = binding.key.isEmpty
+            let taken = more ? try store.current.holders(of: key ?? "", for: binding) : try store.current.displaced(by: binding, at: key)
+            // Its own action on that key loses nothing, and a name is said once.
+            var names: [String] = []
+            for b in taken where b.tool != binding.tool || b.args != binding.args {
+                let name = actionName(b)
+                if !names.contains(name) { names.append(name) }
             }
-            try store.replace(binding, with: key, displacing: taken)
-        } catch { await showKeyError(error) }
-        reloadKeys()
+            if let key, !names.isEmpty {
+                let name = ShortcutsWindow.keyName(Keymap.normalize(key))
+                guard await Sheets.sure("Use \(name) for \(actionName(binding))?", "\(names.joined(separator: ", ")) will lose \(name).", "Use \(name)", on: window) else { return }
+            }
+            if more { try store.add(.init(key ?? "", binding.tool, binding.args), displacing: taken) }
+            else { try store.replace(binding, with: key, displacing: taken) }
+            reloadKeys()
+            if let key { select { $0.key == Keymap.normalize(key) && $0.tool == binding.tool && $0.args == binding.args } }
+        } catch {
+            await showKeyError(error)
+            reloadKeys()
+        }
     }
 
     private func showKeyError(_ error: Error) async {
         let alert = NSAlert()
         alert.messageText = "Shortcuts unchanged"
-        alert.informativeText = (error as? EditorError)?.message ?? error.localizedDescription
+        alert.informativeText = mainWindow?.plain("keymap.set", error).text ?? PlainWords.sentence(error)
         alert.addButton(withTitle: "OK")
         _ = await Sheets.run(alert, on: window)
     }
@@ -381,5 +517,14 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             catch { await showKeyError(error) }
             reloadKeys()
         }
+    }
+}
+
+/// The list of keys: Return changes the one that is chosen.
+final class KeysTable: NSTableView {
+    var onReturn: (() -> Void)?
+
+    override func keyDown(with e: NSEvent) {
+        if [36, 76].contains(e.keyCode), selectedRow >= 0 { onReturn?() } else { super.keyDown(with: e) }
     }
 }

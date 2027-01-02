@@ -32,6 +32,18 @@ struct SettingName {
         label = names[key] ?? Self.words(String(key.dropLast(suffix.count)))
     }
 
+    /// The groups people look for first; the others follow by name.
+    static let first = ["Timeline", "Editing", "Removing pauses", "Preview", "Footage", "Voice recording", "Export", "General"]
+
+    var place: (Int, String) { (Self.first.firstIndex(of: group) ?? Self.first.count, group) }
+
+    /// A choice as it is read, where its own word would not do.
+    static func choice(_ raw: String) -> String {
+        ["auto": "Automatic", "project": "As the project", "sdr": "SDR", "hlg": "HDR (HLG)", "hevc": "HEVC", "h264": "H.264",
+         "prores422hq": "ProRes 422 HQ", "prores4444": "ProRes 4444", "aac": "AAC", "pcm": "PCM", "mp4": "MP4", "mov": "MOV",
+         "back": "Behind the person", "front": "In front of the person"][raw] ?? words(raw)
+    }
+
     static func words(_ name: String) -> String {
         if name == "youtube" { return "YouTube" }
         var out = ""

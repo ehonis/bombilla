@@ -92,7 +92,7 @@ public struct InputColor: Codable, Equatable, Sendable {
     }
 
     public func validate() throws {
-        guard (kind == .lut) == (lut != nil) else { throw EditorError.invalid("input lut needs a .cube file, and only it takes one", parameter: "input") }
+        guard (kind == .lut) == (lut != nil) else { throw EditorError.invalid("input \"lut\" needs a .cube file, and only it takes one", parameter: "input") }
         try lut?.validate()
     }
 }

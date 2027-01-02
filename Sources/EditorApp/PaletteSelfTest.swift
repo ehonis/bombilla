@@ -45,17 +45,22 @@ extension MainWindowController {
         }
         let names = commands.map { $0.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…")) }
         check("each palette command appears once", Set(names).count == names.count, "")
+        let twins = ["muted", "soloed"].map { JSONValue.object(["what": .string($0)]) }
+        var pair = runtime.keymap.current
+        for (i, args) in twins.enumerated() { pair.bindings.append(.init("ctrl+alt+\(i)", "clip.setAudio", args)) }
+        let rows = paletteChoices(keymap: pair).filter { $0.title.hasPrefix("clip.setAudio") }
+        check("two keys for one tool with other arguments are two commands", rows.map(\.title) == ["clip.setAudio what muted", "clip.setAudio what soloed"] && Set(rows.map(\.key)).count == 2, rows.map(\.title).joined(separator: ", "))
         check("no post, test or key forwarding in the palette", commands.allSatisfy { !excluded.contains($0.title) }, "")
         if let app = NSApp.delegate as? AppDelegate {
             let missing = app.menuItems.compactMap { item -> String? in
                 guard !item.isHidden, item.submenu == nil, !item.isSeparatorItem, let action = item.action,
                       action != #selector(AppDelegate.showPalette(_:)) else { return nil }
-                let title = app.menuWords(item).title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+                let title = item.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…"))
                 return names.contains(title) ? nil : title
             }
             check("the palette lists every menu command", missing.isEmpty && !names.isEmpty, missing.joined(separator: ", "))
         }
-        check("the palette shows single-key menu hints", commands.contains { $0.title == "Play forward" && $0.key == "L" }, "")
+        check("the palette shows single-key menu hints", commands.contains { $0.title == "Play Forward" && $0.key == "L" }, "")
         topRow.search.performClick(nil)
         check("Search opens the palette from the window", await until { self.palette?.ready == true }, "")
         await testCoveredMenu("the palette", check)
@@ -180,7 +185,7 @@ extension MainWindowController {
         check("starting from footage puts it on Main", project?.tracks.first?.clips.count == 1 && welcome.isHidden && here == .edit, "clips \(project?.tracks.first?.clips.count ?? -1), visible \(!welcome.isHidden), place \(here), \(toast.text)")
         let id = project?.id
         await startFilm(at: url, preset: "reel", in: .edit, files: [], card: nil)
-        check("Replace refuses an open film", project?.id == id && toast.text.contains("is open. Close it first."), toast.text)
+        check("Replace refuses an open film", project?.id == id && toast.text.contains("is open. Close it first"), toast.text)
         try await testShareTab(url, check)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil }
@@ -214,7 +219,7 @@ extension MainWindowController {
         check("a compacted film shows a picture", cover.picture != nil, "")
         let other = try await EditorSession.open(at: url)
         await startFilm(at: url, preset: "reel", in: nil, files: [], card: nil)
-        check("Replace respects another editor's lock", project == nil && toast.text.contains("is open. Close it first."), toast.text)
+        check("Replace respects another editor's lock", project == nil && toast.text.contains("is open. Close it first"), toast.text)
         try await other.close()
         let journal = url.appendingPathComponent("journal.jsonl")
         try Data("{".utf8).write(to: journal)
@@ -228,6 +233,9 @@ extension MainWindowController {
         try FileManager.default.removeItem(at: url.appendingPathComponent(".lock"))
         await startFilm(at: url, preset: "reel", in: .edit, files: [], card: nil)
         check("Replace opens a new film even without a lock file", project != nil && project?.id != id && project?.tracks.first?.clips.isEmpty == true, toast.text)
+        try await testOtherFilm(url, check)
+        try await runtime.editor.closeProject()
+        await testFilmDrop(url, check)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil }
     }

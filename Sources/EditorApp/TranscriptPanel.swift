@@ -125,6 +125,9 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
         load()
     }
 
+    private var searches = 0
+    private var rest: String { words.isEmpty ? "" : "\(words.count) words on the timeline. Click a word to go there." }
+
     private var selectedID: String? { picker.selectedItem?.representedObject as? String }
 
     @objc private func pick() { load() }
@@ -152,7 +155,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
             replacing = false
             words = ws.map { (start: $0.0, end: $0.1, range: $0.2) }
             highlighted = nil
-            status.stringValue = "\(words.count) words on the timeline. Click a word to go there."
+            status.stringValue = rest
         }
     }
 
@@ -181,9 +184,13 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
 
     @objc func find() {
         let q = search.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, let id = selectedID, let owner else { return }
+        searches += 1
+        guard !q.isEmpty else { status.stringValue = rest; return }
+        guard let id = selectedID, let owner else { return }
+        let this = searches
         Task {
-            guard let r = await owner.callTool("transcript.find", .object(["id": .string(id), "text": .string(q)])) else { return }
+            // A search that was ended or typed over meanwhile moves nothing.
+            guard let r = await owner.callTool("transcript.find", .object(["id": .string(id), "text": .string(q)])), this == searches else { return }
             let starts = (r["matches"]?.arrayValue ?? []).compactMap { $0["start"]?.doubleValue }
             if let first = starts.first {
                 status.stringValue = "\(starts.count) found; at " + starts.prefix(8).map { MainWindowController.format(Time(seconds: $0)) }.joined(separator: ", ")

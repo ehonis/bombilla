@@ -16,6 +16,9 @@ public actor VoiceRecorder {
 
     public var isRecording: Bool { recorder?.isRecording ?? false }
 
+    /// The way out comes last: it is what the person reads when there is little room.
+    public static let notAllowed = EditorError(.io, "the microphone is not allowed for this app (or the question went unanswered for 30 s). Allow it when macOS asks, or in System Settings › Privacy & Security › Microphone")
+
     /// Asks for the microphone if macOS has not been told yet.
     static func microphoneAllowed() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -36,7 +39,7 @@ public actor VoiceRecorder {
     public func start(package: URL, at t: Time, track: String, settings s: UserSettings.VoiceSettings) async throws -> URL {
         guard recorder == nil else { throw EditorError(.conflict, "already recording; stop first") }
         guard await Self.microphoneAllowed() else {
-            throw EditorError(.io, "the microphone is not allowed for this app (or the question went unanswered for 30 s); the owner allows it when macOS asks, or in System Settings › Privacy & Security › Microphone")
+            throw Self.notAllowed
         }
         let folder = package.appendingPathComponent("audio", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -471,7 +471,9 @@ public final class PlayerController {
                 request.absolute = true
                 target = { t }
             case .step(let frames):
-                target = { [self] in currentTime + Time(ticks: frameRate.frameDuration.ticks * Int64(frames)) }
+                // A count past any film goes to its end, and never past what a number holds.
+                let count = Int64(max(-100_000_000, min(100_000_000, frames)))
+                target = { [self] in currentTime + Time(ticks: frameRate.frameDuration.ticks * count) }
             case .jump(let j, let tracks, let supplied):
                 let project: Project
                 if let supplied { project = supplied } else { project = await session.project }

@@ -291,6 +291,8 @@ class ParamField: SoftField {
     /// What it showed when it was made.
     var given = ""
     var onType: ((String) -> Void)?
+    var reads: (String) -> Bool = { _ in true }
+    override var refusesTyped: Bool { currentEditor().map { !reads($0.string) } ?? false }
 
     override func textDidChange(_ n: Notification) {
         super.textDidChange(n)

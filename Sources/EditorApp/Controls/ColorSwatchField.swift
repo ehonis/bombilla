@@ -71,6 +71,7 @@ final class ColorSwatchField: NSView, InspectorControl {
         hexField.target = self
         hexField.action = #selector(hexCommitted)
         hexField.cell?.sendsActionOnEndEditing = true
+        hexField.reads = { RGBA($0.trimmingCharacters(in: .whitespaces)) != nil }
         hexField.toolTip = "Hex color (#RRGGBB)"
         hexField.setAccessibilityLabel("Hex color")
         hexField.widthAnchor.constraint(equalToConstant: 82).isActive = true

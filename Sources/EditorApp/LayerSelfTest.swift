@@ -211,6 +211,7 @@ extension MainWindowController {
         await compareVersions()
         check("versions side by side", compareWindow?.window?.isVisible == true, message?.0 ?? "")
         compareWindow?.close()
+        await testCompareFrame(check)
 
         // Loop and guide.
         timeline.select([clipID])

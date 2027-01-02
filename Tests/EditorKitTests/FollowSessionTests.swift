@@ -136,7 +136,7 @@ import Testing
         #expect(key.2 == key.0 && key.1 != key.0)
     }
 
-    /// An agent needs the place in the batch and the command's name. The window leaves them out.
+    /// An agent needs the place in the batch and the command's name. The window leaves them out (`PeopleWordsTest`).
     @Test func aRefusalOfSeveralCommandsNamesOneForAgentsOnly() async throws {
         let dir = tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -147,7 +147,7 @@ import Testing
         let before = await session.project, add = AddClip(track: "main", asset: "cam", start: s(4), sourceDuration: s(1), mode: .insert, id: "new")
         for who in [person, EditContext(author: Author(kind: .agent, id: "x"), follows: true)] {
             let e = await #expect(throws: EditorError.self) { try await EditContext.$current.withValue(who) { _ = try await session.apply([AddTrack(kind: .overlay, id: "more"), add]) } }
-            #expect(e?.message == "command 1 (clip.add): " + why && e.map { EditorError.words(of: $0) } == "Cam" + why.dropFirst(3))
+            #expect(e?.message == "command 1 (clip.add): " + why)
         }
         #expect(await session.project == before)
         try await session.close()

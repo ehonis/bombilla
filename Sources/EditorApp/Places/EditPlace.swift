@@ -98,6 +98,11 @@ final class EditPlace: Place {
         }
     }
 
+    func label(_ keys: [String?]) {
+        library.label(Array(keys.prefix(library.names.count)))
+        inspector.label(Array(keys.dropFirst(library.names.count)))
+    }
+
     func willShow() {
         owner.stage.isBare = false
         slot.cover(owner.stage)

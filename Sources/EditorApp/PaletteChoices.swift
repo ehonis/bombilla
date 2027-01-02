@@ -31,15 +31,24 @@ extension Palette {
 }
 
 extension MainWindowController {
+    private static func written(_ args: JSONValue) -> String {
+        let e = JSONEncoder()
+        e.outputFormatting = .sortedKeys
+        return (try? e.encode(args)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
     /// The actual menu items, including submenus and responder actions.
     func paletteChoices(keymap: Keymap? = nil, recentProjects: [String]? = nil) -> [Palette.Choice] {
         guard let app = NSApp.delegate as? AppDelegate else { return [] }
         var choices: [Palette.Choice] = []
         let bindings = (keymap ?? runtime.keymap.current).working
         var offered: [(String, JSONValue)] = []
-        var titles: [String: Int] = [:]
-        func command(_ choice: Palette.Choice) {
-            let title = choice.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+        var titles: [String: Int] = [:], what: [String: String] = [:]
+        /// The same command from two places is one row. Two commands with one title stay two.
+        func command(_ choice: Palette.Choice, _ id: String? = nil) {
+            var title = choice.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+            if let id, let other = what[title], other != id { title += " " + id }
+            if let id { what[title] = what[title] ?? id }
             if let i = titles[title] {
                 let key = choice.key
                 if !key.isEmpty, key != choices[i].key {
@@ -57,6 +66,7 @@ extension MainWindowController {
         let paste = copiedClips.isEmpty ? "Copy a clip first" : nil
 
         func reason(_ tool: String, _ args: JSONValue?) -> String? {
+            if keyTool(tool) == nil { return Self.noKey }
             if tool == "ui.place", args?["library"] == nil && args?["inspector"] == nil { return placeAvailable(args) ? nil : needProject }
             if let needProject { return needProject }
             if !keyCounts(tool) {
@@ -101,24 +111,26 @@ extension MainWindowController {
             let arguments = args ?? .object([:])
             if item == nil, offered.contains(where: { $0 == nameForTool && $1 == arguments }) { return }
             offered.append((nameForTool, arguments))
+            let id = nameForTool + " " + Self.written(arguments)
             let matches = bindings.filter { $0.tool == tool && ($0.args ?? .object([:])) == arguments }
             used.formUnion(matches.map(\.key))
+            // The key that changes between the two stands on the one it turns on.
+            if tool == "ui.landing" { used.formUnion(bindings.filter { $0.tool == tool && $0.args == nil }.map(\.key)) }
             if let item, let action = item.action {
                 let enabled = app.enabled(item)
-                let words = app.menuWords(item)
                 let why = enabled ? nil : reason(tool, args) ?? "Unavailable in this view"
                 // A menu shows one key. Keep the others searchable too,
                 // except when the command yielded its key in this place.
-                let key = KeyChord.glyphs(of: item) ?? words.hint
+                let key = KeyChord.glyphs(of: item)
                 let keys = key.map { first in
                     ([first] + matches.map { AppDelegate.glyphs($0.key) }.filter { $0 != first }).joined(separator: "  ")
                 } ?? ""
-                command(.init(words.title, group, keys, why: why, tool: tool) {
+                command(.init(item.title, group, keys, why: why, tool: tool) {
                     send(action, item)
-                })
+                }, id)
             } else {
                 let keys = matches.map { AppDelegate.glyphs($0.key) }.joined(separator: "  ")
-                command(.init(name, group, keys, why: reason(tool, args)) { [weak self] in self?.runBinding(tool: tool, args: args) })
+                command(.init(name, group, keys, why: reason(tool, args)) { [weak self] in self?.runKey(.init("", tool, args)) }, id)
             }
         }
 
@@ -144,15 +156,17 @@ extension MainWindowController {
                     default: why = needProject ?? "Unavailable in this view"
                     }
                 }
-                command(.init(item.title, group, key, why: why) { send(action, item) })
+                command(.init(item.title, group, key, why: why) { send(action, item) }, NSStringFromSelector(action) + ((item.representedObject as? String) ?? ""))
             }
         }
 
         for top in NSApp.mainMenu?.items ?? [] {
-            if let menu = top.submenu { visit(menu, top.title) }
+            if let menu = top.submenu { app.menuNeedsUpdate(menu); visit(menu, top.title) }
         }
         for b in bindings where !used.contains(b.key) {
-            let name = ShortcutsWindow.describe(b, entries: app.entries)
+            // A tool without a name of ours says what it is called with.
+            let name = ShortcutsWindow.words(b, entries: app.entries)
+                ?? ([b.tool] + (b.args?.objectValue ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \(SettingsWindow.text($0.value))" }).joined(separator: " ")
             if choices.contains(where: { $0.title == name && $0.key == AppDelegate.glyphs(b.key) }) { continue }
             add(name, ShortcutsWindow.group(b.tool), b.tool, b.args)
         }

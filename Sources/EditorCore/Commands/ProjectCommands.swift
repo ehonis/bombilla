@@ -27,8 +27,8 @@ public struct SetProjectSettings: EditorCommand {
     public func apply(to p: inout Project) throws {
         if let name { p.name = name }
         for (v, key) in [(width, "width"), (height, "height")] {
-            if let v, v <= 0 || v % 2 != 0 || v > 16384 {
-                throw EditorError.invalid("\(key) must be an even number of pixels between 2 and 16384", parameter: key)
+            if let v, v % 2 != 0 || !ProjectSettings.sizes.contains(v) {
+                throw EditorError.invalid("\(key) must be an even number of pixels between \(ProjectSettings.sizes.lowerBound) and \(ProjectSettings.sizes.upperBound)", parameter: key)
             }
         }
         if let width { p.settings.width = width }

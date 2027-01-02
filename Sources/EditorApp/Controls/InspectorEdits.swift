@@ -12,6 +12,9 @@ import MediaEngine
 enum InspectorEdits {
     private static var last: Task<Bool, Never>?
 
+    /// Once every value set until now is in the film, or refused.
+    static func settled() async { _ = await last?.value }
+
     /// Runs `tool`. `refused` runs when it fails, to show the stored value again.
     @discardableResult
     static func commit(_ tool: String, _ args: [String: JSONValue], in owner: MainWindowController?,
@@ -35,7 +38,10 @@ enum InspectorEdits {
             guard let session else { return false }
             let now = await session.project
             guard let (tool, args) = make(now), result(of: tool, args, on: now) != now else { return true }
-            let done = await owner.callTool(tool, in: session, .object(args)) != nil
+            // A control is the person's, also when an agent's ui.place took the keyboard from it.
+            var context = EditContext.current
+            (context.author, context.seen) = (.person, nil)
+            let done = await EditContext.$current.withValue(context) { await owner.callTool(tool, in: session, .object(args)) } != nil
             if !done, owner.openSession === session {
                 if owner.previewCount == seen { cancelPreview(in: owner) }
                 refused()

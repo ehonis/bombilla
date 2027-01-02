@@ -30,7 +30,10 @@ extension MainWindowController {
 
     /// The bar shows what a drag does now, the other mode too while ⌘ is held in one.
     func dragSettingsChanged(updating: Bool = true) {
-        if updating { timeline.settingsChanged() }
+        if updating {
+            timeline.settingsChanged()
+            (NSApp.delegate as? AppDelegate)?.refreshLanding()
+        }
         let mode = timeline.pendingOverwrite?.at.way.mode ?? (timeline.isLanding ? timeline.way.mode : timelineSettings.landing)
         timelineBar.show(mode, snapping: timelineSettings.snapping, keys: (key(of: "ui.landing"), key(of: "ui.snap")))
         timelineBar.showAlong(timelineSettings.follow, key: key(of: "ui.follow"))
