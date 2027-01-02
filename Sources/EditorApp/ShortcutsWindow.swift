@@ -177,6 +177,16 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
 
     func controlTextDidChange(_ obj: Notification) { applyFilter() }
 
+    /// Return in the search field goes on to what was found, and Esc back to everything, as in Settings › Keys.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        let leaves = command == #selector(NSResponder.cancelOperation(_:))
+        guard leaves || command == #selector(NSResponder.insertNewline(_:)) else { return false }
+        if leaves { filter.clearSearch() }
+        if table.selectedRow < 0, !shown.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
+        window?.makeFirstResponder(table)
+        return true
+    }
+
     func applyFilter() {
         let q = filter.stringValue.lowercased()
         table.deselectAll(nil)

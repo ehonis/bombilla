@@ -9,7 +9,8 @@ import MediaEngine
 final class MediaPoolPanel: NSView {
     weak var owner: MainWindowController?
     let browser = FootageBrowser(compact: true)
-    weak var full: FootageBrowser?
+    /// Footage shows a file with the picture that was read for it here, and the other way round.
+    weak var full: FootageBrowser? { didSet { full?.grid.films.share(browser.grid.films) } }
     private var project: Project?
     private(set) var rows: [MediaAsset] = []
     private(set) var originals: [EntityID: String] = [:]
@@ -56,7 +57,7 @@ final class MediaPoolPanel: NSView {
         guard p?.media != old?.media || p?.tracks != old?.tracks || p?.plan != old?.plan || p?.versions != old?.versions || p?.id != old?.id else { return }
         let changed = p?.id != old?.id
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
-        if changed { places = [:]; files = [:]; originals = [:] }
+        if changed { places = [:]; files = [:]; originals = [:]; browser.grid.films.shelf.clear() }
         if p?.media != old?.media {
             // Another file now: neither it nor its preview is where the one before was.
             let now = Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
@@ -214,8 +215,8 @@ final class MediaPoolPanel: NSView {
     func menuForSelection() -> NSMenu {
         let m = NSMenu()
         func item(_ t: String, _ a: Selector) { m.addItem(withTitle: t, action: a, keyEquivalent: "").target = self }
-        item("Add at the playhead", #selector(addAtPlayhead))
-        if selected.contains(where: { $0.marks != nil }) { item("Clear marks", #selector(clearMarks)) }
+        item("Add at Playhead", #selector(addAtPlayhead))
+        if selected.contains(where: { $0.marks != nil }) { item("Clear Marks", #selector(clearMarks)) }
         if let cards = project?.plan, !cards.isEmpty {
             let sub = NSMenu()
             for c in cards {
@@ -223,14 +224,14 @@ final class MediaPoolPanel: NSView {
                 i.target = self
                 i.representedObject = c.id.raw
             }
-            m.addItem(withTitle: "Attach to shot", action: nil, keyEquivalent: "").submenu = sub
+            m.addItem(withTitle: "Attach to Shot", action: nil, keyEquivalent: "").submenu = sub
         }
         if selected.contains(where: { $0.layer == nil }) {
-            item("Locate original…", #selector(relink))
+            item("Locate Original…", #selector(relink))
             if !finderURLs.isEmpty { item("Show in Finder", #selector(reveal)) }
         }
         let inUse = used
-        if selected.contains(where: { !inUse.contains($0.id) }) { item("Remove unused selection…", #selector(removeSelection)) }
+        if selected.contains(where: { !inUse.contains($0.id) }) { item("Remove Unused Selection…", #selector(removeSelection)) }
         return m
     }
 

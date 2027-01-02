@@ -33,7 +33,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
     private var frames: [NSRect] = [], rows: [Line] = []
     /// Where a run of selected files began, and the end that ⇧ and the arrows move.
     private var anchor: Int?, head: Int?
-    private let films = Filmstrips()
+    let films = Filmstrips()
     let scrub = FootageSkim()
     private var sounds: [Int: Task<Void, Never>] = [:]
     private(set) weak var hovered: FootageTile?

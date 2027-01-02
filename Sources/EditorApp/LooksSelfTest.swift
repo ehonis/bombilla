@@ -11,6 +11,7 @@ extension MainWindowController {
         try await testCommentHeads(check)
         try await testPictureButtons(check)
         testFineLetGo(check)
+        try await testFinish(app, check)
     }
 
     // MARK: lists and search fields

@@ -13,6 +13,10 @@ extension Hovering {
     }
 }
 
+/// Its edge is set on its layer, so drawing it again is not enough when Increase Contrast is switched.
+@MainActor
+protocol EdgeInLayer: NSView { func restyle() }
+
 /// A button. Its look says how much it matters: `.main` for the one thing a
 /// place is for, `.plain` for the rest, `.bare` for icons in a bar, `.onLit`
 /// for one on a row that is lit.
@@ -303,7 +307,7 @@ private final class FieldCell: NSTextFieldCell {
 }
 
 /// A text field: dark, round, amber while it is typed in.
-class SoftField: NSTextField, Hovering {
+class SoftField: NSTextField, Hovering, EdgeInLayer {
     var hovered = false { didSet { restyle() } }
     /// Looks like plain text until the mouse is over it.
     var shy = false { didSet { restyle() } }

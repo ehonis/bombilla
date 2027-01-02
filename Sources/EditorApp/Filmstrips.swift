@@ -16,12 +16,25 @@ final class Filmstrips {
     var onNew: (() -> Void)?
     var playing = false
 
-    private var pictures: [Key: (image: CGImage, used: Int)] = [:]
-    /// Files no picture can be read from.
-    private var blank = Set<URL>()
+    /// What was read. Two lists of the same files share one, so the second one starts with pictures.
+    @MainActor final class Shelf {
+        fileprivate var pictures: [Key: (image: CGImage, used: Int)] = [:]
+        /// Files no picture can be read from.
+        fileprivate var blank = Set<URL>()
+        fileprivate var pass = 0
+        /// Goes up when all of it is forgotten: what is still being read then is not kept.
+        fileprivate var film = 0
+        var count: Int { pictures.count }
+
+        /// Another film is open.
+        func clear() { (pictures, blank, film) = ([:], [], film + 1) }
+    }
+
+    private(set) var shelf = Shelf()
+    func share(_ other: Filmstrips) { shelf = other.shelf }
+
     private var shape: [URL: CGFloat] = [:]
     private var wanted: [Key] = []
-    private var pass = 0
     private var work: Task<Void, Never>?
 
     /// Where pictures of a file lie apart when one covers `seconds` of it.
@@ -37,17 +50,17 @@ final class Filmstrips {
     func part(_ url: URL) -> CGRect { drawn[url] ?? CGRect(x: 0, y: 0, width: 1, height: 1) }
 
     /// A drawing pass: what it asks for is read next, what no pass asks for any more is not.
-    func begin() { pass += 1; wanted.removeAll(keepingCapacity: true) }
+    func begin() { shelf.pass += 1; wanted.removeAll(keepingCapacity: true) }
 
     /// The picture at `t` seconds of the file, or the nearest one there is.
     func picture(_ url: URL, at t: Double, level: Int, still: Bool = false) -> CGImage? {
-        guard !blank.contains(url) else { return nil }
+        guard !shelf.blank.contains(url) else { return nil }
         let key = still ? Key(url: url, level: 0, index: 0) : Key(url: url, level: level, index: max(0, Int(t / Self.seconds(level))))
-        if let p = pictures[key] { pictures[key]!.used = pass; return p.image }
+        if let p = shelf.pictures[key] { shelf.pictures[key]!.used = shelf.pass; return p.image }
         if !wanted.contains(key), !Disks.isLeaving(url.path) { wanted.append(key) }
         guard !still else { return nil }
         for l in [level + 1, level + 2, level - 1, level + 3, level + 4, level - 2, level + 5] {
-            if let p = pictures[Key(url: url, level: l, index: max(0, Int(t / Self.seconds(l))))] { return p.image }
+            if let p = shelf.pictures[Key(url: url, level: l, index: max(0, Int(t / Self.seconds(l))))] { return p.image }
         }
         return nil
     }
@@ -75,9 +88,10 @@ final class Filmstrips {
 
     private func read(_ keys: [Key]) async {
         guard let url = keys.first?.url else { return }
+        let shelf = shelf, film = shelf.film
         guard let frames = try? await MediaReads.pictures.run({ await Self.frames(keys, url) }) else { return }
-        guard !Task.isCancelled, !Disks.isLeaving(url.path) else { return }
-        if frames.isEmpty { blank.insert(url) }
+        guard !Task.isCancelled, shelf.film == film, !Disks.isLeaving(url.path) else { return }
+        if frames.isEmpty { shelf.blank.insert(url) }
         for (key, image) in frames { keep(image, key) }
     }
 
@@ -115,16 +129,16 @@ final class Filmstrips {
     }
 
     private func keep(_ i: CGImage, _ k: Key) {
-        pictures[k] = (i, pass)
+        shelf.pictures[k] = (i, shelf.pass)
         shape[k.url] = CGFloat(i.width) / CGFloat(max(1, i.height))
         if let r = Self.used(i) { drawn[k.url] = drawn[k.url].map { $0.union(r) } ?? r }
         // About 90 MB at most; what was drawn longest ago goes first.
-        guard pictures.count > 700 else { return }
-        for k in pictures.sorted(by: { $0.value.used < $1.value.used }).prefix(150).map(\.key) { pictures[k] = nil }
+        guard shelf.pictures.count > 700 else { return }
+        for k in shelf.pictures.sorted(by: { $0.value.used < $1.value.used }).prefix(150).map(\.key) { shelf.pictures[k] = nil }
     }
 
     /// Forgets files that may have changed or come back.
-    func lookAgain() { stop(); blank = [] }
+    func lookAgain() { stop(); shelf.blank = [] }
 
     nonisolated private static func still(_ url: URL) -> CGImage? {
         guard let s = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }

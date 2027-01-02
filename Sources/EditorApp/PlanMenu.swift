@@ -21,22 +21,22 @@ extension PlanBoard: NSMenuItemValidation {
             return item
         }
         if c.suggested != nil {
-            _ = add("Add to plan") { [weak self] in self?.owner?.planPanel.run("plan.accept", ["id": .string(id.raw)]) }
+            _ = add("Add to Plan") { [weak self] in self?.owner?.planPanel.run("plan.accept", ["id": .string(id.raw)]) }
             _ = add("Dismiss") { [weak self] in self?.remove(id) }
             return menu
         }
         // The first take that can go in. When that is a later one the item says so: another take is a choice.
         let takes = c.takes.filter { $0.suggested == nil }, n = takes.firstIndex { owner?.fits($0) == true }
-        let adds = add(n.map { $0 > 0 ? "Add take \($0 + 1) at playhead" : "Add at playhead" } ?? "Add at playhead", n != nil) { [weak self] in
+        let adds = add(n.map { $0 > 0 ? "Add Take \($0 + 1) at Playhead" : "Add at Playhead" } ?? "Add at Playhead", n != nil) { [weak self] in
             if let n, let session { self?.owner?.start(for: film) { await self?.owner?.addTake(takes[n].id, of: id, in: session) } }
         }
         if n != 0, let first = takes.first, let why = owner?.unfit(first) { adds.toolTip = n == nil ? why : "Take 1: " + why }
-        _ = add("Find footage…") { [weak self] in self?.owner?.footagePlace.link.find(id) }
+        _ = add("Find Footage…") { [weak self] in self?.owner?.footagePlace.link.find(id) }
         menu.addItem(.separator())
-        add("Must have") { [weak self] in self?.change(id) { _, _ in [UpdateCard(id: id, mustHave: !c.mustHave)] } }.state = c.mustHave ? .on : .off
+        add("Must Have") { [weak self] in self?.change(id) { _, _ in [UpdateCard(id: id, mustHave: !c.mustHave)] } }.state = c.mustHave ? .on : .off
         _ = add("Duplicate") { [weak self] in self?.duplicate(id) }
         if !day {
-            for (label, delta) in [("Move left", -1), ("Move right", 1)] {
+            for (label, delta) in [("Move Left", -1), ("Move Right", 1)] {
                 let item = add(label, rows.indices.contains(i + delta)) { [weak self] in self?.move(delta) }
                 let key = owner?.runtime.keymap.current.key(for: "ui.moveCard", .object(["by": .number(Double(delta))]))
                 KeyChord.apply(key, baseTitle: label, to: item)

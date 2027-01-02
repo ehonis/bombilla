@@ -54,8 +54,12 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         let files = NSScrollView()
         files.documentView = list
         files.hasVerticalScroller = true
+        Theme.dress(list)
 
         text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        text.textColor = Theme.text
+        text.backgroundColor = Theme.pane
+        text.insertionPointColor = Theme.you
         text.isRichText = false
         text.allowsUndo = true
         text.usesFindBar = true
@@ -72,10 +76,10 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         let source = NSScrollView()
         source.documentView = text
         source.hasVerticalScroller = true
+        source.backgroundColor = Theme.pane
 
-        let split = NSSplitView()
+        let split = GapSplitView()
         split.isVertical = true
-        split.dividerStyle = .thin
         split.addArrangedSubview(files)
         split.addArrangedSubview(source)
         files.widthAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
@@ -190,7 +194,11 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         let l = NSTextField(labelWithString: rows[row].name)
         l.font = .systemFont(ofSize: 12, weight: { if case .file = rows[row] { .regular } else { .semibold } }())
         l.lineBreakMode = .byTruncatingMiddle
-        return l
+        let cell = NSTableCellView()
+        l.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(l)
+        NSLayoutConstraint.activate([l.centerYAnchor.constraint(equalTo: cell.centerYAnchor), l.leadingAnchor.constraint(equalTo: cell.leadingAnchor), l.trailingAnchor.constraint(equalTo: cell.trailingAnchor)])
+        return cell
     }
     func tableViewSelectionDidChange(_ n: Notification) {
         guard rows.indices.contains(list.selectedRow), rows[list.selectedRow] != showing else { return }

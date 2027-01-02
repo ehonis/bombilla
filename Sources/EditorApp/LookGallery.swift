@@ -437,7 +437,7 @@ private final class LookGalleryCanvas: NSView {
     override func menu(for e: NSEvent) -> NSMenu? {
         guard let owner, let i = index(at: convert(e.locationInWindow, from: nil)), i > 0, owner.isOwn(owner.names[i - 1]) else { return nil }
         let m = NSMenu()
-        for (title, action) in [("Rename…", #selector(rename(_:))), ("Replace with this clip's color…", #selector(replace(_:))), ("Delete…", #selector(remove(_:)))] {
+        for (title, action) in [("Rename…", #selector(rename(_:))), ("Replace with This Clip’s Color…", #selector(replace(_:))), ("Delete…", #selector(remove(_:)))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             item.representedObject = owner.names[i - 1]
