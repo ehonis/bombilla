@@ -1409,7 +1409,7 @@ window, or when the person allowed it.
   Escape closes each of them from any field (`Sheets.escaping`), as a text field
   keeps the key from the Cancel button.
   An unsent comment is kept for its moment until it is sent or emptied.
-- **One sound at a time.** The film and the viewer in Footage have a player each.
+- **One sound at a time.** The film, the viewer in Footage and a finished film in Share have a player each.
   Whichever starts pauses the other, and the viewer pauses when its window is
   minimized or hidden. Another file put in the place of the one it shows is
   opened instead, as that is what Return adds by then.

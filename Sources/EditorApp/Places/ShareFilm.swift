@@ -43,8 +43,9 @@ final class FilmPlayer: AVPlayerView, KeepsKeysAfterClick, TakesKeys {
         guard file.isItself else { return close() }
         onStart()
         Self.pauseAll(but: self)
-        let film = (NSApp.delegate as? AppDelegate)?.window.runtime.player
-        if film?.isPlaying == true { film?.pause() }
+        guard let owner = (NSApp.delegate as? AppDelegate)?.window else { return }
+        if owner.runtime.player.isPlaying { owner.runtime.player.pause() }
+        owner.footagePlace.card.viewer.pause()
     }
 
     func close() {

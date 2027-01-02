@@ -189,8 +189,9 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         showTime()
     }
 
-    /// The only way it starts to sound: the film stops first.
+    /// The only way it starts to sound: the film and a finished one stop first.
     private func run(_ rate: Float = 1) {
+        FilmPlayer.pauseAll()
         if let film = card?.mainWindow?.runtime.player, film.isPlaying { film.pause() }
         player?.rate = rate
     }

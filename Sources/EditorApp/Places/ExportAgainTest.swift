@@ -230,6 +230,7 @@ extension MainWindowController {
 
         try await swapped(check, film, folder)
         try await playing(check)
+        await playingTakes(check)
         for id in made { try? books.discard(id) }
         try await steady(check, draft: { try draft($0, queued: $1).id }, track: track)
         for id in made { try? books.discard(id) }
@@ -367,6 +368,48 @@ private extension MainWindowController {
         over.close()
         posting.discard()
         check("S2 whoever starts last plays alone: timeline, draft and popover, by hand and by a tool", wrong.isEmpty, "\(wrong)")
+    }
+
+    /// A take in Footage and a finished film: the same, each way a take and a film can start.
+    private func playingTakes(_ check: (String, Bool, String) -> Void) async {
+        let card = footagePlace.card, viewer = card.viewer
+        guard let file = sharePlace.form.recent.first(where: { !$0.gone })?.path, let mark = try? Editor.mark(URL(fileURLWithPath: file)),
+              let take = project?.media.first(where: { $0.info.video != nil && !$0.isImage && $0.info.duration.seconds >= 10 })?.id else { return check("S2 a take and a film to play", false, "") }
+        func fresh(play: Bool) -> FilmPlayer {
+            let f = FilmPlayer(frame: NSRect(x: 0, y: 0, width: 90, height: 160))
+            f.show(file, mark: mark, play: play)
+            return f
+        }
+        func runs(_ f: FilmPlayer) -> Bool { f.player.map { $0.timeControlStatus != .paused } ?? false }
+        func watch() async -> Bool {
+            _ = try? await call("ui.footage", ["media": .array([.string(take.raw)]), "play": .bool(true)])
+            return await until(5) { viewer.isPlaying }
+        }
+        // The draft's film is started in its player, a popover's plays as it opens.
+        for (name, opens) in [("draft", false), ("popover", true)] {
+            let plays = await watch(), film = fresh(play: opens)
+            if !opens { film.toggle() }
+            let alone = await until(3) { runs(film) && !viewer.isPlaying }
+            check("S2 a take in Footage stops when the \(name)'s film starts", plays && alone, "\(plays) \(runs(film)) \(viewer.isPlaying)")
+            film.close()
+        }
+        let film = fresh(play: true)
+        _ = await until(3) { runs(film) }
+        try? await Task.sleep(for: .milliseconds(300))
+        let before = runs(film), byTool = await watch()
+        check("S2 a finished film stops when an agent plays a take", await until(2) { !runs(film) } && before && byTool, "\(before) \(byTool)")
+        viewer.pause()
+        film.toggle()
+        _ = await until(3) { runs(film) }
+        try? await Task.sleep(for: .milliseconds(300))
+        let again = runs(film)
+        comeForward()
+        window?.makeFirstResponder(viewer)
+        press(49, " ", [])
+        check("S2 a finished film stops when the person plays a take", await until(2) { viewer.isPlaying && !runs(film) } && again, "\(again) \(viewer.isPlaying) \(runs(film))")
+        film.close()
+        viewer.close()
+        go(to: .share)
     }
 
     /// The last question keeps its size, and its buttons their place, when a film turns old under it.
