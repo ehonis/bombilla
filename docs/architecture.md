@@ -584,6 +584,15 @@ A look holds the parameters below:
   the settings file; loading one copies it into the project as a new look
  .
 - Scope: a look is attached to a clip, to a list of clips or to a track.
+- **Clips share a look, and there is a way out.** A look on several clips is one grade, so a change shows in all of
+  them, and the panel says how many. `look.duplicate` (*Change Only This Clip*) gives clips a copy with every value,
+  the LUT and the picked colors. The ids of the copy's colors are made from the copy's own id, so a replay makes the same ones.
+  Paste Grade shares the look that was copied (`GradeClipboard.swift`) for the same reason: clips of one scene
+  change together until one is taken out. The clipboard holds the look itself, so it can be pasted after
+  the look was deleted, and only in its own project, as its LUT lies there.
+- **Levels** (`WaveformView.swift`) shows how bright the picture is from left to right. It reads the frames the player
+  draws anyway (`ShownLight.swift`): 512 × 480 points on a utility queue, the newest frame only, at most ten times a
+  second. The compositor only notes that a frame is done. Folded away or out of sight it reads nothing.
 - For agents: frame capture, histogram and waveform statistics, per-region
   averages, and a comparison of a timeline frame against a reference image
  . The agent reads the numbers, sets parameters, and reads again.
@@ -1357,7 +1366,11 @@ window, or when the person allowed it.
   to what is drawn on it.
 - Looks are chosen by eye (`LookGallery.swift`): each is a small picture of the
   current frame with that look on it. Pointing at one tries it on the picture
-  without an edit; a click applies it.
+  without an edit; a click applies it. A look whose values were all reset counts as the original, and one changed on
+  the clip has a dot after its name.
+- **The Clip panel answers where it was asked** (`ClipAnswer.swift`): one line under the row of the button pressed, with a
+  spinner while it works, gone when another clip is picked. It follows a job to its end, and no job id or tool
+  name shows.
 - Footage and the Media pane in Edit use the same searchable browser. Source
   files precede layers in recording order and in Edit. Layer pictures and
   sound come from existing renders or native drawings. Browsing never
@@ -1810,7 +1823,12 @@ gradient, or three colors for cinematic scenes. Its derived values (ink by
 WCAG contrast on every stop, `--acc-hi` as the first stop mixed toward white
 unless the person picks it by hand) follow the hyperframes skill's picker
 exactly (tested against its JavaScript). The panel's preview is a web view
-with the kit's own CSS on three 1080 × 1920 stages (on the frame, a
-cinematic scene, a full-screen cutaway), so glass, glow and gradient text
-look as in the render.
+with flat graphics on 1080 × 1920 stages (a lower third, and as examples a counter and
+a highlighted word) over the film's own frame, as the render draws them.
+
+**Use in film** sets the accent and, in the same command (`recolor`), gives it to every
+layer that uses it: each color control named `accent`, and each that holds a
+color of the accent saved before (`AccentLayers.swift`). An agent's
+`project.setAccent` recolors only when it asks. Without a saved accent the panel starts from the
+color most of those controls hold.
 
