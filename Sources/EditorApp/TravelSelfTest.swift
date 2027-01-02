@@ -407,7 +407,9 @@ extension MainWindowController {
         let w = AppBox(value: self)
         return Tool("ui.travelTest", .manage, "Run the self-test's checks of Color and the inspector on the open project. They undo what they change.", [
             Parameter("press", .string, "Only press the button with this title, for a picture"),
+            Parameter("play", .number, "Only play this many seconds in Color, with the levels shown and folded in turns, and measure both"),
         ]) { _, args in
+            if let seconds = try args.double("play") { return await w.value.levelsCost(seconds) }
             if let title = try args.string("press") {
                 return await MainActor.run {
                     let all = w.value.window?.contentView?.allSubviews.compactMap { $0 as? NSButton }.filter { $0.title == title } ?? []
@@ -423,6 +425,41 @@ extension MainWindowController {
             }
             return try await EditContext.$current.withValue(EditContext(author: .person)) { try await w.value.travelChecks() }
         }
+    }
+
+    /// What the levels cost while the film plays: pictures made a second, how late
+    /// the main thread comes back from a sleep of 4 ms, and the processor's time.
+    private func levelsCost(_ seconds: Double) async -> JSONValue {
+        go(to: .color, tab: "Grade")
+        guard let section = inspector.allSubviews.compactMap({ $0 as? FoldingSection }).first(where: { $0.storageKey == "color.waveform" }) else { return .null }
+        let wasOpen = section.isOpen
+        var out: [JSONValue] = []
+        for round in 0..<6 {
+            section.isOpen = round % 2 == 1
+            _ = try? await call("player.seek", ["time": .number(0)])
+            await pause(0.5)
+            runtime.player.play()
+            await pause(0.5)
+            let made = PlayerController.picturesMade, read = ShownLight.shared.count, at = runtime.player.currentTime.seconds
+            let began = ProcessInfo.processInfo.systemUptime, used = clock()
+            var late: [Double] = []
+            while ProcessInfo.processInfo.systemUptime - began < seconds {
+                let t = ProcessInfo.processInfo.systemUptime
+                try? await Task.sleep(nanoseconds: 4_000_000)
+                late.append((ProcessInfo.processInfo.systemUptime - t) * 1000 - 4)
+            }
+            let took = ProcessInfo.processInfo.systemUptime - began
+            late.sort()
+            func number(_ v: Double) -> JSONValue { .number((v * 100).rounded() / 100) }
+            out.append(.object(["levels": .bool(section.isOpen), "picturesASecond": number(Double(PlayerController.picturesMade - made) / took),
+                                "readsASecond": number(Double(ShownLight.shared.count - read) / took),
+                                "filmASecond": number((runtime.player.currentTime.seconds - at) / took),
+                                "processor": number(Double(clock() - used) / Double(CLOCKS_PER_SEC) / took),
+                                "mainLateMedianMs": number(late[late.count / 2]), "mainLateP99Ms": number(late[late.count * 99 / 100])]))
+            runtime.player.pause()
+        }
+        section.isOpen = wasOpen
+        return .object(["rounds": .array(out)])
     }
 
     private func travelChecks() async throws -> JSONValue {
