@@ -16,7 +16,25 @@ final class ClipInspectorView: ControlPanel {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        answerLine.panel = self
+        if let clip = content.enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            for moved in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(followAnswer), name: moved, object: clip)
+            }
+        }
         rebuild()
+    }
+
+    @objc private func followAnswer() { answerLine.follow() }
+
+    /// Details is open only while its answer is the one in the panel.
+    override func rebuild() {
+        super.rebuild()
+        guard answerLine.popup.isShown else { return }
+        if answerLine.superview == nil { return answerLine.popup.closeAtOnce() }
+        layoutSubtreeIfNeeded()
+        answerLine.follow()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -24,7 +42,10 @@ final class ClipInspectorView: ControlPanel {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // Another tab came to the front: its controls are about the real picture.
-        if window == nil { owner?.playerView.overlay.exitSpecialMode() }
+        if window == nil {
+            owner?.playerView.overlay.exitSpecialMode()
+            answerLine.popup.closeAtOnce()
+        }
         owner?.playerView.overlay.onModeChange = { [weak self] in self?.showPictureModes() }
         showPictureModes()
     }

@@ -131,8 +131,98 @@ extension MainWindowController {
         check("The answer about a page stands under its buttons", there, "")
         check("The page's problems can be read under Details", words.hasPrefix("The page has problems.") && there && whole && popup.isShown && text == "index.html: 2 errors", "“\(words)”, “\(text ?? "nothing")”")
         popup.close()
+        _ = await until { !popup.isShown }
+        try await testDetails(c, session, check) { try await press("Check", with: ["/bin/sh", "-c", "echo '\($0)'; exit 1", "sh"]) }
         _ = try await press("How far is it?", with: ["/bin/sh", "-c", "echo 1", "sh"])
         check("An answer with nothing more to read has no Details", more.isHidden, "")
+    }
+
+    /// Details is open only while its answer is the one in the panel.
+    private func testDetails(_ c: Clip, _ session: EditorSession, _ check: Check, _ ask: (String) async throws -> String) async throws {
+        let panel = clipPanel, line = panel.answerLine, more = line.more, popup = line.popup
+        func read() -> String? { popup.isShown ? popup.window?.contentView?.allSubviews.compactMap { $0 as? NSTextView }.first?.string : nil }
+        /// A click like the mouse's: it also goes to the popover, which closes at one outside it.
+        func click() async { await Hands.click(more); await pause(0.35) }
+        func onScreen(_ v: NSView) -> NSRect { v.window?.convertToScreen(v.convert(v.bounds, to: nil)) ?? .zero }
+        func button() -> NSButton? { panel.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Check" } }
+
+        _ = try await ask("first")
+        _ = await front(window)
+        // Something above the line that the next building leaves out.
+        let above = NSView()
+        above.heightAnchor.constraint(equalToConstant: 60).isActive = true
+        panel.content.insertArrangedSubview(above, at: 0)
+        await click()
+        let open = read(), beside = popup.window?.frame ?? .zero, free = beside.intersection(onScreen(line)).isEmpty && button().map { beside.intersection(onScreen($0)).isEmpty } == true
+        check("Details opens beside the panel, and its sentence and buttons stay in view", open == "first" && free, "\(open ?? "closed"), \(beside) over \(onScreen(line))")
+        check("Details says what it shows", more.accessibilityHelp()?.isEmpty == false, more.accessibilityHelp() ?? "none")
+
+        // A key for the editor: the clip would be gone.
+        let steps = await session.revision
+        await Hands.press("delete")
+        await pause(0.2)
+        check("A key does nothing to the film behind Details", await session.revision == steps && read() == "first", read() ?? "closed")
+        if await session.revision != steps { _ = try await own("history.undo", [:]); await pick(["travel_page_clip"]) }
+
+        func apart() -> CGFloat { (popup.window?.frame.midY ?? 0) - onScreen(line).midY }
+        let was = button(), before = onScreen(line).midY, distance = apart()
+        try await EditContext.$current.withValue(EditContext(author: Author(kind: .agent, name: "self-test", id: "details-test"))) {
+            _ = try await self.own("marker.add", ["time": .number(c.start.seconds), "name": .string("Cue")])
+        }
+        let built = await until { button() != nil && button() !== was }
+        // Long enough for a popover that fades.
+        let gone = await until(1) { !popup.isShown }
+        check("An agent's edit leaves Details open", built && !gone && read() == "first", "built again \(built), \(read() ?? "closed")")
+        let follows = await until(2) { abs(apart() - distance) < 2 }, moved = onScreen(line).midY - before
+        check("When the edit moves the line, Details goes with it", popup.isShown && follows && moved > 50, "line \(moved), \(distance) → \(apart())")
+        _ = try await own("history.undo", [:])
+
+        if read() == nil { await click() }
+        if let clip = panel.content.enclosingScrollView?.contentView, let from = popup.window?.frame.midY {
+            // Room to scroll, whatever the window's height.
+            let room = NSView()
+            room.heightAnchor.constraint(equalToConstant: 2000).isActive = true
+            panel.content.addArrangedSubview(room)
+            defer { room.removeFromSuperview() }
+            panel.layoutSubtreeIfNeeded()
+            func isAt(_ y: CGFloat) -> Bool { abs((popup.window?.frame.midY ?? 0) - y) < 2 }
+            clip.scroll(to: NSPoint(x: 0, y: 30))
+            let went = await until(2) { isAt(from + 30) }, to = popup.window?.frame.midY ?? 0
+            clip.scroll(to: .zero)
+            let back = await until(2) { isAt(from) }
+            check("Details stays beside its line when the panel is scrolled", went && back, "\(from) → \(to)")
+        }
+
+        if read() == nil { await click() }
+        await click()
+        let shut = await until { !popup.isShown }, again = await until(0.5) { popup.isShown }
+        check("A click on Details while it is open closes it, and only that", shut && !again, "closed \(shut), open again \(again)")
+        // Set before it opens: that alone builds the panel again.
+        try runtime.editor.settings.update { $0.hyperframes.command = ["/bin/sh", "-c", "echo second; exit 1", "sh"] }
+        await pause(0.3)
+        await click()
+        let old = read()
+        button()?.performClick(nil)
+        _ = await until(20) { panel.answer?.isBusy == false }
+        // At once each time: a popover still fading counts as shown, and eats the next click.
+        let between = popup.isShown
+        await pause(0.25)
+        await click()
+        check("After a second Check one click opens the new text", old == "first" && !between && read() == "second", "\(old ?? "closed"), still open \(between), \(read() ?? "closed")")
+
+        let second = read()
+        await pick([c.id])
+        check("Another clip closes Details", second == "second" && !popup.isShown, "")
+        popup.close()
+        await pick(["travel_page_clip"])
+        _ = try await ask("third")
+        await click()
+        let third = read()
+        go(to: .edit, tab: "Effects")
+        check("Another tab closes Details", !popup.isShown && third == "third", third ?? "closed")
+        popup.close()
+        go(to: .edit, tab: "Clip")
+        await pause(0.35)
     }
 
     // MARK: another project meanwhile

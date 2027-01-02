@@ -27,6 +27,9 @@ final class AnswerLine: NSStackView {
     let spinner = NSProgressIndicator()
     let more = SoftButton(title: "Details", target: nil, action: nil)
     private var details = ""
+    /// Details opens beside the panel, not at its button: the rows are taken out
+    /// and put back with every change of the film, the panel stays.
+    weak var panel: NSView?
     private(set) lazy var popup = Popup("Details") { [unowned self] in Self.page(details) }
 
     init() {
@@ -41,6 +44,7 @@ final class AnswerLine: NSStackView {
         more.look = .bare
         more.target = self
         more.action = #selector(showDetails)
+        more.setAccessibilityHelp("Shows what the checker wrote about this page")
         more.heightAnchor.constraint(equalToConstant: 18).isActive = true
         more.setContentCompressionResistancePriority(.required, for: .horizontal)
         setViews([spinner, label, more], in: .leading)
@@ -61,7 +65,16 @@ final class AnswerLine: NSStackView {
     }
 
     /// To the left: the panel is at the window's right edge.
-    @objc private func showDetails() { popup.toggle(at: more, .minX) }
+    @objc private func showDetails() { if let panel { popup.toggle(at: panel, .minX, height(in: panel)) } }
+
+    /// Details stays at the line's height when the line moves.
+    func follow() { if popup.isShown, let panel, isDescendant(of: panel) { popup.point(at: height(in: panel)) } }
+
+    /// The line from edge to edge of the panel, or the panel's own edge where it is scrolled out.
+    private func height(in panel: NSView) -> NSRect {
+        let line = panel.convert(bounds, from: self)
+        return NSRect(x: 0, y: max(0, min(line.minY, panel.bounds.height - line.height)), width: panel.bounds.width, height: line.height)
+    }
 
     /// Text as a program wrote it, to read, select and copy.
     private static func page(_ words: String) -> NSView {
@@ -110,6 +123,7 @@ extension ClipInspectorView {
         guard let owner else { return }
         let mine = ClipAnswer(button: button, session: owner.openSession?.instanceID, about: about(scope), picked: owner.timeline.selection, text: doing + "…")
         answer = mine
+        answerLine.popup.closeAtOnce()
         placeAnswer()
         // The line of the newest press is the only one, and only in its own project.
         func isMine() -> Bool { answer?.token == mine.token && owner.openSession?.instanceID == mine.session }
@@ -226,7 +240,8 @@ extension ClipInspectorView {
         if !stays || a.session != owner?.openSession?.instanceID { answer = nil }
     }
 
-    /// Puts the line under the row of its button. Called after every building.
+    /// Puts the line under the row of its button. Called after every building;
+    /// without a place for it, `rebuild` closes Details.
     func placeAnswer() {
         answerLine.removeFromSuperview()
         guard let a = answer, var row: NSView = content.allSubviews.first(where: { $0 is NSButton && $0.identifier?.rawValue == a.button }) else { return }

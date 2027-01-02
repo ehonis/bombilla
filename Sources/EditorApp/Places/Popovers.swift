@@ -33,24 +33,35 @@ final class Popup: NSObject, NSPopoverDelegate {
         popover.delegate = self
     }
 
-    func toggle(at v: NSView, _ edge: NSRectEdge) {
+    /// At the whole view, or at the part of it that `part` is.
+    func toggle(at v: NSView, _ edge: NSRectEdge, _ part: NSRect? = nil) {
         if popover.isShown { return popover.close() }
         guard Date().timeIntervalSince(closed) > 0.2 else { return }
-        open(at: v, edge)
+        open(at: v, edge, part)
     }
 
-    func open(at v: NSView, _ edge: NSRectEdge) {
+    func open(at v: NSView, _ edge: NSRectEdge, _ part: NSRect? = nil) {
         guard v.window != nil, !popover.isShown else { return }
         let c = NSViewController()
         c.view = PopupBack(make())
         popover.contentViewController = c
-        popover.show(relativeTo: v.bounds, of: v, preferredEdge: edge)
+        popover.show(relativeTo: part ?? v.bounds, of: v, preferredEdge: edge)
         // So a tool can find it for a picture.
         popover.contentViewController?.view.window?.title = title
     }
 
+    /// What it points at has moved in its view.
+    func point(at part: NSRect) { if popover.isShown, popover.positioningRect != part { popover.positioningRect = part } }
     func resize(to size: NSSize) { if popover.contentSize != size { popover.contentSize = size } }
     func close() { popover.close() }
+    /// Without the fade: until it ends AppKit says the popover is shown, and a
+    /// click meant to open it again would only close it.
+    func closeAtOnce() {
+        let fades = popover.animates
+        popover.animates = false
+        popover.close()
+        popover.animates = fades
+    }
     func popoverDidClose(_ n: Notification) { closed = Date() }
 }
 
