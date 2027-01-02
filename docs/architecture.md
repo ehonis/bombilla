@@ -931,6 +931,11 @@ window, or when the person allowed it.
   last looked (`stale_revision`). The check is on the whole project, not on
   the clips an edit touches: an edit that is still valid can still be wrong
   when what is around it changed, and looking again is cheap.
+- A person's edit is for the film they see. A key or a click is done a moment
+  later, when another project or version can be open, often with clips of the same
+  ids. So the window notes both at once (`EditContext.film`, `start(for:)`), the
+  session compares them in the same turn in which it makes the edit, and refuses
+  when they differ. A gap keeps the film it was picked in, a name being typed the one it was begun in.
 - An agent's steps in a row are a run: one undo for the person, however many
   steps it took. `edit.begin` starts a new run and names it; without it a run
   ends when someone else edits or after 2 minutes.
@@ -994,8 +999,12 @@ window, or when the person allowed it.
   Music never makes way by hand (`Way.follows`): it is in the way like a locked
   clip, and what is held takes the nearest place beside it, however far that is.
   With no such place the label says so before the drop, which changes nothing.
-  ⌥ goes in exactly at the mouse, splits the clip there and moves everything
-  after it. *Overwrite* cuts away what is covered and moves nothing; until the
+  A paste or a copy that is sent on like this says where it went and what was in
+  the way. ⌥ goes in exactly at the mouse, splits the clip there and moves everything
+  after it. With a shot in the hand that is the film, whichever of the held clips
+  the mouse has, and the shots that were lifted leave no hole. A sound put in alone moves
+  only what has to make room when something that stays lies behind it, and is refused
+  when that is where it would go. *Overwrite* cuts away what is covered and moves nothing; until the
   mouse lets go that part looks out over the clip, hatched and struck out, and
   the label names it. Only the main track closes behind a clip that
   leaves, and only when making room.
@@ -1009,7 +1018,11 @@ window, or when the person allowed it.
   own), a picture over the whole film, and what lay on a shot that is gone. Where
   two then meet, the later one makes room. A sound of the same file in step with
   exactly one shot is that shot's own, cut to start early or end late, and goes
-  with it although it lies under two.
+  with it although it lies under two. It **keeps step or isn't moved at all**, for a
+  voice beside the lips is worse than one that stayed. When something is in its way, a
+  landing (a drag, a paste, a reorder, a nudge) is refused and names it. A delete,
+  a trim or a change of speed goes ahead, the sound stays where it was, and the
+  edit says so (`ApplyResult.stayed`).
 - **Each of them is placed once per gesture** (`Gesture`), however many commands
   the gesture is: from where it was before the first one, to where the whole
   leaves the moment under it. Working it out command by command moved a title
@@ -1021,6 +1034,10 @@ window, or when the person allowed it.
   them do they go on, and then together. Both halves of a cut know which clip they
   came from, so footage that is in the film twice is never mistaken for the
   other. `GesturePropertyTests` makes random films and gestures and checks this.
+- **What the app does in one go is one gesture, a batch is not.** A batch the
+  person put on a key does what the same batch does from an agent: each command
+  follows where it says `follow`, worked out by itself. Mixed commands, some
+  of which follow and some not, have no one answer to where a title was before.
 - **The result is stored, not the rule.** The switch beside Snapping
   (`timeline.follow`, on) speaks for edits by hand; an agent asks with `follow`,
   off unless it does. `prepare` works the new starts out and stores them in that
@@ -1379,7 +1396,7 @@ window, or when the person allowed it.
   places (click a word to go there, search). History opens from the rail.
 - Timeline: track headers have lock, mute, solo and hide buttons (double-click
   the name to rename); markers are flags under the ruler's times that edges snap
-  to; I and O, or ⌥-drag on the ruler, mark a range that Delete removes from
+  to, one flag for all on a frame of the film as its rate is now; I and O, or ⌥-drag on the ruler, mark a range that Delete removes from
   every track;
   right-click menus on clips, headers, the ruler and markers. Footage
   dropped on the picture goes to the end of the main track, pictures and sound

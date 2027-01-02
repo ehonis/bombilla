@@ -58,7 +58,9 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
 - **Menus and shortcuts.** Changing bindings with `keymap_set` or
   `keymap_reset` updates the app's menus and tooltips at once. A key a menu
   item had goes to your binding; ⌘Q, ⌘H, ⌘, and ⌘Z, X, C, V, A are refused, and so
-  is a key that does not exist (the error says how to write one). `ui_menus`
+  is a key that does not exist (the error says how to write one). A key with a
+  `batch_apply` does what that batch does from you: its commands take titles along only
+  where they say `follow: true`, each by itself, whatever the person's switch says. `ui_menus`
   lists every menu item's title, key equivalent, single-key hint and enabled
   state.
 - **They edit too.** When someone changed the project after you last looked,
@@ -495,7 +497,8 @@ in one batch take about a quarter of a second.
   person's ⌘C, ⌘V, ⌘D, ⌘B and Q and W do, with their selection, playhead and switch. `ui_tool` gives the mouse
   the pointer or the blade. Without a `time`, `ui_paste` takes the playhead to the
   end of what it pasted, so calling it again puts the next one behind it; its
-  `looksDiffer` names the looks this version has with other values.
+  `looksDiffer` names the looks this version has with other values. For the person, clips go
+  around music; `note` then says where they went and what was in the way.
 - `clip_slide` moves clips between their neighbors: the one before gets longer and
   the one after shorter, or the other way round, and nothing else moves. `clip_slip`
   keeps the place and shows another part of the file.
@@ -516,7 +519,9 @@ in one batch take about a quarter of a second.
   footage under its start moved. Music stays: a sound under more than one shot,
   or longer than its own. So do locked tracks, and what lay on a part that is
   gone. A shot's own sound that is cut to start before it or end after it goes
-  with it. A marker and the clips anchored to it go together or not at all.
+  with it, in step: when something is in its way, putting a shot somewhere is refused
+  and names it, and any other edit goes ahead with the sound left where it was, which
+  the answer says in `stayed`. A marker and the clips anchored to it go together or not at all.
   `follow` is true or false, never an object; the answer lists the new starts in
   it, so leave them out when you send the command again. For the person's own edits
   this is `timeline.follow`, the button beside Snapping, which `ui_follow` sets.
