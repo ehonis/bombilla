@@ -23,8 +23,7 @@ final class ExportModel {
         }
         var id: String, facts: String, more: String, shape: CGFloat, container: String, isMaster: Bool, summary: String
     }
-    /// `inDraft`: the draft that waited for it has it.
-    enum End: Equatable { case done(String, inDraft: String?), stopped, failed(String) }
+    enum End: Equatable { case done(String), stopped, failed(String) }
 
     @ObservationIgnored private unowned let owner: MainWindowController
     private(set) var tiles: [Tile] = []
@@ -47,7 +46,8 @@ final class ExportModel {
     /// 0…1 while an export runs, whoever started it.
     private(set) var progress: Double? { didSet { DockProgress.show(progress) } }
     private(set) var says = ""
-    private(set) var exportingDraft: String?
+    /// Something is exported, or a draft still takes in what was.
+    var isBusy: Bool { progress != nil || posting?.wait?.runs == true }
     /// What became of the last export of each project.
     private var ends: [String: End] = [:]
     /// Of the one that is open. What was made of another says nothing here.
@@ -64,17 +64,18 @@ final class ExportModel {
         guard let project = given else { return }
         let book = book
         // A file can be on a disk that takes its time.
-        let latest = await Task.detached {
-            book.recent(of: project).map { r in ShareExport(record: r, gone: (try? Editor.fingerprint(URL(fileURLWithPath: r.path))) != r.fingerprint) }
-        }.value
+        let latest = await Task.detached { book.recent(of: project) }.value
+        let marks = await PatientReads.shared.each(Set(latest.map(\.path))) { (try? Editor.mark(URL(fileURLWithPath: $0))) ?? "" }
         guard project == given else { return }
-        let was = Dictionary(recent.map { ($0.id, $0.changed) }) { $1 }
-        let next = latest.map { var e = $0; e.changed = was[e.id] ?? false; return e }
+        let was = Dictionary(recent.map { ($0.id, $0) }) { $1 }
+        // Of one that is on a disk without an answer nothing new is said.
+        let next = latest.map { r in
+            ShareExport(record: r, changed: was[r.id]?.changed ?? false, gone: marks[r.path].map { !Editor.fits($0, r.fingerprint) } ?? was[r.id]?.gone ?? false)
+        }
         if recent != next { recent = next }
         refreshDigest()
         for e in next where !e.gone && pictures[e.id] == nil {
-            guard let p = await FilmPicture.make(e.path, size: 240) else { continue }
-            pictures[e.id] = p
+            if let p = await FilmPicture.make(e.path, mark: e.record.fingerprint) { pictures[e.id] = p }
         }
     }
 
@@ -88,7 +89,12 @@ final class ExportModel {
             digests[p.version] = d
             return d
         }
-        let open = digest(now), next = recent.map { e in var e = e; e.changed = digest(e.record.film(in: now)) != e.record.digest; return e }
+        let open = digest(now)
+        let next = recent.map { e in
+            var e = e
+            e.changed = e.record.film(in: now).map { digest($0) != e.record.digest } ?? false
+            return e
+        }
         if renderDigest != open { renderDigest = open }
         if recent != next { recent = next }
     }
@@ -97,11 +103,12 @@ final class ExportModel {
     /// older for that, but it is another film.
     var current: ShareExport? { recent.first { !$0.gone && $0.record.digest == renderDigest } }
 
-    func verify(_ path: String) async throws -> String {
-        guard let project = given, recent.contains(where: { $0.path == path && $0.record.project == project }) else {
+    func verify(_ file: ShownFile) async throws -> String {
+        guard let project = given, recent.contains(where: { $0.file == file && $0.record.project == project }) else {
             throw EditorError(.conflict, "Choose an export of the open project.")
         }
-        let facts = try await owner.call("export.verify", ["path": .string(path)])
+        let facts = try await owner.call("export.verify", ["path": .string(file.path)])
+        guard file.isItself else { throw EditorError(.conflict, "The file was replaced.") }
         guard project == given else { throw EditorError(.conflict, "The open project changed. Verify again.") }
         return try ShareExport.answer(facts)
     }
@@ -137,7 +144,9 @@ final class ExportModel {
             guard let seen = try? await owner.runtime.media.composition(for: p, preview: mode), !Task.isCancelled else { return }
             built = seen
         }
-        let at = Time.min(owner.runtime.player.currentTime, built.duration - built.frameRate.frameDuration).snapped(to: built.frameRate)
+        // A film can be shorter than one frame.
+        let end = Time.max(.zero, built.duration - built.frameRate.frameDuration)
+        let at = Time.min(owner.runtime.player.currentTime, end).snapped(to: built.frameRate)
         guard let image = try? await FrameCapture.timelineFrame(built, at: at, maxWidth: 640), !Task.isCancelled else { return }
         frame = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
@@ -145,7 +154,7 @@ final class ExportModel {
     var tile: Tile? { tiles.first { $0.id == preset } }
     var file: URL { folder.appendingPathComponent(name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "/", with: "-")).appendingPathExtension(tile?.container ?? "mp4") }
     var needsName: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    var ready: Bool { hasCut && progress == nil && exportingDraft == nil && tile != nil && !needsName && gone == 0 && (missing == 0 || draft || mac != nil) }
+    var ready: Bool { hasCut && !isBusy && !checking && tile != nil && !needsName && gone == 0 && (missing == 0 || draft || mac != nil) }
 
     /// Presets, Macs and footage as they are now.
     func refresh() {
@@ -156,7 +165,7 @@ final class ExportModel {
         if cut != hasCut { hasCut = cut }
         if given != p?.id.raw {
             if given != nil { posting?.stopWaiting() }
-            (given, name, preset, chosen, draft, recent) = (p?.id.raw, p?.name ?? "", "", false, false, [])
+            (given, name, preset, chosen, draft, recent, refused) = (p?.id.raw, p?.name ?? "", "", false, false, [], [:])
         }
         refreshDigest()
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
@@ -243,8 +252,7 @@ final class ExportModel {
     }
 
     private func follow(_ to: URL, over: Bool, preset: String, on mac: String?, draft: Bool, format: [String: JSONValue] = [:], of: String) {
-        let target = posting?.waiting?.id
-        exportingDraft = target
+        let wait = posting?.exportStarts(), version = owner.project?.version?.raw, book = book
         if case .failed(let why) = end, owner.message?.0 == ShareProblem.export(why).remedy {
             owner.show("")
         }
@@ -252,21 +260,28 @@ final class ExportModel {
         (progress, says) = (0, "Starting")
         Task {
             let r = await owner.startExport(path: to.path, preset: preset, overwrite: over, reveal: false, on: mac, draft: draft, format: format)
-            defer { exportingDraft = nil }
             progress = nil
             switch r {
             case .done(let path):
-                let added = await posting?.exported(path, to: target) ?? false
-                ends[of] = .done(path, inDraft: added ? target : nil)
+                if let wait {
+                    // Another film or version can have come up before the export read the cut.
+                    let made = await Task.detached { book.record(of: path) }.value
+                    let isIt = made.map { $0.project == of && $0.version == version } ?? true
+                    let added = isIt ? await posting?.exported(path, for: wait) ?? false : false
+                    posting?.ended(wait)
+                    let file = URL(fileURLWithPath: path)
+                    if !added { owner.show("\(file.lastPathComponent) is in \(file.deletingLastPathComponent().lastPathComponent). The draft it was for did not take it") }
+                }
+                ends[of] = .done(path)
                 await loadRecent()
             case .stopped:
                 ends[of] = .stopped
-                posting?.stopWaiting()
+                posting?.ended(wait)
             case .failed(let why):
                 ends[of] = .failed(why)
-                posting?.exportFailed(why, for: target)
+                posting?.ended(wait, why)
                 let tab = owner.here == .share ? owner.sharePlace.tab : nil
-                let visible = (tab == "Export" && of == given) || (tab == "Post" && target != nil && posting?.draft?.id == target && posting?.draftProblem == .export(why))
+                let visible = (tab == "Export" && of == given) || (tab == "Post" && wait != nil && posting?.draft?.id == wait?.draft && posting?.draftProblem == .export(why))
                 if !visible { owner.show(ShareProblem.export(why).remedy) }
             }
         }
@@ -274,7 +289,10 @@ final class ExportModel {
 
     private var posting: PostModel? { (NSApp.delegate as? AppDelegate)?.posting }
     /// The draft that gets the film, by its name.
-    var goesInto: String? { posting?.waiting.map { $0.title.isEmpty ? "your draft" : "the draft “\($0.title)”" } }
+    var goesInto: String? {
+        guard let posting, let draft = posting.posts.first(where: { posting.waits($0.id) }) else { return nil }
+        return draft.title.isEmpty ? "your draft" : "the draft “\(draft.title)”"
+    }
 
     func stop() { owner.cancelExport() }
     /// Solo off on every track, as one step.
@@ -283,20 +301,17 @@ final class ExportModel {
         Task { await owner.perform(p.tracks.filter(\.solo).map { SetTrack(id: $0.id, solo: false) }, in: owner.openSession) }
     }
     func find() { (NSApp.delegate as? AppDelegate)?.findFootage(nil) }
-    func available(_ path: String) -> Bool {
-        guard FileManager.default.isReadableFile(atPath: path) else {
-            owner.show("Can’t find \((path as NSString).lastPathComponent). Reconnect its drive or export it again.")
-            return false
-        }
-        return true
-    }
-    func reveal(_ path: String) {
-        if available(path) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+    /// Whether the file is still the one that is shown, right before something is done with it.
+    func available(_ file: ShownFile) -> Bool {
+        if file.isItself { return true }
+        owner.show("\(file.name) was moved, replaced or deleted. Reconnect its drive or export it again.")
+        Task { await loadRecent() }
+        return false
     }
     /// A draft with the film in it. Nothing goes out before the person looks it over.
-    func post(_ path: String) {
-        guard available(path), let app = NSApp.delegate as? AppDelegate else { return }
-        app.posting.new([path])
+    func post(_ file: ShownFile) {
+        guard available(file), let app = NSApp.delegate as? AppDelegate else { return }
+        app.posting.new([file.path], mark: file.mark)
         owner.go(to: .share, tab: "Post")
     }
     func toDraft(_ id: String) {
@@ -304,9 +319,9 @@ final class ExportModel {
         owner.go(to: .share, tab: "Post")
     }
 
-    /// The newest draft with this file in it.
-    func draft(holding path: String) -> String? {
-        posting?.posts.first { $0.isDraft && $0.parts.contains { $0.file == path } }?.id
+    /// The newest draft with this film in it. Where another file took its place, a draft can hold that one.
+    func draft(holding e: ShareExport) -> String? {
+        posting?.posts.first { p in p.isDraft && p.parts.contains { $0.file == e.path && (!e.gone || Editor.fits($0.fingerprint ?? "", e.record.fingerprint)) } }?.id
     }
 
     /// The film has to be a file before it can be sent to anyone.
@@ -317,54 +332,70 @@ final class ExportModel {
 
     // MARK: again
 
-    var canExportAgain: Bool { hasCut && progress == nil && exportingDraft == nil && gone == 0 }
+    var canExportAgain: Bool { hasCut && !isBusy && !checking && gone == 0 }
+    /// It is being found out which Mac can make a film again.
+    private(set) var checking = false
+    #if DEBUG
+    /// The self-test changes something in between.
+    @ObservationIgnored var hold: (() async -> Void)?
+    #endif
+    /// Why a film was not made again, by its export, until it is tried once more.
+    private(set) var refused: [String: String] = [:]
 
     /// What is in the way of making this film once more, or nil.
     func whyNotAgain(_ r: ExportRecord) -> String? {
         let film = r.package.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? "its project"
         guard let p = owner.project, p.id.raw == r.project else { return "Open \(film) to export it again." }
+        guard r.film(in: p) != nil else { return "Its version \(r.versionName.map { "“\($0)” " } ?? "")was removed. Export the film as it is now from Share › Export." }
         guard r.isShown(in: p) else { return "It was made from version \(r.versionName ?? "A"). Go to that version to export it again." }
         guard let preset = r.preset, owner.runtime.editor.settings.current.exportPresets[preset] != nil else { return "Its preset is gone. Export the film with another one." }
         return nil
     }
 
-    /// The cut as it is now with the same preset, to the same place. Where a post holds the old
-    /// file it gets the new one, and the person's look at it starts over.
-    func again(_ r: ExportRecord, into post: String? = nil, over file: String? = nil) {
-        guard canExportAgain, whyNotAgain(r) == nil, let window = owner.window, let preset = r.preset, let of = given else { return }
-        let old = file ?? r.path, holder = post ?? draft(holding: old)
-        // The question about the post closes: what it was about is not what will go out.
-        posting?.confirming = nil
-        var to = URL(fileURLWithPath: old)
-        // Another post may be sending it, or is about to: that one keeps its file.
-        if posting?.isNeeded(old, besides: holder) == true { to = Self.free(to) }
-        var format: [String: JSONValue] = [:]
-        if let was = r.format, let now = owner.runtime.editor.settings.current.exportPresets[preset], was != now, let film = owner.project?.settings {
-            format = Self.fields(was.filled(where: now, for: film))
-        }
-        let elsewhere = r.on.flatMap { owner.runtime.editor.settings.current.macs[$0] == nil ? nil : $0 }
+    /// The cut as it is now with the same preset, always from the originals and as a new file beside
+    /// the old one, which stays. A post that holds the old one gets the new one, and the person's
+    /// look at it starts over. Before anything changes it is clear that the film can be made.
+    func again(_ e: ShareExport) { again(e.record, into: draft(holding: e), over: e.path) }
+
+    func again(_ r: ExportRecord, into post: String?, over old: String) {
+        guard canExportAgain, whyNotAgain(r) == nil, let preset = r.preset, let of = given, let session = owner.openSession, let project = owner.project else { return }
+        let settings = owner.runtime.editor.settings, now = settings.current.exportPresets[preset], book = book
+        (checking, refused[r.id]) = (true, nil)
         Task {
-            _ = await Sheets.closed(window)
-            let there = FileManager.default.fileExists(atPath: to.path)
-            if there {
-                let a = NSAlert()
-                a.messageText = "Replace \(to.lastPathComponent)?"
-                a.informativeText = "The film as it is now takes its place. The old file goes to the Trash."
-                a.addButton(withTitle: "Cancel")
-                a.addButton(withTitle: "Replace").hasDestructiveAction = true
-                guard await Sheets.run(a, on: window, about: owner) == .alertSecondButtonReturn else { return }
-            }
-            guard of == given, canExportAgain else { return }
-            if let holder, posting?.waitToReplace(old, in: holder) != true { return }
-            Notices.ask()
-            follow(to, over: there, preset: preset, on: elsewhere, draft: draft, format: format, of: of)
+            defer { checking = false }
+            do {
+                let mac = try await maker(of: r, project, in: session.url)
+                #if DEBUG
+                await hold?()
+                #endif
+                let to = await Task.detached { book.free(beside: URL(fileURLWithPath: old), of: of) }.value
+                // Another film, version or preset can be there by now.
+                guard owner.openSession === session, owner.project?.version == project.version, whyNotAgain(r) == nil,
+                      settings.current.exportPresets[preset] == now, hasCut, !isBusy, gone == 0 else { return }
+                if let post, posting?.waitToReplace(old, in: post) != true { throw EditorError(.conflict, "The post has another video by now.") }
+                // The question about the post closes: what it was about is not what will go out.
+                posting?.confirming = nil
+                var format: [String: JSONValue] = [:]
+                if let was = r.format, let now, was != now { format = Self.fields(was.filled(where: now, for: project.settings)) }
+                Notices.ask()
+                follow(to, over: false, preset: preset, on: mac, draft: false, format: format, of: of)
+            } catch { refused[r.id] = (error as? EditorError)?.message ?? error.localizedDescription }
         }
     }
 
-    /// "Film 2.mp4" beside "Film.mp4".
-    static func free(_ u: URL) -> URL {
-        let folder = u.deletingLastPathComponent(), name = u.deletingPathExtension().lastPathComponent
-        return (2...).lazy.map { folder.appendingPathComponent("\(name) \($0)").appendingPathExtension(u.pathExtension) }.first { !FileManager.default.fileExists(atPath: $0.path) }!
+    /// The Mac that has the originals: nil for this one, else the one that made the film before.
+    private func maker(of r: ExportRecord, _ p: Project, in package: URL) async throws -> String? {
+        let (isCopy, away) = await Task.detached {
+            (r.isCopy(package), p.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: package) == nil }.map(\.name))
+        }.value
+        if isCopy { throw EditorError(.conflict, "This is a copy of the project it was made from. Open \((r.package! as NSString).lastPathComponent) in its own folder to export it again.") }
+        if away.isEmpty { return nil }
+        let names = away[0] + (away.count > 1 ? " and \(away.count - 1) more" : "")
+        guard let mac = r.on else { throw EditorError(.notFound, "The original\(away.count > 1 ? "s" : "") of \(names) can’t be found. Connect the disk and try again.") }
+        do {
+            _ = try await owner.call("mac.check", ["name": .string(mac)])
+            return mac
+        } catch { throw EditorError(.notFound, "The original\(away.count > 1 ? "s" : "") of \(names) can’t be found here, and \(mac) doesn’t answer. Connect the disk or that Mac and try again.") }
     }
 
     /// The format as `export.start` takes it, for a preset that was changed since.
@@ -458,7 +489,7 @@ struct ExportForm: View {
     }
 
     private var past: [ShareExport] {
-        if case .done(let path, _) = model.end, model.progress == nil, model.recent.first?.path == path { return Array(model.recent.dropFirst()) }
+        if case .done(let path) = model.end, model.progress == nil, model.recent.first?.path == path { return Array(model.recent.dropFirst()) }
         return model.recent
     }
 
@@ -500,7 +531,7 @@ struct ExportForm: View {
 
     @ViewBuilder private var result: some View {
         switch model.end {
-        case .done(let path, _):
+        case .done(let path):
             if let result = model.recent.first, result.path == path {
                 ShareExportRow(model: model, export: result).id(result.id)
             }

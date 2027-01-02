@@ -149,22 +149,19 @@ extension MainWindowController {
         let sheet = window.attachedSheet, inSheet = await until { sheet.map { self.says(line, in: $0) } == true }
         check("the last question says it too, above its buttons", inSheet, "")
 
-        // Made again from there: the same place, the same preset, this draft, and a new look.
-        let old = posting.draft?.parts.first?.fingerprint, askedBefore = Notices.asked
+        // Made again from there: a file beside the old one, the same preset, this draft, and a new look.
+        let old = posting.draft?.parts.first?.fingerprint, askedBefore = Notices.asked, next = folder.appendingPathComponent("Ridge 2.mp4")
         form.draft = true
-        await press("Export again", in: sheet) { posting.confirming == nil }
-        let question = await until(5) { window.attachedSheet != nil && window.attachedSheet !== sheet }
-        let replace = window.attachedSheet?.contentView?.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Replace" }
-        replace?.performClick(nil)
-        let waits = await until(3) { posting.hurdle == "Waiting for the export" }, unseen = !seen(id)
-        check("Export again asks before it replaces the file, and the draft waits for it unseen", question && replace != nil && waits && unseen, "\(question) \(waits) \(unseen)")
+        var asks = false
+        await press("Update video", in: sheet) { posting.confirming == nil }
+        let waits = await until(5) { asks = asks || (window.attachedSheet != nil && window.attachedSheet !== sheet); return posting.hurdle == "Waiting for the export" }, unseen = !seen(id)
+        check("Update video asks nothing, closes the question, and the draft waits for the film unseen", waits && unseen && !asks, "\(waits) \(unseen) \(asks) \(form.refused)")
         check("an export by the person's own hand asks for notices", Notices.asked == askedBefore + 1, "\(Notices.asked - askedBefore)")
         posting.onlooker.pretendedInput = Date()
-        _ = await until(180) { posting.waiting == nil && form.progress == nil && posting.ready }
-        let part = posting.draft?.parts.first, print = part?.fingerprint ?? ""
-        var isNew = false
-        if let mark = try? Editor.fingerprint(file) { isNew = print != old && print.hasPrefix(mark) }
-        check("the same draft gets the new film", posting.draft?.id == id && part?.file == file.path && isNew, "\(part?.file ?? "") \(print)")
+        _ = await until(180) { posting.wait == nil && form.progress == nil && posting.ready }
+        let part = posting.draft?.parts.first, print = part?.fingerprint ?? "", now = try? Editor.mark(next)
+        check("the same draft gets the new film, made from the originals", posting.draft?.id == id && part?.file == next.path && print == now && form.recent.first?.path == next.path, "\(part?.file ?? "") \(print)")
+        check("B6 the old film stays where it was, as it was", (try? Editor.mark(file)) == old && form.recent.contains { $0.path == file.path && !$0.gone }, "\(old ?? "none")")
         posting.onlooker.pretendedInput = .distantPast
         try? await Task.sleep(for: .seconds(3))
         let again = !seen(id)
@@ -172,14 +169,16 @@ extension MainWindowController {
         check("the new film needs a look of its own", again && seen(id), "\(again) \(seen(id))")
         let quiet = await until(5) { !self.says(line) }
         check("the line goes once the draft has the cut as it is", quiet && posting.cuts.changed.isEmpty, "\(posting.cuts.changed.keys)")
-        check("another post that needs a file keeps it", !posting.isNeeded(file.path, besides: id) && posting.isNeeded(file.path, besides: nil) && ExportModel.free(file).lastPathComponent == "Ridge 2.mp4", "")
+        try await testExportAgain(check, of: file, in: folder)
+        posting.open(id)
 
         // Elsewhere while one is through.
         ExportNews.away = { true }
         let said = Notices.said.count
-        let broken = await runtime.jobs.start("export") { _ in throw EditorError(.io, "No space left on device") }
+        let about = JSONValue.object(["path": .string(file.path), "projectId": .string(project?.id.raw ?? ""), "project": .string("Ridge")])
+        let broken = await runtime.jobs.start("export", about: about) { _ in throw EditorError(.io, "No space left on device") }
         _ = try? await runtime.jobs.wait(broken, timeout: 5)
-        let done = await runtime.jobs.start("export") { _ in .object(["path": .string(file.path)]) }
+        let done = await runtime.jobs.start("export", about: about) { _ in .object(["path": .string(file.path)]) }
         _ = try? await runtime.jobs.wait(done, timeout: 5)
         _ = await until(5) { Notices.said.count >= said + 2 }
         try? await Task.sleep(for: .milliseconds(1200))
@@ -187,19 +186,37 @@ extension MainWindowController {
         let wanted: Set<String> = ["Ridge.mp4 is exported", "The export failed"], why = notes.contains { $0.content.body.contains("space") }
         check("the Mac says once that an export is done or failed while the person is elsewhere", notes.count == 2 && titles == wanted && why, "\(titles.sorted())")
         ExportNews.away = { false }
-        let third = await runtime.jobs.start("export") { _ in .object(["path": .string(file.path)]) }
+        let third = await runtime.jobs.start("export", about: about) { _ in .object(["path": .string(file.path)]) }
         _ = try? await runtime.jobs.wait(third, timeout: 5)
         try? await Task.sleep(for: .milliseconds(1500))
         check("nothing of the kind while Bombilla is in front", Notices.said.count == said + 2, "\(Notices.said.count - said)")
         go(to: .edit)
-        if let n = notes.last { Notices.click(n.identifier) }
+        if let n = notes.last { Notices.click(n) }
         check("a click on that notice opens Share on Export", here == .share && sharePlace.tab == "Export", "\(here) \(sharePlace.tab)")
+        // The same film once another one is open, or none.
+        go(to: .edit)
+        did = []
+        func elsewhere(_ job: JobCenter.Info) async -> (said: Bool, sheet: NSWindow?) {
+            showExported(ExportNews.about(job).merging(["projectId": "project_other", "project": "Other film"]) { $1 })
+            _ = await until(3) { window.attachedSheet != nil }
+            let words = window.attachedSheet?.contentView?.allSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ") ?? ""
+            return (words.contains("Ridge.mp4") && words.contains("Other film"), window.attachedSheet)
+        }
+        if let job = try? await runtime.jobs.info(done) {
+            let (named, sheet) = await elsewhere(job)
+            sheet?.contentView?.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Show in Finder" }?.performClick(nil)
+            _ = await until(3) { !did.isEmpty && window.attachedSheet == nil }
+            check("S5 a notice about another project names its film, shows its file and leaves the open project alone", named && did == ["reveal Ridge.mp4"] && here == .edit, "\(named) \(did) \(here)")
+        }
+        go(to: .share, tab: "Export")
 
         // Gone.
-        try? FileManager.default.removeItem(at: file)
+        await form.loadRecent()
+        let last = form.recent.first { !$0.gone && $0.path.hasPrefix(folder.path) }?.path ?? file.path
+        try? FileManager.default.removeItem(atPath: last)
         await form.loadRecent()
         let gone = await until { self.says("The file is gone. It was moved, replaced or deleted.") }
-        check("a recent export whose file is gone says so", gone && form.recent.first { $0.path == file.path }?.gone == true, "")
+        check("a recent export whose file is gone says so", gone && form.recent.first { $0.path == last }?.gone == true, "\((last as NSString).lastPathComponent)")
 
         // The way back from Accounts, for a draft that waits for one.
         if let account = app.accounts.list.first(where: { $0.platform == .youtube }) {
@@ -207,7 +224,9 @@ extension MainWindowController {
             _ = await until(5) { !app.accounts.list.contains { $0.id == account.id } }
             posting.open(id)
             posting.draft?.parts[0].account = nil
+            posting.draft?.parts.append(Part(platform: .instagram, account: "gone", file: file.path))
             posting.flush()
+            go(to: .share, tab: "Post")
             go(to: .share, tab: "Accounts")
             let none = !says("Back to draft")
             app.accounts.connect(.youtube)
@@ -215,7 +234,17 @@ extension MainWindowController {
             await press("Back to draft") { self.sharePlace.tab == "Post" }
             let new = app.accounts.list.first { $0.platform == .youtube }?.id
             let account = posting.draft?.parts.first?.account, there = sharePlace.tab == "Post" && posting.draft?.id == id
-            check("connecting leads back to the draft, which has the account", none && back && there && new != nil && account == new, "\(none) \(back) \(sharePlace.tab) \(account ?? "none")")
+            check("connecting leads back to the draft, which has the account", none && back && there && new != nil && account == new, "\(none) \(back) \(sharePlace.tab) \(account ?? "none") sheet \(window.attachedSheet != nil) visitor \(app.accounts.visitor ?? "none") at \(String(describing: place("Back to draft"))) in \(window.frame) here \(here)")
+            check("S7 what goes to another platform keeps its account", posting.draft?.parts.last?.account == "gone", "\(posting.draft?.parts.last?.account ?? "none")")
+            go(to: .share, tab: "Export")
+            go(to: .share, tab: "Accounts")
+            app.accounts.connect(.youtube)
+            let start = await until(8) { self.says("Start a draft") }, wrong = says("Back to draft")
+            if let a = app.accounts.connected { app.accounts.signOut(a) }
+            let cleared = await until(5) { !self.says("Start a draft") }
+            check("S7 from elsewhere it offers a new draft, and signing out takes the offer back", start && !wrong && cleared, "\(start) \(wrong) \(cleared)")
+            app.accounts.connect(.youtube)
+            _ = await until(8) { app.accounts.list.contains { $0.platform == .youtube } }
         }
 
         // Nothing there yet: the film, a word, a button.
@@ -240,10 +269,10 @@ extension MainWindowController {
     }
 
     #if DEBUG
-    private func films() -> [FilmPlayer] { NSApp.windows.compactMap(\.contentView).flatMap(\.allSubviews).compactMap { $0 as? FilmPlayer } }
+    func films() -> [FilmPlayer] { NSApp.windows.compactMap(\.contentView).flatMap(\.allSubviews).compactMap { $0 as? FilmPlayer } }
 
     /// SwiftUI tells what stands on a page only once somebody asks from outside, as VoiceOver does.
-    private func listen() async {
+    func listen() async {
         _ = await Task.detached { () -> Bool in
             var windows: CFTypeRef?
             return AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows) == .success
@@ -251,7 +280,7 @@ extension MainWindowController {
     }
 
     /// Where something stands on the page or in a sheet, by its words, on the screen.
-    private func place(_ words: String, in other: NSWindow? = nil) -> NSRect? {
+    func place(_ words: String, in other: NSWindow? = nil) -> NSRect? {
         func find(_ e: NSObject, _ depth: Int) -> NSRect? {
             guard depth < 60, (e as? NSView)?.isHiddenOrHasHiddenAncestor != true else { return nil }
             // Its elements answer by name and are of no public type.
@@ -264,15 +293,15 @@ extension MainWindowController {
         }
         return find(other?.contentView ?? sharePlace.view, 0)
     }
-    private func says(_ words: String, in other: NSWindow? = nil) -> Bool { place(words, in: other) != nil }
+    func says(_ words: String, in other: NSWindow? = nil) -> Bool { place(words, in: other) != nil }
 
     /// A click on a button by its words, with the events of a mouse, until `done` holds. Another app can
     /// come to the front at any moment, and a click then only brings this one back.
-    private func press(_ words: String, in other: NSWindow? = nil, until done: () -> Bool) async {
-        for _ in 0..<3 {
+    func press(_ words: String, in other: NSWindow? = nil, until done: () -> Bool) async {
+        for _ in 0..<6 {
             _ = await until { self.says(words, in: other) }
-            guard let w = other ?? window, let at = place(words, in: other), !at.isEmpty else { return }
             if other == nil { comeForward() }
+            guard let w = other ?? window, let at = place(words, in: other), !at.isEmpty else { return }
             let p = w.convertPoint(fromScreen: NSPoint(x: at.midX, y: at.midY))
             func event(_ t: NSEvent.EventType) -> NSEvent {
                 NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: t == .leftMouseUp ? 0 : 1)!

@@ -9,38 +9,31 @@ import SwiftUI
 final class CutWatch {
     /// By path: how the file was exported. Only those whose film changed since.
     private(set) var changed: [String: ExportRecord] = [:]
-    @ObservationIgnored private let book: ExportBook
+    /// By path: what tells each file now; "" for one that is not there.
+    private(set) var marks: [String: String] = [:]
     /// The open project, and the revision it is at.
     @ObservationIgnored var film: () -> (Project, Int)? = { nil }
-    @ObservationIgnored private var last: Seen?
-    @ObservationIgnored private var at = Date.distantPast
+    @ObservationIgnored private let sweep: CutSweep
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var told = 0
 
-    private struct Seen: Equatable, Sendable { var files: [String: String], project: String?, revision: Int?, stamp: Date? }
+    init(_ book: ExportBook) { sweep = CutSweep(book) }
 
-    init(_ book: ExportBook) { self.book = book }
-
-    /// Looks again when a file, the cut or the list of exports is another one. A project that is
-    /// closed can only be cut in another window, so that is asked now and then.
     func look(at files: Set<String>) async {
-        let film = film(), book = book, last = last, old = Date().timeIntervalSince(at) > 5
-        let found = await Task.detached { () -> (Seen, [String: ExportRecord])? in
-            var marks: [String: String] = [:]
-            for f in files where !f.isEmpty { marks[f] = (try? Editor.fingerprint(URL(fileURLWithPath: f))) ?? "" }
-            let now = Seen(files: marks, project: film?.0.id.raw, revision: film?.1, stamp: book.stamp)
-            guard now != last || old else { return nil }
-            var out: [String: ExportRecord] = [:]
-            for f in marks.keys { out[f] = book.outdated(f, open: film?.0) }
-            return (now, out)
-        }.value
-        guard let found else { return }
-        (self.last, at) = (found.0, Date())
-        if changed != found.1 { changed = found.1 }
+        asked += 1
+        let turn = asked, film = film()
+        let now = await sweep.look(at: files, open: film?.0, revision: film?.1 ?? -1)
+        // One that took longer than the next does not take its answer back.
+        guard turn > told else { return }
+        told = turn
+        if changed != now.changed { changed = now.changed }
+        if marks != now.marks { marks = now.marks }
     }
 }
 
 /// One line wherever a draft is about to go out with an older cut.
 struct StaleLine: View {
-    let record: ExportRecord
+    let model: PostModel
     let export: ExportModel
     /// The post that gets the new file.
     let post: String
@@ -50,23 +43,29 @@ struct StaleLine: View {
     var title: String?
 
     var body: some View {
+        // A row is drawn again on its own, also right after its film is no longer an older one.
+        if let record = model.cuts.changed[file] { line(record) }
+    }
+
+    private func line(_ record: ExportRecord) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "clock.arrow.circlepath").foregroundStyle(Color(Theme.quiet))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title.map { "“\($0)”: the film changed after this export." } ?? "The film changed after this export.").fixedSize(horizontal: false, vertical: true)
-                if let why = export.whyNotAgain(record) { Text(why).quiet(11).fixedSize(horizontal: false, vertical: true) }
+                if let why = export.whyNotAgain(record) ?? export.refused[record.id] { Text(why).quiet(11).fixedSize(horizontal: false, vertical: true) }
             }
             if export.whyNotAgain(record) == nil {
-                Button("Export again") { export.again(record, into: post, over: file) }.soft().fixedSize()
+                Button("Update video") { export.again(record, into: post, over: file) }.soft().fixedSize()
                     .disabled(!export.canExportAgain)
-                    .help("Exports the cut as it is now with the same preset and puts it in this post. You look at it again before it goes out.")
+                    .help("Exports the cut as it is now with the same preset, as a new file, and puts it in this post. You look at it again before it goes out.")
             }
         }
         .accessibilityElement(children: .contain)
     }
 }
 
-/// Above the buttons that send: which of these films were cut differently since.
+/// Above the buttons that send: which of these films were cut differently since. They take their
+/// room from the words above them and scroll in it, so the question and its buttons stay where they are.
 struct StaleLines: View {
     var model: PostModel
     let sight: LastSight, export: ExportModel
@@ -76,12 +75,22 @@ struct StaleLines: View {
         let rows = sight.rows.enumerated().filter { i, r in
             model.cuts.changed[r.file.path] != nil && !sight.rows[..<i].contains { $0.post.id == r.post.id && $0.file.path == r.file.path }
         }.map(\.element)
-        if rows.count > 2 {
-            Text("\(rows.count) of these films changed after their export. Go back to export them again.").fixedSize(horizontal: false, vertical: true)
-        } else {
-            ForEach(rows, id: \.part.id) { r in
-                StaleLine(record: model.cuts.changed[r.file.path]!, export: export, post: r.post.id, file: r.file.path, title: rows.count > 1 || sight.posts.count > 1 ? r.post.title : nil)
+        if !rows.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if rows.count > 2 {
+                        Text("\(rows.count) of these films changed after their export. Go back to update them.").fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ForEach(rows, id: \.part.id) { r in
+                            let post = r.post.title.isEmpty ? r.file.name : r.post.title
+                            StaleLine(model: model, export: export, post: r.post.id, file: r.file.path,
+                                      title: sight.posts.count > 1 ? post : rows.count > 1 ? r.file.name : nil)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(height: rows.count == 2 ? 92 : 48)
         }
     }
 }

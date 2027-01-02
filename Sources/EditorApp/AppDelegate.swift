@@ -40,9 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startServer(settings)
         accounts.check()
         posting.sight = { [weak self] in self?.window.sharePlace.sight() ?? Sight() }
-        Notices.start { [weak self] id in
+        Notices.start { [weak self] id, about in
             guard let self else { return }
-            if id.hasPrefix(Notices.exportMark) { window.showWindow(nil); _ = window.go(to: .share, tab: "Export") } else { posting.open(id); showPost(nil) }
+            if id.hasPrefix(Notices.exportMark) { window.showExported(about) } else { posting.open(id); showPost(nil) }
         }
         posting.cuts.film = { [weak self] in self.flatMap { me in me.window.project.map { ($0, me.window.revision) } } }
         posting.goToExport = { [weak self] in _ = self?.window.go(to: .share, tab: "Export") }

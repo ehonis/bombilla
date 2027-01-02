@@ -1,4 +1,5 @@
 import AppKit
+import EditorKit
 import QuickLookUI
 import SwiftUI
 
@@ -24,8 +25,12 @@ import SwiftUI
         p.show(relativeTo: v.bounds, of: v, preferredEdge: edge)
     }
 
+    #if DEBUG
     /// The self-test has one of its own, so what the person copied stays.
     static var board = NSPasteboard.general
+    #else
+    private static var board: NSPasteboard { .general }
+    #endif
     static func copy(_ u: URL) {
         board.clearContents()
         board.writeObjects([u as NSURL])
@@ -35,10 +40,10 @@ import SwiftUI
 /// The part of a finished file's row that is the file: a double-click opens it, it can be dragged
 /// out, and a right-click has the rest.
 final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
-    var file = URL(fileURLWithPath: "/") { didSet { if file != oldValue { setAccessibilityLabel(file.lastPathComponent); toolTip = file.path } } }
+    var file = ShownFile(path: "/", mark: "") { didSet { if file != oldValue { setAccessibilityLabel(file.name); toolTip = file.path } } }
     var picture: NSImage?
-    /// Says so when the file is not there any more.
-    var isThere: () -> Bool = { true }
+    /// Whether the file is still the one of this row; says so when not.
+    var isThere: (ShownFile) -> Bool = \.isItself
     var verify: () -> Void = {}
     #if DEBUG
     /// What was dragged, in the self-test: a drag of its own would follow the real mouse.
@@ -58,13 +63,13 @@ final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
     enum Act: String, CaseIterable { case open = "Open", look = "Quick Look", reveal = "Show in Finder", share = "Share…", copy = "Copy", verify = "Verify File" }
 
     func run(_ act: Act) {
-        guard isThere() else { return }
+        guard isThere(file) else { return }
         switch act {
-        case .open: FinishedFile.open(file)
+        case .open: FinishedFile.open(file.url)
         case .look: look()
-        case .reveal: FinishedFile.reveal(file)
-        case .share: FinishedFile.share(file, from: self)
-        case .copy: FinishedFile.copy(file)
+        case .reveal: FinishedFile.reveal(file.url)
+        case .share: FinishedFile.share(file.url, from: self)
+        case .copy: FinishedFile.copy(file.url)
         case .verify: verify()
         }
     }
@@ -98,11 +103,11 @@ final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
         let p = convert(e.locationInWindow, from: nil)
         guard let from, hypot(p.x - from.x, p.y - from.y) > 4 else { return }
         self.from = nil
-        guard isThere() else { return }
+        guard isThere(file) else { return }
         #if DEBUG
-        if let testBoard { testBoard.clearContents(); testBoard.writeObjects([file as NSURL]); return }
+        if let testBoard { testBoard.clearContents(); testBoard.writeObjects([file.url as NSURL]); return }
         #endif
-        let item = NSDraggingItem(pasteboardWriter: file as NSURL)
+        let item = NSDraggingItem(pasteboardWriter: file.url as NSURL)
         let image = picture ?? NSWorkspace.shared.icon(forFile: file.path)
         let k = 64 / max(1, image.size.width, image.size.height), size = NSSize(width: image.size.width * k, height: image.size.height * k)
         item.setDraggingFrame(NSRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height), contents: image)
@@ -130,9 +135,9 @@ final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
 
     private func look() {
         window?.makeFirstResponder(self)
-        looks.file = file
+        looks.file = file.url
         #if DEBUG
-        if let instead = FinishedFile.instead { return instead("look", file) }
+        if let instead = FinishedFile.instead { return instead("look", file.url) }
         #endif
         guard let panel = QLPreviewPanel.shared() else { return }
         if panel.isVisible { panel.orderOut(nil) } else { panel.makeKeyAndOrderFront(nil) }
@@ -157,16 +162,16 @@ final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
 @MainActor final class GripHolder { weak var grip: FileGrip? }
 
 struct FileGripView: NSViewRepresentable {
-    let path: String
+    let file: ShownFile
     let holder: GripHolder
     var picture: NSImage?
-    let isThere: () -> Bool
+    let isThere: (ShownFile) -> Bool
     let verify: () -> Void
 
     func makeNSView(context: Context) -> FileGrip { let g = FileGrip(); fill(g); return g }
     func updateNSView(_ g: FileGrip, context: Context) { fill(g) }
     private func fill(_ g: FileGrip) {
-        (g.file, g.picture, g.isThere, g.verify) = (URL(fileURLWithPath: path), picture, isThere, verify)
+        (g.file, g.picture, g.isThere, g.verify) = (file, picture, isThere, verify)
         holder.grip = g
     }
 }

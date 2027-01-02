@@ -411,10 +411,21 @@ settings folder, a draft first and the history afterwards.
   window size or the accounts, a reloaded draft and a film arriving from an export all require
   fresh input and another look at both ends.
 - **An older cut is said, not stopped.** `CutWatch` compares each file in the open draft, the queue and the last
-  question with the export it came from (see Export). If the film was cut since, one line says so, and **Export again**
-  makes it with the same preset and puts it where the draft had the old file. From that click on the earlier look is
-  forgotten, the draft cannot be sent from the window, and no look counts until the new file is in. Another post that
-  still needs the old file keeps it: the new one gets a name beside it. Sharing, opening and dragging
+  question with the export it came from (see Export). If the film was cut since, one line says so, and **Update video**
+  makes it with the same preset and puts it where the draft had the old file. Once that export starts the earlier look is
+  forgotten, the draft cannot be sent from the window, and no look counts until the new file is in.
+  The look at the cuts (`CutSweep`) has its own loop, reads the list of exports only when it changed and each project once.
+  40 files with 30 such lists and a project of 2000 clips take 15 to 25 ms (measured). A disk that is silent for 2 s is left out until it answers (`PatientReads`).
+- **A film made again never replaces a file.** It is "Film 2" beside "Film", so a post that holds the old one keeps it.
+  It is always made from the originals, by this Mac if it has them, else by the one that made the film before. If neither can,
+  the reason is said before anything changes. A removed version, or a copy of a project that is still in its place, is refused.
+- **A wait belongs to its export.** One value (`PostModel.Wait`) names the draft and the old file. Only the end of that job
+  ends it, also when another project was opened meanwhile. The film then goes into the draft as it is on disk, under the
+  lock of the posts, and only where the old file still is. A draft that was discarded, sent or given another video stays
+  that way, and the person is told where the film is.
+- **What is shown is what is used.** A finished file is kept as a `ShownFile`, its path and its mark. Opening, sharing,
+  dragging, playing and posting it check that mark first. A draft's own player does too.
+  Sharing, opening and dragging
   a finished file are the person's, by their own click, so there is no tool for them.
 - **What the app cannot know** is whether the person really said it. `asked` holds their words as the
   agent gives them, shown with the post, and the Mac tells them at once that an agent posts. A program that
@@ -1755,14 +1766,14 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
   half-made sound is removed like a half-made segment.
 - **A finished export is remembered** (`ExportBook`, one file for each project in
   `exports/` in the settings folder, the command line's too): path, time, preset and its format, version,
-  `Project.renderDigest` and the file's size and time. That mark finds the record again
-  after the file was renamed or moved, and a file that is not Bombilla's has none.
+  `Project.renderDigest` and the file's size, time and number on its disk. At its place size and time tell the file, and after it was
+  moved or renamed the number has to fit too. A file that is not Bombilla's has no record.
   The digest leaves out what changes neither picture nor sound: names, notes, where a
   file with a fingerprint is, and a track with nothing on it. A file is compared with the version it was
   made from, also of a closed project, whose package is read without opening it; one with a journal to replay says nothing.
-  Share shows the last 10, the folder keeps 100 for older drafts.
+  Share shows the last 10 different files. The folder keeps 100 exports, those ten, and whatever a draft holds.
 - While one runs the Mac does not go to sleep by itself (`Awake`), the Dock icon has a bar, and if the person is in
-  another app a notice says how it ended; its click opens Share › Export. Permission for notices is asked when
+  another app a notice says how it ended; its click opens Share › Export, or names the film and shows its file when another project is open. Permission for notices is asked when
   the person exports, never for an agent's export.
 - **Stills of an HDR film** (`FinishedStill`) bring HLG's white to white with the formula of the SDR preview.
   The system's still leaves it at 166 of 255 and the picture as dark (measured).

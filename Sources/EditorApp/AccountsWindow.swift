@@ -20,7 +20,9 @@ final class AccountsModel {
     private(set) var waitingSince = Date()
     /// Signed in to on this visit, for the way back to what it was for.
     private(set) var connected: Account?
-    func forgetVisit() { connected = nil }
+    /// The draft this page was opened from.
+    private(set) var visitor: String?
+    func visit(from draft: String?) { (connected, visitor) = (nil, draft) }
     private var task: Task<Void, Never>?
 
     init(_ accounts: Accounts, browse: @escaping @Sendable (URL) async -> Bool) {
@@ -100,6 +102,7 @@ final class AccountsModel {
 
     func signOut(_ a: Account) {
         if signingIn == a.platform { cancel() }
+        if connected?.id == a.id { connected = nil }
         list.removeAll { $0.id == a.id }
         Task {
             do {
@@ -120,18 +123,17 @@ struct AccountsView: View {
     let showPost: () -> Void
 
     private var needed: Part? {
-        posting.draft?.parts.first { posting.account($0)?.state != .connected }
+        model.visitor == nil || model.visitor != posting.draft?.id ? nil : posting.draft?.parts.first { posting.account($0)?.state != .connected }
     }
 
-    /// An account was connected on this visit: where to go on. The inner nil is a draft that is not there yet.
-    private var connectedFor: String?? {
-        guard model.connected != nil, posting.page == .post || posting.draft != nil else { return nil }
-        return .some(posting.draft?.id ?? posting.posts.first { $0.isDraft && !$0.isQueued }?.id)
-    }
+    /// The draft to go back to, while it is one.
+    private var draft: String? { model.visitor.flatMap { id in posting.posts.contains { $0.id == id && $0.isDraft } ? id : nil } }
 
-    private func back(_ id: String?) {
-        if posting.draft == nil { if let id { posting.open(id) } else { posting.new() } }
-        posting.takeAccounts()
+    private func goOn(with a: Account) {
+        if let draft {
+            posting.open(draft)
+            if posting.draft?.id == draft { posting.take(a) }
+        } else { posting.new() }
         showPost()
     }
 
@@ -141,10 +143,10 @@ struct AccountsView: View {
                 Text("Set up a free developer app once for each platform, then connect your account. By default, agents can prepare drafts. Only you can send them.")
                     .quiet().fixedSize(horizontal: false, vertical: true)
                 if let t = model.trouble { ShareFailure(problem: t) }
-                if let to = connectedFor {
+                if let a = model.connected {
                     HStack(spacing: 10) {
-                        Text("\(model.connected?.name ?? "Your account") is connected.")
-                        Button(posting.draft == nil && to == nil ? "Start a draft" : "Back to draft") { back(to) }.soft(.main)
+                        Text("\(a.name) is connected.")
+                        Button(draft == nil ? "Start a draft" : "Back to draft") { goOn(with: a) }.soft(.main)
                     }
                 }
                 VStack(spacing: 0) {

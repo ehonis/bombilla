@@ -42,14 +42,15 @@ shares with. It can also be dragged out, and a right-click has the rest. A draft
 
 ## Posting
 
-1. **Choose a video…** or **Export and start draft**. To add an export to an open draft, choose **Export this film…**.
+1. **Choose a video…** or **Export and start draft**. To add an export to an open draft, choose **Export this film…**
+   (**Export settings…** once it has a video).
    Add a vertical and a horizontal version and each platform gets the one of its
    shape: vertical for Instagram, TikTok and Shorts, horizontal for a regular
    YouTube video. You can change that on each platform's card.
 2. **Write the caption once.** *Its own caption* gives one platform a different one.
 3. **Read what each card says.** A triangle stops the post and says what to change.
-   The finished film plays beside the draft. If it was cut after the export, the draft says so, and **Export again**
-   puts the new film in its place.
+   The finished film plays beside the draft. If it was cut after the export, the draft says so, and **Update video**
+   makes the film again as a new file beside the old one and puts that in the draft. The old file stays.
 4. **Review and post…** shows account, file, caption and who can see it. Only
    **Post** on that sheet sends it.
 

@@ -6,8 +6,12 @@ import MediaEngine
 /// What the Mac shows of an export outside the window: progress on the Dock icon, and a notice when
 /// one is through while the person is in another app. The same for the person's and an agent's.
 @MainActor final class ExportNews {
+    #if DEBUG
     /// The self-test cannot send the app to the back for sure.
     static var away: () -> Bool = { !NSApp.isActive }
+    #else
+    private static func away() -> Bool { !NSApp.isActive }
+    #endif
     private let jobs: JobCenter
     private var told = Set<String>()
     private var task: Task<Void, Never>?
@@ -26,15 +30,23 @@ import MediaEngine
         for job in await jobs.list() where job.kind == "export" && job.state != .running && told.insert(job.id).inserted {
             // In front, the window says it.
             guard Self.away(), let (title, body) = Self.words(job) else { continue }
-            Notices.exported(title, body, id: job.id)
+            Notices.exported(title, body, id: job.id, about: Self.about(job))
         }
+    }
+
+    /// Which film it is, for the click: it can come when another project is open, or after a restart.
+    static func about(_ job: JobCenter.Info) -> [String: String] {
+        var o: [String: String] = [:]
+        for key in ["path", "projectId", "project"] { o[key] = job.about?[key]?.stringValue }
+        if job.state == .done, let path = o["path"] { o["mark"] = (try? Editor.mark(URL(fileURLWithPath: path))) ?? "" }
+        return o
     }
 
     /// Nothing for one the person stopped.
     static func words(_ job: JobCenter.Info) -> (String, String)? {
         switch job.state {
         case .done:
-            let file = (job.result?["path"]?.stringValue as NSString?)?.lastPathComponent ?? "The film"
+            let file = ((job.result?["path"] ?? job.about?["path"])?.stringValue as NSString?)?.lastPathComponent ?? "The film"
             if let w = job.result?["warnings"]?.arrayValue?.first?.stringValue { return ("\(file) is exported, with a warning", w.capitalizedFirst) }
             return ("\(file) is exported", "Click to see it in Share.")
         case .failed: return ("The export failed", ShareProblem.export(job.error ?? "").remedy)

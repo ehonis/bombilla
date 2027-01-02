@@ -1,4 +1,5 @@
 import AVKit
+import EditorKit
 import Posting
 import SwiftUI
 
@@ -7,6 +8,7 @@ import SwiftUI
 final class FilmPlayer: AVPlayerView, KeepsKeysAfterClick, TakesKeys {
     private static let all = NSHashTable<FilmPlayer>.weakObjects()
     private(set) var path = ""
+    private var file = ShownFile(path: "", mark: "")
     private var watch: NSKeyValueObservation?
     /// It plays, started by whichever control.
     var onStart: () -> Void = {}
@@ -19,6 +21,9 @@ final class FilmPlayer: AVPlayerView, KeepsKeysAfterClick, TakesKeys {
     /// `mark` tells one file from the next at the same path.
     func show(_ path: String, mark: String, play: Bool = false) {
         guard self.path != path + mark else { return }
+        file = ShownFile(path: path, mark: mark)
+        // Another film under this name is not shown for it.
+        guard file.isItself else { return close() }
         self.path = path + mark
         Self.all.add(self)
         (controlsStyle, allowsPictureInPicturePlayback, showsFullScreenToggleButton, videoGravity) = (.inline, false, false, .resizeAspect)
@@ -33,6 +38,9 @@ final class FilmPlayer: AVPlayerView, KeepsKeysAfterClick, TakesKeys {
     }
 
     private func started() {
+        // Something else may have started since.
+        guard player?.timeControlStatus != .paused, player?.currentItem != nil else { return }
+        guard file.isItself else { return close() }
         onStart()
         Self.pauseAll(but: self)
         let film = (NSApp.delegate as? AppDelegate)?.window.runtime.player
@@ -68,8 +76,9 @@ final class FilmPlayer: AVPlayerView, KeepsKeysAfterClick, TakesKeys {
     }
 
     func toggle() {
-        guard let player else { return }
+        guard let player, player.currentItem != nil else { return }
         if player.timeControlStatus == .paused {
+            guard file.isItself else { return close() }
             if let item = player.currentItem, item.duration.isNumeric, player.currentTime() >= item.duration { player.seek(to: .zero) }
             player.play()
         } else { player.pause() }

@@ -121,14 +121,16 @@ private struct QueueRow: View {
                 }
                 if let h = hurdle {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(Theme.wrong))
+                        let calm = model.isCalm(post)
+                        Image(systemName: calm ? "clock" : "exclamationmark.triangle.fill").foregroundStyle(Color(calm ? Theme.quiet : Theme.wrong))
                         Text(h).fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.system(size: 11))
                 }
-                if model.waiting?.id != post.id {
-                    ForEach(Array(Set(post.parts.map(\.file))).sorted().filter { model.cuts.changed[$0] != nil }, id: \.self) {
-                        StaleLine(record: model.cuts.changed[$0]!, export: export, post: post.id, file: $0)
+                if !model.waits(post.id) {
+                    let old = Array(Set(post.parts.map(\.file))).sorted().filter { model.cuts.changed[$0] != nil }
+                    ForEach(old, id: \.self) {
+                        StaleLine(model: model, export: export, post: post.id, file: $0, title: old.count > 1 ? ($0 as NSString).lastPathComponent : nil)
                     }
                 }
             }
@@ -210,8 +212,7 @@ struct ConfirmAllView: View {
                 Text("Post these \(sight.posts.count)?").font(.system(size: 15, weight: .semibold))
                 HStack(spacing: 12) { ForEach(sums, id: \.text) { Text($0.text).foregroundStyle($0.color) } }
             }
-            ShareReview(sight: sight, model: model).frame(height: 400)
-            StaleLines(model: model, sight: sight, export: export)
+            ShareReview(sight: sight, model: model, export: export).frame(height: 400)
             HStack {
                 Text("They go up one after the other. Keep Bombilla open until they are through.").quiet(11)
                 Spacer()
@@ -233,10 +234,18 @@ struct ConfirmAllView: View {
 struct ShareReview: View {
     let sight: LastSight
     var model: PostModel
+    let export: ExportModel
 
     var body: some View {
+        VStack(spacing: 10) {
+            words
+            StaleLines(model: model, sight: sight, export: export)
+        }
+    }
+
+    private var words: some View {
         let queue = sight.posts.count > 1
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(sight.rows.enumerated()), id: \.offset) { _, row in
                     let p = row.part, caption = row.post.caption(p)

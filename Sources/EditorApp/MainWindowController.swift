@@ -485,6 +485,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var exportJob: String?
     private(set) var exportWarnings: [String] = []
 
+    #if DEBUG
+    /// The self-test starts a job of its own here, and ends it when it wants.
+    var exportStandIn: (([String: JSONValue]) async throws -> JSONValue)?
+    #endif
     /// True while an export the person started is followed below.
     private var ownExport = false
 
@@ -520,7 +524,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             var args: [String: JSONValue] = ["path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite), "draft": .bool(draft)]
             if let mac { args["on"] = .string(mac) }
             args.merge(format) { own, _ in own }
+            #if DEBUG
+            let start = exportStandIn ?? { [runtime] in try await tool.call(runtime.editor, arguments: .object($0)) }
+            let r = try await start(args)
+            #else
             let r = try await tool.call(runtime.editor, arguments: .object(args))
+            #endif
             guard let id = r["jobId"]?.stringValue else { return .failed("The export did not start") }
             exportJob = id
             while true {
@@ -567,6 +576,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         a.messageText = "Look at \((path as NSString).lastPathComponent) before you share it"
         a.informativeText = list.map { $0.replacingOccurrences(of: "; face_check lists them", with: "") }.joined(separator: "\n").capitalizedFirst + "."
         Task { _ = await Sheets.run(a, on: window, about: self) }
+    }
+
+    /// From the notice: where the film is. Its project is not opened for that, which would close the other one.
+    func showExported(_ about: [String: String]) {
+        showWindow(nil)
+        if let id = about["projectId"], id == project?.id.raw { _ = go(to: .share, tab: "Export"); return }
+        guard let window, let path = about["path"] else { return }
+        let file = ShownFile(path: path, mark: about["mark"] ?? ""), film = about["project"].map { "“\($0)”" } ?? "another project"
+        let a = NSAlert()
+        a.messageText = about["mark"] == nil ? "\(file.name) was not exported" : "\(file.name) is exported"
+        a.informativeText = "It is from \(film), which is not open now." + (about["mark"] == nil ? " Open it to export it again." : " The file is in \(file.url.deletingLastPathComponent().lastPathComponent).")
+        if about["mark"] != nil { a.addButton(withTitle: "Show in Finder") }
+        a.addButton(withTitle: "Close").keyEquivalent = "\u{1b}"
+        Task {
+            guard await Sheets.closed(window), await Sheets.run(a, on: window) == .alertFirstButtonReturn, about["mark"] != nil else { return }
+            if sharePlace.form.available(file) { FinishedFile.reveal(file.url) }
+        }
     }
 
     func cancelExport() {

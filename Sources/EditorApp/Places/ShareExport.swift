@@ -12,6 +12,7 @@ struct ShareExport: Identifiable, Equatable {
 
     var id: String { record.id }
     var path: String { record.path }
+    var file: ShownFile { ShownFile(path: record.path, mark: record.fingerprint) }
     var date: Date { record.date }
 
     /// When, with which preset, and of which version.
@@ -93,7 +94,7 @@ struct ShareExportRow: View {
             }
             .opacity(export.gone ? 0.5 : 1)
             .overlay {
-                FileGripView(path: export.path, holder: holder, picture: model.pictures[export.id], isThere: { model.available(export.path) }, verify: verify)
+                if !export.gone { FileGripView(file: export.file, holder: holder, picture: model.pictures[export.id], isThere: model.available, verify: verify) }
             }
             if export.gone {
                 Text("The file is gone. It was moved, replaced or deleted.").fixedSize(horizontal: false, vertical: true)
@@ -104,21 +105,21 @@ struct ShareExportRow: View {
                     HStack { warning(why) }
                     VStack(alignment: .leading, spacing: 6) { warning(why) }
                 }
-                if let why { Text(why).quiet(11).fixedSize(horizontal: false, vertical: true) }
+                if let why = why ?? model.refused[export.id] { Text(why).quiet(11).fixedSize(horizontal: false, vertical: true) }
             }
             if !export.gone {
                 HStack(spacing: 6) {
-                    Button("Play") { if model.available(export.path) { playing = true } }.soft()
+                    Button("Play") { if model.available(export.file) { playing = true } }.soft()
                         .popover(isPresented: $playing, arrowEdge: .leading) {
                             FilmPopover(path: export.path, mark: export.record.fingerprint, shape: model.pictures[export.id]?.size ?? CGSize(width: 9, height: 16))
                         }
-                    AnchorButton(title: "Share…") { v in if model.available(export.path) { FinishedFile.share(URL(fileURLWithPath: export.path), from: v) } }
+                    AnchorButton(title: "Share…") { v in if model.available(export.file) { FinishedFile.share(export.file.url, from: v) } }
                     AnchorButton(title: "More for this file", symbol: "ellipsis", look: .bare) { v in
                         holder.grip?.makeMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: v.isFlipped ? v.bounds.maxY + 4 : -4), in: v)
                     }
                     Spacer(minLength: 0)
-                    if let draft = model.draft(holding: export.path) { Button("Go to draft") { model.toDraft(draft) }.soft() }
-                    else { Button("Post this…") { model.post(export.path) }.soft() }
+                    if let draft = model.draft(holding: export) { Button("Go to draft") { model.toDraft(draft) }.soft() }
+                    else { Button("Post this…") { model.post(export.file) }.soft() }
                 }
             }
             if checking { Text("Checking…").quiet() }
@@ -131,8 +132,8 @@ struct ShareExportRow: View {
     @ViewBuilder private func warning(_ why: String?) -> some View {
         if export.changed, !export.gone { Text("The film changed after this export.").fixedSize() }
         if why == nil {
-            Button("Export again") { model.again(export.record) }.soft().disabled(!model.canExportAgain)
-                .help("Exports the cut as it is now with the same preset, to the same place")
+            Button("Export again") { model.again(export) }.soft().disabled(!model.canExportAgain)
+                .help("Exports the cut as it is now with the same preset, as a new file beside this one")
         }
     }
 
@@ -141,7 +142,7 @@ struct ShareExportRow: View {
         (checking, answer, problem) = (true, nil, nil)
         Task {
             defer { checking = false }
-            do { answer = try await model.verify(export.path) }
+            do { answer = try await model.verify(export.file) }
             catch { problem = ShareProblem("Can’t verify this video. Locate the file or export it again.", error) }
         }
     }
