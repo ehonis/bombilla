@@ -26,7 +26,7 @@ extension TimelineView {
         if at.way.mode == .overwrite, !files.unread.isEmpty {
             pendingOverwrite = PendingOverwrite(files: files, at: at, session: session)
             owner?.dragSettingsChanged(updating: false)
-            Task {
+            owner?.start { [self] in
                 await files.reading?.value
                 guard pendingOverwrite?.files === files, let project else { return }
                 guard let corrected = dropPlan(project, files, at), !corrected.commands.isEmpty else {
@@ -97,13 +97,13 @@ extension TimelineView {
         let count = dragCount
         show(preview.landed, glides: true)
         needsDisplay = true
-        Task {
+        owner?.start { [self] in
             await files.reading?.value
             defer { if dragCount == count { endDrag() } }
             guard let owner else { return }
             let done = await owner.perform(in: session) { p in
                 if files.isGone(from: p) { throw EditorError.invalid(Incoming.gone) }
-                let commands = files.commands(in: p) { at.commands($0, unread: files.unread, in: p) }
+                let commands = try files.commands(in: p) { try at.commands($0, unread: files.unread, in: p) }
                 if at.way.mode == .overwrite {
                     guard let result = applied(commands, to: p), matches(preview, before: p, after: result.project) else {
                         throw EditorError.invalid(Self.changedDrop)

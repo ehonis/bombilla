@@ -111,7 +111,7 @@ extension TimelineView {
         point(blade: nil)
         heldKey?.cut = true
         let session = owner?.openSession, all = modifiers.contains(.shift), hair = hair
-        Task {
+        owner?.start { [weak owner] in
             // On the project as it is by then: the click before this one may have cut there.
             await owner?.perform(in: session) { p in
                 let tracks = Blade.cuts(a.time, on: a.track, all: all, hair: hair, in: p)

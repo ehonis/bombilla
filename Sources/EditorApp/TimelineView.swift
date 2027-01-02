@@ -842,7 +842,7 @@ final class TimelineView: NSView {
         if case .move = d { show(plan.landed, glides: true) }
         needsDisplay = true
         let count = dragCount, session = owner.openSession, made = copying
-        Task {
+        owner.start { [self] in
             let done = await owner.perform(plan.commands, in: session)
             if dragCount == count { endDrag() }
             if done, made { select(plan.clips.sorted()) }
@@ -1349,15 +1349,15 @@ final class TimelineView: NSView {
     @objc private func menuAnchor(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
         let ids = JSONValue.array(selection.sorted().map { .string($0.raw) })
-        Task { await owner?.runTool("clip.setAnchor", .object(["ids": ids, "marker": .string(id)])) }
+        owner?.start { [weak owner] in await owner?.runTool("clip.setAnchor", .object(["ids": ids, "marker": .string(id)])) }
     }
     @objc private func menuRemoveMarker(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
-        Task { await owner?.runTool("marker.remove", .object(["ids": .array([.string(id)])])) }
+        owner?.start { [weak owner] in await owner?.runTool("marker.remove", .object(["ids": .array([.string(id)])])) }
     }
     @objc private func menuAddMarker(_ i: NSMenuItem) {
         let t = time(atX: menuPoint.x)
-        Task { await owner?.runTool("marker.add", .object(["time": .number(t.seconds)])) }
+        owner?.start { [weak owner] in await owner?.runTool("marker.add", .object(["time": .number(t.seconds)])) }
     }
     @objc private func menuMark(_ i: NSMenuItem) {
         guard let what = i.representedObject as? String else { return }
@@ -1377,19 +1377,19 @@ final class TimelineView: NSView {
     }
     @objc private func menuMoveTrack(_ i: NSMenuItem) {
         guard let (id, dir) = split(i.representedObject), let to = project?.trackIndex(id, up: dir == "up") else { return }
-        Task { await owner?.runTool("track.reorder", .object(["id": .string(id.raw), "index": .number(Double(to))])) }
+        owner?.start { [weak owner] in await owner?.runTool("track.reorder", .object(["id": .string(id.raw), "index": .number(Double(to))])) }
     }
     @objc private func menuAddTrack(_ i: NSMenuItem) {
         guard let kind = i.representedObject as? String else { return }
-        Task { await owner?.runTool("track.add", .object(["kind": .string(kind)])) }
+        owner?.start { [weak owner] in await owner?.runTool("track.add", .object(["kind": .string(kind)])) }
     }
     @objc private func menuCloseGaps(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
-        Task { await owner?.runTool("timeline.closeGaps", .object(["track": .string(id)])) }
+        owner?.start { [weak owner] in await owner?.runTool("timeline.closeGaps", .object(["track": .string(id)])) }
     }
     @objc private func menuRemoveTrack(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String, let t = project?.tracks.first(where: { $0.id.raw == id }) else { return }
-        Task {
+        owner?.start { [self] in
             // Asked again when an agent changed its clips while the question was up.
             var asked = Set<EntityID>(), now = t
             while Set(now.clips.map(\.id)) != asked {

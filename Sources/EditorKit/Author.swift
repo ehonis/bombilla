@@ -34,6 +34,18 @@ public struct EditContext: Sendable {
     /// What lies on a shot goes with it, without the command asking for it:
     /// the switch on the timeline's bar, for edits by hand in the window.
     public var follows = false
+    /// The film the person saw when they made the edit. Nil: whichever is open.
+    public var film: Film?
+
+    /// A film as it stands in the window: which project, and which version of
+    /// it. Two versions, or two copies of a project, have clips of the same ids.
+    public struct Film: Sendable, Equatable {
+        /// `EditorSession.instanceID`.
+        public var session: UUID
+        public var version: EntityID
+
+        public init(_ session: EditorSession, _ p: Project) { (self.session, version) = (session.instanceID, p.version ?? p.id) }
+    }
 
     public init(author: Author, seen: Int? = nil, follows: Bool = false) {
         self.author = author

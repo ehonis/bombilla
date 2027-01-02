@@ -28,6 +28,7 @@ public struct PasteClips: FollowsShots {
     public var follow: Follow?
 
     public var own: Set<EntityID> { Set(clips.map(\.clip.id)) }
+    public var lands: Bool { true }
     public var pushes: Bool { mode == .push }
 
     public init(clips: [CopiedClip], start: Time? = nil, mode: PlacementMode? = nil, looks: [Look]? = nil) {
@@ -61,7 +62,7 @@ public struct PasteClips: FollowsShots {
         }
         // The clips say it now.
         start = nil
-        takeAlong(in: p)
+        try takeAlong(in: p)
     }
 
     public func edit(_ p: inout Project) throws {

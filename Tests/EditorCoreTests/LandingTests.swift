@@ -40,7 +40,7 @@ import Testing
     func add(_ track: EntityID, _ p: Project, start: Double, _ way: Landing.Way = .init(), count: Int = 1) throws -> Project {
         let a = try p.asset("short")
         let items = (0..<count).map { Landing.Item(a, clip: EntityID("new\($0)")) }
-        return try apply(Landing.add(items, at: s(start), mouse: s(start), way, ids: .init(), in: p) { _ in .track(track) }, to: p)
+        return try apply(Landing.add(items, at: s(start), mouse: s(start), way, ids: .init(), in: p) { _ in .track(track) }.commands, to: p)
     }
 
     // MARK: the commands

@@ -61,9 +61,16 @@ extension Landing {
         let film = q.tracks.first { $0.kind == .main }?.id
         if way.follows, put.contains(where: { $0.track == film }) {
             // As when clips are moved (`move`): only where the hand is a clip is cut in two.
-            if let why = blocked(put.map { ($0.track, $0.clip) }, besides: [], in: q) { return Move(why: why) }
+            if let why = blocked(put.map { ($0.track, $0.clip) }, by: q.staying(besides: []).clips, in: q) { return Move(why: why) }
             let cuts = put.filter { $0.track == film || $0.track == target }, beside = put.filter { $0.track != film && $0.track != target }
             return finished(Move(commands: [pasted(cuts, .insert, new)] + (beside.isEmpty ? [] : [pasted(beside, .push, new.next)]), closesUp: apart(block.map(\.clip))))
+        }
+        if way.follows {
+            switch fit(put.map { ($0.track, $0.clip) }, besides: [], at: start, on: target, ids: new, in: q) {
+            case .no(let why): return Move(why: why)
+            case .everything: break
+            case .beside(let split): return finished(Move(commands: split + [pasted(put, .push, new)]))
+            }
         }
         return finished(Move(commands: [pasted(put, .insert, new)], closesUp: apart(block.map(\.clip))))
     }
@@ -75,7 +82,7 @@ extension Landing {
     /// Making room, what is in their way moves on. Only the main track has a
     /// say in the time: its clips go between others, never into one. With
     /// `follows` what stays when shots move (`Way.follows`) is not moved on
-    /// either: they go to the next place that is free of it.
+    /// either: they go to the next place that is free of it, and `aside` says so.
     public static func paste(_ copied: [CopiedClip], kinds: [EntityID: TrackKind], at t: Time, _ mode: Mode, looks: [Look] = [], follows: Bool = false, ids new: IDs, in p: Project) -> Move {
         guard let first = copied.map(\.clip.start).min() else { return Move() }
         var q = p, out: [any EditorCommand] = [], goes: [EntityID: EntityID] = [:], copies = renamed(copied, new)
@@ -103,28 +110,37 @@ extension Landing {
             q.tracks.append(Track(id: made, kind: kind, name: ""))
         }
         for i in copies.indices { copies[i].track = goes[copies[i].track] ?? copies[i].track }
-        var by = t - first
+        var by = t - first, aside: String?
         if mode == .makeRoom {
-            let staying = follows ? q.staying(besides: []).clips : []
-            func inTheWay(_ by: Time) -> (clip: Clip, past: Time)? {
-                for k in staying.isEmpty ? [] : copies {
-                    let hits = q.tracks.first { $0.id == k.track }?.overlapping(k.clip.at(k.clip.start + by).range) ?? []
-                    if let c = hits.last(where: { staying.contains($0.id) }) { return (c, c.end - k.clip.start) }
+            let main = q.tracks.first { $0.kind == .main }, shots = main.map { m in copies.contains { $0.track == m.id } } ?? false
+            // The sound of a shot goes along when shots make room, and else stays like music.
+            let staying = !follows ? [] : q.staying(besides: []).clips.union(shots ? [] : q.inStep(besides: []))
+            func inTheWay(_ by: Time, of some: [CopiedClip]? = nil, _ counts: (Clip) -> Bool) -> (clip: Clip, past: Time)? {
+                for k in some ?? copies {
+                    if let c = q.tracks.first(where: { $0.id == k.track })?.overlapping(k.clip.at(k.clip.start + by).range).last(where: counts) { return (c, c.end - k.clip.start) }
                 }
                 return nil
             }
-            let main = q.tracks.first { $0.kind == .main }
-            if let main, !main.clips.isEmpty, copies.contains(where: { $0.track == main.id }) {
-                let wanted = by
-                guard let there = distance(copies, wanted, in: q, free: { inTheWay($0) == nil }) else {
-                    return Move(why: inTheWay(wanted).map { stays($0.clip, in: q) } ?? "They do not fit there")
+            func stays(_ c: Clip) -> Bool { staying.contains(c.id) }
+            if let main, !main.clips.isEmpty, shots {
+                guard let there = distance(copies, by, in: q, free: { inTheWay($0, stays) == nil }) else {
+                    return Move(why: inTheWay(by, stays).map { Self.stays($0.clip, in: q) } ?? "They do not fit there")
                 }
-                by = there
-            } else { while let (_, past) = inTheWay(by) { by = past } }
+                if there.by != there.asked {
+                    // What starts before the time itself moves nothing (`distance`).
+                    let ahead = copies.filter { $0.track != main.id && $0.clip.start + there.asked < t }, early = ahead.first { $0.clip.start + there.asked < .zero }
+                    aside = (inTheWay(there.asked, stays) ?? inTheWay(there.asked, of: ahead) { _ in true }).map { "\(name($0.clip, in: q)) is in the way" }
+                        ?? early.map { "\(name($0.clip, in: q)) would start before 0 s" }
+                }
+                by = there.by
+            } else {
+                aside = inTheWay(by, stays).map { "\(name($0.clip, in: q)) is in the way" }
+                while let (_, past) = inTheWay(by, stays) { by = past }
+            }
         }
         var put = pasted(copies.map { CopiedClip(track: $0.track, clip: $0.clip.at($0.clip.start + by)) }, mode == .overwrite ? .overwrite : .push, new)
         put.looks = looks.isEmpty ? nil : looks
-        return Move(commands: out + [put])
+        return Move(commands: out + [put], aside: aside)
     }
 
     /// How far `copies` move so that they start `wanted` later and their first
@@ -133,25 +149,27 @@ extension Landing {
     /// nothing starts before 0 s, and what has to start before the time itself
     /// finds its track free, so nothing there is moved. When there is none
     /// they stay where they were wanted, after the end of the main track.
-    /// Nil when what stays is in the way at every cut (`free`).
-    private static func distance(_ copies: [CopiedClip], _ wanted: Time, in p: Project, free: (Time) -> Bool) -> Time? {
+    /// Nil when what stays is in the way at every cut (`free`). `asked` is the
+    /// place the time points at, whether it worked or not.
+    private static func distance(_ copies: [CopiedClip], _ wanted: Time, in p: Project, free: (Time) -> Bool) -> (by: Time, asked: Time)? {
         guard let main = p.tracks.first(where: { $0.kind == .main }), !main.clips.isEmpty,
-              let lead = copies.filter({ $0.track == main.id }).map(\.clip).min(by: { $0.start < $1.start }) else { return wanted }
+              let lead = copies.filter({ $0.track == main.id }).map(\.clip).min(by: { $0.start < $1.start }) else { return (wanted, wanted) }
         let want = lead.start + wanted, others = copies.filter { $0.track != main.id }
         let time = wanted + (copies.map(\.clip.start).min() ?? .zero)
         let from = room(want, lead.duration, mouse: want, among: main.clips, closed: true).index
+        func cut(_ i: Int) -> Time { (i > 0 ? main.clips[i - 1].end : .zero) - lead.start }
         for i in from...main.clips.count {
-            let by = (i > 0 ? main.clips[i - 1].end : .zero) - lead.start
+            let by = cut(i)
             let works = others.allSatisfy { k in
                 let c = k.clip.at(k.clip.start + by)
                 return c.start >= time || c.start >= .zero && p.tracks.first { $0.id == k.track }?.overlapping(c.range).isEmpty == true
             }
-            if works, free(by) { return by }
+            if works, free(by) { return (by, cut(from)) }
         }
-        if free(wanted) { return wanted }
-        return (0..<from).reversed().map { ($0 > 0 ? main.clips[$0 - 1].end : .zero) - lead.start }.first { by in
+        if free(wanted) { return (wanted, cut(from)) }
+        return (0..<from).reversed().map(cut).first { by in
             free(by) && copies.allSatisfy { $0.clip.start + by >= .zero }
-        }
+        }.map { ($0, cut(from)) }
     }
 
     /// Duplicate: the copies go right behind the last of the clips.

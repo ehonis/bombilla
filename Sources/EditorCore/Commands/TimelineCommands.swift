@@ -86,7 +86,7 @@ public struct DeleteToClipEdge: FollowsShots {
     public mutating func prepare(in p: Project) throws {
         time = try p.snap(time, "time")
         idSeed = idSeed ?? IDGenerator.newSeed()
-        takeAlong(in: p)
+        try takeAlong(in: p)
     }
 
     public func edit(_ p: inout Project) throws {
@@ -136,7 +136,7 @@ public struct DeleteRange: FollowsShots {
         end = try p.snap(end, "end")
         guard start < end else { throw EditorError.invalid("end must be after start", parameter: "end") }
         idSeed = idSeed ?? IDGenerator.newSeed()
-        takeAlong(in: p)
+        try takeAlong(in: p)
     }
 
     public func edit(_ p: inout Project) throws {

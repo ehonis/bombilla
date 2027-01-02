@@ -81,13 +81,18 @@ extension TimelineView {
             out.refused = t
             return out
         }
+        var trouble: String?
         func moved(_ l: Landing.Lane) -> (move: Landing.Move, commands: [any EditorCommand], project: Project)? {
             let m = copying ? Landing.put(copies, lead: new(id), to: start, mouse: mouse, lane: l, way, ids: ids, in: p)
                 : Landing.move(id, held: held, to: start, mouse: mouse, lane: l, way, ids: ids, in: p)
-            return applied(m.commands, to: p).map { (m, $0.commands, $0.project) }
+            guard let done = applied(m.commands, to: p) else {
+                trouble = trouble ?? refusal(m.commands, in: p)
+                return nil
+            }
+            return (m, done.commands, done.project)
         }
         // Where several cannot go together they stay on their own tracks.
-        guard let done = moved(lane) ?? moved(.track(from.id)), let (t, k) = try? done.project.locate(clip: new(id)) else { return refused("They do not go together there", on: from.id) }
+        guard let done = moved(lane) ?? moved(.track(from.id)), let (t, k) = try? done.project.locate(clip: new(id)) else { return refused(trouble ?? "They do not go together there", on: from.id) }
         if let why = done.move.why { return refused(why, on: from.id) }
         var out = Plan(project: done.project, clips: landing, lifted: true)
         if done.project.tracks != p.tracks { out.commands = done.commands }
@@ -123,9 +128,14 @@ extension TimelineView {
             out.losses = Landing.losses(out.clips, p, out.project)
             out.cost = out.losses.isEmpty ? "Overwrite" : Landing.words(out.losses, in: p)
         } else if way.exact {
-            out.cost = Landing.words(cuttingIn: out.clips, at: landed.start, on: track.id, p, out.project)
+            // With a shot in the hand it is the film that is cut, whichever clip the mouse holds.
+            let film = out.project.tracks.first { $0.kind == .main }, shot = track.kind == .main ? nil : film?.clips.first { out.clips.contains($0.id) }
+            out.cost = Landing.words(cuttingIn: out.clips, at: (shot ?? landed).start, on: shot == nil ? track.id : film!.id, p, out.project)
         }
     }
+
+    /// Why they can't be done with what follows them: a sound would be out of step with its shot.
+    func refusal(_ commands: [any EditorCommand], in p: Project) -> String? { commands.following(follows, in: p).follows.refusal }
 
     /// `commands` on a copy of the project; nil when they cannot be done.
     func applied(_ commands: [any EditorCommand], to p: Project) -> (commands: [any EditorCommand], project: Project)? {

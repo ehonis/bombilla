@@ -62,6 +62,7 @@ public struct NudgeClips: FollowsShots {
     public var follow: Follow?
 
     public var own: Set<EntityID> { Set(ids) }
+    public var lands: Bool { true }
 
     public init(ids: [EntityID], frames: Int) {
         self.ids = ids
@@ -124,6 +125,7 @@ public struct ReorderClips: FollowsShots {
     public var follow: Follow?
 
     public var own: Set<EntityID> { Set(ids) }
+    public var lands: Bool { true }
 
     public init(ids: [EntityID], before: EntityID? = nil, track: EntityID? = nil) {
         self.ids = ids
@@ -256,7 +258,7 @@ public struct FreezeFrame: FollowsShots {
         time = try p.snap(time, "time")
         if let d = duration { duration = try p.snap(d, "duration") }
         idSeed = idSeed ?? IDGenerator.newSeed()
-        takeAlong(in: p)
+        try takeAlong(in: p)
     }
 
     public func edit(_ p: inout Project) throws {

@@ -56,7 +56,7 @@ extension MainWindowController {
             }))
             return NSSound.beep()
         }
-        Task {
+        start { [self] in
             do { _ = try await deleteRange(m.start, m.end) } catch {
                 show((error as? EditorError)?.message ?? "\(error)")
                 NSSound.beep()
@@ -105,9 +105,9 @@ extension MainWindowController {
     /// of them fit in the view; then it says how many went unseen.
     func removeClips(_ args: JSONValue, _ ids: Set<EntityID>) {
         let hidden = timeline.bringClips(ids), n = ids.count
-        Task {
-            guard await callTool("clip.remove", args) != nil, hidden > 0 else { return }
-            show(n == 1 ? "Removed a clip that is out of view" : "Removed \(n) clips, \(hidden) of them out of view")
+        start { [self] in
+            guard let done = await callTool("clip.remove", args), hidden > 0 else { return }
+            say([n == 1 ? "Removed a clip that is out of view" : "Removed \(n) clips, \(hidden) of them out of view", done["stayed"]?.stringValue])
         }
     }
 

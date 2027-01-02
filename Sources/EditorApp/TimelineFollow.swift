@@ -11,7 +11,34 @@ extension MainWindowController {
     func byHand<T>(_ work: () async throws -> T) async rethrows -> T {
         let now = EditContext.current
         guard now.author.kind == .person else { return try await work() }
-        return try await EditContext.$current.withValue(EditContext(author: now.author, seen: now.seen, follows: timelineSettings.follow), operation: work)
+        // All else that is known of the caller stays.
+        var mine = now
+        mine.follows = timelineSettings.follow
+        return try await EditContext.$current.withValue(mine, operation: work)
+    }
+
+    /// What an edit by hand could not take along, when it says so.
+    func sayStayed(_ done: JSONValue) { sayStayed(done["stayed"]?.stringValue) }
+    func sayStayed(_ what: String?) { if let what { show(what) } }
+
+    /// Several things at once, one under the other.
+    func say(_ some: [String?]) {
+        let all = some.compactMap { $0 }
+        if !all.isEmpty { show(all.joined(separator: "\n")) }
+    }
+
+    /// The film in the window, which is not always the one that is open: that
+    /// is loaded a moment later.
+    var film: EditContext.Film? { shownSession.flatMap { s in project.map { .init(s, $0) } } }
+
+    /// Starts an edit the person makes now, by a key or a click. It is for the
+    /// film they see (`film`, or the one they saw when they picked something):
+    /// when another is open by the time it is done, it changes nothing and says so.
+    @discardableResult
+    func start(for seen: EditContext.Film? = nil, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        var mine = EditContext.current
+        mine.film = seen ?? film
+        return EditContext.$current.withValue(mine) { Task { await work() } }
     }
 
     /// Whether it is on for the edit that runs now: a tool of the window can be an agent's call.

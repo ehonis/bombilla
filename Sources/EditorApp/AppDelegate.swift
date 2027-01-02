@@ -125,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Runs a tool and shows its error, if any. Every menu item and key goes
     /// through here, the same way agents do.
     func run(_ name: String, _ args: [String: JSONValue] = [:]) {
-        Task { await window.runTool(name, .object(args)) }
+        window.start { [window] in await window.runTool(name, .object(args)) }
     }
 
     // MARK: menu actions

@@ -60,6 +60,7 @@ public struct AddClip: FollowsShots {
     public var follow: Follow?
 
     public var own: Set<EntityID> { Set([id].compactMap { $0 }) }
+    public var lands: Bool { true }
     public var pushes: Bool { mode == .push }
 
     public init(track: EntityID, asset: EntityID, start: Time? = nil, sourceStart: Time? = nil,
@@ -79,7 +80,7 @@ public struct AddClip: FollowsShots {
         start = try p.snap(start ?? t.end, "start")
         if let id { try requireUnusedID(id, in: p) } else { id = .random("clip") }
         idSeed = idSeed ?? IDGenerator.newSeed()
-        takeAlong(in: p)
+        try takeAlong(in: p)
     }
 
     public func edit(_ p: inout Project) throws {
@@ -125,6 +126,7 @@ public struct MoveClip: FollowsShots {
     public var follow: Follow?
 
     public var own: Set<EntityID> { Set([id] + (along ?? [])) }
+    public var lands: Bool { true }
     public var pushes: Bool { mode == .push }
 
     public init(id: EntityID, start: Time, track: EntityID? = nil, mode: PlacementMode? = nil, along: [EntityID]? = nil, starts: [Time]? = nil, ripple: Bool? = nil) {
@@ -144,7 +146,7 @@ public struct MoveClip: FollowsShots {
         // Decided once and stored, so an older journal keeps its meaning.
         if ripple == nil, let (ti, _) = try? p.locate(clip: id), p.tracks[ti].kind == .main, let track, track != p.tracks[ti].id { ripple = true }
         try prepareGroup(in: p)
-        takeAlong(in: p)
+        try takeAlong(in: p)
     }
 
     public func edit(_ p: inout Project) throws {
@@ -219,7 +221,7 @@ public struct TrimClip: FollowsShots {
         guard (time == nil) != (by == nil) else { throw EditorError.invalid("give time or by, one of them", parameter: "time") }
         if let time { self.time = try p.snap(time, "time") }
         if let by { self.by = by.snapped(to: p.settings.frameRate) }
-        takeAlong(in: p)
+        try takeAlong(in: p)
     }
 
     public func edit(_ p: inout Project) throws {

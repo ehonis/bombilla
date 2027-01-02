@@ -26,6 +26,16 @@ extension Project {
     }
 }
 
+extension Project {
+    /// The sounds that run in step with a shot of their own. They go with it,
+    /// and where no shot moves they stay as music does.
+    func inStep(besides held: Set<EntityID>) -> Set<EntityID> {
+        guard let film = tracks.first(where: { $0.kind == .main }) else { return [] }
+        let frame = settings.frameRate.frameDuration
+        return Set(tracks.lazy.filter { $0.kind == .audio }.flatMap(\.clips).filter { !held.contains($0.id) && film.shot(of: $0, frame: frame) != nil }.map(\.id))
+    }
+}
+
 extension Track {
     /// The clips under a range, by index.
     private func under(_ r: TimeRange) -> Range<Int> {

@@ -2,9 +2,11 @@ import Foundation
 import Testing
 @testable import EditorCore
 
-/// Random edits of the main track by hand, with titles, cues, music and
-/// markers over it. After each one:
+/// Random edits by hand, with titles, cues, music, markers and the sounds of
+/// shots over the main track. After each one:
 ///
+/// - the main track has no more black than before, and none at all when it had none;
+/// - a sound of its own shot is in step with it, or was left where it was and is named;
 /// - what was held is where the commands put it;
 /// - music, and all else that stays, is where it was;
 /// - a marker and what is anchored to it are as far apart as before;
@@ -34,6 +36,12 @@ import Testing
             try run(&p, AddClip(track: "main", asset: "cam", sourceStart: from, sourceDuration: time(0.5...5), id: EntityID("s\(i)")))
         }
         let end = p.duration.seconds
+        // Some have their own sound on a lane, from before them or beyond them; one is long.
+        p.tracks.append(Track(id: "voice", kind: .audio, name: "Voices"))
+        for (i, c) in p.tracks[0].clips.enumerated() where Bool.random(using: &g) {
+            let early = Time.min(time(0...1), Time.min(c.sourceStart, c.start)), long = Int.random(in: 0..<4, using: &g) == 0 ? time(5...15) : time(0...1)
+            _ = try? run(&p, AddClip(track: "voice", asset: "cam", start: c.start - early, sourceStart: c.sourceStart - early, sourceDuration: c.duration + early + long, id: EntityID("voice\(i)")))
+        }
         for (track, n, most) in [("over", 7, 2.5), ("fx", 6, 1.5), ("music", 2, 12)] as [(EntityID, Int, Double)] {
             for i in 0..<n { _ = try? run(&p, AddClip(track: track, asset: track == "over" ? "cam" : "song", start: time(0...end), sourceDuration: time(0.1...most), id: EntityID("\(track)\(i)"))) }
         }
@@ -52,7 +60,7 @@ import Testing
         guard let shot = main.clips.randomElement(using: &g) else { return [] }
         // A shot, and some of what lies over the film.
         let held = Set([shot.id] + open.shuffled(using: &g).prefix(Int.random(in: 0...3, using: &g)).map(\.id))
-        switch Int.random(in: 0..<12, using: &g) {
+        switch Int.random(in: 0..<16, using: &g) {
         case 0: return [RemoveClips(ids: [shot.id])]
         case 1: return [DeleteRange(start: t, end: t + time(0.1...3))]
         case 2: return [DeleteToClipEdge(time: t, side: Bool.random(using: &g) ? .left : .right)]
@@ -61,6 +69,22 @@ import Testing
         case 5: return [SetClipSpeed(ids: [shot.id], speed: [0.5, 1, 2].randomElement(using: &g)!)]
         case 6: return [FreezeFrame(time: t, duration: time(0.5...2))]
         case 7: return ((try? HandEdit.nudge(held, frames: Bool.random(using: &g) ? 1 : -1, in: p).commands) ?? [])
+        case 8, 9:
+            // One sound put in exactly where the mouse is: moved, copied or from outside.
+            guard let lane = p.tracks.filter({ $0.kind == .audio && !$0.locked }).randomElement(using: &g) else { return [] }
+            let exact = Landing.Way(exact: true, pull: s(0.3), follows: true), ids = Landing.IDs()
+            guard let c = lane.clips.randomElement(using: &g), Int.random(in: 0..<3, using: &g) > 0 else {
+                return Landing.add([.init(p.media[1], clip: EntityID("new\(t.ticks)"), range: TimeRange(start: .zero, duration: time(0.1...1)))], at: t, mouse: t, exact, ids: ids, in: p) { _ in .track(lane.id) }.commands
+            }
+            if Bool.random(using: &g) { return Landing.move(c.id, held: [c.id], to: t, mouse: t, lane: .track(lane.id), exact, ids: ids, in: p).commands }
+            let copies = Landing.copies(of: [c.id], ids: ids, in: p)
+            return Landing.put(copies, lead: copies[0].clip.id, to: t, mouse: t, lane: .track(lane.id), exact, ids: ids, in: p).commands
+        case 10, 11, 12:
+            // Held by what lies over the shot.
+            let over = held.subtracting(main.clips.map(\.id)).sorted()
+            guard let id = over.randomElement(using: &g), let (k, _) = try? p.locate(clip: id) else { return [] }
+            let way = Landing.Way(exact: Bool.random(using: &g), pull: s(0.3), follows: true)
+            return Landing.move(id, held: held, to: t, mouse: t, lane: .track(p.tracks[k].id), way, ids: .init(), in: p).commands
         default:
             let way = Landing.Way(Int.random(in: 0..<5, using: &g) == 0 ? .overwrite : .makeRoom, exact: Int.random(in: 0..<4, using: &g) == 0, pull: s(0.3), follows: true)
             return Landing.move(shot.id, held: held, to: t, mouse: t + Time(ticks: shot.duration.ticks / 2), lane: .track("main"), way, ids: .init(), in: p).commands
@@ -91,7 +115,9 @@ import Testing
                 }
             } catch is EditorError { continue }
             done += 1
-            let bad = Self.wrong(p, q, bare, held)
+            let along = commands.following(in: p).follows
+            #expect(along.refusal == nil, "seed \(seed) step \(step): done although \(along.refusal ?? "")")
+            let bad = Self.wrong(p, q, bare, held, said: along.stayed, commands)
             #expect(bad.isEmpty, "seed \(seed) step \(step), \(commands.map(\.name)): \(bad.prefix(4).joined(separator: "; "))")
             if !bad.isEmpty { return }
             p = q
@@ -99,11 +125,33 @@ import Testing
         #expect(done > 0)
     }
 
-    static func wrong(_ p: Project, _ q: Project, _ bare: Project, _ held: Set<EntityID>) -> [String] {
+    static func wrong(_ p: Project, _ q: Project, _ bare: Project, _ held: Set<EntityID>, said: String?, _ commands: [any EditorCommand]) -> [String] {
         var out: [String] = []
         func find(_ id: EntityID, _ p: Project) -> Clip? { (try? p.locate(clip: id)).map { p.tracks[$0.track].clips[$0.clip] } }
         for t in q.tracks { for (a, b) in zip(t.clips, t.clips.dropFirst()) where a.end > b.start { out.append("\(a.id) over \(b.id)") } }
         for id in held where find(id, q)?.start != find(id, bare)?.start { out.append("\(id) is not where the hand put it") }
+        // What lands leaves no black in the film; past its end is where a hand may put it.
+        func black(_ p: Project) -> Int {
+            let clips = p.tracks[0].clips, last = clips.lastIndex { !held.contains($0.id) } ?? -1
+            return clips.indices.filter { $0 <= last && clips[$0].start != ($0 == 0 ? .zero : clips[$0 - 1].end) }.count
+        }
+        // Put in exactly on another lane, without a shot, it moves on what comes after it there.
+        let film = Set(p.tracks[0].clips.map(\.id)), lanes = held.isDisjoint(with: film) && p.tracks[0] == q.tracks[0] && commands.contains { ($0 as? MoveClip)?.mode == .insert || ($0 as? PasteClips)?.mode == .insert || ($0 as? AddClip)?.mode == .insert }
+            ? Set(q.tracks.filter { $0.clips.contains { held.contains($0.id) } }.map(\.id)) : []
+        let covers = commands.contains { ($0 as? MoveClip)?.mode == .overwrite }
+        if !covers, black(p) == 0, black(q) > 0 { out.append("black in the film") }
+        // A sound in step with a shot that is still whole and at the same speed.
+        let sounds = p.inStep(besides: held)
+        for t in p.tracks where t.kind == .audio && !t.locked {
+            for c in t.clips where sounds.contains(c.id) && c.anchor == nil {
+                guard let now = find(c.id, q), now.sourceStart == c.sourceStart, let i = p.tracks[0].shot(of: c, frame: s(1.0 / 60)), case let shot = p.tracks[0].clips[i],
+                      let there = find(shot.id, q), abs(there.speed / shot.speed - 1) < 0.001, there.sourceStart == shot.sourceStart || there.sourceEnd == shot.sourceEnd else { continue }
+                let off = { (a: Clip, b: Clip) in (a.start - b.start).seconds - (a.sourceStart - b.sourceStart).seconds / b.speed }
+                if abs(off(now, there) - off(c, shot)) < 1.0 / 60 + 1e-6 { continue }
+                if now.start != c.start { out.append("\(c.id) is out of step, and went from \(c.start.seconds) to \(now.start.seconds)") }
+                else if said == nil { out.append("\(c.id) is out of step, and nothing says so") }
+            }
+        }
         let staying = p.staying(besides: held), frame = 1.0 / 60 + 1e-6
         // Its moment is where it was: what shows it now is the same file at the same place, at that distance.
         func kept(_ was: Time, _ now: Time) -> Bool {
@@ -128,7 +176,7 @@ import Testing
                     if now.start - c.start != now.sourceStart - c.sourceStart { out.append("\(c.id) stays, and went from \(c.start.seconds) to \(now.start.seconds)") }
                 } else if let m = c.anchor, let was = p.markers.first(where: { $0.id == m }), let there = q.markers.first(where: { $0.id == m }) {
                     if now.start - c.start != there.time - was.time, now.sourceStart == c.sourceStart { out.append("\(c.id) went \((now.start - c.start).seconds), and \(m) \((there.time - was.time).seconds)") }
-                } else if now.sourceStart == c.sourceStart, !kept(c.start, now.start), q.tracks.first(where: { $0.id == t.id })?.clips.contains(where: { $0.end == now.start }) != true {
+                } else if !lanes.contains(t.id), !sounds.contains(c.id), now.sourceStart == c.sourceStart, !kept(c.start, now.start), q.tracks.first(where: { $0.id == t.id })?.clips.contains(where: { $0.end == now.start }) != true {
                     out.append("\(c.id) went from \(c.start.seconds) to \(now.start.seconds), off its moment")
                 }
             }

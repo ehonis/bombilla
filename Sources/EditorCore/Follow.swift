@@ -12,6 +12,23 @@ public struct Follow: Codable, Equatable, Sendable {
     /// Worked out for a whole gesture (`following(in:)`), so `prepare` leaves it
     /// alone. Only in memory: nothing an agent sends or the journal keeps says it.
     var settled = false
+    /// The rest is only in memory too, for who shows the edit. Clips in
+    /// `clips` that the edit took along and that are back where they were.
+    var back = Set<String>()
+    /// Sounds that can't run in step with their own shot any more. An edit that
+    /// puts clips somewhere (`lands`) is not done then.
+    var apart: [Apart] = [], lands = false
+
+    struct Apart: Equatable, Sendable {
+        /// What a person calls it.
+        var sound: String
+        /// What is in its way; nil when it would start before 0 s.
+        var past: (name: String, id: EntityID)?
+        var moved = false
+
+        var why: String { past.map { "\($0.name) is in the way" } ?? "it would start before 0 s" }
+        static func == (a: Self, b: Self) -> Bool { a.sound == b.sound && a.past?.id == b.past?.id && a.moved == b.moved }
+    }
 
     public init(_ on: Bool = true) { self.on = on }
 
@@ -20,7 +37,18 @@ public struct Follow: Codable, Equatable, Sendable {
     /// "3 clips follow"
     public var words: String {
         func say(_ n: Int, _ what: String) -> String { n == 1 ? "1 \(what) follows" : "\(n) \(what)s follow" }
-        return !clips.isEmpty ? say(clips.count, "clip") : !markers.isEmpty ? say(markers.count, "marker") : ""
+        let n = clips.count - back.count
+        return n > 0 ? say(n, "clip") : !markers.isEmpty ? say(markers.count, "marker") : ""
+    }
+
+    /// Why the edit can't be done: it would put a sound out of step with its shot.
+    public var refusal: String? { lands ? apart.first.map { "\($0.sound) keeps step with its shot, and \($0.why)" } : nil }
+
+    /// The sounds it left out of step, and why. Empty when they all go along.
+    public var stayed: String? {
+        guard !lands, let a = apart.first else { return nil }
+        let n = apart.count - 1, (they, its) = n > 0 ? ("they were", "their shots") : ("it was", "its shot")
+        return "\(a.sound)\(n > 0 ? " and \(n) more" : "") \(a.moved ? "moved on" : "stayed where \(they)"), out of step with \(its): \(a.why)"
     }
 
     private enum CodingKeys: String, CodingKey { case clips, markers }
@@ -58,18 +86,21 @@ public protocol FollowsShots: EditorCommand {
     func tracksItMoves(in p: Project) -> Set<EntityID>
     /// It makes room: clips in its way move on, and not only on the main track.
     var pushes: Bool { get }
+    /// It puts clips somewhere, and is refused when that leaves a sound out of step with its shot.
+    var lands: Bool { get }
 }
 
 extension FollowsShots {
     public static var followParameter: Parameter {
-        Parameter("follow", .boolean, "When this moves a shot of the main track, the titles, sounds and markers over it go with it: each by what the moment under its start moved. Music stays: a sound under more than one shot, or longer than its own. So do locked tracks, and what lay on a part that is gone. Default false. The answer lists the new starts")
+        Parameter("follow", .boolean, "When this moves a shot of the main track, the titles, sounds and markers over it go with it: each by what the moment under its start moved. Music stays: a sound under more than one shot, or longer than its own. So do locked tracks, and what lay on a part that is gone. A shot's own sound keeps step with it: where something is in its way a move is refused, and another edit leaves it where it was and says so in stayed. Default false. The answer lists the new starts")
     }
 
     public var own: Set<EntityID> { [] }
     public func tracksItMoves(in p: Project) -> Set<EntityID> { [] }
     public var pushes: Bool { false }
+    public var lands: Bool { false }
 
-    public mutating func prepare(in p: Project) throws { takeAlong(in: p) }
+    public mutating func prepare(in p: Project) throws { try takeAlong(in: p) }
 
     public func apply(to p: inout Project) throws {
         try edit(&p)
@@ -78,10 +109,19 @@ extension FollowsShots {
 
     /// The last step of `prepare`: where everything that follows will be. What
     /// stops the edit is said when it is applied.
-    mutating func takeAlong(in p: Project) {
-        guard let f = follow, f.on, !f.settled else { return }
-        var g = Gesture(p)
-        follow = (try? g.add(self)) == nil ? Follow() : g.follow()
+    mutating func takeAlong(in p: Project) throws {
+        guard let f = follow, f.on else { return }
+        if f.settled {
+            if let why = f.refusal { throw EditorError(.conflict, why) }
+            return
+        }
+        var g = Gesture(p), now = Follow()
+        if (try? g.add(self)) != nil { now = g.follow() }
+        if let why = now.refusal {
+            let past = now.apart[0].past.map { ". Move clip \($0.id) first" } ?? ". Trim the sound first"
+            throw EditorError(.conflict, "with follow, \(why)\(past), or leave out follow", parameter: "follow")
+        }
+        follow = now
     }
 }
 
@@ -121,6 +161,9 @@ extension [any EditorCommand] {
             guard let f = (c as? any FollowsShots)?.follow else { return }
             all.clips.merge(f.clips) { $1 }
             all.markers.merge(f.markers) { $1 }
+            all.back.formUnion(f.back)
+            all.apart += f.apart
+            all.lands = all.lands || f.lands
         }
     }
 }

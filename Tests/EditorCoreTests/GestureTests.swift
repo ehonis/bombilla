@@ -130,7 +130,7 @@ import Testing
         #expect(start(both, "swell") == 6.5)
         // A sound from the library too.
         let item = Landing.Item(try p.asset("song"), clip: "new", range: TimeRange(start: s(0), duration: s(1)))
-        let q = try hand(p, Landing.add([item], at: s(7), mouse: s(7), .init(pull: s(0.2), follows: true), ids: .init(), in: p) { _ in .track("fx") })
+        let q = try hand(p, Landing.add([item], at: s(7), mouse: s(7), .init(pull: s(0.2), follows: true), ids: .init(), in: p) { _ in .track("fx") }.commands)
         #expect([start(q, "new"), start(q, "hit"), start(q, "swell")] == [5.5, 9.5, 6.5])
     }
 

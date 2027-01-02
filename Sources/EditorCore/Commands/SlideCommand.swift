@@ -12,6 +12,7 @@ public struct SlideClips: FollowsShots {
     public var follow: Follow?
 
     public var own: Set<EntityID> { Set(ids) }
+    public var lands: Bool { true }
 
     public init(ids: [EntityID], by: Time) {
         self.ids = ids
@@ -20,7 +21,7 @@ public struct SlideClips: FollowsShots {
 
     public mutating func prepare(in p: Project) throws {
         by = by.snapped(to: p.settings.frameRate)
-        takeAlong(in: p)
+        try takeAlong(in: p)
     }
 
     public func edit(_ p: inout Project) throws {

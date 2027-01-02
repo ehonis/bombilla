@@ -99,7 +99,7 @@ extension TimelineView {
     // MARK: the lane
 
     struct LaneItem {
-        /// Markers on one frame share a flag. The first one named on it is the one a click takes.
+        /// Markers on one frame of the film share a flag, also when they were set at another frame rate. The first one named on it is the one a click takes.
         enum What { case marker([Marker]), comment(Comment, TimeRange) }
         var what: What
         /// From here to there it can be clicked.
@@ -115,10 +115,11 @@ extension TimelineView {
     func laneItems(_ p: Project, from a: CGFloat, to b: CGFloat) -> [LaneItem] {
         let bubble: CGFloat = 13, widest: CGFloat = 220
         var all: [(x: CGFloat, what: LaneItem.What)] = []
+        let rate = p.settings.frameRate
         for m in p.markers {
             let mx = x(m.time)
             guard mx > a - widest, mx < b + widest else { continue }
-            if case .marker(let same)? = all.last?.what, same[0].time == m.time {
+            if case .marker(let same)? = all.last?.what, same[0].time.snapped(to: rate) == m.time.snapped(to: rate) {
                 // One without a name goes last: what the flag says first is what is taken.
                 all[all.count - 1].what = .marker(same.filter { !$0.name.isEmpty } + (m.name.isEmpty ? [] : [m]) + same.filter(\.name.isEmpty) + (m.name.isEmpty ? [m] : []))
             } else { all.append((mx, .marker([m]))) }

@@ -68,4 +68,91 @@ import Testing
         #expect(await session.project.tracks[1].clips[0].start == s(1))
         try await session.close()
     }
+
+    private var person: EditContext { EditContext(author: .person, follows: true) }
+
+    /// A key and a click are done a moment later. By then another film can be open.
+    @Test func anEditForAnotherFilmChangesNothing() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Two films with clips and tracks of the same ids, as a copy of a project has.
+        let one = try await open(dir.appendingPathComponent("one.bombilla")), two = try await open(dir.appendingPathComponent("two.bombilla"))
+        let seen = EditContext.Film(one, await one.project), before = await two.project
+        var mine = person
+        mine.film = seen
+        await EditContext.$current.withValue(mine) {
+            let e = await #expect(throws: EditorError.self) { try await two.apply([RemoveClips(ids: ["a"])]) }
+            #expect(e?.message == "Another project is open now, so nothing was changed")
+            await #expect(throws: EditorError.self) { try await two.undo() }
+            _ = try? await one.apply([RemoveClips(ids: ["a"])])
+        }
+        #expect(await two.project == before)
+        #expect(await one.project.tracks[0].clips.count == 2)
+        // The same project in another version, which has the same clips.
+        try await one.undo()
+        try await one.apply([AddVersion(name: "Short")])
+        let short = await one.project
+        #expect(short.version != seen.version)
+        await EditContext.$current.withValue(mine) {
+            let e = await #expect(throws: EditorError.self) { try await one.apply([RemoveClips(ids: ["a"])]) }
+            #expect(e?.message == "Another version is open now, so nothing was changed")
+        }
+        #expect(await one.project == short)
+        // An agent's edit is for whichever is open.
+        try await one.apply([RemoveClips(ids: ["a"])])
+        try await one.close()
+        try await two.close()
+    }
+
+    /// What a key with a batch of its own runs (`runBinding`): without the
+    /// switch's word, as from an agent.
+    @Test(arguments: [
+        #"[{"name":"timeline.split","args":{"time":5.5,"tracks":["over"]}},{"name":"clip.remove","args":{"ids":["a"]}}]"#,
+        #"[{"name":"clip.detachAudio","args":{"ids":["b"]}},{"name":"clip.remove","args":{"ids":["a"]}}]"#,
+        #"[{"name":"clip.copyTo","args":{"ids":["t"],"start":7}},{"name":"clip.add","args":{"track":"main","asset":"cam","sourceDuration":1}}]"#,
+        #"[{"name":"clip.remove","args":{"ids":["prior"],"ripple":true}},{"name":"clip.remove","args":{"ids":["a"]}}]"#,
+        #"[{"name":"clip.remove","args":{"ids":["a"],"follow":false}},{"name":"clip.add","args":{"track":"main","asset":"cam","sourceDuration":1}}]"#,
+        #"[{"name":"clip.remove","args":{"ids":["a"],"follow":true}},{"name":"timeline.split","args":{"time":1.5,"tracks":["over"]}}]"#,
+    ])
+    func aBatchOnAKeyIsTheAgentsBatch(_ batch: String) async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func film(_ name: String, _ who: EditContext) async throws -> (Project, Project, Project) {
+            let session = try await open(dir.appendingPathComponent(name))
+            try await session.apply([AddClip(track: "over", asset: "cam", start: s(1), sourceDuration: s(2), id: "prior")])
+            let before = await session.project
+            let commands = try JSONDecoder().decode([JSONValue].self, from: Data(batch.utf8)).map { StoredCommand(name: $0["name"]!.stringValue!, args: $0["args"]!) }
+            _ = try await EditContext.$current.withValue(who) { try await session.applyStored(commands) }
+            let after = await session.project
+            try await session.undo()
+            let back = await session.project
+            try await session.close()
+            return (before, after, back)
+        }
+        let agent = try await film("agent.bombilla", EditContext(author: Author(kind: .agent, id: "x"))), key = try await film("key.bombilla", EditContext(author: .person))
+        func spans(_ p: Project) -> [[TimeRange]] { p.tracks.map { $0.clips.map(\.range) } }
+        #expect(spans(agent.1) == spans(key.1) && agent.1.markers.map(\.time) == key.1.markers.map(\.time))
+        for t in key.1.tracks { for (a, b) in zip(t.clips, t.clips.dropFirst()) { #expect(a.end <= b.start, "\(a.id) over \(b.id)") } }
+        #expect(key.2 == key.0 && key.1 != key.0)
+    }
+
+    @Test func theAnswerSaysWhichSoundStayed() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let session = try await open(dir.appendingPathComponent("p.bombilla"))
+        // b's own sound from half a second before it.
+        try await session.apply([AddTrack(kind: .audio, id: "voice"), AddClip(track: "voice", asset: "cam", start: s(3.5), sourceStart: s(19.5), sourceDuration: s(4), id: "talk")])
+        var c = RemoveClips(ids: ["a"])
+        c.follow = Follow()
+        for (who, cc) in [(person, [RemoveClips(ids: ["a"])]), (EditContext(author: Author(kind: .agent, id: "x")), [c])] as [(EditContext, [any EditorCommand])] {
+            let r = try await EditContext.$current.withValue(EditContext(author: .person, follows: who.follows)) { try await session.apply(cc) }
+            #expect(r.stayed == "cam stayed where it was, out of step with its shot: it would start before 0 s")
+            #expect(try JSONValue(encoding: r)["stayed"]?.stringValue == r.stayed)
+            #expect(await session.project.tracks.last?.clips[0].start == s(3.5))
+            try await session.undo()
+        }
+        let r = try await session.apply([RemoveClips(ids: ["a"])])
+        #expect(try r.stayed == nil && JSONValue(encoding: r)["stayed"] == nil)
+        try await session.close()
+    }
 }

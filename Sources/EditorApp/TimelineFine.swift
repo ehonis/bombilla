@@ -57,7 +57,7 @@ extension TimelineView {
             out.label = (t.mode == .ripple ? "Ripple " : "Trim ") + Self.amount(longer, rate)
             out.note = [String(format: "%.2f s long", (c.duration + longer).seconds), t.why ?? left].compactMap { $0 }.joined(separator: "  ")
             let along = out.follow.words
-            if !along.isEmpty { out.note += "  " + along }
+            for more in [along, out.follow.stayed ?? ""] where !more.isEmpty { out.note += "  " + more }
             owner?.previewEdge(of: c, edge, by: t.by)
         }
         return out

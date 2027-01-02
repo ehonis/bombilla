@@ -4,15 +4,18 @@
 ///
 /// 1. What the person holds is where the commands put it.
 /// 2. Music and whatever else stays (`Project.staying`) is where it was.
-/// 3. A marker and its clips go as a whole, or stay as a whole.
-/// 4. All others go by what the moment of footage under their start moved,
+/// 3. A shot's own sound runs in step with it. One that can't stays where it
+///    was, and is never put somewhere else: an edit that only puts clips
+///    somewhere is refused then, any other says so.
+/// 4. A marker and its clips go as a whole, or stay as a whole.
+/// 5. All others go by what the moment of footage under their start moved,
 ///    and make room for the ones before them in this list and for one another.
 struct Gesture {
     let old: Project
     /// Each clip says in `card` which one it was cut from: nothing here reads
     /// a card, and both halves of a cut keep it.
     var new: Project
-    private var own = Set<EntityID>(), moved = Set<EntityID>(), pushes = false
+    private var own = Set<EntityID>(), moved = Set<EntityID>(), pushes = false, lands = false
 
     init(_ p: Project) {
         (old, new) = (p, p)
@@ -24,6 +27,7 @@ struct Gesture {
         own.formUnion(c.own)
         moved.formUnion(c.tracksItMoves(in: new))
         pushes = pushes || c.pushes
+        lands = lands || c.lands
         try c.edit(&new)
     }
 
@@ -36,72 +40,106 @@ struct Gesture {
         var anchor: EntityID?
     }
 
+    /// Clips that go by the same amount or not at all.
+    private struct Group {
+        var marker: Marker?
+        var clips: [(track: EntityID, clip: Loose)]
+        var by: Time
+        /// A sound in it that runs in step with its shot when it goes by that.
+        var step: EntityID?
+        /// What keeps it from going.
+        var past: EntityID?
+
+        func at(_ by: Time) -> [(track: EntityID, clip: Loose, at: Time)] { clips.map { ($0.track, $0.clip, $0.clip.from + by) } }
+    }
+
     func follow() -> Follow {
         var out = Follow()
+        out.lands = lands
         guard let film = old.tracks.first(where: { $0.kind == .main }), let now = new.tracks.first(where: { $0.id == film.id }) else { return out }
-        let same = now.clips.elementsEqual(film.clips) { $0.id == $1.id && $0.start == $1.start && $0.duration == $1.duration && $0.sourceStart == $1.sourceStart }
+        // With as much of the file as well: one that got faster and longer again shows other moments in the same place.
+        let same = now.clips.elementsEqual(film.clips) { $0.id == $1.id && $0.start == $1.start && $0.duration == $1.duration && $0.sourceStart == $1.sourceStart && $0.sourceDuration == $1.sourceDuration }
         guard !same || pushes else { return out }
         let index = Dictionary(old.tracks.indices.flatMap { t in old.tracks[t].clips.indices.map { (old.tracks[t].clips[$0].id, (t, $0)) } }, uniquingKeysWith: { a, _ in a })
         func origin(_ c: Clip) -> Clip? { (index[c.id] ?? c.card.flatMap { index[$0] }).map { old.tracks[$0.0].clips[$0.1] } }
         let shots = Shots(film, now: new, own: own, origin: { origin($0)?.id }, in: old)
         let staying = old.staying(besides: own, leaving: moved), marks = Set(new.markers.map(\.id)), frame = old.settings.frameRate.frameDuration
 
-        var lanes: [EntityID: Lane] = [:], loose: [EntityID: [Loose]] = [:], tied: [EntityID: [(track: EntityID, clip: Loose)]] = [:]
+        /// How far a sound of its own shot goes to keep step, also when it starts before it.
+        func step(_ was: Clip?, from: Time) -> Time? {
+            was.flatMap { film.shot(of: $0, frame: frame) }.flatMap { shots.shift(of: $0, at: from, inStep: true)?.by }
+        }
+
+        var lanes: [EntityID: Lane] = [:], loose: [EntityID: [Loose]] = [:], tied: [EntityID: [(track: EntityID, clip: Loose)]] = [:], groups: [Group] = [], steps: [EntityID: Time] = [:]
         func put(_ c: Loose, at t: Time, on track: EntityID) {
-            lanes[track]!.add(t, c.length)
-            if c.now != t { out.clips[c.id.raw] = t }
+            lanes[track]!.add(t, c.length, c.id)
+            guard c.now != t else { return }
+            out.clips[c.id.raw] = t
+            if t == c.from { out.back.insert(c.id.raw) }
         }
         for t in new.tracks where t.id != film.id && !t.locked && !moved.contains(t.id) {
             lanes[t.id] = Lane(t.clips.filter { own.contains($0.id) })
             var still: [Loose] = []
             for c in t.clips where !own.contains(c.id) {
                 let was = origin(c), one = Loose(id: c.id, from: was.map { Self.start(of: c, in: $0, old.settings.frameRate) } ?? c.start, now: c.start, length: c.duration, anchor: c.anchor)
-                if let was, staying.clips.contains(was.id) { still.append(one) }
-                else if let m = c.anchor, marks.contains(m) { tied[m, default: []].append((t.id, one)) }
+                if let was, staying.clips.contains(was.id) { still.append(one); continue }
+                let by = t.kind == .audio ? step(was, from: one.from) : nil
+                if let by { steps[c.id] = by }
+                if let m = c.anchor, marks.contains(m) { tied[m, default: []].append((t.id, one)) }
+                else if let by { groups.append(Group(clips: [(t.id, one)], by: by, step: c.id)) }
                 else { loose[t.id, default: []].append(one) }
             }
             // Only where a command put something held right on it does it make room.
             for c in still { put(c, at: lanes[t.id]!.free(from: c.from, c.length), on: t.id) }
         }
 
-        // Markers, with what is anchored to them.
-        typealias Group = (marker: Marker, clips: [(track: EntityID, clip: Loose)], by: Time)
-        func clash(_ g: Group, _ by: Time) -> Time? {
-            for (t, c) in g.clips { if let end = lanes[t]!.hit(c.from + by, c.length) { return end - c.from } }
+        // Markers, with what is anchored to them, go as the sounds that keep step do: whole or not at all.
+        for m in old.markers where marks.contains(m.id) && !staying.markers.contains(m.id) {
+            let by = shots.shift(at: m.time)?.by ?? .zero, clips = tied[m.id] ?? []
+            if !clips.isEmpty { groups.append(Group(marker: m, clips: clips, by: by, step: clips.first { steps[$0.clip.id] == by }?.clip.id)) }
+            else if by != .zero, m.time + by >= .zero { out.markers[m.id.raw] = m.time + by }
+        }
+        func clash(_ g: Group, _ by: Time, in lanes: [EntityID: Lane]) -> (past: EntityID, by: Time)? {
+            for (t, c, at) in g.at(by) { if let hit = lanes[t]!.hit(at, c.length) { return (hit.id, hit.end - c.from) } }
             return nil
         }
+        groups.sort { ($0.step == nil ? 1 : 0, $0.clips[0].clip.from) < ($1.step == nil ? 1 : 0, $1.clips[0].clip.from) }
         var goes: [Group] = [], stays: [Group] = []
-        for m in old.markers where marks.contains(m.id) && !staying.markers.contains(m.id) {
-            let by = shots.shift(at: m.time)?.by ?? .zero, g: Group = (m, tied[m.id] ?? [], by)
-            if g.clips.isEmpty {
-                if by != .zero, m.time + by >= .zero { out.markers[m.id.raw] = m.time + by }
-            } else if by == .zero || m.time + by < .zero || g.clips.contains(where: { $0.clip.from + by < .zero }) { stays.append((m, g.clips, .zero)) } else { goes.append(g) }
+        for g in groups {
+            if g.by == .zero || g.at(g.by).contains(where: { $0.at < .zero }) || g.marker.map({ $0.time + g.by < .zero }) == true { stays.append(g) } else { goes.append(g) }
         }
-        // One that stays can be in the way of the next, which then stays too.
+        // One that stays can be in the way of the next, which then stays too. Of
+        // two that keep step and come down on one another the later one does.
         var settled = lanes, next = stays
-        while !next.isEmpty || !goes.isEmpty {
-            for g in next { for (t, c) in g.clips where settled[t]!.hit(c.from, c.length) == nil { settled[t]!.add(c.from, c.length) } }
-            next = goes.filter { g in g.clips.contains { settled[$0.track]!.hit($0.clip.from + g.by, $0.clip.length) != nil } }
-            if next.isEmpty { break }
-            let ids = Set(next.map(\.marker.id))
-            goes.removeAll { ids.contains($0.marker.id) }
-            next = next.map { ($0.marker, $0.clips, .zero) }
+        repeat {
+            for g in next { for (t, c, at) in g.at(.zero) where settled[t]!.hit(at, c.length) == nil { settled[t]!.add(at, c.length, c.id) } }
+            next = []
+            var left: [Group] = [], taken = settled
+            for var g in goes {
+                if let hit = clash(g, g.by, in: g.step == nil ? settled : taken) {
+                    g.past = hit.past
+                    next.append(g)
+                } else {
+                    left.append(g)
+                    if g.step != nil { for (t, c, at) in g.at(g.by) { taken[t]!.add(at, c.length, c.id) } }
+                }
+            }
+            goes = left
             stays += next
-        }
-        for g in stays + goes {
-            var by = clash(g, g.by) != nil && clash(g, .zero) == nil ? .zero : g.by
+        } while !next.isEmpty
+        let going = Set(goes.map { $0.clips[0].clip.id })
+        for var g in (stays + goes).sorted(by: { ($0.step == nil ? 1 : 0) < ($1.step == nil ? 1 : 0) }) {
+            var by = going.contains(g.clips[0].clip.id) && !(clash(g, g.by, in: lanes) != nil && clash(g, .zero, in: lanes) == nil) ? g.by : .zero
             // What is held came down on it: on by as little as lets all of it fit.
-            while let further = clash(g, by) { by = further }
-            for (t, c) in g.clips { put(c, at: c.from + by, on: t) }
-            if by != .zero { out.markers[g.marker.id.raw] = g.marker.time + by }
+            while let hit = clash(g, by, in: lanes) { (g.past, by) = (hit.past, hit.by) }
+            for (t, c, at) in g.at(by) { put(c, at: at, on: t) }
+            if let m = g.marker, by != .zero { out.markers[m.id.raw] = m.time + by }
+            if let id = g.step, by != g.by { out.apart.append(.init(sound: name(id), past: g.past.map { (name($0), $0) }, moved: by != .zero)) }
         }
 
         for (track, clips) in loose {
-            let t = new.tracks.first { $0.id == track }!
             let wanted = clips.map { c -> (at: Time, clip: Loose) in
-                var by = shots.shift(at: c.from)
-                // A sound of its own shot keeps step with it, also when it starts before it.
-                if t.kind == .audio, let was = index[c.id].map({ old.tracks[$0.0].clips[$0.1] }), let shot = film.shot(of: was, frame: frame) { by = shots.shift(of: shot, at: c.from, inStep: true) }
+                let by = shots.shift(at: c.from)
                 // A shot that lands on this very track is beside it now, not under it.
                 return (Time.max(.zero, c.from + (by.flatMap { $0.track == track ? nil : $0.by } ?? .zero)), c)
             }
@@ -110,6 +148,8 @@ struct Gesture {
         }
         return out
     }
+
+    private func name(_ id: EntityID) -> String { new.tracks.lazy.flatMap(\.clips).first { $0.id == id }.map { Landing.name($0, in: new) } ?? "a clip" }
 
     /// Where the first moment of `c` was in the clip it is, or was cut from.
     private static func start(of c: Clip, in was: Clip, _ rate: FrameRate) -> Time {
@@ -121,9 +161,9 @@ struct Gesture {
 
 /// What is taken on one track, in order.
 private struct Lane {
-    private var spans: [(start: Time, end: Time)]
+    private var spans: [(start: Time, end: Time, id: EntityID)]
 
-    init(_ clips: [Clip]) { spans = clips.map { ($0.start, $0.end) } }
+    init(_ clips: [Clip]) { spans = clips.map { ($0.start, $0.end, $0.id) } }
 
     /// The first one that ends after `t`.
     private func index(after t: Time) -> Int {
@@ -135,18 +175,18 @@ private struct Lane {
         return lo
     }
 
-    /// The end of what is there already; nil when it is free.
-    func hit(_ t: Time, _ length: Time) -> Time? {
+    /// What is there already; nil when it is free.
+    func hit(_ t: Time, _ length: Time) -> (start: Time, end: Time, id: EntityID)? {
         let i = index(after: t)
-        return i < spans.count && spans[i].start < t + length ? spans[i].end : nil
+        return i < spans.count && spans[i].start < t + length ? spans[i] : nil
     }
 
     /// The first place from `t` on with room for that much.
     func free(from t: Time, _ length: Time) -> Time {
         var t = t
-        while let end = hit(t, length) { t = end }
+        while let past = hit(t, length) { t = past.end }
         return t
     }
 
-    mutating func add(_ t: Time, _ length: Time) { spans.insert((t, t + length), at: index(after: t)) }
+    mutating func add(_ t: Time, _ length: Time, _ id: EntityID) { spans.insert((t, t + length, id), at: index(after: t)) }
 }
