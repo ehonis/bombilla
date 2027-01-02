@@ -564,7 +564,10 @@ final class TimelineView: NSView {
         guard let sv = scrollView, let d = project.map({ max($0.duration, owner?.planStrip.end ?? .zero).seconds }), d > 0 else { return }
         pps = min(Self.maxPPS, max(Self.minPPS, (sv.contentSize.width - header - 30) / CGFloat(d)))
         resize()
-        sv.contentView.scroll(to: .zero)
+        // From the top, or as far down as it takes to have the main track in view.
+        let main = rows.first { $0.track.kind == .main }, low = main.map { $0.y + $0.height + 4 } ?? 0
+        sv.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, low - sv.contentView.bounds.height), max(0, bounds.height - sv.contentView.bounds.height))))
+        sv.reflectScrolledClipView(sv.contentView)
         needsDisplay = true
     }
 
