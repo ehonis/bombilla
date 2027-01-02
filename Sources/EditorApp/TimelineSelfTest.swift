@@ -260,8 +260,9 @@ extension MainWindowController {
         _ = handleKey("cmd+z")
         _ = await until { self.timeline.project?.tracks == start.tracks }
         await moved("a selection goes together when the main clip is grabbed", a, [a, o], to: 11, main, .control, "c 4.0, a 8.0, e 12.0 | o 10.0 | \(still)")
-        await moved("clips of the main track that lay apart go side by side", a, [a, e], to: 11, main, .control, "c 4.0, a 8.0, e 12.0 | o 2.0 | \(still)")
-        await moved("covering, they keep their distance", a, [a, c], to: 1, main, [.control, .command], "a 1.0, c 9.0, e 16.0 | o 2.0 | \(still)")
+        // The title goes with its shot, though only the shots are picked.
+        await moved("clips of the main track that lay apart go side by side", a, [a, e], to: 11, main, .control, "c 4.0, a 8.0, e 12.0 | o 10.0 | \(still)")
+        await moved("covering, they keep their distance", a, [a, c], to: 1, main, [.control, .command], "a 1.0, c 9.0, e 16.0 | o 3.0 | \(still)")
         timeline.select([])
         // Back to three clips on the main track and one over them.
         for _ in 0..<8 where await currentProject()?.tracks != before.tracks {

@@ -96,6 +96,7 @@ final class TimelineBar: NSView, HoldsControls {
     let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
     private let row = NSStackView()
+    private var zoomWidth: NSLayoutConstraint?
     let insert = SoftButton()
     let follow = SoftButton()
     /// Titles, sounds and markers go with their shot.
@@ -130,6 +131,7 @@ final class TimelineBar: NSView, HoldsControls {
         zoomWidth.priority = .defaultHigh
         zoomWidth.isActive = true
         zoom.widthAnchor.constraint(greaterThanOrEqualToConstant: 62).isActive = true
+        self.zoomWidth = zoomWidth
         zoom.toolTip = "How close the timeline is"
         zoom.isView = true
         let stretch = NSView()
@@ -231,9 +233,11 @@ final class TimelineBar: NSView, HoldsControls {
         let spacing: CGFloat = tight ? 0 : 2
         if row.spacing != spacing {
             row.spacing = spacing
-            for item in tipButtons where item.button !== follow { item.button.side = tight ? 28 : 30 }
+            for b in tipButtons.map(\.button) + [magnet, along] where b !== follow { b.side = tight ? 27 : 30 }
+            // What it would like to have counts more than the window's size.
+            zoomWidth?.constant = tight ? 62 : 110
         }
-        let side: CGFloat? = windowWidth >= 1080 ? nil : 30
+        let side: CGFloat? = windowWidth >= 1080 ? nil : tight ? 27 : 30
         if follow.side != side { follow.side = side }
     }
 
