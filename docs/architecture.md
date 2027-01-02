@@ -1185,6 +1185,9 @@ window, or when the person allowed it.
   how many clips are in view changes only where one of them comes in or goes out, so
   trying those places finds the most there can be. Cutting a range says what was cut.
   Tools are not limited by the view.
+- **Keyframes of the selected clip are diamonds on it** (`TimelineKeyframes`), one
+  for each moment whatever is keyed there. A click goes to it; moving and
+  removing them stays in the Clip panel.
 - **One press takes one thing.** Delete, Q, W, ⌘B and Escape do nothing more while
   they are held: Delete would go on from the clip to the marked range, and Q and W
   from clip to clip. In a text field Delete repeats as everywhere.

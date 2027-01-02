@@ -644,6 +644,8 @@ final class TimelineView: NSView {
         beginDrag()
         (scrubbedFrom, markedBefore) = (playhead, markedRange)
         let fine = FineMove(e.modifierFlags)
+        // A key of the selected clip: the playhead goes there, and nothing is picked up.
+        if let t = keyframe(at: p) { return go(to: t) }
         let shape = soundHandle(at: p), edge = shape?.fade == nil ? edge(at: p) : nil
         if let (r, c) = edge.map({ ($0.0, $0.1) }) ?? (p.y >= rulerBottom ? hit(p) : nil) {
             if fine == nil, e.modifierFlags.contains(.shift) {
@@ -1090,6 +1092,7 @@ final class TimelineView: NSView {
             drawHandles(rect, picked ? Theme.you : .white)
             if asset?.info.audio != nil { drawSoundHandles(c, in: rect, sound: sound) }
         }
+        if picked, carried == nil { drawKeyframes(c, in: rect) }
     }
 
     /// The ends of a clip, where it is trimmed.
