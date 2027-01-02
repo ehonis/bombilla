@@ -21,33 +21,73 @@ enum PlainWords {
     /// What only an agent can do something with: the names of the tools, their
     /// parameters and the settings as they are registered, and the ids of this film.
     struct AgentWords {
-        var names: Set<String> = []
-        var isID: (String) -> Bool = { _ in false }
+        private var names = Set(actions.keys).union(["ids"])
+        /// Parameters that are words of everyone ("speed", "mode"), and what they take.
+        private var plain: [String: Set<String>] = [:]
+        private var isID: (String) -> Bool = { _ in false }
+        private var isTrack: (String) -> Bool = { _ in false }
 
         init() {}
 
-        init(tools: [Tool], settings: [String], isID: @escaping (String) -> Bool) {
+        init(tools: [Tool], settings: [String], isID: @escaping (String) -> Bool, isTrack: @escaping (String) -> Bool) {
             for t in tools {
                 names.formUnion([t.name, t.name.replacingOccurrences(of: ".", with: "_")])
-                // "speed" is a word of everyone; "gainDB" is not.
-                names.formUnion(t.parameters.map(\.name).filter { $0 == "ids" || $0.contains(where: \.isUppercase) })
+                for p in t.parameters {
+                    var takes: Set<String> = []
+                    if case .oneOf(let all) = p.kind { takes.formUnion(all) }
+                    if case .boolean = p.kind { takes.formUnion(["true", "false"]) }
+                    names.formUnion((takes + [p.name]).filter(Self.isCode))
+                    plain[p.name, default: []].formUnion(takes)
+                }
             }
-            names.formUnion(settings.filter { $0.contains(".") })
-            self.isID = isID
+            for key in settings {
+                let steps = key.split(separator: ".")
+                for n in 1...max(1, steps.count) {
+                    let name = steps.prefix(n).joined(separator: ".")
+                    names.formUnion([name, "settings." + name].filter(Self.isCode))
+                }
+            }
+            (self.isID, self.isTrack) = (isID, isTrack)
         }
 
-        /// An id is a random one as the editor makes them, or one that this film has.
+        /// "speed" is a word of everyone; "gainDB", "clip_add" and "timeline.snap" are not.
+        private static func isCode(_ word: String) -> Bool {
+            word.contains { $0 == "_" || $0 == "." } || word.first?.isLowercase == true && word.contains(where: \.isUppercase)
+        }
+
+        /// What can be read as a word or a number is never taken for an id, whatever this film has.
+        private func isKnown(_ word: String) -> Bool {
+            (word.contains("_") || word.contains(where: \.isNumber) && word.contains(where: \.isLetter)) && isID(word)
+        }
+
+        private static func words(_ said: String) -> [String] {
+            said.split { !($0.isLetter || $0.isNumber || "_.-:".contains($0)) }.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".-:")) }
+        }
+
         func has(in said: String) -> Bool {
-            if said.contains(" with id ") || said.range(of: #"\b(job_[0-9a-f]{8}|[a-z]+_[0-9a-f]{12})(?!\w|\.\w)"#, options: .regularExpression) != nil { return true }
-            return said.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") }.contains {
-                let word = $0.hasSuffix(".") ? String($0.dropLast()) : String($0)
-                return names.contains(word) || isID(word)
+            if [" with id ", "{\"", "[\""].contains(where: said.contains) || said.range(of: #"\b(job_[0-9a-f]{8}|[a-z]+_[0-9a-f]{12})(?!\w|\.\w)"#, options: .regularExpression) != nil { return true }
+            let words = Self.words(said)
+            return words.enumerated().contains { i, word in
+                if names.contains(word) || isKnown(word) { return true }
+                // A plain word is a parameter where it is passed or given one of its values.
+                guard let takes = plain[word] else { return false }
+                let next = words.dropFirst(i + 1).first { !["is", "must", "be", "one", "of"].contains($0) }
+                return i > 0 && words[i - 1].lowercased() == "pass" || next.map(takes.contains) == true
             }
+        }
+
+        /// A track without a name is called by its id.
+        func track(in said: String) -> String {
+            guard let r = said.range(of: #"^(track )?\S+ is locked"#, options: .regularExpression), let id = said[r].split(separator: " ").dropLast(2).last.map(String.init),
+                  id.hasPrefix("track_") || isTrack(id) else { return said }
+            return said.replacingCharacters(in: r, with: "this track is locked")
         }
     }
 
     /// What someone was doing, after "Couldn’t". Nil says nothing wrong, only less.
-    static func doing(_ tool: String) -> String? {
+    static func doing(_ tool: String) -> String? { actions[tool] }
+
+    private static let actions =
         ["clip.freezeFrame": "freeze the frame", "clip.detachAudio": "extract the audio", "clip.setSpeed": "change the speed", "clip.nudge": "move the clips",
          "clip.duplicate": "duplicate the clips", "clip.remove": "delete the clips", "clip.add": "add the clip", "clip.move": "move the clips", "clip.setAnchor": "attach the clips",
          "clip.trim": "trim the clip", "clip.paste": "paste the clips", "clip.setTransform": "move the picture",
@@ -65,54 +105,89 @@ enum PlainWords {
          "plan.attach": "attach the clips", "plan.move": "move the card", "plan.target": "change the length", "plan.update": "change the card", "layer.create": "add the layer", "cover.remove": "remove the cover",
          "history.undo": "undo", "history.redo": "redo", "history.revertTo": "go back to there", "mac.set": "save the Mac", "mac.remove": "remove the Mac",
          "settings.set": "change the setting", "keymap.set": "change the key",
-         "look.assign": "change the look", "look.update": "change the look", "look.setLUT": "use that LUT", "look.saveProfile": "save the look", "look.loadProfile": "use that look"][tool]
+         "look.assign": "change the look", "look.update": "change the look", "look.setLUT": "use that LUT", "look.saveProfile": "save the look", "look.loadProfile": "use that look"]
+
+    /// The most that the line holds.
+    private static let most = 160
+
+    /// What to say when `tool` failed with this message. It is read part by part:
+    /// a part with something for agents in it goes, every other part stays.
+    /// "Couldn’t …" is only for when nothing stays. Details has whatever the line
+    /// leaves out or says in other words.
+    static func failure(_ tool: String, _ said: String, code: EditorError.Code? = nil, paths: [String] = [], words: AgentWords = .init()) -> Line {
+        if code == .staleRevision { return Line(text: "The film changed in the meantime. Try again", hidden: true) }
+        let whole = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A log, and what macOS writes for programmers, come after the sentence.
+        var text = [whole.range(of: "\n"), whole.range(of: "Error Domain=")].compactMap { $0?.lowerBound }.min().map { whole[..<$0].trimmingCharacters(in: CharacterSet(charactersIn: " :(\r")) } ?? whole
+        text = outsideQuotes(text) { shortPaths($0, paths) }
+        if code == .locked { text = text.replacingOccurrences(of: " in another editor process", with: " in another Bombilla") }
+        var parts = clauses(text).compactMap { joint, part -> (joint: String, text: String)? in
+            guard words.has(in: part) else { return (joint, part) }
+            let bare = words.track(in: withoutAsides(part, words.has))
+            if !words.has(in: bare) { return (joint, bare) }
+            // "clip clip_…: 5 s is too long" is about the clip; what is wrong with it stands behind.
+            guard let colon = bare.range(of: ": "), !words.has(in: String(bare[colon.upperBound...])) else { return nil }
+            return (joint, String(bare[colon.upperBound...]))
+        }
+        guard !parts.isEmpty else { return Line(text: doing(tool).map { "Couldn’t \($0)" } ?? "That didn’t work", hidden: true) }
+        func line() -> String { parts[0].text + parts.dropFirst().map { $0.joint + $0.text }.joined() }
+        // What to do comes last in a message, so a long one gives up its asides first, then its start.
+        if line().count > most { parts = parts.map { ($0.joint, withoutAsides($0.text) { _ in true }) } }
+        while line().count > most, parts.count > 1 { parts.removeFirst() }
+        var kept = line()
+        if kept.count > most { kept = kept.prefix(most).split(separator: " ").dropLast().joined(separator: " ") + "…" }
+        return Line(text: sentence(outsideQuotes(kept) { $0.replacing(#/\b([Cc])annot\b/#) { "\($0.1)an’t" } }), hidden: kept != whole)
     }
 
-    /// What to say when `tool` failed with this message. A reason that someone
-    /// can act on stays; what only an agent can use is left out, and waits in Details.
-    static func failure(_ tool: String, _ said: String, code: EditorError.Code? = nil, paths: [String] = [], words: AgentWords = .init()) -> Line {
-        let fallback = Line(text: doing(tool).map { "Couldn’t \($0)" } ?? "That didn’t work", hidden: true)
-        let short = shortPaths(said.trimmingCharacters(in: .whitespacesAndNewlines), paths)
-        switch code {
-        case .locked where short.hasSuffix(" is open in another editor process"):
-            return Line(text: sentence(short.replacingOccurrences(of: "another editor process", with: "another Bombilla")), hidden: false)
-        case .locked where words.has(in: short): return Line(text: "This track is locked", hidden: false)
-        case .staleRevision: return Line(text: "The film changed in the meantime. Try again", hidden: true)
-        default: break
+    /// The names of files and everything else in quotes: never changed, and never cut.
+    private static func quotes(_ said: String) -> [Range<String.Index>] { said.ranges(of: #/"[^"]*"|“[^”]*”/#) }
+
+    private static func outsideQuotes(_ said: String, _ change: (String) -> String) -> String {
+        var out = "", at = said.startIndex
+        for q in quotes(said) {
+            out += change(String(said[at..<q.lowerBound])) + said[q]
+            at = q.upperBound
         }
-        // A whole log is for Details, and so is what macOS writes for programmers.
-        guard !short.contains("\n"), !short.contains("Error Domain=") else { return fallback }
-        var kept = "", left = false
-        for (joint, part) in clauses(short) {
-            // What follows the reason may be the way out for an agent: another tool, or a parameter to pass.
-            if words.has(in: part) || part.range(of: #"\b(pass|mode) "?[a-z]|[{\[]""#, options: .regularExpression) != nil {
-                guard !kept.isEmpty else { return fallback }
-                left = true
-            } else {
-                kept += (kept.isEmpty ? "" : joint) + part
-            }
-        }
-        guard kept.count <= 160 else { return fallback }
-        return Line(text: sentence(kept.replacingOccurrences(of: "cannot ", with: "can’t ")), hidden: left)
+        return out + change(String(said[at...]))
     }
 
     /// The parts of a message, each with what stood before it.
     private static func clauses(_ said: String) -> [(joint: String, part: String)] {
-        var out: [(String, String)] = [], rest = said[...], joint = ""
-        while let r = rest.range(of: #"; |\. (?=\p{Lu})"#, options: .regularExpression) {
-            out.append((joint, String(rest[..<r.lowerBound])))
-            (joint, rest) = (String(rest[r]), rest[r.upperBound...])
+        let quoted = quotes(said)
+        var out: [(String, String)] = [], at = said.startIndex, joint = ""
+        for r in said.ranges(of: #/; |\. (?=\p{Lu})/#) where !quoted.contains(where: { $0.overlaps(r) }) {
+            out.append((joint, String(said[at..<r.lowerBound])))
+            (joint, at) = (String(said[r]), r.upperBound)
         }
-        return out + [(joint, String(rest))]
+        return out + [(joint, String(said[at...]))]
     }
 
-    /// Files and folders by their name: the whole path is long, and behind Details.
+    /// Without what stands in brackets, where `goes` says so.
+    private static func withoutAsides(_ part: String, _ goes: (String) -> Bool) -> String {
+        part.replacing(#/ \(([^()]*)\)(?=$|[\s,;:])/#) { goes(String($0.1)) ? "" : String($0.0) }
+    }
+
+    /// Files and folders by their name: the whole path is long. A path ends where nobody
+    /// can tell, for a folder may be called "My Drive", so one is only cut when its last
+    /// "/" is sure to be its own: no "/" follows after the first space, or after a path we know.
     private static func shortPaths(_ said: String, _ paths: [String]) -> String {
-        var text = said
-        for p in paths.filter({ $0.hasPrefix("/") && $0.count > 1 }).sorted(by: { $0.count > $1.count }) {
-            text = text.replacingOccurrences(of: p, with: (p as NSString).lastPathComponent)
+        let starts = said.indices.filter { i in
+            let next = said.index(after: i)
+            return said[i] == "/" && (i == said.startIndex || " (".contains(said[said.index(before: i)])) && next < said.endIndex && !" /,;:)".contains(said[next])
         }
-        return text.replacingOccurrences(of: #"(?<![\w/:])/(?:[^/\s:;,]+/)+([^/\s:;,]+)"#, with: "$1", options: .regularExpression)
+        guard let first = starts.first else { return said }
+        var out = String(said[..<first])
+        for (i, start) in starts.enumerated() {
+            let piece = said[start..<(i + 1 < starts.count ? starts[i + 1] : said.endIndex)]
+            let known = paths.filter { $0.count > 1 && piece.hasPrefix($0) }.max { $0.count < $1.count } ?? ""
+            let rest = piece.dropFirst(known.count), end = rest.firstIndex { " ,;:)".contains($0) } ?? rest.endIndex
+            if !rest[end...].contains("/"), let slash = piece[..<end].lastIndex(of: "/"), slash != piece.startIndex, piece.index(after: slash) < end {
+                out += piece[piece.index(after: slash)...]
+            } else {
+                out += piece
+            }
+        }
+        return out
     }
 }
 
@@ -136,7 +211,8 @@ extension MainWindowController {
 
     func plain(_ tool: String, _ message: String, code: EditorError.Code? = nil, _ args: JSONValue? = nil) -> PlainWords.Line {
         let project = project
-        let words = PlainWords.AgentWords(tools: runtime.tools + uiTools, settings: Array(runtime.editor.settings.current.kinds().keys)) { project?.containsID(EntityID($0)) == true }
+        let words = PlainWords.AgentWords(tools: runtime.tools + uiTools, settings: Array(runtime.editor.settings.current.kinds().keys),
+                                          isID: { project?.containsID(EntityID($0)) == true }, isTrack: { id in project?.tracks.contains { $0.id.raw == id } == true })
         return PlainWords.failure(tool, message, code: code, paths: (args?.texts ?? []) + [window?.representedURL?.path ?? ""], words: words)
     }
 
