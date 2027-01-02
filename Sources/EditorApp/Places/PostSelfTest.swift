@@ -283,7 +283,11 @@ extension MainWindowController {
 
         sharePlace.pretend = nil
         posting.onlooker.pretendedInput = nil
+        // Leaves an empty Post page: no draft open that is thrown away, and not the posts that went out.
+        posting.turn(to: .sent)
         for id in drafts { _ = try? await ask("post.discard", ["id": .string(id)]) }
+        posting.turn(to: .sent)
+        posting.turn(to: .post)
         for a in app.accounts.list { try await app.accounts.accounts.setAgentRule(a.id, AgentRule()) }
         window.setFrame(before, display: true)
         go(to: .edit)

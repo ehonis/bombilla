@@ -47,6 +47,8 @@ extension MainWindowController {
                 log("\(ok ? "ok" : "FAIL") \(name)")
             }
             _ = try? await call("project.close", [:])
+            // The window hears of it a moment later, and then goes to Edit: not in the middle of a check.
+            _ = await until(10) { self.project == nil && self.openSession == nil }
             go(to: .edit, tab: "Clip")
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).bombilla")
             switch part {
@@ -60,6 +62,8 @@ extension MainWindowController {
         }
         if let previous {
             _ = try? await call("project.open", ["path": .string(previous.path)])
+            // In the window too, or the next run closes it while it is still on its way.
+            _ = await until(10) { self.project != nil && self.openSession?.url.path == previous.path }
             step("tried to open the earlier film")
         }
         go(to: wasAt.0, tab: wasAt.1.isEmpty ? nil : wasAt.1)
