@@ -185,6 +185,36 @@ import Testing
         #expect(map(try moved(p, "tap", ["u", "tap"], to: 0, mouse: 0.1, "music").project, "music") == ["tap 0.0-0.5", "bed 0.5-10.5"])
     }
 
+    /// Held further from where it would fit than the `pull`, a clip stays at the
+    /// mouse and the next one moves by what is missing.
+    @Test func theNeighborMovesRatherThanTheHand() throws {
+        var p = try gapped()
+        func u(to t: Double, _ held: Set<EntityID> = ["u"], pull: Double? = 0.5) throws -> [String] {
+            map(try moved(p, "u", held, to: t, "over", .init(pull: pull.map { s($0) })).project, "over")
+        }
+        // Close enough it goes back a little, and nothing moves.
+        #expect(try u(to: 11.3) == ["u 11.0-12.0", "t 12.0-15.0"])
+        #expect(try u(to: 11.8) == ["u 11.8-12.8", "t 12.8-15.8"])
+        // No later than the next clip's start; over its second half it goes behind.
+        #expect(try u(to: 12.6) == ["u 12.0-13.0", "t 13.0-16.0"])
+        #expect(try u(to: 13.4) == ["t 12.0-15.0", "u 15.0-16.0"])
+        // Without a pull it goes as far back as it takes.
+        #expect(try u(to: 11.8, pull: nil) == ["u 11.0-12.0", "t 12.0-15.0"])
+        // Several do the same; inside a clip they go to its nearer side.
+        try run(&p, MoveClip(id: "tap", start: s(30)))
+        let both: Set<EntityID> = ["u", "tap"]
+        #expect(try u(to: 11.3, both) == ["u 11.0-12.0", "t 12.0-15.0"])
+        #expect(try u(to: 11.6, both) == ["u 11.6-12.6", "t 12.6-15.6"])
+        #expect(try u(to: 12.4, both) == ["u 12.0-13.0", "t 13.0-16.0"])
+        #expect(try u(to: 13.8, both) == ["t 12.0-15.0", "u 15.0-16.0"])
+        #expect(try u(to: 12.4, both, pull: nil) == ["u 11.0-12.0", "t 12.0-15.0"])
+        // A file from outside as well, and a copy.
+        #expect(map(try add("over", short(p, 2), start: 11.5, .init(pull: s(0.5))), "over") == ["new0 11.5-13.5", "t 13.5-16.5", "u 20.0-21.0"])
+        let copies = Landing.copies(of: ["u"], ids: .init(), in: p)
+        let put = Landing.put(copies, lead: copies[0].clip.id, to: s(11.8), mouse: s(12), lane: .track("over"), .init(pull: s(0.5)), ids: .init(), in: p)
+        #expect(try apply(put.commands, to: p).tracks[1].clips.map(\.start) == [s(11.8), s(12.8), s(20)])
+    }
+
     @Test func aSelectionStaysTogether() throws {
         var p = try gapped()
         try run(&p, AddClip(track: "main", asset: "cam", start: s(9), sourceDuration: s(3), id: "c"))

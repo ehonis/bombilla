@@ -47,7 +47,7 @@ extension Landing {
             return finished(Move(commands: [pasted(copies.map { k in CopiedClip(track: k.track == c.track ? target : k.track, clip: k.clip.at(k.clip.start + by)) }, .overwrite, new)]))
         }
         guard way.exact else {
-            return finished(shift(lead, [], by: by, mouse: mouse, from: c.track, to: target, new, copies: copies, in: q))
+            return finished(shift(lead, [], by: by, mouse: mouse, from: c.track, to: target, new, copies: copies, pull: way.pull, in: q))
         }
         // Cutting in: on the main track with the others right behind it, then the rest around them.
         let main = q.tracks.first { $0.id == target }?.kind == .main

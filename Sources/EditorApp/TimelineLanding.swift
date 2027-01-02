@@ -19,7 +19,8 @@ extension TimelineView {
     /// still down from picking up a copy.
     var way: Landing.Way {
         let mode = owner?.timelineSettings.landing ?? .makeRoom
-        return Landing.Way(modifiers.contains(.command) ? mode.other : mode, exact: modifiers.contains(.option) && !optionCopies)
+        return Landing.Way(modifiers.contains(.command) ? mode.other : mode, exact: modifiers.contains(.option) && !optionCopies,
+                           pull: Time(seconds: Double(Self.pull / pps)))
     }
 
     var snaps: Bool { owner?.timelineSettings.snapping ?? true && !modifiers.contains(.control) }

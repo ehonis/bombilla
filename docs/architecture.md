@@ -985,9 +985,12 @@ window, or when the person allowed it.
 - **A clip that lands makes room or overwrites**, on every track, by the switch
   on the timeline's bar (`timeline.landing`; ⌘ does the other one for one drag).
   *Make room*: over the first half of a clip it goes before it, over the second
-  half after it. A gap is room: a clip that fits goes in and nothing moves, a
-  longer one starts at the front of the gap and later clips on that track move
-  only by what is missing (`PlacementMode.push`). A clip put back where the order stays the same changes nothing.
+  half after it. A gap is room: a clip that fits goes in and nothing moves, and
+  later clips on that track move only by what is missing (`PlacementMode.push`).
+  Off the main track a clip by hand goes back from the mouse at most 24 points to
+  fit before the next one; further away it starts at the mouse and the next one
+  moves (`Way.pull`). It used to go back as far as it took, which held a title
+  seconds away from the hand. Without a `pull` (an agent's `clip.move`) it still does. A clip put back where the order stays the same changes nothing.
   ⌥ goes in exactly at the mouse, splits the clip there and moves everything
   after it. *Overwrite* cuts away what is covered and moves nothing; until the
   mouse lets go that part looks out over the clip, hatched and struck out, and
@@ -1010,7 +1013,9 @@ window, or when the person allowed it.
   by hand after each change to the cut.
 - **Selected clips move together.** On each destination track, touching clips
   push as one block. Search in both directions from the requested position for
-  the nearest shift that fits the group, earlier on a tie. A copy uses the
+  the nearest shift that fits the group, earlier on a tie. By hand that counts
+  only within the 24 points; further away the group stays at the mouse, and one
+  that would start inside a clip goes to that clip's nearer side. A copy uses the
   same rule. Main takes a block side by side at a cut, from zero through the
   last clip's end. A drop at either end stays there. If no cut fits all tracks,
   Main decides and the other tracks make room. They keep their distance to

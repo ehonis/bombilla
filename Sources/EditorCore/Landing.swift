@@ -18,8 +18,11 @@ public enum Landing {
         public var mode: Mode
         /// Go in exactly at the mouse, cutting the clip there in two.
         public var exact: Bool
+        /// Making room: how far from the mouse a clip may be set down so that
+        /// nothing has to move. Nil is as far as it takes.
+        public var pull: Time?
 
-        public init(_ mode: Mode = .makeRoom, exact: Bool = false) { (self.mode, self.exact) = (mode, exact) }
+        public init(_ mode: Mode = .makeRoom, exact: Bool = false, pull: Time? = nil) { (self.mode, self.exact, self.pull) = (mode, exact, pull) }
     }
 
     /// What is under the mouse, from top to bottom.
@@ -72,18 +75,23 @@ public enum Landing {
     /// before that clip, over the second half after it, between clips it goes
     /// in there. Room that is there is used first: a clip that fits goes in
     /// without moving anything, a longer one starts at the front of the gap.
+    /// With a `pull` that holds only so close to the mouse: further away the
+    /// clip starts at the mouse, and the next one moves by what is missing.
     /// `closed`: it touches the clip before it, as on the main track, where a
     /// hole is black film.
-    static func room(_ want: Time, _ length: Time, mouse: Time, among others: [Clip], closed: Bool) -> (index: Int, start: Time) {
+    static func room(_ want: Time, _ length: Time, mouse: Time, among others: [Clip], closed: Bool, pull: Time? = nil) -> (index: Int, start: Time) {
         var i = others.firstIndex { mouse < $0.end } ?? others.count
         if i < others.count, mouse >= others[i].start + Time(ticks: others[i].duration.ticks / 2) { i += 1 }
-        return (i, start(want, length, before: i, among: others, closed: closed))
+        return (i, start(want, length, before: i, among: others, closed: closed, pull: pull))
     }
 
-    private static func start(_ want: Time, _ length: Time, before i: Int, among others: [Clip], closed: Bool) -> Time {
+    private static func start(_ want: Time, _ length: Time, before i: Int, among others: [Clip], closed: Bool, pull: Time? = nil) -> Time {
         let from = i > 0 ? others[i - 1].end : .zero
         guard !closed else { return from }
-        return Time.max(from, i < others.count ? Time.min(want, others[i].start - length) : want)
+        guard i < others.count else { return Time.max(from, want) }
+        let fits = others[i].start - length
+        if let pull, want > fits, fits < from || want - fits > pull { return Time.max(from, Time.min(want, others[i].start)) }
+        return Time.max(from, Time.min(want, fits))
     }
 
     // MARK: clips already on the timeline
@@ -125,7 +133,7 @@ public enum Landing {
             return Move(commands: out + [signed(MoveClip(id: id, start: start, track: target == from.id ? nil : target, mode: .overwrite, along: along.isEmpty ? nil : along, ripple: false), new)])
         }
         guard way.exact else {
-            var done = shift(id, held, by: start - c.start, mouse: mouse, from: from.id, to: target, new, in: q)
+            var done = shift(id, held, by: start - c.start, mouse: mouse, from: from.id, to: target, new, pull: way.pull, in: q)
             if !done.commands.isEmpty { done.commands = out + done.commands }
             return done
         }
@@ -164,7 +172,7 @@ public enum Landing {
     /// The mouse holds `id`. All other clips come along by the same amount.
     /// `copies` are put down beside everything there is instead of moved.
     static func shift(_ id: EntityID, _ held: Set<EntityID>, by wanted: Time, mouse: Time, from: EntityID, to target: EntityID, _ new: IDs,
-                      copies: [CopiedClip]? = nil, in p: Project) -> Move {
+                      copies: [CopiedClip]? = nil, pull: Time? = nil, in p: Project) -> Move {
         /// A held clip, the track it is on and the one it goes to.
         var arrivals: [(clip: Clip, from: Int, to: Int)] = [], others = p.tracks
         guard let goal = p.tracks.firstIndex(where: { $0.id == target }) else { return Move() }
@@ -208,12 +216,12 @@ public enum Landing {
 
         if arrivals.count == 1, places.isEmpty, let a = arrivals.first(where: { $0.clip.id == id }) {
             let c = a.clip
-            by = room(c.start + by, c.duration, mouse: mouse, among: others[a.to].clips, closed: false).start - c.start
+            by = room(c.start + by, c.duration, mouse: mouse, among: others[a.to].clips, closed: false, pull: pull).start - c.start
         }
         // Treat a packed Main block as one arrival, even if it used to have gaps.
         let group = arrivals.map { a in (clip: a.clip.at(places[a.clip.id].map { $0 - by } ?? a.clip.start), to: a.to) }
         if group.count > 1 {
-            by = nearest(by, moving: group, among: others, main: p.tracks.firstIndex { $0.kind == .main })
+            by = nearest(by, moving: group, among: others, main: p.tracks.firstIndex { $0.kind == .main }, pull: pull)
         }
         for a in group { places[a.clip.id] = a.clip.start + by }
 
@@ -281,7 +289,7 @@ public enum Landing {
                 track = id
                 if way.mode == .overwrite { break }
                 if way.exact { mode = .insert } else if let t = p.tracks.first(where: { $0.id == id }) {
-                    at = room(at, length, mouse: mouse, among: t.clips, closed: t.kind == .main).start
+                    at = room(at, length, mouse: mouse, among: t.clips, closed: t.kind == .main, pull: way.pull).start
                 }
             }
             for (i, item) in some.enumerated() {

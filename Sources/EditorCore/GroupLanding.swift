@@ -5,7 +5,11 @@ extension Landing {
         var start, end: Time
     }
 
-    static func nearest(_ wanted: Time, moving: [(clip: Clip, to: Int)], among others: [Track], main: Int?) -> Time {
+    /// How far a group held `wanted` away from where it was goes, so that none
+    /// of it starts inside another clip. Without a `pull` it takes the nearest
+    /// place where it fits; with one only as far as that, and further away it
+    /// stays at the mouse and what is in the way moves on.
+    static func nearest(_ wanted: Time, moving: [(clip: Clip, to: Int)], among others: [Track], main: Int?, pull: Time? = nil) -> Time {
         var spans: [Span] = []
         let arrivals = moving.map { Span(track: $0.to, start: $0.clip.start, end: $0.clip.end) }
         for span in arrivals.sorted(by: { ($0.track, $0.start) < ($1.track, $1.start) }) {
@@ -26,7 +30,7 @@ extension Landing {
 
         // On each side of a collision jump straight to its boundary. On Main
         // the only choices are zero and the ends of the remaining clips.
-        func search(later: Bool, mainOnly: Bool) -> Time? {
+        func search(later: Bool, mainOnly: Bool, pushing: Bool) -> Time? {
             var by = target
             while by >= floor {
                 var next = by
@@ -41,7 +45,7 @@ extension Landing {
                         break
                     }
                     let obstacle = lane.clips[i]
-                    let left = span.track == main ? before : max(before, obstacle.start - (span.end - span.start))
+                    let left = span.track == main ? before : pushing ? obstacle.start : max(before, obstacle.start - (span.end - span.start))
                     if at > left {
                         next = (later ? obstacle.end : left) - span.start
                         break
@@ -52,13 +56,15 @@ extension Landing {
             }
             return nil
         }
-        func closest(mainOnly: Bool) -> Time? {
-            let right = search(later: true, mainOnly: mainOnly)
-            guard right != target, let left = search(later: false, mainOnly: mainOnly) else { return right }
+        func closest(mainOnly: Bool, pushing: Bool = false) -> Time? {
+            let right = search(later: true, mainOnly: mainOnly, pushing: pushing)
+            guard right != target, let left = search(later: false, mainOnly: mainOnly, pushing: pushing) else { return right }
             guard let right else { return left }
             return target - left <= right - target ? left : right
         }
-        return closest(mainOnly: false) ?? closest(mainOnly: true) ?? target
+        let fits = closest(mainOnly: false)
+        if let pull, fits.map({ max($0, target) - min($0, target) > pull }) ?? true, let here = closest(mainOnly: false, pushing: true) { return here }
+        return fits ?? closest(mainOnly: true) ?? target
     }
 }
 
