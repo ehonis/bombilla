@@ -343,7 +343,9 @@ extension MainWindowController {
             b.performClick(nil)
         }
 
-        // Somebody else runs the same tool, and is much further. A job of a set length:
+        #if DEBUG
+        // Somebody else runs the same tool, and is much further. A job of a set length, which
+        // only the debug tool starts (`whoStartsAJobIsToldItsId` holds the rule in every build):
         // one that looks for faces is done at once when they were found before.
         await pick([ids[0]])
         guard let b = await steady({ button("Check for faces") }), let name = b.identifier?.rawValue else { return check("Check for faces is there", false, "") }
@@ -357,6 +359,7 @@ extension MainWindowController {
         for job in await running() { try? await runtime.jobs.cancel(job.id) }
         _ = await until { self.clipPanel.answer?.isBusy == false }
         check("One that was stopped says so, in no other words", clipPanel.answer?.text == "Stopped.", clipPanel.answer?.text ?? "none")
+        #endif
 
         // Without a face, on a picture that has none.
         let still = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-still-\(UUID().uuidString).png")
@@ -408,14 +411,19 @@ extension MainWindowController {
 
     /// Two seconds, silent in the middle.
     private static func toneWithAPause() -> Data {
-        let rate = 48000, samples = (0..<rate * 2).map { i -> Int16 in
-            (rate / 2..<rate * 3 / 2).contains(i) ? 0 : Int16(9000 * sin(Double(i) * 2 * .pi * 330 / Double(rate)))
+        let rate = 48000, step: Double = 2 * Double.pi * 330 / 48000
+        let silent: Range<Int> = 24000..<72000
+        var samples: [Int16] = []
+        for i in 0..<96000 {
+            let wave: Double = sin(Double(i) * step) * 9000
+            samples.append(silent.contains(i) ? 0 : Int16(wave))
         }
+        let bytes = UInt32(samples.count * 2)
         var d = Data()
         func put(_ s: String) { d.append(Data(s.utf8)) }
         func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
-        put("RIFF"); put(UInt32(36 + samples.count * 2)); put("WAVEfmt "); put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
-        put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16)); put("data"); put(UInt32(samples.count * 2))
+        put("RIFF"); put(bytes + 36); put("WAVEfmt "); put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
+        put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16)); put("data"); put(bytes)
         for s in samples { put(s) }
         return d
     }

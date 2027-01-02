@@ -48,12 +48,19 @@ extension MainWindowController {
         func back() async throws {
             Self.travels = nil
             if let (p, v) = Self.pressed { Self.pressed = nil; hand(.leftMouseUp, p, in: v) }
+            for (s, open) in sections where s.isOpen != open { s.isOpen = open }
+            if let folds { try? FoldingSection.settings?.update { $0.openSections = folds } }
             let here = await runtime.editor.session === session
+            #if DEBUG
             // Closed by now: only the session itself still knows its steps.
             // Opened again meanwhile, it is given up for a moment.
             let again = !here && openSession?.url.standardizedFileURL == session.url.standardizedFileURL
             if again { _ = try await call("project.close", [:]) }
             if !here { try await session.reopen() }
+            #else
+            // Only a debug build takes a closed film up again. The one open now is not ours.
+            guard here else { throw EditorError(.conflict, "The film was closed in the middle of the checks and was not put back") }
+            #endif
             let me = EditContext.current.author
             while let top = await session.undoRevision, top > from, let step = await session.undoStep {
                 // Someone else's step on top of ours stays, and what is under it with it.
@@ -61,13 +68,13 @@ extension MainWindowController {
                 _ = try await EditContext.recording { try await session.undo() }
             }
             let now = await session.project
-            for (s, open) in sections where s.isOpen != open { s.isOpen = open }
-            if let folds { try? FoldingSection.settings?.update { $0.openSections = folds } }
+            #if DEBUG
             guard here else {
                 try await session.close()
                 if again { _ = try await call("project.open", ["path": .string(session.url.path)]) }
                 return
             }
+            #endif
             _ = await until { self.project == now }
             timeline.select(Array(picked))
             go(to: was.0, tab: was.1.isEmpty ? nil : was.1)

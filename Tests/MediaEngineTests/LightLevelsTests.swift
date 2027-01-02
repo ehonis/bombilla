@@ -23,19 +23,24 @@ import Testing
 
     /// Where the light of the first column lies, 0 to 1.
     private func level(_ l: LightLevels) -> Double {
-        let n = LightLevels.columns
-        let (sum, at) = (0..<LightLevels.levels).reduce((0.0, 0.0)) { r, i in
+        var sum = 0.0, at = 0.0
+        for i in 0..<LightLevels.levels {
+            let shown = Double(l.amounts[i * LightLevels.columns])
+            if shown == 0 { continue }
             // Back from how strongly it shows to how much there is.
-            let a = Double(l.amounts[i * n]), w = a == 0 ? 0 : ((a - 40) / 215) * ((a - 40) / 215)
-            return (r.0 + w, r.1 + w * Double(i))
+            let root: Double = (shown - 40) / 215
+            let amount: Double = root * root
+            sum += amount
+            at += amount * Double(i)
         }
         return at / sum / Double(LightLevels.levels - 1)
     }
 
     @Test func eachColorWeighsWhatItDoesInItsColorSpace() throws {
         let one: UInt16 = 0x3C00
-        for (primaries, hdr, weights) in [(kCVImageBufferColorPrimaries_ITU_R_709_2, false, [0.2126, 0.7152, 0.0722]),
-                                          (kCVImageBufferColorPrimaries_ITU_R_2020, true, [0.2627, 0.6780, 0.0593])] {
+        let spaces: [(CFString, Bool, [Double])] = [(kCVImageBufferColorPrimaries_ITU_R_709_2, false, [0.2126, 0.7152, 0.0722]),
+                                                    (kCVImageBufferColorPrimaries_ITU_R_2020, true, [0.2627, 0.6780, 0.0593])]
+        for (primaries, hdr, weights) in spaces {
             for (i, w) in weights.enumerated() {
                 var c: [UInt16] = [0, 0, 0, one]
                 c[i] = one
