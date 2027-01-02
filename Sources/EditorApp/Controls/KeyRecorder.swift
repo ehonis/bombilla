@@ -4,6 +4,8 @@ import EditorKit
 /// A key as it is drawn in a list.
 final class Keycap: NSView {
     let label: NSTextField
+    /// It stands in the chosen row of a list.
+    var isOnPicked = false { didSet { layer?.backgroundColor = (isOnPicked ? Theme.ground : Theme.controlHover).cgColor } }
 
     init(_ key: String) {
         label = NSTextField(labelWithString: key)

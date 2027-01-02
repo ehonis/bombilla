@@ -13,13 +13,13 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private let general = NSView(), keys = NSView()
 
     let list = SettingList()
-    let filter = NSSearchField()
+    let filter: NSSearchField = SoftSearchField()
     private let noSettings = NSTextField(labelWithString: "No matching settings.")
     private(set) var leaves: [(key: String, value: JSONValue)] = []
     private lazy var paths = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(applyFilter))
 
     let keysTable = KeysTable()
-    let keyFilter = NSSearchField()
+    let keyFilter: NSSearchField = SoftSearchField()
     private let empty = NSTextField(labelWithString: "")
     private lazy var change = SoftButton(title: "Change key…", target: self, action: #selector(changeKey))
     private lazy var add = SoftButton(title: "Add…", target: self, action: #selector(addBinding))
@@ -385,6 +385,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { visible.count }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { QuietRow() }
 
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
         let b = visible[row], cell = NSTableCellView()
@@ -520,11 +521,18 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     }
 }
 
-/// The list of keys: Return changes the one that is chosen.
+/// A list of keys or actions: Return changes the one that is chosen.
 final class KeysTable: NSTableView {
     var onReturn: (() -> Void)?
 
+    /// Tab comes to a list nobody has picked anything in: its first row then shows where the keyboard is.
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok, selectedRow < 0, numberOfRows > 0, NSApp.currentEvent?.type == .keyDown { selectRowIndexes([0], byExtendingSelection: false) }
+        return ok
+    }
+
     override func keyDown(with e: NSEvent) {
-        if [36, 76].contains(e.keyCode), selectedRow >= 0 { onReturn?() } else { super.keyDown(with: e) }
+        if let onReturn, [36, 76].contains(e.keyCode), selectedRow >= 0 { onReturn() } else { super.keyDown(with: e) }
     }
 }

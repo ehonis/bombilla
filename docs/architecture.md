@@ -1329,6 +1329,9 @@ window, or when the person allowed it.
   gets no fourth shape. Files go by their name where
   it is sure where the path ends, nothing in quotes is changed, and a word is an id only
   when it cannot be read as a word. The original waits behind Details whenever the line says less.
+- No system blue in lists and search fields of our own: the chosen row is a shade lighter (`QuietRow`),
+  with the amber ring while its list has the keyboard, and every search is a `SoftSearchField`. That one
+  stays an `NSSearchField`, which ⌘F, Esc and VoiceOver ask for.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and

@@ -246,6 +246,9 @@ extension MainWindowController {
         if part == "cards" { try await testPlan(check) }
         if part == "places" { try await testPlaces(check) }
         if part == "drags" { try await testDrags(asset: asset, check) }
+        if part == "looks", let app = NSApp.delegate as? AppDelegate { try await testLooks(app, check) }
+        if part == "layers" { try await testLayers(check) }
+        if part == "reasons" { try await testReasons(asset: asset, check) }
         if part == "controls" { try await testControls(check) }
         if wants("edits") { try await testEdits(asset: asset, check) }
         if wants("gestures") { try await testGestures(asset: asset, check) }
@@ -262,7 +265,7 @@ extension MainWindowController {
             Parameter("asset", .string, "A video with sound of 20 s or more, for check"), 
             Parameter("time", .number, "Seconds"), Parameter("track", .string, "A track"),
             Parameter("height", .number, "0 the top of the track, 1 its bottom, beyond that outside it; default 0.5"),
-            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "name", "line", "markIn", "markOut", "lane", "hands", "blade", "pastes", "fine", "held", "keys", "edits", "gestures", "steps", "cards", "places", "drags", "controls", "leaving", "shuttle", "palette"]), "For check, which checks. Else a handle of the clip, the track's name or the line under it, a mark, or the lane of markers"),
+            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "name", "line", "markIn", "markOut", "lane", "hands", "blade", "pastes", "fine", "held", "keys", "edits", "gestures", "steps", "cards", "places", "drags", "controls", "looks", "layers", "reasons", "leaving", "shuttle", "palette"]), "For check, which checks. Else a handle of the clip, the track's name or the line under it, a mark, or the lane of markers"),
             Parameter("dx", .number, "Points from there"), Parameter("dy", .number, "Points from there"),
             Parameter("keys", .array(.string), "Held keys: cmd, alt, ctrl, shift"),
         ]) { _, args in

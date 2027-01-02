@@ -6,7 +6,7 @@ import EditorCore
 @MainActor
 final class FootageBrowser: NSView, NSSearchFieldDelegate {
     let grid: FootageGrid
-    let search = NSSearchField()
+    let search: NSSearchField = SoftSearchField()
     let filters = SoftTabs(labels: FootageItem.Filter.allCases.map(\.rawValue), trackingMode: .selectOne, target: nil, action: nil)
     let sort = SoftPopUp(frame: .zero, pullsDown: false)
     private let size = NSSlider(value: 200, minValue: 96, maxValue: 320, target: nil, action: nil)

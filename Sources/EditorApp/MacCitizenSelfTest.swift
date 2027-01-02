@@ -77,6 +77,7 @@ extension MainWindowController {
         try await testTypedValues(app, check)
         try await testWordsForPeople(app, check)
         try await testDrafts(app, check)
+        try await testLooks(app, check)
 
         // 2. Undo by name: person edit and agent run.
         _ = try await call("marker.add", ["time": .number(1.5), "name": .string("NamedUndo")])
@@ -292,7 +293,7 @@ extension MainWindowController {
         let w = AppBox(value: self)
         return [
             Tool("ui.stage", .manage, "Debug-only: stage a sheet, inline rename or focus ring for visual inspection.", [
-                Parameter("what", .oneOf(["exportPreset", "otherMacs", "renameTrack", "focusSlider", "focusButton", "focusTile", "focusCard", "focusRail", "clear"]), "State to show", required: true),
+                Parameter("what", .oneOf(["exportPreset", "otherMacs", "renameTrack", "focusSlider", "focusButton", "focusTile", "focusCard", "focusRail", "contrast", "keysPicked", "keysFocused", "keysSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch", "mediaSearch", "clear"]), "State to show", required: true),
             ]) { _, args in
                 let what = try args.requiredString("what")
                 return await MainActor.run {
@@ -325,6 +326,13 @@ extension MainWindowController {
                     case "focusButton":
                         mw.window?.makeFirstResponder(mw.exportButton)
                         mw.exportButton.needsDisplay = true
+                    case "contrast":
+                        Accessibility.staged.toggle()
+                    case "keysPicked", "keysFocused", "keysSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch":
+                        mw.stageList(what)
+                    case "mediaSearch":
+                        mw.showTab("Media")
+                        mw.window?.makeFirstResponder(mw.mediaPanel.browser.search)
                     case "clear":
                         InlineRename.current?.cancel()
                         CommentPopover.closeActive()
