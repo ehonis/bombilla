@@ -1,5 +1,6 @@
 import EditorCore
 import EditorKit
+import MediaEngine
 import SwiftUI
 
 struct ShareExport: Identifiable, Equatable {
@@ -42,10 +43,20 @@ struct ShareExport: Identifiable, Equatable {
 extension ShareProblem {
     static func export(_ why: String) -> Self {
         let reason = why.lowercased()
-        let remedy = if reason == "no space left" || reason == "no space left on device" {
+        // A remote job prefixes the writer's message with the Mac's name.
+        func writerSays(_ start: String) -> Bool { reason.hasPrefix(start) || reason.contains(": " + start) }
+        let remedy = if why == ExportEngine.cacheFull.message {
+            "Not enough space to prepare the film. Free up space on this Mac."
+        } else if why.hasSuffix(": " + ExportEngine.cacheFull.message) {
+            "Not enough space to prepare the film. Free up space on the other Mac."
+        } else if reason == "no space left" || reason == "no space left on device" {
             "Not enough space. Choose another folder or free up space."
         } else if reason == "no permission to write the export" || (reason.hasPrefix("folder /") && reason.hasSuffix(" does not exist")) {
             "Can’t write the film. Choose another folder and try again."
+        } else if writerSays("couldn’t encode frame ") {
+            "Couldn’t encode a frame. Try exporting again."
+        } else if writerSays("couldn’t start encoding segment ") || writerSays("couldn’t finish encoding segment ") {
+            "Couldn’t encode the video. Try exporting again."
         } else if reason.hasPrefix("the originals of ") {
             "Can’t find the footage. Reconnect the originals or use previews."
         } else if reason.hasPrefix("cannot reach ") || (!reason.contains("/") && reason.hasSuffix(" is not reachable over ssh")) {
