@@ -156,18 +156,19 @@ extension ClipInspectorView {
         }
     }
 
-    /// The files a tool of this panel reads.
-    private func files(_ scope: Scope) -> [MediaAsset] {
+    /// What a tool of this panel works on: footage, and what is made in the film.
+    private func assets(_ scope: Scope) -> [MediaAsset] {
         guard let p = project else { return [] }
         let tracks = scope == .track ? p.tracks.filter { $0.id == soundTrack } : p.tracks
         let used = Set(scope == .clip ? [asset].compactMap { $0?.id } : tracks.flatMap { $0.clips.map(\.asset) })
-        return p.media.filter { used.contains($0.id) && Previews.fits($0) }
+        return p.media.filter { used.contains($0.id) }
     }
 
-    /// Whether one of them is neither here nor has a preview that is.
-    private func lacks(_ files: [MediaAsset]) -> Bool {
+    /// Whether the file of one of them is neither here nor has a preview that is.
+    /// What is made in the film has no file to miss.
+    private func lacks(_ assets: [MediaAsset]) -> Bool {
         let package = owner?.openSession?.url
-        return files.contains { !FileManager.default.fileExists(atPath: $0.here(package: package).path) }
+        return assets.contains { Previews.fits($0) && !FileManager.default.fileExists(atPath: $0.here(package: package).path) }
     }
 
     /// Why it did not work and what to do about it, in the words of the panel. A
@@ -175,19 +176,19 @@ extension ClipInspectorView {
     /// lines of programs: none of that is for here. A cause is named only when
     /// the error's code or the project shows it, never read out of its message.
     func trouble(_ tool: String, _ error: any Error, about scope: Scope) -> String {
-        let code = (error as? EditorError)?.code, imported = asset?.matte == .imported, heard = files(scope).filter { $0.info.audio != nil }
+        let code = (error as? EditorError)?.code, imported = asset?.matte == .imported, heard = assets(scope).filter { $0.info.audio != nil }
         switch (tool, code) {
         case (_, .locked): return EditorError.words(of: error) + ". Unlock it first."
         case (_, .staleRevision): return "The film changed in the meantime. Try again."
         case ("face.track", .notFound): return "No face found. Use Box by hand."
         case ("face.track", .conflict): return "Every face found here is covered already. Use Box by hand for more."
         case ("face.track", .invalid): return "Faces are only looked for in footage. Use Box by hand."
-        case ("face.track", _): return lacks(files(.clip)) ? Self.lostFile : "The faces could not be looked for. Try again, or use Box by hand."
-        case ("face.check", _): return lacks(files(.film)) ? "A file of the film is missing. Locate it in Footage, then try again." : "The film could not be checked. Try again."
+        case ("face.track", _): return lacks(assets(.clip)) ? Self.lostFile : "The faces could not be looked for. Try again, or use Box by hand."
+        case ("face.check", _): return lacks(assets(.film)) ? "A file of the film is missing. Locate it in Footage, then try again." : "The film could not be checked. Try again."
         case ("matte.generate", .conflict): return "This cut-out is being made already."
         case ("matte.generate", .notFound) where imported: return Self.noMasks
         case ("matte.generate", .invalid) where imported: return Self.otherMasks
-        case ("matte.generate", _): return lacks(files(.clip)) ? Self.lostFile : "The person could not be cut out. Try again, or ask your agent to look at it."
+        case ("matte.generate", _): return lacks(assets(.clip)) ? Self.lostFile : "The person could not be cut out. Try again, or ask your agent to look at it."
         case ("matte.status", _): return Self.unreadMatte
         case ("hf.render", _) where !hasHyperFrames, ("hf.check", _) where !hasHyperFrames: return Self.noHyperFrames
         // Code that came with the project, or a render going on.

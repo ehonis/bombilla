@@ -84,6 +84,14 @@ extension MainWindowController {
         func hear(_ p: inout Project) { p.media[at].info.audio = AudioInfo(sampleRate: 48000, channels: 2, codec: "aac") }
         let quiet = says("audio.findSilence", invalid, .track) { $0.tracks[main].clips = [] }, odd = says("audio.findSilence", invalid, .track, hear)
         check("No sound is named only when there is none", quiet.hasPrefix("There is no sound") && !odd.contains("no sound") && odd.hasSuffix("."), "\(quiet) | \(odd)")
+        // A sound made in the film, like the sample's: on a track of its own, and no file to miss.
+        func make(_ p: inout Project) {
+            let info = MediaInfo(duration: Time(seconds: 1), video: nil, audio: AudioInfo(sampleRate: 48000, channels: 2, codec: "layer"))
+            p.media.append(MediaAsset(id: "travel_tap", path: "", name: "Tap", fingerprint: "", info: info, kind: .layer))
+            p.tracks[main].clips = [Clip(id: "travel_tap_clip", asset: "travel_tap", start: .zero, duration: Time(seconds: 1), sourceStart: .zero, sourceDuration: Time(seconds: 1))]
+        }
+        let drawn = says("audio.findSilence", invalid, .track, make)
+        check("A sound made in the film is a sound, and has no file to miss", drawn == odd, drawn)
         let full = says("matte.generate", io, .clip) { $0.media[at].matte = .vision }, lost = says("matte.generate", io, .clip) { $0.media[at].matte = .vision; lose(&$0) }
         check("A file is named as the cause only when it is missing", !full.contains("file") && lost == ClipInspectorView.lostFile
               && !says("audio.loudness", io, .film, hear).contains("file") && says("audio.loudness", io, .film, { hear(&$0); lose(&$0) }).contains("missing")
