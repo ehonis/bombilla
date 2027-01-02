@@ -59,6 +59,8 @@ final class EffectsInspectorView: ControlPanel {
         return (try? p.asset(p.tracks[t].clips[c].asset).info.video) == nil
     }
 
+    static let lookForNew = "Look for new effects"
+
     // MARK: building
 
     override func build() {
@@ -74,19 +76,28 @@ final class EffectsInspectorView: ControlPanel {
 
         let add = SoftPopUp(frame: .zero, pullsDown: true)
         add.addItem(withTitle: "Add effect")
-        for e in EffectCatalog.shared.all {
-            add.menu?.addItem(NSMenuItem(title: "\(e.manifest.name)  (\(e.manifest.kind.rawValue))", action: nil, keyEquivalent: ""))
-            add.lastItem?.representedObject = e.manifest.id
-            add.lastItem?.toolTip = e.manifest.summary
+        // By kind, under its name: a plain list of twenty says nothing.
+        for (kind, name) in [(EffectKind.filter, "For the whole clip"), (.in, "At the start"), (.out, "At the end")] {
+            let all = EffectCatalog.shared.all.filter { $0.manifest.kind == kind }
+            guard !all.isEmpty else { continue }
+            add.menu?.addItem(.sectionHeader(title: name))
+            for e in all {
+                add.menu?.addItem(NSMenuItem(title: e.manifest.name, action: nil, keyEquivalent: ""))
+                add.lastItem?.representedObject = e.manifest.id
+                add.lastItem?.toolTip = e.manifest.summary
+            }
         }
+        add.menu?.addItem(.separator())
+        add.menu?.addItem(NSMenuItem(title: Self.lookForNew, action: nil, keyEquivalent: ""))
         register(add, "effect.add") { [weak self] c in
-            guard let self, let id = (c as? NSPopUpButton)?.selectedItem?.representedObject as? String else { return }
-            self.run("effect.add", ["clips": self.ids, "effect": .string(id)])
+            guard let self, let item = (c as? NSPopUpButton)?.selectedItem else { return }
+            if item.title == Self.lookForNew {
+                Task { await self.owner?.runTool("effect.reload", .object([:])); self.rebuild() }
+            } else if let id = item.representedObject as? String {
+                self.run("effect.add", ["clips": self.ids, "effect": .string(id)])
+            }
         }
-        let reload = icon("effect.reload", "arrow.clockwise", "Look for new effects") { [weak self] in
-            Task { await self?.owner?.runTool("effect.reload", .object([:])); self?.rebuild() }
-        }
-        let head = NSStackView(views: [title("Effects"), NSView(), add, reload])
+        let head = NSStackView(views: [title("Effects", Theme.section), NSView(), add])
         head.alignment = .centerY
         head.spacing = 6
         addFull(head)
@@ -131,7 +142,7 @@ final class EffectsInspectorView: ControlPanel {
         up.isEnabled = index > 0
         down.isEnabled = index < count - 1
         let remove = icon(fx.id.raw + ".remove", "xmark", "Remove effect") { [weak self] in self?.run("effect.remove", this) }
-        let heading = title(name)
+        let heading = title(name, Theme.section)
         heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let head = NSStackView(views: [on, heading, kind, NSView(), up, down, remove])
         head.alignment = .centerY
