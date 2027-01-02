@@ -47,7 +47,7 @@ extension Landing {
             return finished(Move(commands: [pasted(copies.map { k in CopiedClip(track: k.track == c.track ? target : k.track, clip: k.clip.at(k.clip.start + by)) }, .overwrite, new)]))
         }
         guard way.exact else {
-            return finished(shift(lead, [], by: by, mouse: mouse, from: c.track, to: target, new, copies: copies, pull: way.pull, in: q))
+            return finished(shift(lead, [], by: by, mouse: mouse, from: c.track, to: target, new, copies: copies, pull: way.pull, follows: way.follows, in: q))
         }
         // Cutting in: on the main track with the others right behind it, then the rest around them.
         let main = q.tracks.first { $0.id == target }?.kind == .main
@@ -58,6 +58,13 @@ extension Landing {
         for k in copies where !block.contains(where: { $0.clip.id == k.clip.id }) {
             put.append(CopiedClip(track: k.track == c.track ? target : k.track, clip: k.clip.at(k.clip.start + shift)))
         }
+        let film = q.tracks.first { $0.kind == .main }?.id
+        if way.follows, put.contains(where: { $0.track == film }) {
+            // As when clips are moved (`move`): only where the hand is a clip is cut in two.
+            if let why = blocked(put.map { ($0.track, $0.clip) }, besides: [], in: q) { return Move(why: why) }
+            let cuts = put.filter { $0.track == film || $0.track == target }, beside = put.filter { $0.track != film && $0.track != target }
+            return finished(Move(commands: [pasted(cuts, .insert, new)] + (beside.isEmpty ? [] : [pasted(beside, .push, new.next)]), closesUp: apart(block.map(\.clip))))
+        }
         return finished(Move(commands: [pasted(put, .insert, new)], closesUp: apart(block.map(\.clip))))
     }
 
@@ -66,8 +73,10 @@ extension Landing {
     /// that is gone.
     ///
     /// Making room, what is in their way moves on. Only the main track has a
-    /// say in the time: its clips go between others, never into one.
-    public static func paste(_ copied: [CopiedClip], kinds: [EntityID: TrackKind], at t: Time, _ mode: Mode, looks: [Look] = [], ids new: IDs, in p: Project) -> Move {
+    /// say in the time: its clips go between others, never into one. With
+    /// `follows` what stays when shots move (`Way.follows`) is not moved on
+    /// either: they go to the next place that is free of it.
+    public static func paste(_ copied: [CopiedClip], kinds: [EntityID: TrackKind], at t: Time, _ mode: Mode, looks: [Look] = [], follows: Bool = false, ids new: IDs, in p: Project) -> Move {
         guard let first = copied.map(\.clip.start).min() else { return Move() }
         var q = p, out: [any EditorCommand] = [], goes: [EntityID: EntityID] = [:], copies = renamed(copied, new)
         let theirs = Set(copied.map(\.track))
@@ -94,7 +103,25 @@ extension Landing {
             q.tracks.append(Track(id: made, kind: kind, name: ""))
         }
         for i in copies.indices { copies[i].track = goes[copies[i].track] ?? copies[i].track }
-        let by = mode == .overwrite ? t - first : distance(copies, t - first, in: q)
+        var by = t - first
+        if mode == .makeRoom {
+            let staying = follows ? q.staying(besides: []).clips : []
+            func inTheWay(_ by: Time) -> (clip: Clip, past: Time)? {
+                for k in staying.isEmpty ? [] : copies {
+                    let hits = q.tracks.first { $0.id == k.track }?.overlapping(k.clip.at(k.clip.start + by).range) ?? []
+                    if let c = hits.last(where: { staying.contains($0.id) }) { return (c, c.end - k.clip.start) }
+                }
+                return nil
+            }
+            let main = q.tracks.first { $0.kind == .main }
+            if let main, !main.clips.isEmpty, copies.contains(where: { $0.track == main.id }) {
+                let wanted = by
+                guard let there = distance(copies, wanted, in: q, free: { inTheWay($0) == nil }) else {
+                    return Move(why: inTheWay(wanted).map { stays($0.clip, in: q) } ?? "They do not fit there")
+                }
+                by = there
+            } else { while let (_, past) = inTheWay(by) { by = past } }
+        }
         var put = pasted(copies.map { CopiedClip(track: $0.track, clip: $0.clip.at($0.clip.start + by)) }, mode == .overwrite ? .overwrite : .push, new)
         put.looks = looks.isEmpty ? nil : looks
         return Move(commands: out + [put])
@@ -106,7 +133,8 @@ extension Landing {
     /// nothing starts before 0 s, and what has to start before the time itself
     /// finds its track free, so nothing there is moved. When there is none
     /// they stay where they were wanted, after the end of the main track.
-    private static func distance(_ copies: [CopiedClip], _ wanted: Time, in p: Project) -> Time {
+    /// Nil when what stays is in the way at every cut (`free`).
+    private static func distance(_ copies: [CopiedClip], _ wanted: Time, in p: Project, free: (Time) -> Bool) -> Time? {
         guard let main = p.tracks.first(where: { $0.kind == .main }), !main.clips.isEmpty,
               let lead = copies.filter({ $0.track == main.id }).map(\.clip).min(by: { $0.start < $1.start }) else { return wanted }
         let want = lead.start + wanted, others = copies.filter { $0.track != main.id }
@@ -118,16 +146,19 @@ extension Landing {
                 let c = k.clip.at(k.clip.start + by)
                 return c.start >= time || c.start >= .zero && p.tracks.first { $0.id == k.track }?.overlapping(c.range).isEmpty == true
             }
-            if works { return by }
+            if works, free(by) { return by }
         }
-        return wanted
+        if free(wanted) { return wanted }
+        return (0..<from).reversed().map { ($0 > 0 ? main.clips[$0 - 1].end : .zero) - lead.start }.first { by in
+            free(by) && copies.allSatisfy { $0.clip.start + by >= .zero }
+        }
     }
 
     /// Duplicate: the copies go right behind the last of the clips.
-    public static func duplicate(_ held: Set<EntityID>, _ mode: Mode, ids new: IDs, in p: Project) -> Move {
+    public static func duplicate(_ held: Set<EntityID>, _ mode: Mode, follows: Bool = false, ids new: IDs, in p: Project) -> Move {
         let clips = p.copied(held)
         guard let end = clips.map(\.clip.end).max() else { return Move() }
-        return paste(clips, kinds: [:], at: end, mode, ids: new, in: p)
+        return paste(clips, kinds: [:], at: end, mode, follows: follows, ids: new, in: p)
     }
 
     /// The looks of pasted clips that this version has with other values, by

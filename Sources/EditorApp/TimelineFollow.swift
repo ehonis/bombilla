@@ -14,6 +14,9 @@ extension MainWindowController {
         return try await EditContext.$current.withValue(EditContext(author: now.author, seen: now.seen, follows: timelineSettings.follow), operation: work)
     }
 
+    /// Whether it is on for the edit that runs now: a tool of the window can be an agent's call.
+    var handFollows: Bool { EditContext.current.author.kind == .person && timelineSettings.follow }
+
     func followTool() -> Tool {
         let w = AppBox(value: self)
         return Tool("ui.follow", .manage, "Whether titles, sounds and markers go with the shot they lie on when the person moves, trims or deletes shots of the main track. The button beside Snapping. Your own edits ask for it with follow. To page along with playback use ui.followPlayhead.", [

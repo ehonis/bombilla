@@ -130,7 +130,7 @@ public actor EditorSession {
         guard !commands.isEmpty else { throw EditorError.invalid("no commands to apply") }
         var p = project
         var applied: [StoredCommand] = []
-        for (i, var c) in commands.following(EditContext.current.follows).enumerated() {
+        for (i, var c) in commands.following(EditContext.current.follows, in: p).enumerated() {
             do {
                 if var signed = c as? any SignedCommand {
                     let me = EditContext.current.author

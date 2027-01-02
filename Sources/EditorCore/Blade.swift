@@ -55,6 +55,16 @@ public enum Blade {
         return p.tracks.filter { !$0.locked }.flatMap { k in k.clips[k.firstClipIndex(startingAtOrAfter: t)...].map(\.id) }
     }
 
+    /// The commands that close a gap that was picked. It is as it was seen or
+    /// nothing is done: something may lie there by now.
+    public static func close(_ gap: TimeRange, on track: EntityID, in p: Project) throws -> [any EditorCommand] {
+        guard let t = p.tracks.first(where: { $0.id == track }), t.gap(at: gap.start) == gap else {
+            throw EditorError(.conflict, "That gap is not as it was any more, so nothing was closed")
+        }
+        guard !t.locked else { throw EditorError(.locked, "\(t.name) is locked, so nothing was closed") }
+        return [DeleteRange(start: gap.start, end: gap.end, ripple: true, tracks: [track])]
+    }
+
     /// The clip that `t` cuts in two.
     public static func through(_ track: Track, _ t: Time) -> Clip? {
         track.clipIndex(containing: t).map { track.clips[$0] }.flatMap { $0.start < t ? $0 : nil }
@@ -66,5 +76,14 @@ public enum Blade {
     public static func cuts(_ t: Time, on track: EntityID, all: Bool, hair: Time = .zero, in p: Project) -> [EntityID] {
         guard let own = p.tracks.first(where: { $0.id == track }), !own.locked, let c = through(own, t), t - c.start >= hair, c.end - t >= hair else { return [] }
         return p.tracks.filter { $0.id == track || all && !$0.locked && through($0, t) != nil }.map(\.id)
+    }
+}
+
+extension Track {
+    /// The empty space at `t` before a clip; what comes after the last one is none.
+    public func gap(at t: Time) -> TimeRange? {
+        let i = firstClipIndex(endingAfter: t)
+        guard i < clips.count, clips[i].start > t else { return nil }
+        return TimeRange(start: i > 0 ? clips[i - 1].end : .zero, end: clips[i].start)
     }
 }

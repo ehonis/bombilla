@@ -164,8 +164,8 @@ extension MainWindowController {
         guard let board = clipboard else { throw EditorError.invalid("Nothing was copied yet: select clips and press ⌘C") }
         guard board.project == project?.id else { throw EditorError.invalid("These clips are from another project, and its files are not in this one") }
         return try await inTurn { [self] in
-            let from = playhead, mode = mode ?? timelineSettings.landing, ids = Landing.IDs()
-            let made = try await land { Landing.paste(board.clips, kinds: board.kinds, at: t ?? from, mode, looks: board.looks, ids: ids, in: $0) }
+            let from = playhead, mode = mode ?? timelineSettings.landing, follows = handFollows, ids = Landing.IDs()
+            let made = try await land { Landing.paste(board.clips, kinds: board.kinds, at: t ?? from, mode, looks: board.looks, follows: follows, ids: ids, in: $0) }
             let ends = project?.tracks.flatMap { $0.clips.filter { made.contains($0.id) }.map(\.end) } ?? []
             if t == nil { goOn(after: made, to: ends.max(), from: from, seed: ids.seed) }
             // In the version they were copied in, a look that was changed since is no surprise.
@@ -187,9 +187,9 @@ extension MainWindowController {
     /// The copies are selected, so the next ones go behind them; the playhead stays.
     private func duplicate(_ given: Set<EntityID>?) async throws -> JSONValue {
         try await inTurn { [self] in
-            let held = given ?? timeline.selection, mode = timelineSettings.landing, ids = Landing.IDs()
+            let held = given ?? timeline.selection, mode = timelineSettings.landing, follows = handFollows, ids = Landing.IDs()
             guard !held.isEmpty else { throw EditorError.invalid("Select clips first") }
-            let made = try await land { Landing.duplicate(held, mode, ids: ids, in: $0) }
+            let made = try await land { Landing.duplicate(held, mode, follows: follows, ids: ids, in: $0) }
             return .object(["clips": .array(made.sorted().map { .string($0.raw) })])
         }
     }

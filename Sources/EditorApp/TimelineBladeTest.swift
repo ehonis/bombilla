@@ -228,8 +228,9 @@ extension MainWindowController {
         }
         guard let (main, over, a, b, _, o, _) = try await stage(asset) else { return check("a timeline to paste on", false, "") }
         func made(_ r: JSONValue) -> EntityID { EntityID(r["applied"]?.arrayValue?.first?["args"]?["id"]?.stringValue ?? "") }
+        // Short enough to stay over one shot: a paste goes around music (GestureTests).
         let music = made(try await call("track.add", ["kind": .string("audio"), "name": .string("Music")]))
-        let m = made(try await call("clip.add", ["asset": .string(asset.raw), "track": .string(music.raw), "start": .number(1), "sourceStart": .number(5), "sourceDuration": .number(3)]))
+        let m = made(try await call("clip.add", ["asset": .string(asset.raw), "track": .string(music.raw), "start": .number(2.5), "sourceStart": .number(5), "sourceDuration": .number(1)]))
         // A second one on each, where the first paste does not reach.
         let o2 = made(try await call("clip.add", ["asset": .string(asset.raw), "track": .string(over.raw), "start": .number(8), "sourceStart": .number(5), "sourceDuration": .number(2)]))
         let m2 = made(try await call("clip.add", ["asset": .string(asset.raw), "track": .string(music.raw), "start": .number(8), "sourceStart": .number(5), "sourceDuration": .number(2)]))

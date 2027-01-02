@@ -20,7 +20,7 @@ extension TimelineView {
     var way: Landing.Way {
         let mode = owner?.timelineSettings.landing ?? .makeRoom
         return Landing.Way(modifiers.contains(.command) ? mode.other : mode, exact: modifiers.contains(.option) && !optionCopies,
-                           pull: Time(seconds: Double(Self.pull / pps)))
+                           pull: Time(seconds: Double(Self.pull / pps)), follows: follows)
     }
 
     /// Making room, a clip comes back from the mouse no further than this to
@@ -131,7 +131,7 @@ extension TimelineView {
     func applied(_ commands: [any EditorCommand], to p: Project) -> (commands: [any EditorCommand], project: Project)? {
         var q = p, out: [any EditorCommand] = []
         do {
-            for var c in commands.following(follows) {
+            for var c in commands.following(follows, in: p) {
                 try c.prepare(in: q)
                 try c.apply(to: &q)
                 out.append(c)

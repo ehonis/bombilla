@@ -32,7 +32,7 @@ import Testing
     @discardableResult
     func follow(_ p: Project, _ c: some EditorCommand) throws -> Project {
         var q = p, again = p
-        var c = [c as any EditorCommand].following()[0]
+        var c = [c as any EditorCommand].following(in: p)[0]
         try c.prepare(in: p)
         let once = c
         try c.apply(to: &q)
@@ -104,7 +104,7 @@ import Testing
         let p = try project()
         let move = Landing.move("a", held: ["a", "t1"], to: s(8), mouse: s(9.8), lane: .track("main"), .init(), ids: .init(), in: p)
         var q = p
-        for c in move.commands.following() { q = try follow(q, c) }
+        for var c in move.commands.following(in: p) { try c.prepare(in: q); try c.apply(to: &q) }
         // c was left behind: a and its title went to its end.
         #expect(starts(q, "main").last == "c 8.0" || starts(q, "main").last == "a 8.0")
         let a = try #require(q.tracks[0].clips.first { $0.id == "a" }), t1 = try #require(q.tracks[1].clips.first { $0.id == "t1" })
@@ -116,7 +116,9 @@ import Testing
         let q = try follow(p, RemoveClips(ids: ["b"]))
         // t2 stays at 5-7; t3 comes to 5 and goes behind it.
         #expect(starts(q, "over") == ["t1 1.0", "t2 5.0", "t3 7.0"])
-        #expect(starts(q, "fx") == ["hit 5.5", "tap 6.0"])
+        // tap goes with its marker, and hit, which stays, makes room for the two.
+        #expect(starts(q, "fx") == ["tap 5.5", "hit 6.0"])
+        #expect(marks(q) == ["lands 5.5", "say 6.0"])
         #expect(starts(q, "music") == ["bed 0.0"])
     }
 
@@ -213,9 +215,10 @@ import Testing
         // What an agent sends, and what the journal keeps.
         var c = try CommandRegistry.decode(name: "clip.remove", arguments: Data(#"{"ids":["b"],"follow":true}"#.utf8))
         try c.prepare(in: p)
-        #expect(String(decoding: try CommandRegistry.encode(c), as: UTF8.self) == #"{"follow":{"clips":{"t3":7,"tap":6},"markers":{"lands":6}},"ids":["b"]}"#
-            || (c as? RemoveClips)?.follow?.clips["t3"] == s(7))
-        #expect([c].follows.words == "2 clips follow")
+        let kept = try CommandRegistry.decode(name: c.name, arguments: CommandRegistry.encode(c), stored: true)
+        #expect((kept as? RemoveClips)?.follow?.clips == ["t3": s(7), "tap": s(5.5), "hit": s(6)])
+        #expect((kept as? RemoveClips)?.follow?.markers == ["lands": s(5.5)])
+        #expect([c].follows.words == "3 clips follow")
         c = try CommandRegistry.decode(name: "clip.remove", arguments: Data(#"{"ids":["b"],"follow":false}"#.utf8))
         try c.prepare(in: p)
         #expect((c as? RemoveClips)?.follow?.isEmpty == true)
