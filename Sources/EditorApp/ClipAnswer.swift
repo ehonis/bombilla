@@ -62,15 +62,27 @@ extension ClipInspectorView {
             answerLine.show(answer!)
             if !busy { NSAccessibility.post(element: answerLine, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue]) }
         }
+        func working(_ part: Double) { tell(doing + (part > 0.01 ? "… \(Int(part * 100))%" : "…"), busy: true) }
         Task {
+            // A tool may wait a while for its own job before it names it: how far it is shows from the start.
+            let began = Date(), watch = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    guard let job = await owner.runtime.jobs.list().last(where: { $0.kind == tool && $0.started >= began }),
+                          job.state == .running, !Task.isCancelled else { continue }
+                    working(job.progress)
+                }
+            }
+            defer { watch.cancel() }
             do {
                 guard let run = owner.runtime.tool(tool) else { throw EditorError.invalid("This is not possible here") }
                 var r = try await run.call(owner.runtime.editor, arguments: .object(args))
+                watch.cancel()
                 if let id = r["jobId"]?.stringValue {
                     while true {
                         let job = try await owner.runtime.jobs.wait(id, timeout: 0.5)
                         if job.state == .running {
-                            tell(doing + (job.progress > 0.01 ? "… \(Int(job.progress * 100))%" : "…"), busy: true)
+                            working(job.progress)
                             continue
                         }
                         guard job.state == .done else { throw EditorError.invalid(job.state == .cancelled ? "Stopped" : job.error ?? "It did not work. Try again") }
