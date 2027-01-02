@@ -114,9 +114,62 @@ extension MainWindowController {
         planPanel.show(card: "card_drafts2")
         await pause(0.2)
         check("a card keeps its own unfinished comment", second.isEmpty && first == "Closer" && said(shot) == "Wider" && allSaid == start, "“\(second)”, “\(first)”, “\(said(shot))”, \(allSaid - start) added")
+        // An agent goes elsewhere while the person types what a card shows: that edit is the person's.
+        planPanel.show(card: "card_drafts1")
+        if let field = planPanel.controls["card.shot"] as? NSTextField {
+            window?.makeFirstResponder(field)
+            (field.currentEditor() as? NSTextView)?.insertText("The harbor", replacementRange: NSRange(location: 0, length: field.stringValue.utf16.count))
+        }
+        try await asAgent("ui.place", ["place": .string("edit")])
+        await InspectorEdits.settled()
+        _ = await until { self.project?.plan.first { $0.id == "card_drafts1" }?.shot == "The harbor" }
+        let what = project?.plan.first { $0.id == "card_drafts1" }?.shot ?? "", by = try await call("history.list", [:])["changes"]?.arrayValue?.last?["by"]?.stringValue ?? "nobody"
+        check("what was typed on a card when an agent went elsewhere is the person's edit", what == "The harbor" && by == "person", "“\(what)” by \(by)")
+
+        try await testDraftsOfVersions(cut, shot, check)
         _ = try await call("plan.remove", ["ids": .array([.string("card_drafts1"), .string("card_drafts2")])])
         go(to: .edit)
         window?.makeFirstResponder(timeline)
+    }
+
+    /// Every version has comments of its own, so what is typed about the cut is about that version. The plan is shared.
+    private func testDraftsOfVersions(_ cut: String, _ shot: String, _ check: (String, Bool, String) -> Void) async throws {
+        guard project?.version == nil else { return check("a film without versions", false, "") }
+        let b = EntityID("version_drafts"), a = EntityID("version_drafts_before"), start = allSaid, reply = "comment.reply.comment_drafts3"
+        _ = try await call("comment.add", ["text": .string("Is this the take?"), "time": .number(0), "id": .string("comment_drafts3")])
+        go(to: .edit, tab: "Comments")
+        _ = await until { self.commentsPanel.controls[reply] != nil }
+        await type("The second", "Reply")
+        await type("Darker", cut)
+        /// What waits in the version that is open now.
+        func waiting(_ v: EntityID?) async -> String {
+            let there = await until { self.project?.version == v }
+            await pause(0.25)
+            return (there ? "" : "not there: ") + said(cut) + "/" + (commentsPanel.controls[reply]?.stringValue ?? "no field")
+        }
+        // The version is made while the comment is typed in.
+        _ = try await call("version.add", ["id": .string(b.raw)])
+        let new = await waiting(b), keys = window?.firstResponder === timeline
+        await type("Brighter", cut)
+        _ = try await call("version.switch", ["id": .string(a.raw)])
+        let first = await waiting(a)
+        _ = try await call("version.switch", ["id": .string(b.raw)])
+        let second = await waiting(b)
+        go(to: .plan, tab: "Board")
+        planPanel.show(card: "card_drafts2")
+        await pause(0.2)
+        let card = said(shot)
+        go(to: .edit, tab: "Comments")
+        check("an unfinished comment on the cut, or an answer, is in its own version only, and one on a card is in all", new == "/" && keys && first == "Darker/The second" && second == "Brighter/" && card == "Wider" && allSaid == start + 1,
+              "new “\(new)”, keys with the timeline \(keys), A “\(first)”, B “\(second)”, card “\(card)”, \(allSaid - start) instead of 1")
+        // One version left is a film without versions.
+        _ = try await call("version.switch", ["id": .string(a.raw)])
+        _ = try await call("version.remove", ["id": .string(b.raw)])
+        let left = await waiting(nil)
+        check("and stays when its version is the only one left", left == "Darker/The second", "“\(left)”")
+        if let field = draftField(cut) { await Hands.click(field) }
+        await Hands.press("escape")
+        _ = try await call("comment.remove", ["ids": .array([.string("comment_drafts3")])])
     }
 
     /// Opens another film beside the one at `url` and comes back.
