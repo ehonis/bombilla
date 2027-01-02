@@ -93,8 +93,9 @@ extension MainWindowController {
         switch tool {
         case "ui.split", "timeline.split": timeline.bringCut(at: t, on: Blade.atPlayhead(t, selection: timeline.selection, in: p).tracks)
         case "timeline.deleteToEdge":
-            let track = args?["track"]?.stringValue.map { EntityID($0) } ?? p.tracks.first { $0.kind == .main }?.id
-            timeline.bringCut(at: t, on: track.map { [$0] } ?? [], taking: args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init))
+            guard let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) else { return }
+            let track = args?["track"]?.stringValue.map { EntityID($0) }
+            timeline.bringCut(at: t, on: track.map { [$0] } ?? Blade.toEdge(t, side, selection: timeline.selection, in: p).tracks, taking: side)
         default: break
         }
     }

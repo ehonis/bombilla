@@ -491,8 +491,8 @@ in one batch take about a quarter of a second.
   same limits as `clip_setSpeed`, `clip_setAudio`, `clip_setTransform` and the
   others, and the error names the clip and what to change. `clip_copyTo` and
   `clip_duplicate` copy clips that are still there.
-- `ui_copy`, `ui_paste`, `ui_duplicate` and `ui_split` do what the person's ⌘C, ⌘V,
-  ⌘D and ⌘B do, with their selection, playhead and switch. `ui_tool` gives the mouse
+- `ui_copy`, `ui_paste`, `ui_duplicate`, `ui_split` and `ui_deleteToEdge` do what the
+  person's ⌘C, ⌘V, ⌘D, ⌘B and Q and W do, with their selection, playhead and switch. `ui_tool` gives the mouse
   the pointer or the blade. Without a `time`, `ui_paste` takes the playhead to the
   end of what it pasted, so calling it again puts the next one behind it; its
   `looksDiffer` names the looks this version has with other values.

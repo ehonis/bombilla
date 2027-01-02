@@ -294,6 +294,31 @@ import Testing
         #expect(Blade.atPlayhead(s(5), selection: [], in: p).why == "Main is locked, so nothing was cut")
     }
 
+    @Test func theKeysToAnEdgeShortenWhatIsSelected() throws {
+        var p = try base.project()
+        func cut(_ t: Double, _ side: DeleteToClipEdge.Side, _ selection: Set<EntityID>) throws -> Project {
+            let on = Blade.toEdge(s(t), side, selection: selection, in: p)
+            #expect(on.why == nil)
+            return try base.apply(Blade.toEdge(s(t), side, on: on.tracks, in: p), to: p)
+        }
+        // A title alone: the film stays, and nothing closes up behind it.
+        let title = try cut(3, .left, ["x"])
+        #expect(title.tracks[0].clips == p.tracks[0].clips && title.tracks[1].clips.map(\.range) == [3, 4, 10].map { TimeRange(start: s($0), duration: s($0 == 3 ? 1 : 2)) })
+        #expect(base.map(try cut(3, .right, ["x"]), "over") == ["x 2.0-3.0", "y 4.0-6.0", "z 10.0-12.0"])
+        // With its shot, both are shortened, and only the film closes up.
+        let both = try cut(3, .right, ["a", "x"])
+        #expect(base.map(both, "main") == ["a 0.0-3.0", "b 3.0-7.0", "c 7.0-11.0"] && base.map(both, "over").first == "x 2.0-3.0")
+        // The selection is somewhere else, or nothing is selected: the film.
+        #expect(Blade.toEdge(s(5), .left, selection: ["x"], in: p).tracks == ["main"])
+        #expect(Blade.toEdge(s(5), .left, selection: [], in: p).tracks == ["main"])
+        // At a cut "left" is the clip that ends there, "right" the one that starts.
+        #expect(Blade.toEdge(s(4), .left, selection: ["x"], in: p).tracks == ["over"])
+        #expect(Blade.toEdge(s(4), .right, selection: ["x"], in: p).tracks == ["main"])
+        #expect(Blade.toEdge(s(30), .left, selection: ["x"], in: p).why == "No clip is under the playhead")
+        p.tracks[1].locked = true
+        #expect(Blade.toEdge(s(3), .left, selection: ["x"], in: p).why == "Over is locked, so nothing was deleted")
+    }
+
     @Test func theBladeCutsOneTrackOrAll() throws {
         var p = try base.project()
         #expect(Blade.cuts(s(3), on: "main", all: false, in: p) == ["main"])

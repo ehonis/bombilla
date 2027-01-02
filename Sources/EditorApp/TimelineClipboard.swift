@@ -82,6 +82,13 @@ extension MainWindowController {
             ]) { _, args in
                 try await w.value.split(at: try args.time("time"))
             },
+            Tool("ui.deleteToEdge", .write, "Delete the start of a clip up to the playhead (Q), or its end from there on (W): of the selected clips under the playhead, else of the one on the main track. The main track closes up; on the others nothing else moves. For your own edits use timeline.deleteToEdge.", [
+                Parameter("side", .oneOf(DeleteToClipEdge.Side.allCases.map(\.rawValue)), "left (the start) or right (the end)", required: true),
+                Parameter("time", .seconds, "Default the playhead"),
+            ]) { _, args in
+                guard let side = try args.string("side").flatMap(DeleteToClipEdge.Side.init) else { throw EditorError.invalid("side is left or right", parameter: "side") }
+                return try await w.value.deleteToEdge(side, at: try args.time("time"))
+            },
             Tool("ui.tool", .manage, "What the mouse does on the timeline: select (picks clips up) or blade (cuts where it is clicked).", [
                 Parameter("tool", .oneOf(HandTool.allCases.map(\.rawValue)), "select or blade; omit to switch"),
             ]) { _, args in
@@ -105,6 +112,9 @@ extension MainWindowController {
         case "clip.nudge" where args?["ids"] == .string("$selection"): (own, given) = ("ui.nudge", .object(["frames": args?["frames"] ?? .number(1)]))
         case "ui.nudge": (own, given) = (tool, args ?? given)
         case "timeline.split" where args?["tracks"] == .string("$selectedTracks"): own = "ui.split"
+        case "timeline.deleteToEdge" where args?["time"] == .string("$playhead") && args?["track"] == nil:
+            (own, given) = ("ui.deleteToEdge", .object(["side": args?["side"] ?? .null]))
+        case "ui.deleteToEdge": (own, given) = (tool, args ?? given)
         case "clip.copyTo" where args?["ids"] == .string("$copied"): own = "ui.paste"
         case "clip.duplicate" where args?["ids"] == .string("$selection"): own = "ui.duplicate"
         case "ui.deleteRange" where args == nil:
@@ -243,6 +253,26 @@ extension MainWindowController {
                 tracks = cut.tracks
                 return [SplitAt(time: at, tracks: tracks)]
             }
+            return .object(["time": .number(at.seconds), "tracks": .array(tracks.map { .string($0.raw) })])
+        }
+    }
+
+    /// What stays of a clip that was selected is selected: cut from the front it is a new one.
+    private func deleteToEdge(_ side: DeleteToClipEdge.Side, at t: Time?) async throws -> JSONValue {
+        guard let session = openSession else { throw EditorError.invalid("Open or create a project first") }
+        return try await inTurn { [self] in
+            var at = t ?? playhead, tracks: [EntityID] = [], picked = Set<EntityID>(), known = Set<EntityID>()
+            try await edit(in: session) { p in
+                at = at.snapped(to: p.settings.frameRate)
+                let cut = Blade.toEdge(at, side, selection: timeline.selection, in: p)
+                if let why = cut.why { throw EditorError.invalid(why) }
+                tracks = cut.tracks
+                picked = Set(p.tracks.filter { tracks.contains($0.id) && Blade.under($0, at, side).map { timeline.selection.contains($0.id) } == true }.map(\.id))
+                known = Set(p.tracks.flatMap { $0.clips.map(\.id) })
+                return Blade.toEdge(at, side, on: tracks, in: p)
+            }
+            let left = project?.tracks.filter { picked.contains($0.id) }.flatMap { $0.clips.map(\.id) }.filter { !known.contains($0) } ?? []
+            if !left.isEmpty { timeline.select(timeline.selection.filter { (try? project?.locate(clip: $0)) != nil }.union(left).sorted()) }
             return .object(["time": .number(at.seconds), "tracks": .array(tracks.map { .string($0.raw) })])
         }
     }

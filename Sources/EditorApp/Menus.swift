@@ -365,6 +365,10 @@ extension MainWindowController: NSMenuItemValidation {
         case "ui.split":
             let at = (timeline.pendingSeek ?? runtime.player.currentTime).snapped(to: project.settings.frameRate)
             return Blade.atPlayhead(at, selection: timeline.selection, in: project).why == nil
+        case "timeline.deleteToEdge":
+            guard let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) else { return false }
+            let at = (timeline.pendingSeek ?? runtime.player.currentTime).snapped(to: project.settings.frameRate)
+            return Blade.toEdge(at, side, selection: timeline.selection, in: project).why == nil
         case "ui.paste":
             guard let board = clipboard, board.project == project.id, !board.clips.isEmpty else { return false }
             let locked = Set(project.tracks.filter(\.locked).map(\.id))

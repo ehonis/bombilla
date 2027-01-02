@@ -1089,6 +1089,10 @@ window, or when the person allowed it.
   are gone and in another version. Effects, keyframes, masks, speed, sound and
   crop come along. The look comes along too, and is added to a version that
   lacks it. A link to a marker or a card of the plan stays only where that marker
+- Q and W choose the same way (`Blade.toEdge`, `ui.deleteToEdge`): they take the
+  start or the end of the selected clips under the playhead, else of the one on the
+  main track. Only the main track closes up. What stays of a selected clip stays
+  selected, though cut from the front it is a new clip.
   or card is. A layer is shared, not copied: its text changes in both places.
   Comments belong to a moment of the footage and are not copied. Each clip goes
   to the track it was on, or, when that is gone, to a free one of its kind or a

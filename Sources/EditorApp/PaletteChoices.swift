@@ -71,6 +71,9 @@ extension MainWindowController {
             if tool == "ui.split", let project {
                 return Blade.atPlayhead(runtime.player.currentTime.snapped(to: project.settings.frameRate), selection: timeline.selection, in: project).why
             }
+            if tool == "timeline.deleteToEdge", let project, let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) {
+                return Blade.toEdge(runtime.player.currentTime.snapped(to: project.settings.frameRate), side, selection: timeline.selection, in: project).why
+            }
             if tool == "ui.deleteRange" || tool == "ui.mark" && args?["clear"] == .bool(true) {
                 return timeline.markedRange == nil ? "Mark a range first" : nil
             }
