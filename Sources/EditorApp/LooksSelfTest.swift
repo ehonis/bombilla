@@ -73,6 +73,67 @@ extension MainWindowController {
         _ = await front(window)
     }
 
+    // MARK: layers
+
+    /// A layer looks in Footage as it does on the timeline from the first moment: also a sound, one
+    /// that was rendered out of view, and one that was changed meanwhile.
+    func testLayersAtOnce(_ text: EntityID, _ wipe: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        go(to: .edit, tab: "Words")
+        let before = await currentProject()
+        let tap = """
+        import sys, wave, struct, math
+        w = wave.open(sys.argv[1], "wb")
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+        w.writeframes(b"".join(struct.pack("<h", int(20000 * math.sin(i / 20))) for i in range(24000)))
+        w.close()
+        """
+        let made = try await call("layer.create", ["engine": .string("script"), "name": .string("Tap"), "output": .string("audio"), "files": .object(["tap.py": .string(tap)]),
+                                                   "command": .array(["python3", "tap.py", "{out}"].map { .string($0) }), "duration": .number(0.5), "start": .number(0)])
+        let sound = EntityID(made["layer"]?["id"]?.stringValue ?? "")
+        /// The color in the middle of the wipe's picture: as it was changed to.
+        func isNew() -> Bool {
+            let c = (mediaPanel.layers.looks[wipe]?.picture).flatMap { NSBitmapImageRep(cgImage: $0) }.flatMap { $0.colorAt(x: $0.pixelsWide / 2, y: $0.pixelsHigh / 2)?.usingColorSpace(.sRGB) }
+            return c.map { $0.redComponent > 0.8 && $0.greenComponent > 0.3 && $0.greenComponent < 0.7 && $0.blueComponent < 0.3 } == true
+        }
+        _ = try await call("layer.setParams", ["id": .string(wipe.raw), "values": .object(["tint": .string("#FF8000")])])
+        let drawn = await until(30) { self.timeline.layerStates[sound] == .ready && self.timeline.layerStates[wipe] == .ready && self.mediaPanel.layers.looks[sound] != nil && isNew() }
+        check("layers are looked at once they are rendered, in view or not", drawn, "\(timeline.layerStates), looks \(mediaPanel.layers.looks.keys)")
+
+        go(to: .footage)
+        let card = footagePlace.card, grid = card.browser.grid
+        card.showProject()
+        card.browser.showAll()
+        grid.picked = [sound]
+        grid.revealPicked()
+        window?.contentView?.layoutSubtreeIfNeeded()
+        // No waiting from here: this is what the first picture of Footage shows.
+        func tile(_ id: EntityID) -> FootageTile? { grid.tiles.values.first { $0.item.id == id } }
+        var symbols: [String] = []
+        for id in [text, wipe, sound] {
+            if tile(id) == nil { grid.picked = [id]; grid.revealPicked(); window?.contentView?.layoutSubtreeIfNeeded() }
+            if let t = tile(id) { if t.image == nil && t.samples == nil { symbols.append(t.item.name) } } else { symbols.append("no tile of \(id)") }
+        }
+        check("Footage shows every layer from its first moment, sounds too", symbols.isEmpty, symbols.joined(separator: ", "))
+        check("a layer that was changed is shown as it is now", isNew() && mediaPanel.layers.due.isEmpty && tile(wipe)?.image === mediaPanel.layers.looks[wipe]?.picture, "due \(mediaPanel.layers.due)")
+
+        // Nothing stays of a layer that is gone, nor of another film.
+        let clips = (project?.tracks.flatMap(\.clips) ?? []).filter { $0.asset == sound }.map { JSONValue.string($0.id.raw) }
+        _ = try await call("clip.remove", ["ids": .array(clips)])
+        _ = try await call("media.remove", ["ids": .array([.string(sound.raw)])])
+        let gone = await until { self.mediaPanel.layers.looks[sound] == nil && self.project?.media.contains { $0.id == sound } == false }
+        check("the look of a layer goes with it", gone && mediaPanel.layers.looks[wipe] != nil, "\(mediaPanel.layers.looks.keys)")
+        let film = project
+        mediaPanel.layers.follow(nil, from: film)
+        let empty = mediaPanel.layers.looks.isEmpty
+        mediaPanel.layers.follow(film, from: nil)
+        let back = await until(10) { self.mediaPanel.layers.looks[wipe]?.picture != nil && self.mediaPanel.layers.looks[text]?.picture != nil }
+        check("no look stays of a film that was closed, and one that opens has them before anyone asks", empty && back, "empty \(empty), back \(mediaPanel.layers.looks.keys)")
+        for _ in 0..<8 where await currentProject() != before { _ = try? await call("history.undo", [:]) }
+        _ = await until { self.project == before }
+        _ = await until(20) { self.timeline.layerStates[wipe] == .ready }
+        go(to: .edit)
+    }
+
     #if DEBUG
     /// States of the lists, for pictures (`ui.stage`).
     func stageList(_ what: String) {

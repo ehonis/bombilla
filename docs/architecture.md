@@ -1476,6 +1476,11 @@ window, or when the person allowed it.
 - A cell in Footage is as wide as its picture (`FootageGrid.frames`), so rows
   hold as many files as fit and up and down go to the nearest cell. A row is as
   high as its highest picture.
+- What every layer looks like is kept while its film is open (`LayerPictures.swift`): a picture of
+  256 points at most, or the levels of its sound, for 200 layers at most. It is read from
+  the layer's render as soon as there is one, in view or not, so Footage and the library start
+  with pictures. Only what was rendered already is read: browsing never runs a script or opens a
+  page. Until then a tile says how far the render is. The pictures go with their layer, and with the film.
 - A file’s optional marks live on its media asset. A library drag carries
   the asset id alongside the URL. The timeline, picture and plan use the
   marked range. Finder drops use whole files. Selection, drag and import

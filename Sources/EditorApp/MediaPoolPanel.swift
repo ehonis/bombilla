@@ -20,9 +20,7 @@ final class MediaPoolPanel: NSView {
     static let layerType = NSPasteboard.PasteboardType("bombilla.layer")
     enum Place: String { case here = "", preview = "preview only", missing }
     private(set) var places: [EntityID: Place] = [:]
-    /// The last picture of every graphic, so that no visit starts with symbols.
-    var drawn: [EntityID: CGImage] = [:]
-
+    let layers = LayerPictures()
 
     private lazy var add = SoftButton(title: "Import and add…", target: self, action: #selector(importFiles))
     private lazy var camera = SoftButton(title: "Camera…", target: self, action: #selector(fromCard))
@@ -35,6 +33,10 @@ final class MediaPoolPanel: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         browser.grid.pool = self
+        layers.pool = self
+        layers.onNew = { [weak self] id in
+            for grid in [self?.browser.grid, self?.full?.grid] { grid?.tiles.values.first { $0.item.id == id }?.showLayer() }
+        }
         let bar = NSStackView(views: [add, camera])
         let stack = NSStackView(views: [bar, browser])
         stack.orientation = .vertical
@@ -52,7 +54,8 @@ final class MediaPoolPanel: NSView {
         guard p?.media != old?.media || p?.tracks != old?.tracks || p?.plan != old?.plan || p?.versions != old?.versions || p?.id != old?.id else { return }
         let changed = p?.id != old?.id
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
-        if changed { places = [:]; files = [:]; originals = [:]; drawn = [:] }
+        if changed { places = [:]; files = [:]; originals = [:] }
+        if changed || p?.media != old?.media { layers.follow(p, from: old) }
         if p?.media != old?.media {
             // Another file now: neither it nor its preview is where the one before was.
             let now = Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }

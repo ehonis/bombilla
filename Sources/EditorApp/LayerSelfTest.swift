@@ -180,7 +180,7 @@ extension MainWindowController {
             w.close()
         }
 
-        await testLayerPictures(textLayer, wipe, check)
+        try await testLayerPictures(textLayer, wipe, check)
 
         // Code that did not come from here: shown, not run.
         if let s = await runtime.editor.session, var a = await layer(wipe) {

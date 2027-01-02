@@ -1158,13 +1158,13 @@ final class TimelineView: NSView {
 
     private static func symbol(_ a: MediaAsset) -> String {
         guard let l = a.layer else { return "sparkles.rectangle.stack" }
-        return l.isNative ? (l.params.contains { $0.name == "font" } ? "textformat" : "square.on.circle") : "curlybraces"
+        return l.isNative ? (l.params.contains { $0.name == "font" } ? "textformat" : "square.on.circle") : l.output == .audio ? "waveform" : "square.on.circle"
     }
 
     /// A layer whose render is not ready: a bar that fills while it renders,
     /// stripes when it failed or may not run. Returns the word for it.
     private func drawLayerState(_ s: LayerHost.State?, in rect: NSRect) -> String? {
-        let word: String, color: NSColor
+        let color: NSColor
         switch s {
         case nil, .ready: return nil
         case .rendering(let f):
@@ -1172,9 +1172,9 @@ final class TimelineView: NSView {
             NSBezierPath(roundedRect: NSRect(x: rect.minX + 8, y: rect.maxY - 9, width: max(0, rect.width - 16), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
             Theme.layerLight.setFill()
             NSBezierPath(roundedRect: NSRect(x: rect.minX + 8, y: rect.maxY - 9, width: max(0, rect.width - 16) * max(0.04, f), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
-            return "Rendering \(Int(f * 100))%"
-        case .failed: (word, color) = ("Failed", Theme.wrong)
-        case .notAllowed: (word, color) = ("Not allowed yet", Theme.you)
+            return s?.word
+        case .failed: color = Theme.wrong
+        case .notAllowed: color = Theme.you
         }
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).addClip()
@@ -1189,7 +1189,7 @@ final class TimelineView: NSView {
         }
         stripes.stroke()
         NSGraphicsContext.restoreGraphicsState()
-        return word
+        return s?.word
     }
 
     /// Sound level as bars, CapCut-style: 2 px bars with a 1 px gap, each

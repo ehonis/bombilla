@@ -7,8 +7,6 @@ import EditorCore
 final class FootageTile: NSView {
     weak var grid: FootageGrid?
     var item: FootageItem
-    var render: (url: URL, time: Double)?
-    var loading: Task<Void, Never>?
     var image: CGImage?
     var samples: [Float]?
     var fraction: Double? { didSet { needsDisplay = true } }
@@ -124,6 +122,11 @@ final class FootageTile: NSView {
             }
         } else if item.place != .missing, let symbol = Theme.symbol(item.symbol, 18, Theme.faint) {
             symbol.draw(in: NSRect(x: box.midX - symbol.size.width / 2, y: box.midY - symbol.size.height / 2, width: symbol.size.width, height: symbol.size.height))
+            // Nothing is drawn of this layer yet: say what it waits for.
+            if !compact, item.asset.layer != nil, let word = grid?.pool?.owner?.layerStates[item.id]?.word {
+                let s = NSAttributedString(string: word, attributes: [.font: Theme.small, .foregroundColor: Theme.quiet]), size = s.size()
+                if size.width < box.width { s.draw(at: NSPoint(x: box.midX - size.width / 2, y: box.midY + symbol.size.height / 2 + 6)) }
+            }
         }
         // With the keyboard here the whole cell has the ring. One line says it.
         if picked, grid.map(FocusRing.isFocused) != true {
@@ -147,7 +150,7 @@ final class FootageTile: NSView {
         func text(_ s: String, _ x: CGFloat, _ y: CGFloat, _ font: NSFont, _ color: NSColor) {
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingMiddle
-            let room = bounds.width - x - (compact && !locate.isHidden ? locate.frame.width + 10 : 4)
+            let room = bounds.width - x - (compact && !locate.isHidden ? locate.frame.width + 10 : Self.inset)
             NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
                 .draw(in: NSRect(x: x, y: y, width: max(0, room), height: 17))
         }

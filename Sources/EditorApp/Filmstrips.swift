@@ -81,6 +81,12 @@ final class Filmstrips {
         for (key, image) in frames { keep(image, key) }
     }
 
+    /// One picture of a file, `t` seconds in, for who keeps it.
+    static func picture(of url: URL, at t: Double) async -> CGImage? {
+        let level = level(max(t / 8, 0.125)), key = Key(url: url, level: level, index: max(0, Int(t / seconds(level))))
+        return try? await MediaReads.pictures.run { await frames([key], url) }[key]
+    }
+
     nonisolated private static func frames(_ keys: [Key], _ url: URL) async -> [Key: CGImage] {
         // The card may have left while this batch waited for a reader.
         guard !Disks.isLeaving(url.path) else { return [:] }

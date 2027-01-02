@@ -11,13 +11,15 @@ extension MainWindowController {
         for await s in await runtime.media.layers.changes() {
             let before = layerStates
             layerStates = s
-            for grid in [mediaPanel.browser.grid, mediaPanel.full?.grid].compactMap({ $0 }) {
-                for tile in grid.tiles.values where s[tile.item.id] != before[tile.item.id] {
-                    switch s[tile.item.id] {
-                    case .ready, .failed: tile.showLayer()
-                    default: break
-                    }
+            for (id, state) in s where state != before[id] || mediaPanel.layers.due.contains(id) {
+                switch state {
+                case .ready, .failed: mediaPanel.layers.look(id)
+                case .rendering, .notAllowed: break
                 }
+            }
+            // One with no picture yet says how far it is.
+            for grid in [mediaPanel.browser.grid, mediaPanel.full?.grid].compactMap({ $0 }) {
+                for tile in grid.tiles.values where s[tile.item.id] != before[tile.item.id] && tile.image == nil { tile.needsDisplay = true }
             }
             timeline.layerStates = s
             clipPanel.showState()
@@ -79,7 +81,7 @@ extension MainWindowController {
                 try runtime.editor.trust.allow(code.map(\.code))
                 checkCode(p, package)
                 await runtime.media.layers.retry()
-            } catch { show("cannot save what is allowed: \(error)") }
+            } catch { sayFailure("code.allow", error) }
         }
     }
 
@@ -132,7 +134,7 @@ extension MainWindowController {
     }
 
     func saveStill() {
-        guard let p = project else { return show("open or create a project first") }
+        guard let p = project else { return show("Open or create a project first") }
         let t = timeline.pendingSeek ?? runtime.player.currentTime
         let panel = NSSavePanel()
         panel.title = "Save Frame"
