@@ -46,9 +46,9 @@ extension MainWindowController {
         check("with none of the shots left it says that the plan changed", project?.tracks.flatMap(\.clips).contains { $0.card == card } == false
               && message?.0 == "The plan changed. None of those shots still needs adding.", message?.0 ?? "")
 
-        // Half a frame: the button, the menu and the shot's own button agree.
+        // Less than a frame, though rounding makes it one: the button, the menu and the shot's own button agree.
         let frame = project?.settings.frameRate.frameDuration.seconds ?? 0
-        await perform([film(card, file.id, 1, 1 + frame / 2)], in: session)
+        await perform([film(card, file.id, 1, 1 + frame * 0.7)], in: session)
         planPanel.show(card: card)
         let board = planPlace.board
         _ = await until { board.rows.first { $0.card.id == card }?.card.takes.count == 1 }
@@ -62,7 +62,7 @@ extension MainWindowController {
               && own?.isEnabled == false && button.toolTip?.contains("has less than a frame of footage") == true, "\(item?.title ?? "") \(own?.isEnabled == true), \(button.toolTip ?? "")")
     }
 
-    /// Two drops into one gap, of which the second is read first.
+    /// Two drops into one gap, read in either order.
     func testTwoDrops(_ files: [URL], _ check: (String, Bool, String) -> Void) async throws {
         guard let session = openSession, let p = project, files.count > 2 else { return }
         let names = ["two_a", "two_b", "two_c"].map { EntityID($0) }
@@ -73,19 +73,19 @@ extension MainWindowController {
         func back() async throws { for _ in 0..<4 where project != set { _ = try await call("history.undo", [:]); _ = await until(1) { self.project == set } } }
         let order = set.plan.map(\.id), a = order.firstIndex(of: names[0]) ?? 0
         let between = PlanBoard.Gap(order, at: a + 1), end = PlanBoard.Gap(order, at: order.count)
-        // The first disk answers last, and a third drop is no film at all.
-        func drop(at gap: PlanBoard.Gap, _ change: [any EditorCommand] = []) async -> Bool {
-            let first = Gate(), others = Gate(), bad = files[0].deletingLastPathComponent().appendingPathComponent("Broken.mov")
-            let one = slow(files[0], first), no = slow(bad, others), two = slow(files[1], others)
+        // One of the disks answers last, and a drop between the two is no film at all.
+        func drop(at gap: PlanBoard.Gap, secondLast: Bool = false, _ change: [any EditorCommand] = []) async -> Bool {
+            let last = Gate(), others = Gate(), bad = files[0].deletingLastPathComponent().appendingPathComponent("Broken.mov")
+            let one = slow(files[0], secondLast ? others : last), no = slow(bad, others), two = slow(files[1], secondLast ? last : others)
             let works = [one, no, two].map { addShots($0, at: gap, in: session) }
             others.open()
-            await two.reading?.value
-            await no.reading?.value
+            for read in [secondLast ? one : two, no] { await read.reading?.value }
+            if secondLast { await works[0].value }
             // Edits of the person go on meanwhile.
             let free = (try? await inTurn { true }) == true
             if !change.isEmpty { await perform(change, in: session) }
             let waited = !plan().contains("Dusk")
-            first.open()
+            last.open()
             for work in works { await work.value }
             return free && waited
         }
@@ -94,6 +94,9 @@ extension MainWindowController {
         let one = await until { plan() == ["two_a", "Dawn", "two_b", "two_c"] }
         check("two drops into one gap stay in the order they were made, whichever disk is faster", ordered && got == ["two_a", "Dawn", "Dusk", "two_b", "two_c"], "\(got)")
         check("each is a step of its own, and a broken one between them holds nothing up", steps == 2 && one && !planPanel.waitsForCard, "\(steps) steps, \(plan())")
+        try await back()
+        let after = await drop(at: between, secondLast: true)
+        check("also when the second disk is the slow one", after && plan() == ["two_a", "Dawn", "Dusk", "two_b", "two_c"], "\(plan())")
         try await back()
         _ = await drop(at: between, [RemoveCards(ids: [names[1], names[2]])])
         check("also with the shots after the gap gone", plan() == ["two_a", "Dawn", "Dusk"], "\(plan())")
