@@ -291,13 +291,13 @@ public enum ExportEngine {
         let tracks = try await built.composition.loadTracks(withMediaType: .video)
         // Starting a composition reader without video raises an Objective-C exception.
         guard !tracks.isEmpty, let video = built.videoComposition else {
-            throw EditorError(.io, "Cannot render segment \(s.index + 1). Show a picture track and try again.")
+            throw EditorError(.io, "Cannot render segment \(s.number). Show a picture track and try again.")
         }
         let out = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_64RGBAHalf])
         out.videoComposition = video
         out.alwaysCopiesSampleData = false
-        guard reader.canAdd(out) else { throw EditorError(.io, "Cannot read the picture for segment \(s.index + 1).") }
+        guard reader.canAdd(out) else { throw EditorError(.io, "Cannot read the picture for segment \(s.number).") }
         reader.add(out)
         let readFrom = built.safeStart(earlier ?? (s.start + offset))
         reader.timeRange = CMTimeRange(start: cm(readFrom), end: cm(s.end + offset))
