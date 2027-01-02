@@ -17,7 +17,7 @@ final class ShotFootage: NSStackView {
     init(_ owner: MainWindowController) {
         self.owner = owner
         super.init(frame: .zero)
-        edgeInsets = .init(top: 0, left: 24, bottom: 12, right: 20)
+        edgeInsets = .init(top: 0, left: 24, bottom: 0, right: 20)
         title.font = Theme.heading
         title.textColor = Theme.text
         title.lineBreakMode = .byTruncatingTail
@@ -27,6 +27,8 @@ final class ShotFootage: NSStackView {
         (add.target, add.action) = (self, #selector(attach))
         add.look = .main
         setViews([title, cancel, add], in: .leading)
+        // A row that hugs its views would stretch the title, whose text then sits too high.
+        heightAnchor.constraint(equalTo: cancel.heightAnchor).isActive = true
         isHidden = true
     }
 

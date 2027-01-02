@@ -27,7 +27,7 @@ final class FootagePlace: Place {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         card.setContentHuggingPriority(.defaultLow, for: .vertical)
-        link.setHuggingPriority(.required, for: .vertical)
+        stack.setCustomSpacing(stack.spacing + 12, after: link)
         card.onSelection = { [weak self] in self?.link.update() }
         card.onToCut = { [weak self] in self?.updateEdit() }
         more.addItem(withTitle: "Manage")
