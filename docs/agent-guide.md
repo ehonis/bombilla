@@ -433,7 +433,8 @@ card across cuts. Reply, resolve and remove them with the same tools.
 - Follow it with `job_wait` or `export_status`. The finished report includes the original `projectId`,
   `projectRevision` and `renderDigest` of the cut when the job started. If it stops, run the same
   export again: finished segments are reused. After a small edit, exporting
-  again renders only what changed.
+  again renders only what changed. The export is kept under **Recent exports**, and a draft that holds it tells the
+  person once the film was cut after it. To give a draft the new cut, export and prepare it again with its `id` and the new file.
 - `export_verify` checks the file: frames, duration, codec, color tags,
   sound, and whether the duration matches the project.
 
@@ -452,7 +453,8 @@ say that something is posted before `post_get` does.
    its own `caption`. It answers with `stops` (what has to change first) and `notes`.
    Only YouTube has a `privacy`: an Instagram post is public at once, and TikTok gets
    a draft that the person posts on the phone.
-   To change the draft, call it again with its `id`.
+   To change the draft, call it again with its `id`. If the person changed it in the meantime you are told:
+   read it with `post_get` and prepare it again.
    A Short and a long video go in one post as two entries for `youtube`, each with its `file` and
    if needed its own `title`. `publishAt` (`"2027-01-31T18:00:00Z"`) keeps a YouTube video
    private until then.
@@ -464,7 +466,8 @@ say that something is posted before `post_get` does.
    under Share, to its end: after any change, show it again. Show each one with its own `id`; the list of
    the queue is not a look, only the sheet behind *Review and post…* is. Otherwise they send it themselves. `withoutLook` is for one
    case: they told you to stage and post in one go, and the account has `whenAsked`. A refusal says
-   what to do. Do not look for a way around one.
+   what to do. Do not look for a way around one. A draft that changed while the person was in it waits for them:
+   ask them to choose *Keep as a new draft* or *Discard* under Share, then read it with `post_get`.
    Each time you change what the window shows or its size, their look starts over: show the post, then leave
    the window alone while they read.
 6. `post_get` tells what became of each platform, with links; `post_list` is the

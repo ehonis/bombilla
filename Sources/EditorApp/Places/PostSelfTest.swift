@@ -49,7 +49,7 @@ extension MainWindowController {
         let newer = try await draft("The newer one")
 
         // Sample before the watch task or the film load can run.
-        let fresh = PostModel(posting.poster, accounts: app.accounts)
+        let fresh = PostModel(posting.poster, accounts: app.accounts, exports: ExportBook(directory: runtime.editor.settings.directory))
         fresh.open(newer)
         let opened = fresh.changed, box = CGSize(width: 600, height: 500)
         var accounts = app.accounts.list
@@ -187,18 +187,19 @@ extension MainWindowController {
         check("a draft that fits only since a tool made the window larger needs a new look", cut && grown && seen(long), "\(cut) \(grown) \(seen(long)), \(posting.forAgents ?? "")")
 
         // The same verified file can go into a draft, never into a different one.
+        func shown(_ path: String) -> ShownFile { ShownFile(path: path, mark: (try? Editor.mark(URL(fileURLWithPath: path))) ?? "") }
         let export = sharePlace.form
         await export.loadRecent()
-        let answer = if let recent = export.recent.first { try? await export.verify(recent.path) } else { nil as String? }
+        let answer = if let recent = export.recent.first { try? await export.verify(recent.file) } else { nil as String? }
         check("recent exports can be verified in Share", answer?.contains("frames") == true, answer ?? "no file")
         posting.waitForExport()
-        let other = await posting.exported(film, to: older)
-        check("an export for another draft leaves this one alone", !other && posting.waiting?.id == long, "")
-        posting.exportFailed("No space left", for: long)
-        check("a failed export tells the waiting draft what to do", posting.waiting == nil && posting.draftProblem?.remedy.contains("space") == true, posting.draftProblem?.remedy ?? "")
+        let other = await posting.exported(shown(film), for: PostModel.Wait(draft: older))
+        check("an export for another draft leaves this one alone", !other && posting.waits(long), "")
+        posting.ended(posting.wait, "No space left")
+        check("a failed export tells the waiting draft what to do", posting.wait == nil && posting.draftProblem?.remedy.contains("space") == true, posting.draftProblem?.remedy ?? "")
         posting.waitForExport()
-        let added = await posting.exported(film, to: long)
-        check("the waiting draft gets the finished film without sending", added && posting.waiting == nil && posting.draft?.isDraft == true, "")
+        let added = await posting.exported(shown(film), for: posting.wait)
+        check("the waiting draft gets the finished film without sending", added && posting.wait == nil && posting.draft?.isDraft == true, "")
         let privateVideo = Part(platform: .youtube, file: film)
         check("a private video names its audience", privateVideo.shortAudience == "Only you", privateVideo.shortAudience)
 
@@ -263,10 +264,10 @@ extension MainWindowController {
             switch index {
             case 0:
                 let cut = !posting.inSight.contains(end)
-                let delivered = await posting.exported(film, to: older)
+                let delivered = await posting.exported(shown(film), for: posting.wait)
                 check("the other draft keeps its failure and its last line stays out of sight", cut && delivered && problem != nil && posting.problem == problem, "\(cut) \(delivered) \(String(describing: posting.problem))")
             case 1:
-                let delivered = await posting.exported(url.path, to: id)
+                let delivered = await posting.exported(shown(url.path), for: posting.wait)
                 posting.flush()
                 check("the replacement film landed in the open draft", delivered, "")
             case 2: posting.delayPicture = false

@@ -82,6 +82,21 @@ public struct ExportPreset: Codable, Equatable, Sendable {
                         frameRate: frameRate ?? p.frameRate, dynamicRange: dynamicRange ?? p.dynamicRange)
     }
 
+    /// What HEVC and H.264 get when the preset does not say.
+    public static let usualMbps = 20.0
+
+    /// This format with what it left open written out, wherever `now` has something of its own
+    /// there: laid over `now` it then gives this format and not a mix of the two.
+    public func filled(where now: ExportPreset, for p: ProjectSettings) -> ExportPreset {
+        var f = self
+        if f.width == nil, now.width != nil { f.width = p.width }
+        if f.height == nil, now.height != nil { f.height = p.height }
+        if f.frameRate == nil, now.frameRate != nil { f.frameRate = p.frameRate }
+        if f.dynamicRange == nil, now.dynamicRange != nil { f.dynamicRange = p.dynamicRange }
+        if f.videoBitrateMbps == nil, now.videoBitrateMbps != nil { f.videoBitrateMbps = Self.usualMbps }
+        return f
+    }
+
     /// Shipped presets: the delivery formats in use.
     public static let shipped: [String: ExportPreset] = [
         "reel": ExportPreset(summary: "Instagram Reel or Short: 1440x2560, 60 fps, HEVC 10-bit HLG", width: 1440, height: 2560,

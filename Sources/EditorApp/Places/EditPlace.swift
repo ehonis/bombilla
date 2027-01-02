@@ -24,8 +24,9 @@ final class EditPlace: Place {
         let scroll = TimelineScroll(), timeline = owner.timeline
         owner.runtime.player.onStart = { [weak scroll, weak owner] in
             scroll?.byHand = false
-            // One sound at a time: a take that is watched in Footage stops when the film starts.
+            // One sound at a time: a take that is watched in Footage and a finished film stop when the film starts.
             owner?.footagePlace.card.viewer.pause()
+            FilmPlayer.pauseAll()
         }
         scroll.documentView = timeline
         scroll.hasHorizontalScroller = true

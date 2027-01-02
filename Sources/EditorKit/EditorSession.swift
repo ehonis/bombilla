@@ -210,7 +210,7 @@ public actor EditorSession {
     public nonisolated func checkFilm(_ p: Project?) throws {
         guard let film = EditContext.current.film else { return }
         guard film.session == instanceID else { throw EditorError.otherProject }
-        if let p, film.version != p.version ?? p.id { throw EditorError.invalid("Another version is open now, so nothing was changed") }
+        if let p, film.version != p.openCut { throw EditorError.invalid("Another version is open now, so nothing was changed") }
     }
 
     /// Changes by others that the caller has not seen, oldest first.

@@ -87,7 +87,8 @@ extension MainWindowController {
 
     /// Goes to a place, and to a part of it. Everything the person was at (the
     /// project, the playhead, the selection, the marked range) stays as it is.
-    /// False when a question is open over the window: what it is about stays behind it.
+    /// False when it, or the part asked for, is not what shows then: a question is open over the
+    /// window, or what is written here has to be settled first.
     @discardableResult
     func go(to name: PlaceName, tab: String? = nil) -> Bool {
         let next = places.first { $0.name == name }!
@@ -123,7 +124,7 @@ extension MainWindowController {
             }
         }
         pictureChanged()
-        return true
+        return tab == nil || tab == next.tab
     }
 
     /// The film came into sight or went out of it. It never plays unseen.

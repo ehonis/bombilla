@@ -55,6 +55,62 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
         return parts.first { $0.target.map(there.contains) == true }
     }
 
+    /// What one writer's changes met in the draft as it is now.
+    public enum Met: Sendable { case nothing, another }
+
+    /// Puts on what one writer changed since the draft was as in `known`. All else stays as it is
+    /// here, whoever wrote it, and what both changed is the writer's (`another`). Nil, with nothing
+    /// put on, where nobody can say what they meant: a part they changed is not here any more, one they
+    /// took out is gone here too and there is a new one, or one they added is here as well and says something else.
+    /// A mark is no change of theirs, nor is the video an empty part gets from another one, unless they chose it (`chosen`).
+    public mutating func take(_ mine: Post, since known: Post, chosen: Set<String> = []) -> Met? {
+        let before = Set(known.parts.map(\.id)), there = parts, new = there.filter { !before.contains($0.id) }
+        func theyChose(_ p: Part) -> Bool { chosen.contains(p.id) || !known.parts.contains { $0.file == p.file } }
+        for var was in known.parts where !there.contains(where: { $0.id == was.id }) {
+            guard let p = mine.parts.first(where: { $0.id == was.id }) else {
+                if new.isEmpty { continue }
+                return nil
+            }
+            was.fingerprint = p.fingerprint
+            if was.file.isEmpty, !theyChose(p) { was.file = p.file }
+            if p != was { return nil }
+        }
+        var added = mine.parts.filter { !before.contains($0.id) }
+        for p in added {
+            // Somebody else added the same meanwhile.
+            let same = new.filter { $0.platform == p.platform && $0.account == p.account && ($0.platform != .youtube || $0.file == p.file) }
+            guard !same.isEmpty else { continue }
+            let anyFile = p.file.isEmpty || !theyChose(p)
+            let equal = same.contains { o in
+                guard o.title == p.title, o.caption == p.caption, o.audience == p.audience else { return false }
+                return anyFile || o.file == p.file
+            }
+            if !equal { return nil }
+            added.removeAll { $0.id == p.id }
+        }
+        var met = Met.nothing
+        func put<R, V: Equatable>(_ key: WritableKeyPath<R, V>, on now: inout R, _ mine: R, _ known: R) {
+            let new = mine[keyPath: key], was = known[keyPath: key], there = now[keyPath: key]
+            guard new != was, new != there else { return }
+            if there != was { met = .another }
+            now[keyPath: key] = new
+        }
+        put(\.title, on: &self, mine, known)
+        put(\.caption, on: &self, mine, known)
+        put(\.queue, on: &self, mine, known)
+        for was in known.parts {
+            guard let at = parts.firstIndex(where: { $0.id == was.id }) else { continue }
+            guard let p = mine.parts.first(where: { $0.id == was.id }) else { parts.remove(at: at); continue }
+            for key in [\Part.account, \Part.title, \Part.caption] { put(key, on: &parts[at], p, was) }
+            put(\.audience, on: &parts[at], p, was)
+            if p.file != was.file { put(\.video, on: &parts[at], p, was) }
+            // The mark is the video's: of another one by now it says nothing.
+            else if p.fingerprint != was.fingerprint, parts[at].file == p.file { parts[at].fingerprint = p.fingerprint }
+        }
+        parts += added
+        return met
+    }
+
     /// Everything the person approves, as one digest.
     var content: String {
         var all = [title]
@@ -131,6 +187,11 @@ public struct Part: Codable, Equatable, Sendable, Identifiable {
         (self.id, self.platform, self.account, self.file, self.caption, self.privacy) = (id, platform, account, file, caption, privacy ?? platform.privacies.first)
     }
 
+    fileprivate struct Video: Equatable { var file: String, mark: String? }
+    fileprivate var video: Video { get { Video(file: file, mark: fingerprint) } set { (file, fingerprint) = (newValue.file, newValue.mark) } }
+    fileprivate struct Audience: Equatable { var privacy: Privacy?, at: Date? }
+    fileprivate var audience: Audience { get { Audience(privacy: privacy, at: publishAt) } set { (privacy, publishAt) = (newValue.privacy, newValue.at) } }
+
     /// It failed for a reason that passes, such as no connection: it can go again as it is.
     public var passes: Bool?
     /// Approved, and waiting until the uploads before it are through.
@@ -206,16 +267,12 @@ public final class PostBook: Sendable {
         return try Self.decoder.decode(Post.self, from: Data(contentsOf: u))
     }
 
-    /// Writes a draft. A post that was sent is history and stays as it is.
-    /// Returns what was there, when that is not what the writer thought (`over`).
-    @discardableResult
-    public func save(draft: Post, over known: Post? = nil) throws -> Post? {
+    /// Writes a new draft, or a whole one in its place. A post that was sent is history and stays as it is.
+    public func save(draft: Post) throws {
         guard draft.isDraft else { throw EditorError(.conflict, "only a draft can be changed") }
-        return try locked {
-            let there = try? post(draft.id)
-            if let there, !there.isDraft { throw EditorError(.conflict, "\(draft.id) was sent already; prepare a new post") }
+        try locked {
+            if let there = try? post(draft.id), !there.isDraft { throw EditorError(.conflict, "\(draft.id) was sent already; prepare a new post") }
             try write(draft)
-            return there == known ? nil : there
         }
     }
 
@@ -224,13 +281,17 @@ public final class PostBook: Sendable {
     /// The place after the last one.
     public var end: Int { (queue().last?.queue ?? 0) + 1 }
 
-    /// Changes a draft as it is on disk now.
-    public func edit(draft id: String, _ edit: (inout Post) -> Void) throws {
+    /// Changes a draft as it is on disk now, and returns it as it is there then. One that was
+    /// discarded stays so, and when `edit` throws nothing is written.
+    @discardableResult
+    public func edit(draft id: String, _ edit: (inout Post) throws -> Void) throws -> Post {
         try locked {
             var p = try post(id)
             guard p.isDraft else { throw EditorError(.conflict, "\(id) was sent already; prepare a new post") }
-            edit(&p)
-            try write(p)
+            let was = p
+            try edit(&p)
+            if p != was { try write(p) }
+            return p
         }
     }
 

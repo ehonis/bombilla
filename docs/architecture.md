@@ -410,6 +410,37 @@ settings folder, a draft first and the history afterwards.
   scroll view and the height of the marked words on each look. Changes to those sizes, the
   window size or the accounts, a reloaded draft and a film arriving from an export all require
   fresh input and another look at both ends.
+- **An older cut is said, not stopped.** `CutWatch` compares each file in the open draft, the queue and the last
+  question with the export it came from (see Export). If the film was cut since, one line says so, and **Update video**
+  makes it with the same preset and puts it where the draft had the old file. Once that export starts the earlier look is
+  forgotten, the draft cannot be sent from the window, and no look counts until the new file is in.
+  The look at the cuts (`CutSweep`) has its own loop, reads the list of exports only when it changed and each project once.
+  40 files with 30 such lists and a project of 2000 clips take 15 to 25 ms (measured). A disk that is silent for 2 s is left out until it answers (`PatientReads`).
+- **A film made again never replaces a file.** It is "Film 2" beside "Film", so a post that holds the old one keeps it.
+  It is always made from the originals, by this Mac if it has them, else by the one that made the film before. If neither can,
+  the reason is said before anything changes. A removed version, or a copy of a project that is still in its place, is refused.
+- **A wait belongs to its export.** One value (`PostModel.Wait`) names the draft and the old file. Only the end of that job
+  ends it, also when another project was opened meanwhile, and an export that was not given one fills no draft. The job tells
+  which file it placed (its mark, taken before the move, which keeps it) and of which cut; another file at that path by then is not
+  used for it. The film goes only where the old file still is. A draft that was sent or given another video stays
+  that way, and the person is told where the film is. Project, version and preset are checked where `export.start`
+  takes the cut (`EditContext.check`), so nothing can change between the click and the film.
+- **What is stored wins.** The window, its exports and its accounts write a draft in one place (`PostModel.write`): under the lock of the
+  posts it takes the draft as it is on disk, puts on it what this window changed since it last saw it (`Post.take`), and shows as
+  stored only what was written. Where two changed the same words the person's stay, and the page says so. A part is known by its id
+  alone. When one the person changed is gone, because an agent prepared the draft again or removed it, nobody guesses which part
+  takes its words: nothing of theirs is written, and the page comes off the draft. So it does when the person took a
+  destination out and the agent's draft has a new one, when both added the same one and it says something else, and when the draft was
+  discarded, which is never written again. Until the person chooses Keep or Discard, `post.send` refuses that draft
+  (it asks the window before it reads the draft, and again before the first one goes), and `ui.post` doesn't say that it is shown.
+  What was typed stays on that page and can be kept as a new draft; the stored one goes on without it, with its place in the queue and the film it waits for. What the app puts in by itself at the opening is no change of
+  theirs. An agent's `post.prepare` is refused when the draft changed while its files were read. While the posts cannot be written
+  the text stays too, and is tried again every two seconds. With the page out of sight only what is stored changes.
+- **What is shown is what is used.** A finished file is kept as a `ShownFile`, its path and its mark. Opening, sharing,
+  dragging, playing and posting it check that mark first. A draft's own player does too. The check is made off the main
+  thread at the moment of the action, which waits for it for two seconds at most; without an answer nothing is done and that is said.
+  Sharing, opening and dragging
+  a finished file are the person's, by their own click, so there is no tool for them.
 - **What the app cannot know** is whether the person really said it. `asked` holds their words as the
   agent gives them, shown with the post, and the Mac tells them at once that an agent posts. A program that
   can click on the Mac's screen, or write to the person's Keychain, can do all that the person can.
@@ -770,7 +801,12 @@ trimmed, split, masked, faded and given effects by hand.
   Retina display instead made type sized in `vw` half as large (measured).
 - **Versions** (`Project.versions`) each hold their own tracks, markers, looks
   and layer settings. Files and renders are shared, so a version costs a few
-  kilobytes and switching is one undoable command.
+  kilobytes and switching is one undoable command. A single edit needs no list. Where
+  the others were removed, `Project.lastVersion` keeps the id of the one that was left: a film
+  exported from one of them is not taken for a film of this one, and the next `version.add`
+  gives the edit its id back. Older projects, already down to one, have no such id and count as never divided.
+  An id can be used again once its version is gone, also by an undo. So each version has a second identity
+  (`Version.made`, drawn in `prepare`), and what is held for a cut, an export's record or an edit, goes by both (`Project.openCut`).
 
 ### Whose code runs
 
@@ -1392,7 +1428,7 @@ window, or when the person allowed it.
   Escape closes each of them from any field (`Sheets.escaping`), as a text field
   keeps the key from the Cancel button.
   An unsent comment is kept for its moment until it is sent or emptied.
-- **One sound at a time.** The film and the viewer in Footage have a player each.
+- **One sound at a time.** The film, the viewer in Footage and a finished film in Share have a player each.
   Whichever starts pauses the other, and the viewer pauses when its window is
   minimized or hidden. Another file put in the place of the one it shows is
   opened instead, as that is what Return adds by then.
@@ -1745,7 +1781,21 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
 - Segments and sound are joined into the output without re-encoding. The
   output is written under a temporary name and moved into place when
   finished, so a failed export leaves no half file; a replaced file goes to
-  the Trash.
+  the Trash. A full disk is said as that, in the cache and at the target, and
+  half-made sound is removed like a half-made segment.
+- **A finished export is remembered** (`ExportBook`, one file for each project in
+  `exports/` in the settings folder, the command line's too): path, time, preset and its format, version,
+  `Project.renderDigest` and the file's size, time and number on its disk. At its place size and time tell the file, and after it was
+  moved or renamed the number has to fit too. A file that is not Bombilla's has no record.
+  The digest leaves out what changes neither picture nor sound: names, notes, where a
+  file with a fingerprint is, and a track with nothing on it. A file is compared with the version it was
+  made from, also of a closed project, whose package is read without opening it; one with a journal to replay says nothing.
+  Share shows the last 10 different files. The folder keeps 100 exports, those ten, and whatever a draft holds.
+- While one runs the Mac does not go to sleep by itself (`Awake`), the Dock icon has a bar, and if the person is in
+  another app a notice says how it ended; its click opens Share › Export, or names the film and shows its file when another project is open. Permission for notices is asked when
+  the person exports, never for an agent's export.
+- **Stills of an HDR film** (`FinishedStill`) bring HLG's white to white with the formula of the SDR preview.
+  The system's still leaves it at 166 of 255 and the picture as dark (measured).
 - `export.parallelSegments` (default 2) segments render at once; the hardware
   encoder is the limit (measured).
 - Stalls: AVFoundation can wait forever for a frame it cannot decode from

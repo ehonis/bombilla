@@ -212,14 +212,19 @@ extension MainWindowController {
                     try me.askable()
                     if let id { _ = try app.posting.poster.book.post(id); app.posting.open(id) } else if queue { app.posting.openQueue() }
                     app.showPost(nil)
+                    if let aside = app.posting.aside { throw PostModel.undecided(aside) }
                     guard me.here == .share, id == nil || app.posting.inView == id, !queue || id != nil || app.posting.showsQueue else {
                         throw EditorError(.conflict, "\(id ?? "the queue") is not shown; \(me.stays)")
                     }
                     return .object(["place": .string(me.here.rawValue), "tab": .string(me.sharePlace.tab), "post": me.sharePlace.showsPosts ? app.posting.inView.map { .string($0) } ?? .null : .null])
                 }
             },
-            PostTools.send((NSApp.delegate as! AppDelegate).posting.poster) {
-                await MainActor.run { (NSApp.delegate as? AppDelegate)?.posting.flush() }
+            PostTools.send((NSApp.delegate as! AppDelegate).posting.poster) { ids in
+                try await MainActor.run {
+                    guard let posting = (NSApp.delegate as? AppDelegate)?.posting else { return }
+                    posting.flush()
+                    if let id = posting.aside, ids.contains(id) { throw PostModel.undecided(id) }
+                }
             } after: { posts, who in
                 await MainActor.run { for p in posts { Notices.posted(p, by: who) } }
             },
@@ -1089,6 +1094,7 @@ extension MainWindowController {
         do {
             let (asset, png, out) = try await scratchFilm(path, in: dir)
             try await testPosts { check($0, $1, $2) }
+            try await testFinishedFilm { check($0, $1, $2) }
             try await testFootage(out) { check($0, $1, $2) }
             // Only now: the picture is on the timeline that was played.
             try? FileManager.default.trashItem(at: png, resultingItemURL: nil)

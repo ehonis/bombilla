@@ -85,6 +85,24 @@ import Testing
         #expect(try await d.settled(poster, p.id).parts[0].state == .posted)
     }
 
+    /// B5f and B5g: the window says no while the person has something to decide in the draft, at once or after the files were read.
+    @Test(arguments: [1, 2]) func notWhileThePersonHasToDecide(at turn: Int) async throws {
+        actor Window { var asked = 0; func ask() -> Int { asked += 1; return asked } }
+        let d = try Desk(), a = try await d.connect(.youtube), poster = d.poster, p = try await staged(d), window = Window(), calls = await d.fake.calls.count
+        try await d.accounts.setAgentRule(a.id, AgentRule(posts: .whenAsked))
+        let editor = try await MainActor.run { EditorRuntime(settings: try UserSettingsStore(directory: d.folder)).editor }
+        let tool = PostTools.send(poster) { ids in
+            #expect(ids == [p.id])
+            if await window.ask() == turn { throw EditorError(.conflict, "not decided") }
+        }
+        await #expect { _ = try await tool.call(editor, arguments: .object(["ids": .array([.string(p.id)]), "asked": .string("post it"), "withoutLook": .bool(true)])) }
+            throws: { ($0 as? EditorError)?.message == "not decided" }
+        #expect(await window.asked == turn)
+        #expect(try d.accounts.agentPosts(a.id).isEmpty && d.posts.post(p.id) == p)
+        #expect(await d.fake.calls.count == calls)
+        #expect(await !poster.isSending)
+    }
+
     @Test func neverToMorePeopleThanAllowed() async throws {
         let d = try Desk(), a = try await d.connect(.youtube), poster = d.poster
         for (n, (most, who, at, goes)) in ([(.private, .private, nil, true), (.private, .unlisted, nil, false), (.private, .public, nil, false), (.unlisted, .unlisted, nil, true),

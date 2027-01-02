@@ -73,9 +73,10 @@ enum MacExporter {
         if p.mediaOnTimeline.contains(where: \.isHyperFrames) { environment["BOMBILLA_HF_VERSION"] = await media.hyperframes.hfVersion() }
         let made = try await link.ask(r, as: MacExport.self, environment: environment) { try await progress(0.2 + 0.7 * $0, "\(link.name): \($1)") }
         try await progress(0.9, "fetching the file from \(link.name)")
-        try await ExportTools.place(at: target, replace: replace) { try await link.fetch(file: made.file, to: $0) }
+        let placed = try await ExportTools.place(at: target, replace: replace) { try await link.fetch(file: made.file, to: $0) }
         var report = made.report
         (report.path, report.projectRevision, report.totalSeconds, report.on) = (target.path, revision, Date().timeIntervalSince(t0), link.name)
+        report.mark = placed.mark
         return report
     }
 

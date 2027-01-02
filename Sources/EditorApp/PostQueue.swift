@@ -39,19 +39,15 @@ struct GoesPublic: View {
 /// Posts that wait to be looked over together, and those on their way.
 struct QueueView: View {
     var model: PostModel
+    let export: ExportModel
 
     var body: some View {
         let queue = model.queue, ready = model.sendable.count, moving = model.moving
         VStack(spacing: 0) {
             if queue.isEmpty, moving.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("No posts queued").font(.system(size: 15, weight: .semibold))
-                    Text("Add videos here or queue drafts from Post. You’ll review them together before they upload in order.").quiet().frame(maxWidth: 400, alignment: .leading)
+                ShareEmpty(export: export, symbol: "square.stack", heading: "No posts queued", line: "Add videos here or queue drafts from Post. You’ll review them together before they upload in order.") {
                     Button("Add videos…") { model.chooseMany() }.soft(.main)
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
@@ -59,7 +55,7 @@ struct QueueView: View {
                         if !queue.isEmpty {
                             Text("Waiting for your review").quiet(11).padding(.top, moving.isEmpty ? 0 : 8)
                             ForEach(queue) { p in
-                                QueueRow(model: model, post: p, hurdle: model.hurdle(p, in: queue), first: p.id == queue.first?.id, last: p.id == queue.last?.id)
+                                QueueRow(model: model, export: export, post: p, hurdle: model.hurdle(p, in: queue), first: p.id == queue.first?.id, last: p.id == queue.last?.id)
                             }
                         }
                     }
@@ -93,6 +89,7 @@ struct QueueView: View {
 
 private struct QueueRow: View {
     var model: PostModel
+    let export: ExportModel
     let post: Post, hurdle: String?, first: Bool, last: Bool
 
     var body: some View {
@@ -124,10 +121,17 @@ private struct QueueRow: View {
                 }
                 if let h = hurdle {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(Theme.wrong))
+                        let calm = model.isCalm(post)
+                        Image(systemName: calm ? "clock" : "exclamationmark.triangle.fill").foregroundStyle(Color(calm ? Theme.quiet : Theme.wrong))
                         Text(h).fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.system(size: 11))
+                }
+                if !model.waits(post.id) {
+                    let files = Set(post.parts.map(\.file))
+                    ForEach(files.sorted().filter { model.cuts.changed[$0] != nil }, id: \.self) {
+                        StaleLine(model: model, export: export, post: post.id, file: $0, title: files.count > 1 ? ($0 as NSString).lastPathComponent : nil)
+                    }
                 }
             }
         }
@@ -163,7 +167,7 @@ private struct Moving: View {
                                 Image(systemName: p.isInLine ? "clock" : p.state.symbol).foregroundStyle(p.state.color).frame(width: 16)
                                 Text(post.title(p)).lineLimit(1)
                                 Text(p.platform.name).quiet(11)
-                                Text(p.shortAudience).quiet(11)
+                                Text(p.sentAudience ?? p.shortAudience).quiet(11)
                                 Spacer(minLength: 8)
                                 if let n = p.progress { ProgressView(value: n).frame(width: 110); Text("\(Int(n * 100))%").font(Font(Theme.digits(11))).foregroundStyle(Color(Theme.quiet)) }
                                 else { Text(p.isInLine ? "Waiting for earlier uploads" : p.words).foregroundStyle(p.state.color) }
@@ -187,6 +191,7 @@ private struct Moving: View {
 struct ConfirmAllView: View {
     var model: PostModel
     let sight: LastSight
+    let export: ExportModel
 
     /// How many uploads there are of each kind of audience, those others see first.
     private var sums: [(text: String, color: Color)] {
@@ -207,7 +212,7 @@ struct ConfirmAllView: View {
                 Text("Post these \(sight.posts.count)?").font(.system(size: 15, weight: .semibold))
                 HStack(spacing: 12) { ForEach(sums, id: \.text) { Text($0.text).foregroundStyle($0.color) } }
             }
-            ShareReview(sight: sight, model: model).frame(height: 400)
+            ShareReview(sight: sight, model: model, export: export).frame(height: 400)
             HStack {
                 Text("They go up one after the other. Keep Bombilla open until they are through.").quiet(11)
                 Spacer()
@@ -229,10 +234,18 @@ struct ConfirmAllView: View {
 struct ShareReview: View {
     let sight: LastSight
     var model: PostModel
+    let export: ExportModel
 
     var body: some View {
+        VStack(spacing: 10) {
+            words
+            StaleLines(model: model, sight: sight, export: export)
+        }
+    }
+
+    private var words: some View {
         let queue = sight.posts.count > 1
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(sight.rows.enumerated()), id: \.offset) { _, row in
                     let p = row.part, caption = row.post.caption(p)

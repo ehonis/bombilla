@@ -485,6 +485,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var exportJob: String?
     private(set) var exportWarnings: [String] = []
 
+    #if DEBUG
+    /// The self-test starts a job of its own here, and ends it when it wants.
+    var exportStandIn: (([String: JSONValue]) async throws -> JSONValue)?
+    #endif
+    private var exportShown: Task<Void, Never>?
     /// True while an export the person started is followed below.
     private var ownExport = false
 
@@ -507,19 +512,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// What became of an export.
-    enum ExportEnd: Equatable { case done(String), stopped, failed(String) }
+    enum ExportEnd: Equatable { case done(Exported), stopped, failed(String) }
+    /// The file as the job put it there, and the cut it shows.
+    struct Exported: Equatable { var file: ShownFile, digest: String }
 
     /// Starts an export through the export.start tool and follows the job in
-    /// the status bar.
+    /// the status bar. `check`: what has to be as the person saw it when the export takes the cut.
     @discardableResult
-    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async -> ExportEnd {
+    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false, format: [String: JSONValue] = [:],
+                     check: (@Sendable (Project, ExportPreset?) throws -> Void)? = nil) async -> ExportEnd {
         guard let tool = runtime.tool("export.start") else { return .failed("There is no export") }
         ownExport = true
         defer { ownExport = false }
         do {
             var args: [String: JSONValue] = ["path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite), "draft": .bool(draft)]
             if let mac { args["on"] = .string(mac) }
-            let r = try await tool.call(runtime.editor, arguments: .object(args))
+            args.merge(format) { own, _ in own }
+            var context = EditContext.current
+            context.check = check
+            #if DEBUG
+            let start = exportStandIn ?? { [runtime] in try await tool.call(runtime.editor, arguments: .object($0)) }
+            let r = try await EditContext.$current.withValue(context) { try await start(args) }
+            #else
+            let r = try await EditContext.$current.withValue(context) { try await tool.call(runtime.editor, arguments: .object(args)) }
+            #endif
             guard let id = r["jobId"]?.stringValue else { return .failed("The export did not start") }
             exportJob = id
             while true {
@@ -538,7 +554,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     show("Exported \((path as NSString).lastPathComponent) in \(Int(secs.rounded())) s" + (reused > 0 ? ". \(Int(reused)) of \(Int(rendered + reused)) parts had not changed" : ""))
                     if let w = info.result?["warnings"]?.arrayValue?.compactMap(\.stringValue), !w.isEmpty { warnAfterExport(w, path) }
                     if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                    return .done(path)
+                    let mark = info.result?["mark"]?.stringValue ?? "", digest = info.result?["renderDigest"]?.stringValue ?? ""
+                    return .done(Exported(file: ShownFile(path: info.result?["path"]?.stringValue ?? path, mark: mark), digest: digest))
                 case .cancelled:
                     show("Export stopped. What was finished is kept for next time")
                     return .stopped
@@ -566,6 +583,43 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         a.messageText = "Look at \((path as NSString).lastPathComponent) before you share it"
         a.informativeText = list.map { $0.replacingOccurrences(of: "; face_check lists them", with: "") }.joined(separator: "\n").capitalizedFirst + "."
         Task { _ = await Sheets.run(a, on: window, about: self) }
+    }
+
+    /// From the notice: where the film is. Its project is not opened for that, which would close the other one.
+    /// An open question is answered first, and a later click is the one that counts.
+    func showExported(_ about: [String: String]) {
+        showWindow(nil)
+        exportShown?.cancel()
+        if window?.attachedSheet == nil { return goToExported(about) }
+        exportShown = Task {
+            while window?.attachedSheet != nil { do { try await Task.sleep(for: .milliseconds(150)) } catch { return } }
+            goToExported(about)
+        }
+    }
+
+    private func goToExported(_ about: [String: String]) {
+        guard let path = about["path"] else { return }
+        let file = ShownFile(path: path, mark: about["mark"] ?? ""), done = about["mark"] != nil, known = !file.mark.isEmpty
+        // Without a mark it was never put in the list.
+        let lies = "It is in \(file.url.deletingLastPathComponent().lastPathComponent)" + (known ? "" : ", but it couldn’t be checked")
+        if let id = about["projectId"], id == project?.id.raw {
+            // A draft that cannot be saved keeps its page.
+            let went = go(to: .share, tab: "Export")
+            if done, !known { show("\(file.name) is exported. \(lies)") }
+            else if !went { show(done ? "\(file.name) is exported. It is in Share › Export" : "\(file.name) was not exported. Share › Export has more") }
+            return
+        }
+        guard let window else { return }
+        let film = about["project"].map { "“\($0)”" } ?? "another project"
+        let a = NSAlert()
+        a.messageText = done ? "\(file.name) is exported" : "\(file.name) was not exported"
+        a.informativeText = "It is from \(film), which is not open now. " + (done ? lies + "." : "Open it to export it again.")
+        if known { a.addButton(withTitle: "Show in Finder") }
+        a.addButton(withTitle: "Close").keyEquivalent = "\u{1b}"
+        Task {
+            guard await Sheets.run(a, on: window) == .alertFirstButtonReturn, known else { return }
+            sharePlace.form.use(file) { FinishedFile.reveal(file.url) }
+        }
     }
 
     func cancelExport() {

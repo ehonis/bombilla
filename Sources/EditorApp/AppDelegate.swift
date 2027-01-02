@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before the window and the server: `post.send` is among their tools.
         accounts = makeAccounts(settings)
         films = settings.directory == UserSettingsStore.usualDirectory ? RecentFilms() : .none
-        posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts)
+        posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts, exports: ExportBook(directory: settings.directory))
         FoldingSection.settings = settings
         window = MainWindowController(runtime: runtime)
         NSApp.mainMenu = buildMenu()
@@ -40,7 +40,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startServer(settings)
         accounts.check()
         posting.sight = { [weak self] in self?.window.sharePlace.sight() ?? Sight() }
-        Notices.start { [weak self] id in self?.posting.open(id); self?.showPost(nil) }
+        posting.isUp = { [weak self] in self?.window.sharePlace.showsPosts ?? false }
+        Notices.start { [weak self] id, about in
+            guard let self else { return }
+            if id.hasPrefix(Notices.exportMark) { window.showExported(about) } else { posting.open(id); showPost(nil) }
+        }
+        posting.cuts.film = { [weak self] in self.flatMap { me in me.window.project.map { ($0, me.window.revision) } } }
         posting.goToExport = { [weak self] in _ = self?.window.go(to: .share, tab: "Export") }
         Task { await posting.poster.pickUp() }
         disks = DiskWatch { [weak self] leaving in
@@ -48,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if leaving {
                 window.mediaPanel.browser.grid.letGo()
                 window.footagePlace.card.letGo()
+                FilmPlayer.letGo()
                 await AnalysisTools.levels.letGo()
                 await runtime.player.reopen()
             } else { await runtime.player.rebuild() }
@@ -297,6 +303,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// File › Project Settings: the project's own popover.
     @objc func projectSettings(_ sender: Any?) { window.projectPopup.open(at: window.topRow.project, .minY) }
 
+    #if DEBUG
+    /// The pretended platforms of this run: the self-test counts what reaches them.
+    private(set) static var pretended: FakePlatforms?
+    #endif
+
     private func makeAccounts(_ settings: UserSettingsStore) -> AccountsModel {
         // A settings folder of its own, as in tests, has sign-ins of its own.
         let secrets = KeychainStore(home: settings.directory == UserSettingsStore.usualDirectory ? nil : settings.directory)
@@ -305,6 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Pretended platforms, to look at the app without an account; "connected" signs in to each.
         if let how = ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"], settings.directory != UserSettingsStore.usualDirectory {
             let fake = FakePlatforms()
+            Self.pretended = fake
             let model = AccountsModel(Accounts(book: book, secrets: MemorySecrets(), fake: fake)) { await fake.browser($0) }
             if how == "connected" {
                 Task {

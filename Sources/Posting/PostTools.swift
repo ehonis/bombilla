@@ -50,7 +50,13 @@ public enum PostTools {
                     post.parts.append(part)
                     said.append(show(part, post, checks: part.platform.checks(part, of: post, file: file, account: accounts.first { $0.id == part.account })))
                 }
-                try posts.save(draft: post)
+                // One that was discarded meanwhile does not come back, and what was written in it while the files were read stays.
+                if let old {
+                    try posts.edit(draft: old.id) { now in
+                        guard now == old else { throw EditorError(.conflict, "\(old.id) changed while its files were checked, so nothing was replaced. Read it with post_get and prepare it again") }
+                        now = post
+                    }
+                } else { try posts.save(draft: post) }
                 return .object(["id": .string(post.id), "state": .string(state(post)), "platforms": .array(said),
                                 "next": .string(post.isQueued ? "Not sent. Fix what stops it. When all are in, show the queue with ui_post and queue true: the person looks them over and sends them" : "Not sent. Fix what stops it, then show it with ui_post: the person looks at it and sends it, or tells you to")])
             },

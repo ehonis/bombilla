@@ -4,17 +4,20 @@ import MediaEngine
 import SwiftUI
 
 struct ShareExport: Identifiable, Equatable {
-    let id: String, path: String, date: Date, project: String
-    let renderDigest: String?
+    let record: ExportRecord
+    /// The cut it was made from is another one by now.
+    var changed = false
+    /// The file is not where it was written, or another one took its place.
+    var gone = false
 
-    func outdated(at current: String?) -> Bool { renderDigest.map { $0 != current } ?? false }
+    var id: String { record.id }
+    var path: String { record.path }
+    var file: ShownFile { ShownFile(path: record.path, mark: record.fingerprint) }
+    var date: Date { record.date }
 
-    init?(_ job: JobCenter.Info) {
-        guard job.kind == "export", job.state == .done, let file = job.result?["path"]?.stringValue,
-              let project = job.result?["projectId"]?.stringValue else { return nil }
-        self.project = project
-        renderDigest = job.result?["renderDigest"]?.stringValue
-        (id, path, date) = (job.id, file, job.finished ?? job.started)
+    /// When, with which preset, and of which version.
+    var facts: String {
+        [date.inARow, record.preset.map(ExportModel.Tile.title), record.versionName.map { "Version \($0)" }].compactMap { $0 }.joined(separator: " · ")
     }
 
     static func answer(_ facts: JSONValue) throws -> String {
@@ -73,50 +76,84 @@ extension ShareProblem {
 struct ShareExportRow: View {
     var model: ExportModel
     let export: ShareExport
-    var inDraft: String?
+    @State private var holder = GripHolder()
     @State private var checking = false
     @State private var answer: String?
     @State private var problem: ShareProblem?
+    @State private var playing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text((export.path as NSString).lastPathComponent).fontWeight(.medium)
-                    .lineLimit(1).truncationMode(.middle).help(export.path)
-                Spacer()
-                Text(export.date.formatted(date: .omitted, time: .shortened)).quiet(11)
+            HStack(spacing: 10) {
+                Thumbnail(image: model.pictures[export.id], tall: (model.pictures[export.id]?.size).map { $0.height > $0.width } ?? true, small: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text((export.path as NSString).lastPathComponent).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                    Text(export.facts).quiet(11).lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
-            if export.outdated(at: model.renderDigest) {
+            .opacity(export.gone ? 0.5 : 1)
+            .overlay {
+                if !export.gone { FileGripView(file: export.file, holder: holder, picture: model.pictures[export.id], isThere: model.available, verify: verify) }
+            }
+            if export.gone {
+                Text("The file is gone. It was moved, replaced or deleted.").fixedSize(horizontal: false, vertical: true)
+            }
+            if export.gone || export.changed {
+                let why = model.whyNotAgain(export.record)
                 ViewThatFits(in: .horizontal) {
-                    HStack { warning }
-                    VStack(alignment: .leading, spacing: 6) { warning }
+                    HStack { warning(why) }
+                    VStack(alignment: .leading, spacing: 6) { warning(why) }
+                }
+                if let why = why ?? model.refused[export.id] { Text(why).quiet(11).fixedSize(horizontal: false, vertical: true) }
+            }
+            if !export.gone {
+                HStack(spacing: 6) {
+                    Button("Play") { model.use(export.file) { playing = true } }.soft()
+                        .popover(isPresented: $playing, arrowEdge: .leading) {
+                            FilmPopover(path: export.path, mark: export.record.fingerprint, shape: model.pictures[export.id]?.size ?? CGSize(width: 9, height: 16))
+                        }
+                    AnchorButton(title: "Share…") { v in model.use(export.file) { FinishedFile.share(export.file.url, from: v) } }
+                    AnchorButton(title: "More for this file", symbol: "ellipsis", look: .bare) { v in
+                        holder.grip?.makeMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: v.isFlipped ? v.bounds.maxY + 4 : -4), in: v)
+                    }
+                    Spacer(minLength: 0)
+                    if let draft = model.draft(holding: export) { Button("Go to draft") { model.toDraft(draft) }.soft() }
+                    else { Button("Post this…") { model.post(export.file) }.soft() }
                 }
             }
-            HStack(spacing: 6) {
-                Button("Reveal") { model.reveal(export.path) }.soft()
-                Button(checking ? "Checking…" : "Verify") { verify() }.soft().disabled(checking)
-                Spacer(minLength: 0)
-                if let inDraft, model.hasDraft(inDraft, export.path) { Button("Go to draft") { model.toDraft(inDraft) }.soft() }
-                else { Button("Post this…") { model.post(export.path) }.soft() }
-            }
+            if checking { Text("Checking…").quiet() }
             if let problem { ShareFailure(problem: problem) }
             if let answer { Text(answer).quiet().fixedSize(horizontal: false, vertical: true) }
         }
         .padding(10).background(Color(Theme.raised), in: .rect(cornerRadius: Theme.paneRadius))
     }
 
-    @ViewBuilder private var warning: some View {
-        Text("Project changed since export").fontWeight(.medium).fixedSize()
-        Button("Export again") { model.start() }.soft().disabled(!model.ready)
-            .help("Export the current cut using the settings above")
+    @ViewBuilder private func warning(_ why: String?) -> some View {
+        if export.changed, !export.gone { Text("The film changed after this export.").fixedSize() }
+        if why == nil {
+            Button("Export again") { model.again(export) }.soft().disabled(!model.canExportAgain)
+                .help("Exports the cut as it is now with the same preset, as a new file beside this one")
+        }
     }
 
     private func verify() {
+        guard !checking else { return }
         (checking, answer, problem) = (true, nil, nil)
         Task {
             defer { checking = false }
-            do { answer = try await model.verify(export.path) }
+            do { answer = try await model.verify(export.file) }
             catch { problem = ShareProblem("Can’t verify this video. Locate the file or export it again.", error) }
         }
+    }
+}
+
+extension Date {
+    /// A moment in a narrow row: the time today, the day and time this year, else the day.
+    var inARow: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(self) { return formatted(date: .omitted, time: .shortened) }
+        guard calendar.isDate(self, equalTo: Date(), toGranularity: .year) else { return formatted(date: .abbreviated, time: .omitted) }
+        return formatted(.dateTime.day().month(.abbreviated).hour().minute())
     }
 }

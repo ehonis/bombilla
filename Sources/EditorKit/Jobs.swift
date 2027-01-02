@@ -19,6 +19,8 @@ public actor JobCenter {
         public var error: String?
         /// Of an error that has one, so a caller need not read the words.
         public var code: EditorError.Code?
+        /// What it is for, known from the start and also when it failed.
+        public var about: JSONValue?
     }
 
     /// Handed to the work so it can report and notice cancellation.
@@ -46,9 +48,9 @@ public actor JobCenter {
     public init() {}
 
     /// Starts work and returns its id at once.
-    public func start(_ kind: String, _ work: @escaping @Sendable (Context) async throws -> JSONValue) -> String {
+    public func start(_ kind: String, about: JSONValue? = nil, _ work: @escaping @Sendable (Context) async throws -> JSONValue) -> String {
         let id = "job_" + IDGenerator.newSeed()
-        jobs[id] = Info(id: id, kind: kind, state: .running, progress: 0, message: "", started: Date())
+        jobs[id] = Info(id: id, kind: kind, state: .running, progress: 0, message: "", started: Date(), about: about)
         order.append(id)
         if order.count > 200 { let old = order.removeFirst(); jobs[old] = nil }
         Self.onStart?(id)

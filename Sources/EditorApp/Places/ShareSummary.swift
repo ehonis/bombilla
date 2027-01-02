@@ -31,6 +31,7 @@ extension SharePlace {
         if drafts > 0 { parts.append("\(drafts) draft\(drafts == 1 ? "" : "s")") }
         if queued > 0 { parts.append("\(queued) in the queue") }
         if sent > 0 { parts.append("\(sent) sent") }
-        return parts.isEmpty ? "Nothing posted yet" : parts.joined(separator: " · ")
+        // With nothing at all the page says so itself.
+        return parts.joined(separator: " · ")
     }
 }

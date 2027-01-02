@@ -35,6 +35,8 @@ public enum ExportEngine {
         public var warnings: [String]?
         /// The Mac it was rendered on, when not this one.
         public var on: String?
+        /// Tells the finished file from any other at its path (`Editor.mark`), as it was put there.
+        public var mark: String?
     }
 
     struct Segment: Sendable {
@@ -223,7 +225,7 @@ public enum ExportEngine {
             AVVideoWidthKey: s.width, AVVideoHeightKey: s.height,
             AVVideoColorPropertiesKey: color(s.dynamicRange),
         ]
-        let bitrate = Int((preset.videoBitrateMbps ?? 20) * 1_000_000)
+        let bitrate = Int((preset.videoBitrateMbps ?? ExportPreset.usualMbps) * 1_000_000)
         switch preset.videoCodec {
         case .hevc:
             out[AVVideoCodecKey] = AVVideoCodecType.hevc
@@ -392,19 +394,27 @@ public enum ExportEngine {
         }
     }
 
+    /// The sound goes into the cache before the join, so a full disk there is the same as in a segment.
+    static func soundError(_ error: Error?) -> EditorError {
+        if let error, isOutOfSpace(error) { return cacheFull }
+        return EditorError(.io, "sound not written: \(error?.localizedDescription ?? "The writer gave no error.")")
+    }
+
     /// The sound's counterpart of `pumpVideo`.
-    static func pumpAudio(_ box: Unchecked<(AVAssetReader, AVAssetReaderAudioMixOutput, AVAssetWriterInput)>,
-                          state: Unchecked<SegmentState>) async throws {
-        let (reader, out, input) = box.value
+    static func pumpAudio(_ box: Unchecked<(AVAssetReader, AVAssetReaderAudioMixOutput, AVAssetWriterInput, AVAssetWriter)>,
+                          append: @Sendable (AVAssetWriterInput, CMSampleBuffer) -> Bool) async throws {
+        let (reader, out, input, writer) = box.value
         while true {
             try Task.checkCancellation()
+            // A writer that stopped never gets ready for more.
+            guard writer.status == .writing else { throw soundError(writer.error) }
             guard input.isReadyForMoreMediaData else { try await Task.sleep(nanoseconds: 500_000); continue }
             guard let sb = out.copyNextSampleBuffer() else {
                 input.markAsFinished()
                 if reader.status == .failed { throw reader.error ?? EditorError(.io, "reading sound failed") }
                 return
             }
-            input.append(sb)
+            guard append(input, sb) else { throw soundError(writer.error) }
         }
     }
 
@@ -489,7 +499,8 @@ public enum ExportEngine {
 
     /// The whole timeline's sound in one pass, with gains, fades and speed
     /// as in the player. Nil when the timeline has no sound.
-    static func renderAudio(_ built: BuiltComposition, _ preset: ExportPreset, to url: URL) async throws -> URL? {
+    static func renderAudio(_ built: BuiltComposition, _ preset: ExportPreset, to url: URL,
+                            append: @escaping @Sendable (AVAssetWriterInput, CMSampleBuffer) -> Bool = { $0.append($1) }) async throws -> URL? {
         let tracks = try await built.composition.loadTracks(withMediaType: .audio)
         guard !tracks.isEmpty else { return nil }
         let reader = try AVAssetReader(asset: built.composition)
@@ -512,14 +523,22 @@ public enum ExportEngine {
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         writer.add(input)
+        // Stopped, or the disk filled up: a half-made file would take the space the next try needs.
+        var finished = false
+        defer {
+            if !finished {
+                if writer.status == .writing { writer.cancelWriting() }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
         guard reader.startReading() else { throw EditorError(.io, "cannot read the sound: \(reader.error?.localizedDescription ?? "")") }
-        writer.startWriting()
+        guard writer.startWriting() else { throw soundError(writer.error) }
         writer.startSession(atSourceTime: .zero)
-        let box = Unchecked((reader, out, input))
-        let state = Unchecked(SegmentState())
-        try await MediaReads.sound.run { try await Self.pumpAudio(box, state: state) }
+        let box = Unchecked((reader, out, input, writer))
+        try await MediaReads.sound.run { try await Self.pumpAudio(box, append: append) }
         await writer.finishWriting()
-        guard writer.status == .completed else { throw EditorError(.io, "sound not written: \(writer.error?.localizedDescription ?? "")") }
+        guard writer.status == .completed else { throw soundError(writer.error) }
+        finished = true
         return url
     }
 

@@ -361,6 +361,8 @@ public struct Version: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var id: EntityID
+    /// Drawn when it was added: an id can be used again once its version is gone. Nil: the original film, or one from before this.
+    public var made: String?
     public var name: String
     public var state: State
 }

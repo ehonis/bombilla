@@ -92,7 +92,7 @@ import Testing
         try await one.undo()
         try await one.apply([AddVersion(name: "Short")])
         let short = await one.project
-        #expect(short.version != seen.version)
+        #expect(short.openCut != seen.version)
         await EditContext.$current.withValue(mine) {
             let e = await #expect(throws: EditorError.self) { try await one.apply([RemoveClips(ids: ["a"])]) }
             #expect(e?.message == "Another version is open now, so nothing was changed")
@@ -102,6 +102,57 @@ import Testing
         try await one.apply([RemoveClips(ids: ["a"])])
         try await one.close()
         try await two.close()
+    }
+
+    /// B7a: with one version left the list is empty again, as it was before there were any. It is still another film,
+    /// and the one that was left is still itself.
+    @Test func theVersionThatIsLeftIsNotTheFilmFromBefore() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try await open(dir.appendingPathComponent("one.bombilla"))
+        var before = person, ofB = person
+        before.film = EditContext.Film(s, await s.project)
+        try await s.apply([AddVersion(name: "B")])
+        let both = await s.project
+        ofB.film = EditContext.Film(s, both)
+        try await s.apply([RemoveVersion(id: both.versions[0].id)])
+        let left = await s.project
+        #expect(left.version == nil && left.tracks[0].clips.count > 1)
+        await EditContext.$current.withValue(before) {
+            let e = await #expect(throws: EditorError.self) { try await s.apply([RemoveClips(ids: ["a"])]) }
+            #expect(e?.message == "Another version is open now, so nothing was changed")
+        }
+        #expect(await s.project == left)
+        try await EditContext.$current.withValue(ofB) { try await s.apply([RemoveClips(ids: ["a"])]) }
+        #expect(await s.project != left)
+        try await s.close()
+    }
+
+    /// B7c: an edit held for a version doesn't land on a later one with its id.
+    @Test(arguments: [false, true]) func anEditForAVersionIsNotForTheNextWithItsId(undone: Bool) async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try await open(dir.appendingPathComponent("one.bombilla"))
+        try await s.apply([AddVersion(id: "chosen")])
+        let first = await s.project
+        var held = person
+        held.film = EditContext.Film(s, first)
+        if undone { try await s.undo() } else { try await s.apply([SwitchVersion(id: first.versions[0].id), RemoveVersion(id: "chosen")]) }
+        try await s.apply([AddVersion(name: "Different", id: "chosen")])
+        let second = await s.project
+        #expect(second.version == "chosen")
+        await EditContext.$current.withValue(held) {
+            let e = await #expect(throws: EditorError.self) { try await s.apply([RemoveClips(ids: ["a"])]) }
+            #expect(e?.message == "Another version is open now, so nothing was changed")
+        }
+        #expect(await s.project == second)
+        // Undone and done again it is the same one.
+        held.film = EditContext.Film(s, second)
+        try await s.undo()
+        try await s.redo()
+        try await EditContext.$current.withValue(held) { try await s.apply([RemoveClips(ids: ["a"])]) }
+        #expect(await s.project != second)
+        try await s.close()
     }
 
     /// What a key with a batch of its own runs (`runBinding`): without the

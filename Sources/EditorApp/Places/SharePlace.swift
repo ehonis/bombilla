@@ -48,7 +48,7 @@ final class SharePlace: Place {
         }
         NSLayoutConstraint.activate([heading!.topAnchor.constraint(equalTo: view.topAnchor), room.topAnchor.constraint(equalTo: heading!.bottomAnchor), room.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
         posts = host(PostView(model: app.posting, showAccounts: { [weak self] in self?.tab = "Accounts" }, export: form, onPage: { [weak self] in self?.follow($0) }))
-        accounts = host(AccountsView(model: app.accounts, posting: app.posting).frame(maxWidth: 796).padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading))
+        accounts = host(AccountsView(model: app.accounts, posting: app.posting, showPost: { [weak self] in self?.tab = "Post" }).frame(maxWidth: 796).padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading))
         heading!.onPick = { [weak self] in self?.tab = $0 }
         arrange()
     }
@@ -60,6 +60,8 @@ final class SharePlace: Place {
 
     private var current: String
     private var restoreAfterWelcome = false
+    /// The place comes up, and the part it had last is not where the person comes from.
+    private var arrives = false
     var tab: String {
         get { current }
         set {
@@ -67,11 +69,13 @@ final class SharePlace: Place {
             guard tabs.contains(newValue), newValue != current, owner.window?.attachedSheet == nil else { return heading!.select(current) }
             // Neither does a draft that cannot be saved go out of sight.
             guard mayLeave() || PostModel.Page(rawValue: newValue) == .post else { return heading!.select(current) }
-            let last = current
+            let last = current, draft = showsPosts && !arrives && newValue == "Accounts" ? app.posting.draft?.id : nil
             current = newValue
             turnPage()
             arrange()
-            if last == "Export", current != last { leftExport() }
+            if last == "Export", current != last { app.posting.stopWaiting() }
+            if current != last, last == "Accounts" || current == "Accounts" { app.accounts.visit(from: draft) }
+            if last == "Accounts" || current == "Accounts" || current == "Export" { FilmPlayer.pauseAll() }
             if newValue == "Accounts", view.window != nil { app.accounts.check() }
             owner.pictureChanged()
         }
@@ -92,6 +96,7 @@ final class SharePlace: Place {
     func mayLeave() -> Bool { !showsPosts || app.posting.leave() }
 
     func willShow() {
+        arrives = true
         owner.mediaPanel.lookAgain()
         form.refresh()
         app.accounts.reload()
@@ -105,13 +110,11 @@ final class SharePlace: Place {
     func didHide() {
         app.posting.flush()
         app.posting.left()
-        leftExport()
+        app.posting.stopWaiting()
+        if current == "Accounts" { app.accounts.visit(from: nil) }
     }
 
-    /// A draft waits for a film that is being made, not for one that nobody makes.
-    private func leftExport() { if form.exportingDraft != app.posting.waiting?.id { app.posting.stopWaiting() } }
-
-    func resized() { columns.asked.right = owner.sideWidth(owner.memory.export) }
+    func resized() { arrives = false; columns.asked.right = owner.sideWidth(owner.memory.export) }
 
     /// A post was opened from elsewhere. It wins over the part that was in front when the place
     /// was last left, which would turn the page and open another one.

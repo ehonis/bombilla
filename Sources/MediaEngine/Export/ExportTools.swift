@@ -7,9 +7,8 @@ import Foundation
 /// the segment cache.
 public enum ExportTools {
     /// A preset by name with any fields given in `args` changed.
-    static func preset(_ editor: Editor, _ args: Args) throws -> ExportPreset {
+    static func preset(_ presets: [String: ExportPreset], _ args: Args) throws -> ExportPreset {
         let name = try args.requiredString("preset")
-        let presets = editor.settings.current.exportPresets
         guard var p = presets[name] else {
             throw EditorError(.notFound, "no export preset \(name); presets: \(presets.keys.sorted().joined(separator: ", "))")
         }
@@ -66,12 +65,14 @@ public enum ExportTools {
         let package = await media.editor.session?.url
         let small = project.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: package) == nil }
         if !small.isEmpty, !draft { throw notHere(small, "on this Mac") }
-        var report = try await place(at: target, replace: replace) { tmp in
+        let awake = Awake("Exporting \(target.lastPathComponent)")
+        defer { awake.end() }
+        var (report, mark) = try await place(at: target, replace: replace) { tmp in
             try await ExportEngine.run(project: project, revision: revision, preset: preset, options: options, to: tmp, media: media) { done, total, message in
                 try await progress(0.95 * Double(done) / Double(max(1, total)), message)
             }
         }
-        report.path = target.path
+        (report.path, report.mark) = (target.path, mark)
         var warnings: [String] = []
         if !small.isEmpty { warnings.append("a draft: made from the small previews of \(names(small))") }
         if let solo = project.soloed { warnings.append(solo) }
@@ -87,8 +88,18 @@ public enum ExportTools {
         return report
     }
 
-    /// Lets `make` write beside the target, then moves the file into place.
-    static func place<T>(at target: URL, replace: Bool, _ make: (URL) async throws -> T) async throws -> T {
+    /// Remembers which cut the file shows that was placed with this mark, whatever is at its path by
+    /// now. The film is made either way, so a settings folder that cannot be written doesn't fail the export.
+    static func keep(_ report: ExportEngine.Report, project: Project, package: URL?, preset: String, format: ExportPreset, digest: String, settings: UserSettingsStore) {
+        do {
+            guard let mark = report.mark else { throw EditorError(.io, "its file could not be read") }
+            try ExportBook(directory: settings.directory).add(ExportRecord(project: project, package: package, path: report.path, preset: preset, format: format,
+                                                                           digest: digest, fingerprint: Editor.fingerprint(of: mark), mark: mark, on: report.on))
+        } catch { FileHandle.standardError.write(Data("[export] not remembered: \(error)\n".utf8)) }
+    }
+
+    /// Lets `make` write beside the target, then moves the file into place. With its mark, which the move leaves as it is.
+    static func place<T>(at target: URL, replace: Bool, _ make: (URL) async throws -> T) async throws -> (made: T, mark: String?) {
         let fm = FileManager.default
         let tmp = target.deletingLastPathComponent().appendingPathComponent(".bombilla-out-\(UUID().uuidString).\(target.pathExtension)")
         do {
@@ -97,13 +108,14 @@ public enum ExportTools {
                 guard replace else { throw EditorError(.conflict, "\(target.path) appeared during the export; nothing was replaced") }
                 try fm.trashItem(at: target, resultingItemURL: nil)
             }
+            let mark = try? Editor.mark(tmp)
             try fm.moveItem(at: tmp, to: target)
-            return made
+            return (made, mark)
         } catch {
             try? fm.removeItem(at: tmp)
             // Job failures cross the tool boundary as text. Keep the cause
             // while the file system still gives us a typed error.
-            if (error as? CocoaError)?.code == .fileWriteOutOfSpace || (error as? POSIXError)?.code == .ENOSPC {
+            if !(error is EditorError), ExportEngine.isOutOfSpace(error) {
                 throw EditorError(.io, "No space left on device")
             }
             if (error as? CocoaError)?.code == .fileWriteNoPermission {
@@ -152,7 +164,11 @@ public enum ExportTools {
                 Parameter("draft", .boolean, "Use the small preview of footage whose original is not there, instead of refusing"),
             ] + formatParameters) { editor, args in
                 let session = try await editor.requireSession()
-                let p = try preset(editor, args)
+                // All of it as it is at one moment, and as whoever asked had it before them.
+                let (project, revision) = await (session.project, session.revision)
+                let settings = editor.settings.current, name = try args.requiredString("preset")
+                let p = try preset(settings.exportPresets, args)
+                try EditContext.current.check?(project, settings.exportPresets[name])
                 let issues = p.problems()
                 guard issues.isEmpty else { throw EditorError.invalid("export settings: " + issues.joined(separator: "; ")) }
                 var url = URL(fileURLWithPath: (try args.requiredString("path") as NSString).expandingTildeInPath)
@@ -168,15 +184,18 @@ public enum ExportTools {
                         throw EditorError(.conflict, "\(url.path) exists; pass overwrite true to replace it (the old file goes to the Trash)")
                     }
                 }
-                let (project, revision) = await (session.project, session.revision)
                 let digest = try project.renderDigest()
-                let options = editor.settings.current.export
+                let options = settings.export
                 let target = url
                 let replace = try args.bool("overwrite") == true, draft = try args.bool("draft") ?? false
-                let link = try args.string("on").map { try MacLink($0, settings: editor.settings.current) }
-                let id = await jobs.start("export") { ctx in
+                let link = try args.string("on").map { try MacLink($0, settings: settings) }
+                let about = JSONValue.object(["path": .string(target.path), "projectId": .string(project.id.raw), "project": .string(project.name)])
+                let id = await jobs.start("export", about: about) { ctx in
                     let report: ExportEngine.Report
                     if let link {
+                        // This Mac sends, waits and fetches: asleep it would do neither.
+                        let awake = Awake("Exporting \(target.lastPathComponent) on \(link.name)")
+                        defer { awake.end() }
                         report = try await MacExporter.run(project, package: session.url, revision: revision, preset: p, to: target, replace: replace, draft: draft, on: link, media: media) {
                             try ctx.checkCancelled()
                             await ctx.progress($0, $1)
@@ -187,6 +206,7 @@ public enum ExportTools {
                             await ctx.progress($0, $1)
                         }
                     }
+                    keep(report, project: project, package: session.url, preset: name, format: p, digest: digest, settings: editor.settings)
                     var result = try JSONValue(encoding: report).objectValue ?? [:]
                     result["projectId"] = .string(project.id.raw)
                     result["renderDigest"] = .string(digest)

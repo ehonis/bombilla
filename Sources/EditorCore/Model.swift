@@ -490,6 +490,15 @@ public struct Project: Codable, Equatable, Sendable {
     public var versions: [Version] = []
     /// The version being edited.
     public var version: EntityID?
+    /// Which version this was, where the others were removed: what was made from one of them is not
+    /// of this one.
+    public var lastVersion: EntityID?
+    /// Its `Version.made`.
+    public var lastMade: String?
+    /// One cut of a project, told from a later one that was given the same id.
+    public struct Cut: Equatable, Sendable { public var id: EntityID, made: String? }
+    /// Names the cut that is open: its version, or the one that was left of several, or the project that never had any.
+    public var openCut: Cut { Cut(id: version ?? lastVersion ?? id, made: version == nil ? lastMade : versions.first { $0.id == version }?.made) }
 
     public init(id: EntityID, name: String, settings: ProjectSettings) {
         self.formatVersion = Self.formatVersion
@@ -521,6 +530,8 @@ public struct Project: Codable, Equatable, Sendable {
         accent = try c.decodeIfPresent(Accent.self, forKey: .accent)
         versions = try c.decodeIfPresent([Version].self, forKey: .versions) ?? []
         version = try c.decodeIfPresent(EntityID.self, forKey: .version)
+        lastVersion = try c.decodeIfPresent(EntityID.self, forKey: .lastVersion)
+        lastMade = try c.decodeIfPresent(String.self, forKey: .lastMade)
     }
 
     /// The look that applies to a clip: its own, else its track's.
@@ -649,7 +660,7 @@ public struct Project: Codable, Equatable, Sendable {
 
     /// Whether any object in the project has this id. A plain scan, no allocation.
     public func containsID(_ x: EntityID) -> Bool {
-        if id == x { return true }
+        if id == x || lastVersion == x { return true }
         if versions.contains(where: { $0.id == x }) { return true }
         if covers.contains(where: { $0.id == x }) || comments.contains(where: { $0.id == x }) { return true }
         if plan.contains(where: { $0.id == x || $0.takes.contains { $0.id == x } || $0.comments.contains { $0.id == x } }) { return true }
@@ -666,6 +677,7 @@ public struct Project: Codable, Equatable, Sendable {
         s.insert(id)
         for m in media { s.insert(m.id) }
         for v in versions { s.insert(v.id) }
+        if let lastVersion { s.insert(lastVersion) }
         for t in tracks { s.insert(t.id); for c in t.clips { s.insert(c.id); for e in c.effects { s.insert(e.id) } } }
         for m in markers { s.insert(m.id) }
         for c in covers { s.insert(c.id) }

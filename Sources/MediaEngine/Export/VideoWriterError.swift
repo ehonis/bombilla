@@ -20,6 +20,9 @@ extension ExportEngine {
         return result
     }
 
+    /// Whether a full disk is anywhere in an error's causes, in any of the shapes it comes in.
+    static func isOutOfSpace(_ error: Error) -> Bool { causes(error).contains(where: diskFull) }
+
     private static func diskFull(_ e: NSError) -> Bool {
         (e.domain == AVFoundationErrorDomain && e.code == AVError.Code.diskFull.rawValue)
             || (e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC))
@@ -30,7 +33,7 @@ extension ExportEngine {
     static func segmentFailure(_ first: Error, cancelling group: inout ThrowingTaskGroup<Void, Error>) async -> Error {
         group.cancelAll()
         func full(_ error: Error) -> Bool {
-            (error as? EditorError) == cacheFull || causes(error).contains(where: diskFull)
+            (error as? EditorError) == cacheFull || isOutOfSpace(error)
         }
         var outOfSpace = full(first)
         while let result = await group.nextResult() {

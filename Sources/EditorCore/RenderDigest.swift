@@ -14,11 +14,15 @@ extension Project {
         var p = self
         p.name = ""
         (p.plan, p.planTarget, p.comments, p.transcripts) = ([], nil, [], [])
-        (p.versions, p.version, p.accent) = ([], nil, nil)
+        (p.versions, p.version, p.lastVersion, p.lastMade, p.accent) = ([], nil, nil, nil, nil)
         p.media = mediaOnTimeline
         for i in p.media.indices {
             (p.media[i].name, p.media[i].marks, p.media[i].credit, p.media[i].info.recorded) = ("", nil, nil, nil)
+            // The fingerprint tells the file, wherever it is now.
+            if !p.media[i].fingerprint.isEmpty { p.media[i].path = "" }
         }
+        // Nothing of an empty track is seen or heard, except that its solo silences the others.
+        p.tracks.removeAll { $0.clips.isEmpty && !$0.solo }
         // A layer can time an animation to a marker.
         let linked = Set(p.media.flatMap { $0.layer?.params.compactMap(\.marker) ?? [] })
         p.markers.removeAll { !linked.contains($0.id) }

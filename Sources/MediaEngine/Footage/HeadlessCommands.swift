@@ -39,6 +39,7 @@ public enum HeadlessCommands {
         let url = Editor.packageURL(project)
         let session = try await runtime.editor.openProject(at: url.path)
         var p = await session.project
+        let digest = try p.renderDigest()
         // Originals somewhere else on this Mac; the project itself is not changed.
         let gone = p.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: url) == nil }
         for (id, path) in Footage.find(gone, in: footage) {
@@ -54,6 +55,7 @@ public enum HeadlessCommands {
             try? await runtime.editor.closeProject()
             throw error
         }
+        ExportTools.keep(report, project: p, package: url, preset: name, format: preset, digest: digest, settings: settings)
         try await runtime.editor.closeProject()
         return report
     }

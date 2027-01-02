@@ -26,11 +26,8 @@ public struct VideoFile: Equatable, Sendable {
 
     public static func == (a: Self, b: Self) -> Bool { a.path == b.path && a.fingerprint == b.fingerprint }
 
-    /// Size, time and the file itself: another one put in its place is another file, even as large and as old.
-    public static func mark(_ url: URL) throws -> String {
-        let n = try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber
-        return "\(try Editor.fingerprint(url))-\(n?.uint64Value ?? 0)"
-    }
+    /// Size, time and the file itself.
+    public static func mark(_ url: URL) throws -> String { try Editor.mark(url) }
 
     public static func read(_ path: String) async throws -> VideoFile {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL

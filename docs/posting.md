@@ -35,14 +35,22 @@ its name, and stays signed in through restarts and updates.
 When a sign-in ends or a permission is missing, the account says so and has a
 **Reconnect** button. **Sign out** removes it from this Mac and tells the platform.
 
+## Without an account
+
+Under **Share › Export**, **Share…** beside a recent export sends the file with AirDrop, Messages or whatever this Mac
+shares with. It can also be dragged out, and a right-click has the rest. A draft can be written before an account is connected.
+
 ## Posting
 
-1. **Choose a video…** or **Export and start draft**. To add an export to an open draft, choose **Export this film…**.
+1. **Choose a video…** or **Export and start draft**. To add an export to an open draft, choose **Export this film…**
+   (**Export settings…** once it has a video).
    Add a vertical and a horizontal version and each platform gets the one of its
    shape: vertical for Instagram, TikTok and Shorts, horizontal for a regular
    YouTube video. You can change that on each platform's card.
 2. **Write the caption once.** *Its own caption* gives one platform a different one.
 3. **Read what each card says.** A triangle stops the post and says what to change.
+   The finished film plays beside the draft. If it was cut after the export, the draft says so, and **Update video**
+   makes the film again as a new file beside the old one and puts that in the draft. The old file stays.
 4. **Review and post…** shows account, file, caption and who can see it. Only
    **Post** on that sheet sends it.
 
@@ -57,7 +65,7 @@ its own title and caption. YouTube decides by the file: vertical or square and u
 
 ### Several at once: the queue
 
-**Share › Queue**, takes any number of videos. **Add videos…** (or dropping files there)
+**Share › Queue** takes any number of videos. **Add videos…** (or dropping files there)
 makes a post of each with the file's name as its title; **Edit** opens one to write its
 title and caption. **Queue** puts a draft there too. **Review and post…**
 shows every upload with its account, file, caption and who can see it, and one click on
@@ -91,7 +99,7 @@ Everything you sent stays in the list on the left, with its links.
 ## What an agent can do
 
 An agent can stage a post (`post_prepare`), show it to you (`ui_post`) and read what
-became of it. If it changes a draft you have open, the window says so. Staging never posts.
+became of it. If it changes a draft you have open, the window says so, and what you wrote stays. If it discards one while you write in it, prepares it again or removes the destination you are writing in, **Keep as a new draft** keeps your text, and no agent can post that draft until you choose this or **Discard**. The same happens when you add or remove a destination while an agent prepares the draft again. Staging never posts.
 
 Whether it can also post is up to you, for each account, under **Bombilla › Accounts**:
 
