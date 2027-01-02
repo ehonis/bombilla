@@ -48,6 +48,12 @@ extension MainWindowController {
         editor.insertText(text, replacementRange: editor.selectedRange())
     }
 
+    /// The first click in a background window can just bring it forward.
+    private func beforeClick() async -> String {
+        _ = await front(window)
+        return "active \(NSApp.isActive) key \(window?.isKeyWindow == true)"
+    }
+
     /// B4: a value held on one clip is set on that clip, whatever is selected by then.
     func testHandOver(_ check: (String, Bool, String) -> Void) async throws {
         guard let main = await currentProject()?.tracks.first(where: { $0.kind == .main }), main.clips.count > 1 else { return check("two clips to hand over between", false, "") }
@@ -63,8 +69,10 @@ extension MainWindowController {
             }
             let start = await exposure(a.id), r0 = await revisionNow()
             await Hands.press("right", repeats: 19, letGo: false)
+            var focus = "no strip point"
             if let p = colorPlace.strip.middle(of: b.id.raw) {
                 colorPlace.strip.scrollToVisible(NSRect(origin: p, size: NSSize(width: 1, height: 1)))
+                focus = await beforeClick()
                 await Hands.click(colorPlace.strip, at: p)
             }
             _ = await until { await self.revisionNow() > r0 }
@@ -73,7 +81,7 @@ extension MainWindowController {
             let picked = timeline.selection == [b.id]
             let steps = await undo { await self.exposure(a.id) == start }
             check("→ held on a clip \(look ? "with" : "without") a look goes to it when another is clicked", picked && onA == start + 20 && onB == 0 && r1 == r0 + 1 && steps == 1,
-                  "first \(start) → \(onA), clicked \(onB), revision \(r0) → \(r1), \(steps) undo")
+                  "\(focus), picked \(picked), first \(start) → \(onA), clicked \(onB), revision \(r0) → \(r1), \(steps) undo")
         }
 
         // An agent can select another clip under a held key, in every panel.
@@ -116,14 +124,18 @@ extension MainWindowController {
         _ = await undo { await self.exposure(id) == start }
 
         await pick(id, "Color")
+        let typing = await beforeClick()
         await typeNumber("12", in: field)
         let r0 = await revisionNow()
+        let same = await beforeClick()
         await Hands.click(field)
         let stays = field.currentEditor() != nil && field.currentEditor()?.string == "12"
         let quiet = await revisionNow() == r0
+        let next = await beforeClick()
         await Hands.click(other)
         let moved = await until { await self.exposure(id) == 12 } && other.currentEditor() != nil
-        check("a click in the same field goes on typing, and one in another field sets it and types there", stays && quiet && moved, "same \(stays), nothing set \(quiet), other \(moved)")
+        check("a click in the same field goes on typing, and one in another field sets it and types there", stays && quiet && moved,
+              "typing \(typing), same \(stays) \(same), nothing set \(quiet), other \(moved) \(next)")
         await Hands.press("escape")
         _ = await undo { await self.exposure(id) == start }
 
