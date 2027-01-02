@@ -110,8 +110,10 @@ try:
             print("FAIL", failed[-1])
 
     t = time.time()
-    # One call for the whole self-test: 508 to 579 s on a CI Mac. One run logged every check and had not answered at 600 s.
-    r = call("ui_selfTest", media=MEDIA, timeout=900)
+    # All of it in one call took up to 818 s on a CI Mac, so CI asks for one part in each job.
+    r = call("ui_selfTest", timeout=900, media=MEDIA, **({"part": PART} if PART else {}))
+    if r["ran"] != ([PART] if PART else parts):
+        raise SystemExit(f"asked for {PART or 'every part'}, and {r['ran']} ran")
     with open(os.path.join(OUT, "selftest.json"), "w") as f:
         json.dump(r, f, indent=1)
     failed += [c for c in r["checks"] if not c["ok"]]
