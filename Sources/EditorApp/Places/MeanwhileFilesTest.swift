@@ -258,6 +258,7 @@ extension MainWindowController {
         var said: [String] = []
         onMessage = { said.append($0) }
         defer { onMessage = nil }
+        defer { beforeTool = nil }
         func refusals() -> Int { said.count { $0.contains("Another project is open now") } }
         let gestures: [(String, (EditorSession) async -> Void)] = [
             ("Import files", { await self.importToPool([files[2]], in: $0) }),
@@ -289,8 +290,15 @@ extension MainWindowController {
             check("\(name): another project that opens before the tool runs keeps its own, and so does the first", switched && told && theirs == was && left == was && window?.attachedSheet == nil,
                   "\(switched) \(theirs == was) \(left == was) \(said)")
         }
-        // An edit waits for the one before it, and the other project is open by its turn.
-        if await opened(home), let mine = openSession {
+        // An edit waits for the one before it, and the other project is open by its turn, with a picture of its own up.
+        func twoUpShows() -> Bool { previewShown && playerView.showsPair && playerView.pair.shown.allSatisfy { $0 != nil } }
+        func bladeShows() -> Bool { previewShown && filmStill.time == .zero && playerView.stillImage != nil }
+        let pictures: [(String, (Clip) -> Void, () -> Bool)] = [
+            ("two frames", { let side = TwoUp.Side(clip: $0, title: "Clip"); self.twoUp.show(side, side) }, twoUpShows),
+            ("frame under the blade", { _ in self.filmStill.show(.zero) }, bladeShows),
+        ]
+        for (name, show, shows) in pictures {
+            guard await opened(home), let mine = openSession else { return check("the project again for the \(name)", false, "") }
             go(to: .plan, tab: "Board")
             let was = await mine.project, gate = Gate()
             var held = false
@@ -302,12 +310,18 @@ extension MainWindowController {
             }
             for card in [next, shot] { planPanel.run("plan.update", ["id": .string(card.raw), "what": .string("Changed")]) }
             let waited = await until { held }, switched = await opened(copy.path)
+            go(to: .edit)
+            if let clip = project?.tracks.first(where: { $0.kind == .main })?.clips.first { show(clip) }
+            let up = await until(4) { shows() }
             gate.open()
             let told = await until { refusals() == 2 }
             beforeTool = nil
-            let theirs = await runtime.editor.session?.project, left = await mine.project
-            check("an edit whose turn comes after another project opened says so as well, and changes neither", waited && switched && told && theirs == was && left == was,
-                  "\(waited) \(switched) \(theirs == was) \(left == was) \(said)")
+            // A preview that ends is taken away a moment later.
+            await pause(0.5)
+            let stays = shows(), theirs = await runtime.editor.session?.project, left = await mine.project
+            clearStills()
+            check("an edit whose turn comes after another project opened says so as well, changes neither and leaves the \(name) there", waited && switched && up && told && stays && theirs == was && left == was,
+                  "\(waited) \(switched) up \(up) stays \(stays) \(theirs == was) \(left == was) \(said)")
         }
         // A menu and a file panel stay open as long as the person likes.
         func answered(_ name: String, _ act: () async -> Bool) async {

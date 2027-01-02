@@ -83,6 +83,43 @@ extension PlayerTests {
         try await r.editor.closeProject()
     }
 
+    /// A time clicked in one project, whose turn comes when another is open, moves nothing there.
+    @Test func aSeekForOneProjectLeavesAnother() async throws {
+        let r = try await rig(follow: false), copy = r.session.url.deletingLastPathComponent().appendingPathComponent("copy.bombilla")
+        try FileManager.default.copyItem(at: r.session.url, to: copy)
+        var mine = EditContext(author: .person)
+        mine.session = r.session
+        try await EditContext.$current.withValue(mine) { _ = try await Move.seek(5).run(r) }
+        #expect(r.player.currentTime == f(5))
+        _ = try await r.editor.openProject(at: copy.path)
+        #expect(try await Move.seek(20).run(r) == f(20))
+        await EditContext.$current.withValue(mine) {
+            let error = await #expect(throws: EditorError.self) { try await Move.seek(10).run(r) }
+            #expect(error == .otherProject)
+        }
+        #expect(r.player.currentTime == f(20))
+        try await r.editor.closeProject()
+        _ = try await Move.seek(10).run(r)
+    }
+
+    /// What a drag showed in one project is not in the picture of the next, even a copy with the same looks.
+    @Test func aLivePreviewStaysInItsProject() async throws {
+        let r = try await rig(follow: false)
+        try await r.session.apply([CreateLook(name: "look", id: "look"), AssignLook(look: "look", clips: ["a"])])
+        await r.player.follow()
+        let stored = try #require(r.player.built?.live.current("look"))
+        let copy = r.session.url.deletingLastPathComponent().appendingPathComponent("copy.bombilla")
+        try FileManager.default.copyItem(at: r.session.url, to: copy)
+        var dragged = await r.session.project
+        dragged.looks[0].exposure = 50
+        r.player.previewLive(dragged)
+        #expect(r.player.built?.live.current("look") != stored)
+        _ = try await r.editor.openProject(at: copy.path)
+        await r.player.follow()
+        #expect(r.player.built?.live.current("look") == stored)
+        try await r.editor.closeProject()
+    }
+
     @Test(arguments: [false, true]) func aReadySeekPassesAnOlderRebuild(step: Bool) async throws {
         let r = try await rig(follow: false)
         let release = Gate(), ready = Gate(), resumed = Gate()

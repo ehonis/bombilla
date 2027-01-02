@@ -911,7 +911,8 @@ final class InspectorView: NSView, HoldsControls {
             let current = self.look(in: p, of: target.clips)
             guard current?.id.raw == target.look else { return nil }
             let id = target.look ?? "look_" + IDGenerator.newSeed()
-            pendingSample = (id, colorID)
+            // A copy of the film has the same clips and looks, but never gets this color.
+            if owner?.openSession === session { pendingSample = (id, colorID) }
             let args: [String: JSONValue] = ["look": .string(id), "id": .string(colorID.raw), "color": .string(hex)]
             if current != nil { return ("look.addPickedColor", args) }
             return ("batch.apply", ["commands": .array([

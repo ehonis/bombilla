@@ -699,7 +699,9 @@ extension MediaTools {
             },
             Tool("player.seek", .read, "Move the playhead to a time (snapped to a frame).", [
                 Parameter("time", .seconds, "Timeline time", required: true),
-            ]) { _, args in
+            ]) { editor, args in
+                // A time clicked in one film says nothing about another.
+                if EditContext.current.session != nil { _ = try await editor.requireSession() }
                 await player.move(.seek(try args.time("time")!), following: true)
                 return await state()
             },
