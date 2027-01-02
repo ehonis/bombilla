@@ -1296,8 +1296,23 @@ window, or when the person allowed it.
   the editor it closes the project and leaves Welcome, as `⇧⌘W` does, and the
   app stays open without a window. While an export, an import, a copy or a post
   is running, closing and quitting ask first (`Leaving.swift`), and work that
-  is stopped takes its temporary files with it. `⇧⌘R` reveals the project in Finder, and `⇧⌘Y`
-  opens History.
+  is stopped takes its temporary files with it. `⇧⌘R` shows the project in Finder, and `⇧⌘Y`
+  opens History. Menu titles are in title case, buttons and headings in sentence
+  case. ⌘F goes to the search field of what is in front, and Escape there clears it
+  and gives the list the keys. ⌘S finishes the number or text being typed and says
+  that the film saves by itself. View lists the panels of the place in front, numbered
+  as they stand on screen (⌥⌘1, ⌥⌘2…). The card's items are in the File menu of Plan
+  and Footage only.
+- Recent films are in Open Recent and the Dock menu, where macOS shows them even when
+  the app is closed. Clear Menu empties both and leaves the open film. An app with a
+  `BOMBILLA_HOME` of its own stays out of the Mac's list (`RecentFilms.swift`). A film
+  dropped on Welcome opens.
+- When the window comes back from behind another app the keys go to what had them, else
+  to the list of the place or the timeline (`KeysComeBack.swift`). AppKit would give them
+  to the rail, where the arrows change the place. Only Tab puts them there.
+- What failed is said in plain words (`PlainWords.swift`). Errors are written for agents
+  (rule 4), so a message with an id, a tool or a parameter in it waits behind Details,
+  and the person reads "Couldn’t change the speed", from the command's own action phrase.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and
@@ -1313,13 +1328,14 @@ window, or when the person allowed it.
   screen); times show hours from an hour on. Sound shows as CapCut-style
   bars: across sound clips, along the bottom of picture clips.
 - Every menu item and key runs a tool from the same catalog agents use. Menu
-  items whose live keymap binding uses ⌘, ⌃ or ⌥ carry real AppKit key
-  equivalents (single-key bindings such as Q and M show as right-aligned hints),
-  and Undo, Redo, Cut, Copy, Paste, Delete and Select All route through the
+  items show their live keymap binding in the key column, single keys such as Q and M
+  too. The menu bar (`MenuBar.swift`) only takes keys with ⌘, ⌃, ⌥ or fn, so a single
+  key still goes to what has the keyboard first and is typed in a text field.
+  Undo, Redo, Cut, Copy, Paste, Delete and Select All route through the
   responder chain so ⌘Z undoes typing inside text fields and project edits
-  everywhere else. Timeline edits count only while the editor
-  is in front with no sheet or popover on it and nobody typing. Menus, keys
-  and `runEntry` ask `takesCommands` and the current place's `keyCounts`.
+  everywhere else. Timeline edits count only while the editor is in front with
+  no sheet or popover on it and nobody typing. Menus, keys and `runEntry` ask
+  `takesCommands` and the current place's `keyCounts`.
   In Plan, ⌘N finishes the field being typed and adds one card, even when
   held. ⌥⌘← and ⌥⌘→ move a card outside text fields. Elsewhere ⌘N opens
   New Project. The person's own bindings take precedence. `NSMenuItemValidation`
@@ -1450,7 +1466,7 @@ window, or when the person allowed it.
   the name to rename); markers are flags under the ruler's times that edges snap
   to, one flag for all on a frame of the film as its rate is now; I and O, or ⌥-drag on the ruler, mark a range that Delete removes from
   every track;
-  right-click menus on clips, headers, the ruler and markers. Footage
+  right-click menus on clips, headers, the ruler, markers and the picture. Footage
   dropped on the picture goes to the end of the main track, pictures and sound
   to a free overlay or audio track at the playhead. Return or a double-click in
   the library adds footage exactly at the playhead. Make room splits Main there

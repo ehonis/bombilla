@@ -61,8 +61,8 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
   is a key that does not exist (the error says how to write one). A key with a
   `batch_apply` does what that batch does from you: its commands take titles along only
   where they say `follow: true`, each by itself, whatever the person's switch says. `ui_menus`
-  lists every menu item's title, key equivalent, single-key hint and enabled
-  state. `settings_set` refuses a value that cannot work, and says which can.
+  lists every menu item's title, key, and whether it is on and checked.
+  `settings_set` refuses a value that cannot work, and says which can.
 - **They edit too.** When someone changed the project after you last looked,
   your next edit is refused with `stale_revision` and nothing happens. Any
   reading tool counts as looking, and lists what the others did under
