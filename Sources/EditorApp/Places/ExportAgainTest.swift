@@ -9,7 +9,7 @@ import Posting
 extension MainWindowController {
     func testExportAgain(_ check: (String, Bool, String) -> Void, of film: URL, in folder: URL) async throws {
         #if DEBUG
-        guard let app = NSApp.delegate as? AppDelegate, let posting = app.posting, let window, let home = project, let session = openSession,
+        guard let app = NSApp.delegate as? AppDelegate, let posting = app.posting, window != nil, let home = project, let session = openSession,
               let account = app.accounts.list.first(where: { $0.platform == .youtube })?.id, let track = home.tracks.first(where: { $0.kind == .main }) else { return }
         let form = sharePlace.form, books = posting.poster.book, exports = ExportBook(directory: runtime.editor.settings.directory), fm = FileManager.default
         let desk = ExportDesk(), jobs = runtime.jobs
@@ -59,7 +59,8 @@ extension MainWindowController {
             let n = desk.started.count
             _ = await until(5) { form.canExportAgain }
             form.again(d.record, into: d.id, over: d.old.path)
-            return await until(5) { desk.started.count > n && posting.wait?.runs == true }
+            // Stop needs the job's id, which is there a moment after the start.
+            return await until(5) { desk.started.count > n && posting.wait?.runs == true && self.isExporting }
         }
         func end(_ how: String) async -> Bool {
             if how == "stopped" { form.stop() } else { desk.end = how }
@@ -107,6 +108,8 @@ extension MainWindowController {
         func goHome() async {
             _ = try? await call("project.open", ["path": .string(session.url.path)])
             _ = await until(10) { self.project?.id == home.id && form.canExportAgain }
+            // The window can come back in another place, where the post is out of sight and not read.
+            go(to: .share, tab: "Post")
         }
         await goHome()
         for (route, leave) in [("switching by hand", { await self.runTool("project.open", .object(["path": .string(other)])) }),
@@ -124,7 +127,7 @@ extension MainWindowController {
                 let right = part?.file == (how == "done" ? next(d.old) : d.old.path) && (how == "done") == (part?.fingerprint != d.mark)
                 let says = (posting.draftProblem != nil) == (how == "failed")
                 await goHome()
-                // The page reads its video once it is there again.
+                // The page reads the video once it is back.
                 let back = await until(5) { self.project?.id == home.id && posting.wait == nil && posting.ready && stored(d.id) == part }
                 check("B4 \(route) while a film is made again, then \(how): the draft waits, and has the right film", ran && left && holds && ended && right && says && back, "ran \(ran) left \(left) holds \(holds) ended \(ended) right \(right) says \(says) back \(back) \(posting.hurdle ?? "")")
             }
