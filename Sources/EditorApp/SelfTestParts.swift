@@ -9,7 +9,7 @@ extension MainWindowController {
     func selfTestPartTools() -> [Tool] {
         let w = AppBox(value: self)
         return [Tool("ui.selfTestPart", .manage, "Debug-only: run one part of ui.selfTest on the open project. It edits that project.", [
-            Parameter("part", .string, "keysComeBack, settings, refusedKey, messages, menus, compareFrame, filmDrop, escape, palette or shuttle; menuPicture:<menu, picture, clip or shapes>, picture:<state> and settingsPicture:<state> show one", required: true),
+            Parameter("part", .string, "keysComeBack, settings, refusedKey, messages, menus, keyRules, held, typed, people, compareFrame, filmDrop, escape, palette or shuttle; menuPicture:<menu, picture, clip or shapes>, picture:<state> and settingsPicture:<state> show one", required: true),
         ]) { _, args in
             let part = try args.requiredString("part")
             return try await EditContext.$current.withValue(EditContext(author: .person)) { try await w.value.selfTest(part: part) }
@@ -30,6 +30,10 @@ extension MainWindowController {
         case "refusedKey": try await testRefusedKey(check)
         case "messages": try await testMessages(app, check)
         case "menus": try await testMenus(app, check)
+        case "keyRules": try await testKeyRules(app, check)
+        case "held": try await testHeldAndToggled(app, check)
+        case "typed": try await testTypedValues(app, check)
+        case "people": try await testWordsForPeople(app, check)
         case "compareFrame":
             _ = try await call("version.add", [:])
             _ = await until { self.project?.versions.count ?? 0 >= 2 }
@@ -82,6 +86,25 @@ extension MainWindowController {
             if state == "details" { toast.button?.1() }
         case "say": timeline.select([]); app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "clip.detachAudio" }.map(app.runEntry)
         case "saved": await Hands.press("cmd+s")
+        case "savedRefused":
+            go(to: .edit, tab: "Effects")
+            if let clip = project?.tracks.first(where: { $0.kind == .main })?.clips.first { timeline.select([clip.id]) }
+            _ = await until { self.lastPanelTarget.count == 1 }
+            await typed("abc", effectsPanel.allSubviews.compactMap { $0 as? ScrubNumberField }.first { $0.accessibilityLabel() == "Scale value" })
+        case "savedComment":
+            go(to: .edit, tab: "Comments")
+            await pause(0.5)
+            await typed("The light is better in the second take", window?.contentView?.allSubviews.compactMap { $0 as? ParamField }.first { $0.adds == "comment" && !$0.isHiddenOrHasHiddenAncestor })
+        case "space": sayFailure("footage.copy", EditorError(.io, "/Volumes/Trip has 12 GB free and the footage is 49 GB"))
+        case "notes", "notesSearch", "notesBack":
+            show("")
+            go(to: .plan, tab: "Agent notes")
+            guard state != "notesSearch" else { await Hands.press("cmd+f"); await Hands.press("a"); await Hands.press("return"); return }
+            guard state == "notes" else { await Hands.press("escape"); return }
+            _ = try? await call("notes.write", ["name": .string("decisions"), "content": .string("# Decisions\n\n- The title comes after the first wave.\n- Music starts at the harbor.")])
+            _ = try? await call("notes.write", ["name": .string("progress"), "content": .string("# Progress\n\nThe first half is cut. The interview still needs its pauses out.")])
+            await planPlace.notes.reloadNow()
+            if let table = planPlace.notes.list as? NSTableView { table.selectRowIndexes([1], byExtendingSelection: false); window?.makeFirstResponder(table) }
         case "newFilm": app.newProject(nil)
         case "drop":
             guard let url = window?.representedURL else { return }
@@ -95,21 +118,47 @@ extension MainWindowController {
         }
     }
 
+    /// ⌘S in the middle of it.
+    private func typed(_ text: String, _ field: NSTextField?) async {
+        guard let field else { return }
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+        (field.currentEditor() as? NSTextView)?.insertText(text, replacementRange: field.currentEditor()?.selectedRange ?? NSRange())
+        await Hands.press("cmd+s")
+        await pause(0.3)
+    }
+
     /// Puts the settings window in a state worth a picture.
     private func showSettings(_ app: AppDelegate, as state: String) async {
         app.showSettings(keys: state != "general" && state != "refused" && state != "advanced")
         guard let s = app.settingsWindow, let w = s.window else { return }
         _ = await front(w)
         func press(_ title: String) { w.contentView?.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == title && !$0.isHiddenOrHasHiddenAncestor }?.performClick(nil) }
+        func advanced() {
+            if let b = w.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Advanced" && !$0.isHiddenOrHasHiddenAncestor }), b.state != .on { b.performClick(nil) }
+        }
         switch state {
         case "refused": s.list.rows.first { $0.path == "cutRules.voiceLoudnessLUFS" }?.set(.number(12))
         case "advanced": press("Advanced")
         case "press":
             s.showKeys(select: "q")
             press("Change key…")
+        case "custom", "addCustom":
+            if let old = w.attachedSheet { w.endSheet(old, returnCode: .cancel) }
+            _ = await until { w.attachedSheet == nil }
+            // The lent keys go back when this is over, and the picture comes after.
+            runtime.keymap.lend(nil)
+            _ = try? await call("keymap.set", ["key": .string("ctrl+j"), "tool": .string("marker.add"), "args": .object(["time": .number(3)])])
+            s.reloadKeys()
+            s.showKeys(select: "ctrl+j")
+            guard state == "addCustom" else { return }
+            advanced()
+            press("Add…")
+            guard await until(2, { s.adding?.panel.isKeyWindow == true }), let sheet = s.adding else { return }
+            (sheet.search.currentEditor() as? NSTextView)?.insertText("marker", replacementRange: NSRange(location: NSNotFound, length: 0))
         case "add", "addAdvanced":
             if let old = w.attachedSheet { w.endSheet(old, returnCode: .cancel) }
-            if state == "addAdvanced" { press("Advanced") }
+            if state == "addAdvanced" { advanced() }
             press("Add…")
             guard await until(2, { s.adding?.panel.isKeyWindow == true }), let sheet = s.adding else { return }
             (sheet.search.currentEditor() as? NSTextView)?.insertText("speed", replacementRange: NSRange(location: NSNotFound, length: 0))

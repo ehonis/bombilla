@@ -12,6 +12,9 @@ import MediaEngine
 enum InspectorEdits {
     private static var last: Task<Bool, Never>?
 
+    /// Once every value set until now is in the film, or refused.
+    static func settled() async { _ = await last?.value }
+
     /// Runs `tool`. `refused` runs when it fails, to show the stored value again.
     @discardableResult
     static func commit(_ tool: String, _ args: [String: JSONValue], in owner: MainWindowController?,

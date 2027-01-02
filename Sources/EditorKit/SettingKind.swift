@@ -7,7 +7,7 @@ import Foundation
 public enum SettingKind: Equatable, Sendable {
     case flag
     /// `step` is what one press of an arrow key adds.
-    case number(ClosedRange<Double>, step: Double, whole: Bool)
+    case number(NumberRule, step: Double)
     case choice([String])
     case text
     /// A list, or values under names: written as JSON.
@@ -21,13 +21,31 @@ public enum SettingKind: Equatable, Sendable {
         case .json: return nil
         case .choice(let all):
             return v.stringValue.map(all.contains) == true ? nil : "Must be one of \(all.joined(separator: ", "))"
-        case .number(let range, _, let whole):
+        case .number(let rule, _):
             guard case .number(let n) = v else { return "Must be a number" }
-            if whole, n != n.rounded() { return "Must be a whole number" }
-            if range.contains(n) { return nil }
-            let low = Self.plain(range.lowerBound), high = Self.plain(range.upperBound)
-            return range.upperBound == .infinity ? "Must be \(low) or more" : "Must be from \(low) to \(high)"
+            return rule.refusal(n)
         }
+    }
+}
+
+/// Which numbers something takes. A command, a preset and the settings ask the same rule.
+public struct NumberRule: Equatable, Sendable {
+    public var range: ClosedRange<Double>
+    /// The low end itself does not count: above 0.
+    public var above = false
+    public var whole = false
+    public var even = false
+
+    public func refusal(_ n: Double) -> String? {
+        if even {
+            return n == n.rounded() && n.truncatingRemainder(dividingBy: 2) == 0 && range.contains(n) ? nil
+                : "Must be an even number from \(Self.plain(range.lowerBound)) to \(Self.plain(range.upperBound))"
+        }
+        if whole, n != n.rounded() { return "Must be a whole number" }
+        if range.contains(n), !above || n > range.lowerBound { return nil }
+        let low = Self.plain(range.lowerBound), high = Self.plain(range.upperBound)
+        if above { return "Must be above \(low)" + (range.upperBound == .infinity ? "" : " and at most \(high)") }
+        return range.upperBound == .infinity ? "Must be \(low) or more" : "Must be from \(low) to \(high)"
     }
 
     private static func plain(_ n: Double) -> String { n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n) }
@@ -40,10 +58,19 @@ protocol SettingRules {
 }
 
 enum SettingRule {
-    case within(ClosedRange<Double>)
+    case number(NumberRule)
     case oneOf([String])
 
-    static func atLeast(_ n: Double) -> SettingRule { .within(n...Double.infinity) }
+    static func within(_ r: ClosedRange<Double>) -> SettingRule { .number(NumberRule(range: r)) }
+    static func atLeast(_ n: Double) -> SettingRule { within(n...Double.infinity) }
+    static func above(_ n: Double, atMost high: Double) -> SettingRule { .number(NumberRule(range: n...high, above: true)) }
+    static func even(_ r: ClosedRange<Double>) -> SettingRule { .number(NumberRule(range: r, whole: true, even: true)) }
+
+    /// What is wrong with a number, as the end of a sentence that starts with its name.
+    func problem(_ name: String, _ n: Double) -> String? {
+        guard case .number(let rule) = self, let why = rule.refusal(n) else { return nil }
+        return "\(name) \(why.prefix(1).lowercased() + why.dropFirst())"
+    }
 }
 
 extension UserSettings {
@@ -86,9 +113,10 @@ extension UserSettings {
     }
 
     private static func number(_ n: Double, _ rule: SettingRule?, whole: Bool) -> SettingKind {
-        var range = -Double.infinity...Double.infinity
-        if case .within(let r) = rule { range = r }
-        return .number(range, step: whole || abs(n) >= 10 ? 1 : abs(n) >= 1 && range.upperBound != 1 ? 0.1 : 0.01, whole: whole)
+        var r = NumberRule(range: -Double.infinity...Double.infinity)
+        if case .number(let own) = rule { r = own }
+        if whole { r.whole = true }
+        return .number(r, step: r.even ? 2 : whole || abs(n) >= 10 ? 1 : abs(n) >= 1 && r.range.upperBound != 1 ? 0.1 : 0.01)
     }
 
     private static func choices<T: CaseIterable & RawRepresentable>(_ v: T) -> [String] {
@@ -125,12 +153,13 @@ extension ExportOptions: SettingRules {
 
 extension ExportPreset: SettingRules {
     static let rules: [String: SettingRule] = [
-        "width": .within(16...8192), "height": .within(16...8192), "videoBitrateMbps": .within(0.1...1000), "audioBitrateKbps": .within(64...512),
+        "width": .even(16...8192), "height": .even(16...8192), "videoBitrateMbps": .above(0, atMost: 1000), "audioBitrateKbps": .within(64...512),
     ]
 }
 
 extension ProjectSettings: SettingRules {
-    static let rules: [String: SettingRule] = ["width": .within(16...8192), "height": .within(16...8192)]
+    private static let size = SettingRule.even(Double(sizes.lowerBound)...Double(sizes.upperBound))
+    static let rules: [String: SettingRule] = ["width": size, "height": size]
 }
 
 extension UserSettings.HyperFramesSettings: SettingRules {
@@ -171,5 +200,5 @@ extension UserSettings.VoiceSettings: SettingRules {
 }
 
 extension UserSettings.FootageSettings: SettingRules {
-    static let rules: [String: SettingRule] = ["previewSize": .within(64...8192), "previewMbps": .within(0.1...1000), "parallel": .within(1...32)]
+    static let rules: [String: SettingRule] = ["previewSize": .within(64...8192), "previewMbps": .above(0, atMost: 1000), "parallel": .within(1...32)]
 }

@@ -11,6 +11,8 @@ import MediaEngine
 final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     weak var owner: MainWindowController?
     private let table = NSTableView()
+    /// What has the keyboard after a search.
+    var list: NSView { table }
     let text = NSTextView()
     let search = NSSearchField()
     private let info = NSTextField(labelWithString: "")
@@ -22,6 +24,12 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
     private var tableHeight: NSLayoutConstraint!
     private(set) var notes: [JSONValue] = []
     private var shown: JSONValue?
+    /// The note that was picked; a search that shows what it found keeps it.
+    private var picked: String?
+    /// Counts what was asked for, so an answer that comes late shows nothing.
+    private var asked = 0
+    /// The rows are being filled in, so a row that gets chosen was not picked by anyone.
+    private var reading = false
 
     init() {
         super.init()
@@ -110,6 +118,8 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
     func reloadNow() async {
         guard let owner else { return }
         notes = owner.project == nil ? [] : await owner.callTool("notes.list", .object([:]))?["notes"]?.arrayValue ?? []
+        reading = true
+        defer { reading = false }
         table.reloadData()
         filled.isHidden = notes.isEmpty
         empty.isHidden = !notes.isEmpty
@@ -117,7 +127,7 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
         // All of a short list, and the start of a long one.
         tableHeight.constant = min(210, CGFloat(notes.count) * 42)
         if notes.isEmpty { show(nil); text.string = "" }
-        else if let name = shown?["name"]?.stringValue, let i = notes.firstIndex(where: { $0["name"]?.stringValue == name }) {
+        else if let name = picked, let i = notes.firstIndex(where: { $0["name"]?.stringValue == name }) {
             table.selectRowIndexes([i], byExtendingSelection: false)
         } else {
             table.selectRowIndexes([0], byExtendingSelection: false)
@@ -145,12 +155,18 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
     func tableViewSelectionDidChange(_ notification: Notification) {
         let i = table.selectedRow
         guard i >= 0, i < notes.count, let name = notes[i]["name"]?.stringValue else { return }
+        picked = name
+        // The list was read again while a search shows what it found.
+        if reading, !search.stringValue.isEmpty { return }
         Task { await open(name) }
     }
 
     /// Shows a note as formatted Markdown with its clips, range and revision.
     func open(_ name: String) async {
-        guard let r = await owner?.callTool("notes.read", .object(["name": .string(name)])) else { return }
+        picked = name
+        asked += 1
+        let this = asked
+        guard let r = await owner?.callTool("notes.read", .object(["name": .string(name)])), this == asked else { return }
         show(r)
         text.textStorage?.setAttributedString(Self.render(r["content"]?.stringValue ?? ""))
         text.scrollToBeginningOfDocument(nil)
@@ -222,9 +238,11 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
 
     @objc private func find() {
         let q = search.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, let owner else { reload(); return }
+        guard !q.isEmpty, let owner else { return endSearch() }
+        asked += 1
+        let this = asked
         Task {
-            guard let r = await owner.callTool("notes.find", .object(["query": .string(q)])) else { return }
+            guard let r = await owner.callTool("notes.find", .object(["query": .string(q)])), this == asked else { return }
             let hits = r["matches"]?.arrayValue ?? []
             show(nil)
             var lines: [String] = []
@@ -236,6 +254,17 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
             }
             let md = hits.isEmpty ? "Nothing found for **\(q)**." : "## \(hits.count) found for \(q)\n" + lines.joined(separator: "\n")
             text.textStorage?.setAttributedString(Self.render(md))
+        }
+    }
+
+    /// Back to the note that was picked. Its row is still chosen, so choosing it
+    /// again says nothing: the note is opened here.
+    func endSearch() {
+        asked += 1
+        let this = asked
+        Task {
+            await reloadNow()
+            if this == asked, let picked { await open(picked) }
         }
     }
 

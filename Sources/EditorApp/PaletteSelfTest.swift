@@ -185,7 +185,7 @@ extension MainWindowController {
         check("starting from footage puts it on Main", project?.tracks.first?.clips.count == 1 && welcome.isHidden && here == .edit, "clips \(project?.tracks.first?.clips.count ?? -1), visible \(!welcome.isHidden), place \(here), \(toast.text)")
         let id = project?.id
         await startFilm(at: url, preset: "reel", in: .edit, files: [], card: nil)
-        check("Replace refuses an open film", project?.id == id && toast.text.contains("is open. Close it first."), toast.text)
+        check("Replace refuses an open film", project?.id == id && toast.text.contains("is open. Close it first"), toast.text)
         try await testShareTab(url, check)
         try await runtime.editor.closeProject()
         _ = await until { self.project == nil }
@@ -219,7 +219,7 @@ extension MainWindowController {
         check("a compacted film shows a picture", cover.picture != nil, "")
         let other = try await EditorSession.open(at: url)
         await startFilm(at: url, preset: "reel", in: nil, files: [], card: nil)
-        check("Replace respects another editor's lock", project == nil && toast.text.contains("is open. Close it first."), toast.text)
+        check("Replace respects another editor's lock", project == nil && toast.text.contains("is open. Close it first"), toast.text)
         try await other.close()
         let journal = url.appendingPathComponent("journal.jsonl")
         try Data("{".utf8).write(to: journal)

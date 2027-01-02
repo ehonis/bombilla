@@ -92,15 +92,25 @@ extension MainWindowController {
         await Hands.press("escape")
         check("Escape ends the search, lists everything and gives the list the keyboard",
               none && mediaPanel.browser.search.stringValue.isEmpty && !mediaPanel.browser.grid.items.isEmpty && window?.firstResponder === mediaPanel.browser.grid, "found nothing \(none), \(who())")
-        window?.makeFirstResponder(timeline)
-        if let c = CGEvent(keyboardEventSource: nil, virtualKey: 3, keyDown: true) {
-            c.flags = [.maskCommand, .maskShift]
-            NSEvent(cgEvent: c).map(NSApp.sendEvent)
+        // As a keyboard sends it, and with the letter left small, as some programs do.
+        func event(small: Bool) -> NSEvent? {
+            if small {
+                return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
+                                        context: nil, characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3)
+            }
+            let c = CGEvent(keyboardEventSource: nil, virtualKey: 3, keyDown: true)
+            c?.flags = [.maskCommand, .maskShift]
+            return c.flatMap(NSEvent.init(cgEvent:))
         }
-        let full = await until(3) { self.fullPicture?.isVisible == true }
-        await Hands.press("escape")
-        let closed = await until(3) { self.fullPicture == nil }
-        check("⇧⌘F is still the full-screen picture", full && closed, "opened \(full), closed \(closed), \(who())")
+        for small in [false, true] {
+            _ = await front(window)
+            window?.makeFirstResponder(timeline)
+            event(small: small).map(NSApp.sendEvent)
+            let full = await until(3) { self.fullPicture?.isVisible == true }
+            await Hands.press("escape")
+            let closed = await until(3) { self.fullPicture == nil }
+            check("⇧⌘F is still the full-screen picture" + (small ? ", also with a small f" : ""), full && closed, "opened \(full), closed \(closed), \(who())")
+        }
         go(to: .footage)
         await Hands.press("cmd+f")
         check("⌘F in Footage goes to its search", focused() === footagePlace.card.browser.search, who())
@@ -133,7 +143,7 @@ extension MainWindowController {
                 for key in ["8", "0"] { await Hands.press(key) }
                 show("-")
                 await Hands.press("cmd+s")
-                let set = await until { self.project?.tracks.first?.clips.first?.transform.scale == 0.8 }
+                let set = await until { self.project?.tracks.first?.clips.first?.transform.scale == 0.8 && self.message?.0 != "-" }
                 check("⌘S sets the number being typed and says it is saved", set && message?.0 == "Saved automatically" && window?.firstResponder === timeline, "set \(set), \(message?.0 ?? ""), \(who())")
                 await Hands.press("cmd+z")
                 _ = await until { self.project?.tracks.first?.clips.first?.transform.scale == clip.transform.scale }

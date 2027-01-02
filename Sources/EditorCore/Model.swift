@@ -57,6 +57,9 @@ public enum DynamicRange: String, Codable, Sendable, CaseIterable {
 }
 
 public struct ProjectSettings: Codable, Equatable, Sendable {
+    /// What its width and height may be, each an even number.
+    public static let sizes = 2...16384
+
     public var width: Int
     public var height: Int
     public var frameRate: FrameRate

@@ -58,11 +58,13 @@ Without the app, the same editor runs with no window: `bombilla stdio`.
 - **Menus and shortcuts.** Changing bindings with `keymap_set` or
   `keymap_reset` updates the app's menus and tooltips at once. A key a menu
   item had goes to your binding; ⌘Q, ⌘H, ⌘, and ⌘Z, X, C, V, A are refused, and so
-  is a key that does not exist (the error says how to write one). A key with a
+  is a key that does not exist (the error says how to write one). A key can run any
+  tool but `keymap_set`, `keymap_reset` and those that post. A key with a
   `batch_apply` does what that batch does from you: its commands take titles along only
   where they say `follow: true`, each by itself, whatever the person's switch says. `ui_menus`
   lists every menu item's title, key, and whether it is on and checked.
-  `settings_set` refuses a value that cannot work, and says which can.
+  `settings_set` refuses a value that cannot work, also inside an object, and says
+  which can. Values you leave as they are never stand in the way.
 - **They edit too.** When someone changed the project after you last looked,
   your next edit is refused with `stale_revision` and nothing happens. Any
   reading tool counts as looking, and lists what the others did under

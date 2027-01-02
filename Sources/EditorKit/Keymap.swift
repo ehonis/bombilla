@@ -173,6 +173,15 @@ extension Keymap {
         return named.contains(last) || (last.count == 1 && last.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil)
     }
 
+    /// The one rule for what a key may run: the tool's own name, also when it was written
+    /// the way MCP does (`clip_setSpeed`), or nil when no key runs it. `names` are the
+    /// editor's tools. ui.* tools belong to the app window (bombilla has none to act on).
+    /// Posting, and the tools that change the keys themselves, are not among them.
+    public static func tool(_ written: String, among names: Set<String>) -> String? {
+        let name = written.contains(".") ? written : written.replacingOccurrences(of: "_", with: ".", options: [], range: written.range(of: "_"))
+        return names.contains(name) || name.hasPrefix("ui.") ? name : nil
+    }
+
     private static func usual(_ key: String) -> Binding? { capcut.bindings.first { $0.key == key } }
 
     /// Why `key` cannot run `tool` (nil: be free again), or nil when it can.
@@ -374,9 +383,7 @@ public final class KeymapStore: @unchecked Sendable {
                     if let no = k.refusal(written, tool: try args.string("tool"), args: args.values["args"]) { throw EditorError.invalid(no, parameter: "key") }
                     k.bindings.removeAll { Keymap.normalize($0.key) == key }
                     if let tool = try args.string("tool") {
-                        let name = tool.contains(".") ? tool : tool.replacingOccurrences(of: "_", with: ".", options: [], range: tool.range(of: "_"))
-                        // ui.* tools belong to the app window (bombilla has no window to act on).
-                        guard valid.contains(name) || name.hasPrefix("ui.") else { throw EditorError.invalid("no tool \(tool)", parameter: "tool") }
+                        guard let name = Keymap.tool(tool, among: valid) else { throw EditorError.invalid("no tool \(tool) that a key can run", parameter: "tool") }
                         k.bindings.append(.init(key, name, args.values["args"]))
                     }
                     k.name = "custom"

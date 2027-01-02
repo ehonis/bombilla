@@ -16,22 +16,23 @@ final class AddKeySheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
     let search = NSSearchField(), table = NSTableView(), recorder = KeyRecorder()
     let tool = SoftField(frame: .zero), arguments = SoftField(frame: .zero)
-    private let note = NSTextField(wrappingLabelWithString: "")
+    let note = NSTextField(wrappingLabelWithString: "")
     private(set) lazy var add = SoftButton(title: "Add", target: self, action: #selector(finish))
     private lazy var cancel = SoftButton(title: "Cancel", target: self, action: #selector(leave))
-    private let all: [Action]
+    let all: [Action]
     private(set) var shown: [Action] = []
 
     init(app: AppDelegate, advanced: Bool) {
         (self.app, self.advanced) = (app, advanced)
-        all = Self.actions(app)
+        all = Self.actions(app, advanced: advanced)
         super.init()
         build()
         find()
     }
 
-    /// What the menus can do and what has a key already, each once.
-    static func actions(_ app: AppDelegate) -> [Action] {
+    /// What the menus can do and what has a key already, each once. An action
+    /// without words of its own is a tool, and shows as one with Advanced on.
+    static func actions(_ app: AppDelegate, advanced: Bool) -> [Action] {
         let bindings = app.runtime.keymap.current.working
         var out: [Action] = []
         func put(_ title: String, _ tool: String, _ args: JSONValue?) {
@@ -44,7 +45,9 @@ final class AddKeySheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             let inside = item.menu.flatMap { m in m.supermenu === NSApp.mainMenu ? nil : m.title }
             put(inside.map { "\($0) \(e.title)" } ?? e.title, e.tool, e.args)
         }
-        for b in bindings + Keymap.capcut.bindings { put(ShortcutsWindow.describe(b, entries: app.entries), b.tool, b.args) }
+        for b in bindings + Keymap.capcut.bindings where app.window.keyTool(b.tool) != nil {
+            if let title = ShortcutsWindow.words(b, entries: app.entries) ?? (advanced ? ShortcutsWindow.written(b) : nil) { put(title, b.tool, b.args) }
+        }
         return out.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
@@ -137,10 +140,19 @@ final class AddKeySheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private var action: Result<(tool: String, args: JSONValue?), EditorError>? {
         guard advanced, !tool.stringValue.isEmpty else { return picked.map { .success(($0.tool, $0.args)) } }
         let name = tool.stringValue.trimmingCharacters(in: .whitespaces), text = arguments.stringValue.trimmingCharacters(in: .whitespaces)
-        guard app.window.knows(tool: name) else { return .failure(.invalid("There is no tool \(name)")) }
-        if text.isEmpty { return .success((name, nil)) }
-        guard let v = try? JSONValue.parse(Data(text.utf8)), case .object = v else { return .failure(.invalid("The arguments are not a JSON object")) }
-        return .success((name, v))
+        guard let known = app.window.keyTool(name) else {
+            let all = Set((app.window.runtime.tools + app.window.uiTools).map(\.name))
+            guard let real = Keymap.tool(name, among: all), all.contains(real) else { return .failure(.invalid("There is no tool \(name)")) }
+            return .failure(.invalid("No key can run \(real)"))
+        }
+        if text.isEmpty { return .success((known.name, nil)) }
+        guard let v = try? JSONValue.parse(Data(text.utf8)), case .object(let given) = v else { return .failure(.invalid("The arguments are not a JSON object")) }
+        for p in known.parameters where given[p.name] != nil {
+            // No placeholder stands for a count.
+            guard case .integer = p.kind else { continue }
+            do { _ = try Args(given).int(p.name) } catch { return .failure(.invalid(PlainWords.message(error))) }
+        }
+        return .success((known.name, v))
     }
 
     private var chosen: Keymap.Binding? {
@@ -160,7 +172,7 @@ final class AddKeySheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                 } else if let h = holders.first {
                     said = "\(ShortcutsWindow.keyName(b.key)) is \(ShortcutsWindow.describe(h, entries: app.entries)) now"
                 }
-            } catch { (said, wrong) = (PlainWords.sentence(error), true) }
+            } catch { (said, wrong) = (app.window.plain("keymap.set", error).text, true) }
         } else if let key = recorder.key, let item = Keymap.reserved[key] {
             (said, wrong) = ("That key stays with \(item). Choose another key", true)
         }
@@ -223,5 +235,9 @@ final class AddKeySheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 }
 
 extension MainWindowController {
-    func knows(tool name: String) -> Bool { runtime.tool(name) != nil || uiTools.contains { $0.name == name } }
+    /// The tool a key may run under this name, as `keymap.set` takes it and here.
+    func keyTool(_ written: String) -> Tool? {
+        guard let name = Keymap.tool(written, among: runtime.keyTools) else { return nil }
+        return runtime.tool(name) ?? uiTools.first { $0.name == name }
+    }
 }

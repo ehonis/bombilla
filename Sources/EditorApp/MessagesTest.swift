@@ -37,12 +37,12 @@ extension MainWindowController {
         check("  and Details shows it", told, "")
 
         // The same words the tools give agents, sorted as a person would.
-        let plain = ["There is no clip at the playhead", "No space left on the disk.", "Can’t read holiday_beach.mov"], odd = ["no clip with id clip_1a2b3c", "no project is open; call project.open or project.create first", "videoBitrateMbps must be above 0"]
-        let wrong = plain.filter { PlainWords.failure("clip.add", $0).hidden } + odd.filter { !PlainWords.failure("clip.add", $0).hidden }
+        let said = ["There is no clip at the playhead", "No space left on the disk.", "Can’t read holiday_beach.mov"], odd = ["no clip with id clip_1a2b3c", "no project is open; call project.open or project.create first", "videoBitrateMbps must be above 0"]
+        let wrong = said.filter { self.plain("clip.add", $0).hidden } + odd.filter { !self.plain("clip.add", $0).hidden }
         check("a message with an id, a tool or a parameter is not shown as it is", wrong.isEmpty, wrong.joined(separator: " | "))
 
         let failed = await followInStatus("Copying", "footage.copy", ["folder": .string(NSTemporaryDirectory()), "ids": .array([.string("media_nothere")])])
-        check("a copy that fails says so, with the reason behind Details", failed == nil && message?.0 == "Couldn’t copy the footage" && toast.button?.0 == "Details", message?.0 ?? "")
+        check("a copy that fails says so, with the reason behind Details", failed == nil && message?.0.hasPrefix("Couldn’t copy the footage") == true && message?.0.contains("media_nothere") == false && toast.button?.0 == "Details", message?.0 ?? "")
         show("")
     }
 }

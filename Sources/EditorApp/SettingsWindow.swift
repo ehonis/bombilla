@@ -27,13 +27,18 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private lazy var reset = SoftButton(title: "Restore defaults", target: self, action: #selector(resetKeys))
     private lazy var details = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(filterKeys))
     /// What the list shows. An action that lost its key stands there with an empty one.
-    private var visible: [Keymap.Binding] = []
+    private(set) var visible: [Keymap.Binding] = []
     private(set) var bindings: [Keymap.Binding] = []
     /// Stands in the key's place while a new one is waited for.
     let recorder = KeyRecorder()
     private(set) var changing: Keymap.Binding?
     private(set) var adding: AddKeySheet?
     private var focus: NSKeyValueObservation?
+    private var follow: Task<Void, Never>?
+    /// Why a value was refused, by the setting's path: rows come and go with a search.
+    private var refusals: [String: (why: String, over: JSONValue)] = [:]
+    /// The list changed while someone typed in it; it is drawn again when they are done.
+    private var late = false
 
     init(mainWindow: MainWindowController) {
         self.mainWindow = mainWindow
@@ -102,12 +107,22 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         // Tab reaches controls that are scrolled out of sight.
         focus = w.observe(\.firstResponder) { [weak self] w, _ in
             MainActor.assumeIsolated {
-                guard let self, let view = (w.firstResponder as? NSTextView)?.delegate as? NSView ?? w.firstResponder as? NSView,
+                guard let self else { return }
+                if self.late { DispatchQueue.main.async { if self.late { self.draw(now: false) } } }
+                guard let view = (w.firstResponder as? NSTextView)?.delegate as? NSView ?? w.firstResponder as? NSView,
                       let row = sequence(first: view, next: \.superview).first(where: { $0 is SettingRow }), row.isDescendant(of: self.list) else { return }
                 row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -8))
             }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(cameForward), name: NSWindow.didBecomeKeyNotification, object: w)
+        // An agent sets them too, also while this window is open.
+        let changes = mainWindow.runtime.editor.settings.changes()
+        follow = Task { [weak self] in
+            for await _ in changes {
+                guard let self else { return }
+                if self.window?.isVisible == true { self.reloadSettings() }
+            }
+        }
         WindowState.attach(w, name: "Settings", directory: mainWindow.runtime.editor.settings.directory)
     }
 
@@ -187,7 +202,9 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         reloadSettings()
     }
 
-    /// An agent may have set something while another window was in front.
+    deinit { follow?.cancel() }
+
+    /// An agent may have set something while the window was closed.
     @objc private func cameForward() { reloadSettings() }
 
     private func reloadSettings() {
@@ -202,7 +219,11 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
         walk(tree, "")
         leaves = out
-        applyFilter()
+        draw(now: false)
+    }
+
+    private var typesInList: Bool {
+        ((window?.firstResponder as? NSTextView)?.delegate as? NSView)?.isDescendant(of: list) == true
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -227,7 +248,11 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     private var drawn: [String] = []
 
-    @objc func applyFilter() {
+    @objc func applyFilter() { draw(now: true) }
+
+    /// Shows the settings as they are. Other rows than now, for a setting that came or
+    /// went, would take the field away from someone who types in one: unless `now` they wait.
+    private func draw(now: Bool) {
         guard let settings = mainWindow?.runtime.editor.settings else { return }
         let q = filter.stringValue.lowercased(), advanced = paths.state == .on
         let kinds = settings.current.kinds()
@@ -237,9 +262,10 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
         noSettings.isHidden = !found.isEmpty
         // The rows that stand already keep their place, their keyboard and their refusal.
-        let now = found.map(\.path) + [advanced ? "advanced" : ""]
-        if now != drawn {
-            drawn = now
+        let wanted = found.map(\.path) + [advanced ? "advanced" : ""]
+        late = wanted != drawn && !now && typesInList
+        if wanted != drawn, !late {
+            drawn = wanted
             var groups: [(title: String, rows: [SettingRow])] = []
             let ordered = found.enumerated().sorted { a, b in
                 let (x, y) = (a.element.name.place, b.element.name.place)
@@ -248,6 +274,9 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             for item in ordered.map(\.element) {
                 let row = SettingRow(path: item.path, name: item.name, kind: item.kind, advanced: advanced,
                                      save: { [weak self] in self?.save(item.path, $0) }, edit: { [weak self] in self?.editJSON($0) })
+                // Said about the value that stood there; another one came in its place meanwhile.
+                if let said = refusals[item.path], said.over == item.value { row.refuse(said.why, again: true) }
+                row.onRefusal = { [weak self, weak row] why in self?.refusals[item.path] = why.flatMap { w in row.map { (w, $0.value) } } }
                 if groups.last?.title != item.name.group { groups.append((item.name.group, [])) }
                 groups[groups.count - 1].rows.append(row)
             }
@@ -264,7 +293,9 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             reloadSettings()
             return nil
         } catch {
-            return PlainWords.sentence(error)
+            // The row says which setting it is.
+            let said = PlainWords.message(error), prefix = key + ": "
+            return mainWindow?.plain("settings.set", said.hasPrefix(prefix) ? String(said.dropFirst(prefix.count)) : said).text ?? PlainWords.sentence(said)
         }
     }
 
@@ -290,7 +321,8 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     // MARK: the list of keys
 
     private func actionName(_ b: Keymap.Binding) -> String {
-        ShortcutsWindow.describe(b, entries: (NSApp.delegate as? AppDelegate)?.entries ?? [])
+        let entries = (NSApp.delegate as? AppDelegate)?.entries ?? []
+        return ShortcutsWindow.words(b, entries: entries) ?? (details.state == .on ? ShortcutsWindow.written(b) : ShortcutsWindow.describe(b, entries: entries))
     }
 
     /// Refresh only the list. The search field, the recorder or a sheet may have the keyboard.
@@ -321,7 +353,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let q = keyFilter.stringValue.lowercased()
         keysTable.deselectAll(nil)
         visible = rows.filter { b in
-            q.isEmpty || "\(b.key) \(ShortcutsWindow.keyName(b.key)) \(actionName(b)) \(b.tool) \(ShortcutsWindow.group(b.tool))".lowercased().contains(q)
+            q.isEmpty || "\(b.key) \(ShortcutsWindow.keyName(b.key)) \(actionName(b)) \(details.state == .on ? b.tool : "") \(ShortcutsWindow.group(b.tool))".lowercased().contains(q)
         }
         empty.stringValue = bindings.isEmpty ? "No keys yet. Add one or restore defaults." : "No matching keys."
         empty.isHidden = !visible.isEmpty
@@ -363,7 +395,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             let words = switch col?.identifier.rawValue {
             case "key": "No key"
             case "group": ShortcutsWindow.group(b.tool)
-            default: details.state == .on ? b.tool + (b.args.map { "  " + Self.text($0) } ?? "") : actionName(b)
+            default: details.state == .on ? ShortcutsWindow.written(b) : actionName(b)
             }
             let f = NSTextField(labelWithString: words)
             f.lineBreakMode = .byTruncatingTail
@@ -429,7 +461,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         adding = sheet
         Task {
             let chosen = await sheet.ask(on: window)
-            adding = nil
+            if adding === sheet { adding = nil }
             if let chosen { await give(.init("", chosen.tool, chosen.args), chosen.key) }
         }
     }
@@ -470,7 +502,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private func showKeyError(_ error: Error) async {
         let alert = NSAlert()
         alert.messageText = "Shortcuts unchanged"
-        alert.informativeText = PlainWords.sentence(error)
+        alert.informativeText = mainWindow?.plain("keymap.set", error).text ?? PlainWords.sentence(error)
         alert.addButton(withTitle: "OK")
         _ = await Sheets.run(alert, on: window)
     }

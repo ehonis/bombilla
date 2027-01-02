@@ -5,7 +5,10 @@ import MediaEngine
 
 /// The long jobs about footage: previews, copies and looking for files that moved.
 extension MainWindowController {
-    struct ToolFailure: Error { let message: String }
+    struct ToolFailure: Error {
+        let message: String
+        var code: EditorError.Code?
+    }
 
     /// Runs a tool that starts a job and waits for its result, telling how far it is.
     func follow(_ name: String, _ args: [String: JSONValue], progress: (_ id: String, _ part: Double, _ message: String) -> Void) async -> Result<JSONValue, ToolFailure> {
@@ -24,7 +27,7 @@ extension MainWindowController {
                 }
                 try await Task.sleep(for: .milliseconds(200))
             }
-        } catch { return .failure(ToolFailure(message: (error as? EditorError)?.message ?? error.localizedDescription)) }
+        } catch { return .failure(ToolFailure(message: PlainWords.message(error), code: (error as? EditorError)?.code)) }
     }
 
     /// The same with the status bar for its messages.
@@ -33,7 +36,12 @@ extension MainWindowController {
         case .success(let r): return r
         case .failure(let e):
             // Stopping it was the person's own doing.
-            if e.message == "stopped" { show("\(what) stopped") } else { show("Couldn’t \(PlainWords.doing(name) ?? "do that")", details: e.message.capitalizedFirst); NSSound.beep() }
+            if e.message == "stopped" { show("\(what) stopped"); return nil }
+            var line = plain(name, e.message, code: e.code, .object(args))
+            let start = "Couldn’t \(PlainWords.doing(name) ?? "do that")"
+            if !line.text.hasPrefix("Couldn’t") { line.text = "\(start). \(line.text)" }
+            say(line, e.message)
+            NSSound.beep()
             return nil
         }
     }

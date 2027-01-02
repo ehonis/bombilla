@@ -315,7 +315,7 @@ extension MainWindowController: NSMenuItemValidation {
         if tool == "ui.place" { return placeAvailable(args) }
         guard let project else { return false }
         switch tool {
-        case "ui.moveCard": return planPlace.board.canMove(Int(args?["by"]?.doubleValue ?? 0))
+        case "ui.moveCard": return planPlace.board.canMove(args?["by"]?.intValue ?? 0)
         case "ui.split":
             let at = (timeline.pendingSeek ?? runtime.player.currentTime).snapped(to: project.settings.frameRate)
             return Blade.atPlayhead(at, selection: timeline.selection, all: args?["all"] == .bool(true), in: project).why == nil

@@ -163,9 +163,9 @@ extension MainWindowController {
             if let menu = top.submenu { app.menuNeedsUpdate(menu); visit(menu, top.title) }
         }
         for b in bindings where !used.contains(b.key) {
-            var name = ShortcutsWindow.describe(b, entries: app.entries)
             // A tool without a name of ours says what it is called with.
-            if name == b.tool, case .object(let args)? = b.args { name = ([name] + args.keys.sorted().map { "\($0) \(SettingsWindow.text(args[$0]!))" }).joined(separator: " ") }
+            let name = ShortcutsWindow.words(b, entries: app.entries)
+                ?? ([b.tool] + (b.args?.objectValue ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \(SettingsWindow.text($0.value))" }).joined(separator: " ")
             if choices.contains(where: { $0.title == name && $0.key == AppDelegate.glyphs(b.key) }) { continue }
             add(name, ShortcutsWindow.group(b.tool), b.tool, b.args)
         }

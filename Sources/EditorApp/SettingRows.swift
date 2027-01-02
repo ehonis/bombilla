@@ -12,11 +12,15 @@ final class SettingRow: NSView, NSTextFieldDelegate {
     private let why = NSTextField(labelWithString: "")
     private let preview = NSTextField(labelWithString: "")
     private var height: NSLayoutConstraint!
-    private var value: JSONValue = .null
+    private(set) var value: JSONValue = .null
     /// Saves a value, and says what was wrong with it.
     private let save: (JSONValue) -> String?
     /// Asks for the JSON of a list in a sheet.
     private let edit: (SettingRow) -> Void
+    /// Told why a value was refused, and nil when that is over.
+    var onRefusal: ((String?) -> Void)?
+    /// What its text field showed when nobody had typed in it.
+    private var given = ""
 
     static let line: CGFloat = 32
 
@@ -28,9 +32,12 @@ final class SettingRow: NSView, NSTextFieldDelegate {
         switch kind {
         case .flag: control = Toggle(checkboxWithTitle: "", target: nil, action: nil)
         case .choice: control = SoftPopUp(frame: .zero, pullsDown: false)
-        case .number(let range, let step, _):
-            let unit = said.unit.isEmpty ? "" : " " + said.unit
-            let field = ScrubNumberField(range: range, step: step, width: 90)
+        case .number(let rule, let step):
+            let unit = said.unit.isEmpty ? "" : " " + said.unit, r = rule.range
+            // A drag and the arrows stop just above a low end that does not count itself.
+            let field = ScrubNumberField(range: rule.above ? r.lowerBound + step / 10...r.upperBound : r, step: step, width: 90)
+            // Whole numbers go by whole numbers, also slowly.
+            if rule.whole { field.fineStep = step }
             field.shy = false
             field.ink = Theme.text
             field.formatValue = { SettingsWindow.text(.number($0)).replacingOccurrences(of: "-", with: "−") + unit }
@@ -120,12 +127,23 @@ final class SettingRow: NSView, NSTextFieldDelegate {
         }
     }
 
-    /// Shows a stored value. What someone is typing right now stays.
+    /// Shows a stored value. What someone is typing right now stays, and so does a number under the mouse.
     func show(_ v: JSONValue) {
+        // What was refused is no longer about the value that stands here.
+        if value != .null, v != value { refuse(nil) }
         value = v
         switch control {
-        case let field as ScrubNumberField: if let n = v.doubleValue, n != field.value { field.value = n }
-        case let field as SoftField: if field.currentEditor() == nil { field.stringValue = v.stringValue ?? "" }
+        case let field as ScrubNumberField: if !field.isHeld, let n = v.doubleValue, n != field.value { field.value = n }
+        case let field as SoftField:
+            let text = v.stringValue ?? ""
+            if let editor = field.currentEditor() {
+                // In focus with nothing typed yet it goes along.
+                guard editor.string == given, text != given else { return }
+                editor.string = text
+            } else {
+                field.stringValue = text
+            }
+            given = text
         case let menu as SoftPopUp:
             let raw = v.stringValue ?? ""
             // A hand-edited file can hold a word that is none of the choices.
@@ -142,14 +160,16 @@ final class SettingRow: NSView, NSTextFieldDelegate {
         }
     }
 
-    func refuse(_ text: String?) {
+    /// `again`: it was said before, and the row was only drawn anew.
+    func refuse(_ text: String?, again: Bool = false) {
         guard text != refusal else { return }
         refusal = text
+        if !again { onRefusal?(text) }
         why.stringValue = text?.replacingOccurrences(of: "-", with: "−") ?? ""
         why.toolTip = text
         why.isHidden = text == nil
         height.constant = Self.line + (text == nil ? 0 : 18)
-        if let text {
+        if let text, !again {
             NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
     }
@@ -166,7 +186,8 @@ final class SettingRow: NSView, NSTextFieldDelegate {
     @objc private func change() { edit(self) }
     @objc private func typed() {
         let text = control.stringValue
-        if text != value.stringValue { set(.string(text)) }
+        // Nothing typed writes nothing: an agent may have set another one meanwhile.
+        if text == given || text == value.stringValue { show(value) } else { set(.string(text)) }
     }
 
     /// Esc puts the old value back.

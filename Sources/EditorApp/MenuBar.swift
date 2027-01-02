@@ -6,6 +6,10 @@ import EditorKit
 /// only to be read: without ⌘, ⌃ or ⌥ it belongs to the window, or to the
 /// text being typed.
 final class MenuBar: NSMenu {
+    /// The key that is running an item right now; nil when one is picked in a menu.
+    /// Menus work on the main thread only, which AppKit doesn't say of NSMenu.
+    private(set) nonisolated(unsafe) static var pressing: NSEvent?
+
     static func takes(_ e: NSEvent) -> Bool {
         let mods = e.modifierFlags
         // The arrows come with fn too, without anyone holding it.
@@ -14,10 +18,13 @@ final class MenuBar: NSMenu {
 
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
         guard Self.takes(e) else { return false }
+        Self.pressing = e
+        defer { Self.pressing = nil }
         // AppKit gives ⇧⌘F from a program that leaves the letter small to ⌘F.
-        guard e.modifierFlags.contains(.shift), let (menu, i) = exact(e, in: self) else { return super.performKeyEquivalent(with: e) }
+        guard e.modifierFlags.contains(.shift), let (menu, _) = exact(e, in: self) else { return super.performKeyEquivalent(with: e) }
+        // Bringing it up to date can move the key to another item.
         menu.update()
-        guard menu.items.indices.contains(i), menu.items[i].isEnabled else { return false }
+        guard let (menu, i) = exact(e, in: self), menu.items[i].isEnabled else { return false }
         menu.performActionForItem(at: i)
         return true
     }
@@ -75,42 +82,77 @@ extension AppDelegate {
         return keymap.key(for: e.tool, nil)
     }
 
+    /// Brings the two items up to date when what a drop does changed: their check mark and their key.
+    func refreshLanding() {
+        guard window != nil else { return }
+        for menu in Set(entries.filter { ($0.representedObject as? Entry)?.tool == "ui.landing" }.compactMap(\.menu)) { menuNeedsUpdate(menu) }
+    }
+
+    /// The arguments an item runs with. The key that changes between two items
+    /// does just that, whichever of them it stands on.
+    func arguments(of e: Entry) -> JSONValue? {
+        guard e.tool == "ui.landing", let pressed = MenuBar.pressing, let key = runtime.keymap.current.key(for: e.tool, nil),
+              Keymap.normalize(key) == Keymap.normalize(MainWindowController.keyString(pressed)) else { return e.args }
+        return nil
+    }
+
     // MARK: ⌘S
 
     /// There is nothing to save: every change is written as it is made. Only
     /// what is being typed has to be set first.
     @objc func saveProject(_ sender: Any?) {
-        window.setTyped()
-        window.show("Saved automatically")
+        guard window.setTyped() else { return }
+        let said = window.message?.1
+        Task {
+            // A value the film refuses says so itself.
+            await InspectorEdits.settled()
+            if window.message?.1 == said { window.show("Saved automatically") }
+        }
     }
 }
 
 extension MainWindowController {
     /// Sets what is being typed. Text can be typed on; a number is done, as with Return.
-    func setTyped() {
-        guard let window = window as? EditorWindow, window.typing, let text = window.firstResponder as? NSTextView, !text.hasMarkedText() else { return }
+    /// It never adds anything: a comment is added with Return. False when something
+    /// typed is not in the film, and then the window says what.
+    func setTyped() -> Bool {
+        guard let window = window as? EditorWindow, window.typing, let text = window.firstResponder as? NSTextView, !text.hasMarkedText() else { return true }
         if text.isFieldEditor {
-            guard let field = text.delegate as? NSTextField, !(field is NSSearchField) else { return }
-            if field is ScrubNumberField { window.focusTimeline(); return }
+            guard let field = text.delegate as? NSTextField, !(field is NSSearchField) else { return true }
+            if let rename = InlineRename.current, rename.field === field { rename.commit(); return true }
+            if let adds = (field as? ParamField)?.adds {
+                guard !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+                show("Your \(adds) isn’t added yet. Return adds it")
+                return false
+            }
+            let said = message?.1
+            if (field as? SoftField)?.refusesTyped == true {
+                // Some fields say what they take.
+                if message?.1 == said { show("“\(text.string)” doesn’t fit here, so it isn’t set") }
+                NSSound.beep()
+                return false
+            }
+            if field is ScrubNumberField { window.focusTimeline(); return true }
             field.validateEditing()
             field.sendAction(field.action, to: field.target)
-            return
+            return true
         }
         let at = text.selectedRange()
         window.focusTimeline()
-        guard text.window === window else { return }
+        guard text.window === window else { return true }
         window.makeFirstResponder(text)
         text.setSelectedRange(NSIntersectionRange(at, NSRange(location: 0, length: (text.string as NSString).length)))
+        return true
     }
 
     // MARK: ⌘F
 
-    /// The search field that is in front where the person is.
+    /// The search field that is in front where the person is; none where there is nothing to look in.
     var searchInFront: NSSearchField? {
         switch here {
         case .edit: editPlace.showsLibrary && editPlace.library.tab == "Words" && !wordsPanel.search.isHiddenOrHasHiddenAncestor ? wordsPanel.search : mediaPanel.browser.search
         case .footage: footagePlace.card.browser.search
-        case .plan: planPlace.tab == "Agent notes" ? planPlace.notes.search : nil
+        case .plan: planPlace.tab == "Agent notes" && !planPlace.notes.search.isHiddenOrHasHiddenAncestor ? planPlace.notes.search : nil
         case .color, .share: nil
         }
     }
@@ -125,6 +167,8 @@ extension MainWindowController {
     func leaveSearch() -> Bool {
         guard let text = window?.firstResponder as? NSTextView, !text.hasMarkedText(), let field = text.delegate as? NSSearchField else { return false }
         field.clearSearch()
+        if field === planPlace.notes.search { planPlace.notes.endSearch(); window?.makeFirstResponder(planPlace.notes.list); return true }
+        if field === wordsPanel.search { wordsPanel.find(); window?.makeFirstResponder(wordsPanel.text); return true }
         let grid = [mediaPanel.browser, footagePlace.card.browser].first { $0.search === field }?.grid
         window?.makeFirstResponder(grid.flatMap { $0.items.isEmpty ? nil : $0 } ?? placeKeys)
         return true

@@ -72,6 +72,10 @@ extension MainWindowController {
         try await testKeysComeBack(check)
         try await testMessages(app, check)
         try await testMenus(app, check)
+        try await testKeyRules(app, check)
+        try await testHeldAndToggled(app, check)
+        try await testTypedValues(app, check)
+        try await testWordsForPeople(app, check)
 
         // 2. Undo by name: person edit and agent run.
         _ = try await call("marker.add", ["time": .number(1.5), "name": .string("NamedUndo")])

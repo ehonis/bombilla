@@ -21,6 +21,38 @@ final class Keycap: NSView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
+/// A key that did its work with its first press and is still down: its repeats go
+/// nowhere, whichever window is in front by then. It ends with the key let go. macOS
+/// does not always tell that of a key pressed with ⌘, so the next press and another
+/// app in front end it as well.
+@MainActor
+enum HeldKey {
+    private(set) static var code: UInt16?
+    private static var monitor: Any?
+    private static var left: NSObjectProtocol?
+
+    static func swallow(_ e: NSEvent) {
+        end()
+        code = e.keyCode
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
+            let (down, again, key) = (e.type == .keyDown, e.type == .keyDown && e.isARepeat, e.keyCode)
+            let ours = MainActor.assumeIsolated { () -> Bool in
+                if again, key == code { return true }
+                if down || key == code { end() }
+                return false
+            }
+            return ours ? nil : e
+        }
+        left = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { end() } }
+    }
+
+    private static func end() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if let left { NotificationCenter.default.removeObserver(left) }
+        (code, monitor, left) = (nil, nil, nil)
+    }
+}
+
 /// Takes a shortcut by having it pressed. While it listens the next key goes
 /// to it, also one of the menu bar's; Escape and a click elsewhere end that.
 @MainActor
@@ -69,6 +101,7 @@ final class KeyRecorder: NSView, KeepsKeysAfterClick {
     private func take(_ e: NSEvent) -> Bool {
         guard isListening, e.windowNumber == window?.windowNumber else { return false }
         guard !e.isARepeat else { return true }
+        HeldKey.swallow(e)
         let pressed = Keymap.normalize(MainWindowController.keyString(e))
         if pressed == "escape" { cancel(); return true }
         guard Keymap.canBePressed(pressed) else {

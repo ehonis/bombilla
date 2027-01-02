@@ -31,8 +31,10 @@ extension MainWindowController {
     /// Whether the clip on the picture can be moved and cut here.
     func takesPicture(_ action: Selector?) -> Bool {
         guard takesCommands(), keyCounts("clip.setTransform"), let id = shownClip, let p = project, let (t, c) = try? p.locate(clip: id) else { return false }
-        if action == #selector(cropOnPicture(_:)) { return playerView.overlay.isCropping || timeline.selection.isEmpty || playerView.overlay.problem(.crop) == nil }
-        return !p.tracks[t].locked && p.tracks[t].kind != .audio && (p.tracks[t].clips[c].transform.isMoved || p.tracks[t].clips[c].opacity != 1 || !p.tracks[t].clips[c].keyframes.isEmpty)
+        // With nothing chosen it is about the clip that is shown, and asks the same of it.
+        if action == #selector(cropOnPicture(_:)) { return playerView.overlay.isCropping || playerView.overlay.problem(.crop, of: id) == nil }
+        let clip = p.tracks[t].clips[c]
+        return !p.tracks[t].locked && p.tracks[t].kind != .audio && (clip.transform.isMoved || KeyframeProperty.place.contains { clip.keyframes[$0.rawValue] != nil })
     }
 
     @objc func cropOnPicture(_ sender: Any?) {
@@ -40,7 +42,7 @@ extension MainWindowController {
         playerView.overlay.toggleCropMode()
     }
 
-    @objc func resetPosition(_ sender: Any?) { effectsPanel.resetTransform() }
+    @objc func resetPosition(_ sender: Any?) { effectsPanel.resetPlace() }
 }
 
 private extension Transform {

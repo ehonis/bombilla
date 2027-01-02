@@ -1299,8 +1299,10 @@ window, or when the person allowed it.
   is stopped takes its temporary files with it. `⇧⌘R` shows the project in Finder, and `⇧⌘Y`
   opens History. Menu titles are in title case, buttons and headings in sentence
   case. ⌘F goes to the search field of what is in front, and Escape there clears it
-  and gives the list the keys. ⌘S finishes the number or text being typed and says
-  that the film saves by itself. View lists the panels of the place in front, numbered
+  and gives the list the keys; a note or the words come back as they were, and a late
+  answer changes nothing. ⌘S sets the number or text being typed and says that the film
+  saves by itself. It never adds anything: a comment or a reply stays in its field, and a
+  number that cannot be read keeps what was typed, and the line says so. View lists the panels of the place in front, numbered
   as they stand on screen (⌥⌘1, ⌥⌘2…). The card's items are in the File menu of Plan
   and Footage only.
 - Recent films are in Open Recent and the Dock menu, where macOS shows them even when
@@ -1311,8 +1313,10 @@ window, or when the person allowed it.
   to the list of the place or the timeline (`KeysComeBack.swift`). AppKit would give them
   to the rail, where the arrows change the place. Only Tab puts them there.
 - What failed is said in plain words (`PlainWords.swift`). Errors are written for agents
-  (rule 4), so a message with an id, a tool or a parameter in it waits behind Details,
-  and the person reads "Couldn’t change the speed", from the command's own action phrase.
+  (rule 4). What a person can act on is said as it is, with files by their name
+  ("Can’t read clip.mov", how much space is missing). A part with the name of a tool, a
+  parameter or a setting, as they are registered, or an id of this film is left out, and the
+  original waits behind Details. With nothing left the person reads "Couldn’t change the speed".
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and
@@ -1354,11 +1358,18 @@ window, or when the person allowed it.
   from another action asks first. Settings checks both bindings as shown and
   writes the change under one lock. The row keeps its place, and an action that
   lost its key stays in the list. Add… is one sheet: a list of what the menus can
-  do, and the same recorder. Tool names and arguments wait under Advanced.
+  do, and the same recorder. Tool names and arguments wait under Advanced; without it an
+  action that has no words of its own is a "Custom action", and is not in Add's list.
+  `Keymap.tool` is the one rule for what a key may run, for the sheet, the list and
+  `keymap.set`, in both spellings of a name: the editor's and the window's tools, never one that posts or changes the
+  keys. A key held while it is recorded does nothing more until it is let go (`HeldKey`).
 - Settings draws what the settings say (`UserSettings.kinds`): a switch, a menu, a
   number with its unit or a text, from the type of each field and the rule beside
-  it in `SettingKind.swift`. `settings.set` refuses by the same rules, so a new
-  setting needs no work in the window. A refusal stands under its row. Lists, raw
+  it in `SettingKind.swift`. `settings.set`, an export preset and the size of a project ask the
+  same rules, so a new setting needs no work in the window. Every value that changes is checked, also
+  inside an object, and an old one that wouldn't pass never blocks another. A refusal stands
+  under its row. The window follows the settings while it is open: what is being typed
+  stays, and Escape shows what is stored by then. Lists, raw
   values and what the app remembers by itself show with Advanced on.
 - Project questions and open/save panels attach as window-scoped sheets
   (`Sheets.swift`); track, marker and version renames happen in place, comments
@@ -1478,7 +1489,8 @@ window, or when the person allowed it.
   CapCut; a user `keymap.json` next to the settings file replaces it, and
   the `keymap` tools change it. A bound key is taken from the menu item that
   had it, except the keys of the Mac and of typing (⌘Q, ⌘H, ⌘, and ⌘Z X C V A),
-  which `keymap.set` refuses, as it does a key that cannot be pressed. A keymap
+  which `keymap.set` refuses, as it does a key that cannot be pressed. A key for a tool that
+  changes between two menu items (G) does that whichever item it stands on. A keymap
   saved with one still opens, without it.
 - The person sees agent work live: timeline edits, and jobs with progress.
 

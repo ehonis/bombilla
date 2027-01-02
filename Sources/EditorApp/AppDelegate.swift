@@ -386,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func runEntry(_ sender: NSMenuItem) {
         guard let e = sender.representedObject as? Entry else { return }
         guard window.takesCommands(whileTyping: e.whileTyping), window.keyCounts(e.tool) else { return }
-        window.runBinding(tool: e.tool, args: e.args)
+        window.runBinding(tool: e.tool, args: arguments(of: e))
     }
 
     /// "cmd+shift+z" → "⇧⌘Z".

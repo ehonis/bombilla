@@ -463,6 +463,7 @@ public final class UserSettingsStore: @unchecked Sendable {
     public var fileURL: URL { directory.appendingPathComponent("settings.json") }
     private let lock = NSLock()
     private var cached: UserSettings
+    private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     public init(directory: URL? = nil) throws {
         let dir = directory ?? Self.defaultDirectory()
@@ -496,11 +497,25 @@ public final class UserSettingsStore: @unchecked Sendable {
     }
 
     public func update(_ change: (inout UserSettings) throws -> Void) throws {
-        lock.lock(); defer { lock.unlock() }
-        var s = cached
-        try change(&s)
-        try Self.write(s, to: fileURL)
-        cached = s
+        let told = try lock.withLock {
+            var s = cached
+            try change(&s)
+            try Self.write(s, to: fileURL)
+            defer { cached = s }
+            return s == cached ? [] : Array(watchers.values)
+        }
+        for c in told { c.yield() }
+    }
+
+    /// Yields whenever a setting changed, by the person or by an agent.
+    public func changes() -> AsyncStream<Void> {
+        let id = UUID(), (stream, c) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        lock.withLock { watchers[id] = c }
+        c.onTermination = { [weak self] _ in
+            guard let self else { return }
+            lock.withLock { watchers[id] = nil }
+        }
+        return stream
     }
 
     /// Settings as JSON without the token.
@@ -521,17 +536,39 @@ public final class UserSettingsStore: @unchecked Sendable {
         guard !parts.isEmpty, parts != ["mcp", "token"] else {
             throw EditorError.invalid("\(key) cannot be set here", parameter: "key")
         }
+        let path = parts.joined(separator: ".")
         try update { s in
-            var tree = try JSONValue(encoding: s)
-            tree = try Self.replacing(tree, at: parts[...], with: value, key: key, allowNewKey: parts.first == "projectPresets")
-            // Only what was asked for: another value may be from a hand-edited file.
-            if let why = s.kinds()[key]?.refusal(value) { throw EditorError.invalid("\(key): \(why.prefix(1).lowercased() + why.dropFirst())", parameter: "value") }
+            let old = try JSONValue(encoding: s), before = Self.leaves(old)
+            var value = value
+            if parts == ["mcp"], case .object(var mcp) = value {
+                guard mcp["token"] == nil else { throw EditorError.invalid("mcp.token cannot be set here", parameter: "value") }
+                mcp["token"] = .string(s.mcp.token)
+                value = .object(mcp)
+            }
+            let tree = try Self.replacing(old, at: parts[...], with: value, key: path, allowNewKey: parts.first == "projectPresets")
+            // Only what changes, also inside an object: another value may be from a hand-edited file.
+            let changed = Self.leaves(tree).filter { before[$0.key] != $0.value }.sorted { $0.key < $1.key }
+            func check(_ kinds: [String: SettingKind], _ paths: (String) -> Bool = { _ in true }) throws {
+                for (at, v) in changed where paths(at) {
+                    if let why = kinds[at]?.refusal(v) { throw EditorError.invalid("\(at): \(why.prefix(1).lowercased() + why.dropFirst())", parameter: "value") }
+                }
+            }
+            let known = s.kinds()
+            try check(known)
             do {
                 s = try tree.decode(UserSettings.self)
             } catch let e as DecodingError {
-                throw EditorError.invalid("invalid value for \(key): \(describe(e))", parameter: "value")
+                throw EditorError.invalid("invalid value for \(path): \(describe(e))", parameter: "value")
             }
+            // A new preset, or a value that was left out before, has its kind only now.
+            try check(s.kinds()) { known[$0] == nil }
         }
+    }
+
+    /// Every value by its dotted key.
+    private static func leaves(_ v: JSONValue, _ path: String = "") -> [String: JSONValue] {
+        guard case .object(let o) = v, !o.isEmpty else { return [path: v] }
+        return o.reduce(into: [:]) { out, e in out.merge(leaves(e.value, path.isEmpty ? e.key : "\(path).\(e.key)")) { a, _ in a } }
     }
 
     private static func replacing(_ node: JSONValue, at path: ArraySlice<String>, with value: JSONValue,

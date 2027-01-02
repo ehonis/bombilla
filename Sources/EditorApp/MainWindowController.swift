@@ -375,8 +375,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             sayStayed(done.stayed)
             return true
         } catch {
-            show(PlainWords.sentence(error))
-            NSSound.beep()
+            sayFailure(commands.first.map { type(of: $0).name } ?? "", error)
             return false
         }
     }
@@ -389,8 +388,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             try await edit(in: session, make)
             return true
         } catch {
-            show(PlainWords.sentence(error))
-            NSSound.beep()
+            sayFailure("", error)
             return false
         }
     }
@@ -579,7 +577,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a tool exactly as an agent would; errors show in the status bar.
     func runTool(_ name: String, _ args: JSONValue, byHand hand: Bool = true) async {
-        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { return sayFailure(name, "no tool \(name)") }
+        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { return sayFailure(name, EditorError(.notFound, "no tool \(name)")) }
         if name == "project.open" || name == "project.create" {
             if name == "project.open", let path = args["path"]?.stringValue,
                await runtime.editor.session?.url.standardizedFileURL == Editor.packageURL(path) { return }
@@ -592,7 +590,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if let before, let now = await currentProject() { sayWhere(name, from: before, to: now) }
         } catch {
             // A post that holds the window says why itself, where it stands.
-            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { sayFailure(name, PlainWords.message(error)) } else { NSSound.beep() }
+            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { sayFailure(name, error, args) } else { NSSound.beep() }
         }
     }
 
@@ -609,14 +607,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a tool and returns its result; errors show in the status bar and give nil.
     func callTool(_ name: String, _ args: JSONValue) async -> JSONValue? {
-        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { sayFailure(name, "no tool \(name)"); return nil }
+        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { sayFailure(name, EditorError(.notFound, "no tool \(name)")); return nil }
         await beforeTool?()
         do {
             let done = try await byHand { try await tool.call(runtime.editor, arguments: args) }
             sayStayed(done)
             return done
         } catch {
-            sayFailure(name, PlainWords.message(error))
+            sayFailure(name, error, args)
             return nil
         }
     }
@@ -1226,5 +1224,9 @@ final class PlayerView: NSView {
 }
 
 extension String {
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    /// With a capital at the start, unless it starts with a name that has a spelling of its own: iMovie.mov, holiday.mov.
+    var capitalizedFirst: String {
+        let name = prefix { !$0.isWhitespace }.dropFirst()
+        return name.contains(where: \.isUppercase) || name.dropLast().contains(".") ? self : prefix(1).uppercased() + dropFirst()
+    }
 }

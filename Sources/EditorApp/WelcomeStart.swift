@@ -19,7 +19,7 @@ extension MainWindowController {
             do {
                 try await WelcomeReplace.prepare(at: url, settings: settings)
             } catch let error as EditorError where error.code == .invalid {
-                show(error.message)
+                sayFailure("project.create", error, .object(["path": .string(url.path)]))
                 return
             } catch {
                 show("Could not replace the film. Check the folder and free space, or choose another name.")

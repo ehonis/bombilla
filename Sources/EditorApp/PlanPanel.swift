@@ -385,6 +385,7 @@ final class PlanPanel: ControlPanel {
             controls["comment.new"]?.stringValue = ""
             run("comment.add", args)
         }
+        new.adds = "comment"
         new.placeholderString = card == nil ? "Comment at the playhead" : "Comment on this shot"
         let done = Toggle(checkboxWithTitle: "Show resolved", target: nil, action: nil)
         done.state = resolvedToo ? .on : .off
@@ -425,6 +426,7 @@ final class PlanPanel: ControlPanel {
             self?.controls["comment.reply.\(c.id)"]?.stringValue = ""
             self?.run("comment.reply", ["id": id, "text": .string(s)])
         }
+        answer.adds = "reply"
         answer.placeholderString = "Reply"
         rows.append(answer)
         let stack = NSStackView(views: rows)

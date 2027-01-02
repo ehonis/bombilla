@@ -544,7 +544,7 @@ final class CardView: NSView {
                     if let reason = r[key]?.objectValue?.values.compactMap(\.stringValue).sorted().first { report += " " + reason.capitalizedFirst }
                 }
             case .failure(let error):
-                report = (error.message == "stopped" ? "Import stopped." : error.message.capitalizedFirst) + " " + report
+                report = (error.message == "stopped" ? "Import stopped." : mainWindow.plain("footage.import", error.message, code: error.code, .object(args)).text + ".") + " " + report
             }
             if bare > 0 { report += " \(bare) without previews. Connect the originals and choose Manage › Make previews." }
             if ids.count < requested.count { report += " Check the source and retry the remaining files." }

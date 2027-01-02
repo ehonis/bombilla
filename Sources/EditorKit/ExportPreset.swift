@@ -65,12 +65,11 @@ public struct ExportPreset: Codable, Equatable, Sendable {
 
     /// Problems that make the preset unusable, worded so they can be fixed.
     public func problems() -> [String] {
-        var out: [String] = []
-        if let w = width, w < 16 || w > 8192 || w % 2 != 0 { out.append("width must be an even number from 16 to 8192") }
-        if let h = height, h < 16 || h > 8192 || h % 2 != 0 { out.append("height must be an even number from 16 to 8192") }
+        // What one value may be is the settings' rule too, so the two never disagree.
+        func check(_ name: String, _ n: Double?) -> String? { n.flatMap { Self.rules[name]?.problem(name, $0) } }
+        var out = [check("width", width.map(Double.init)), check("height", height.map(Double.init))].compactMap { $0 }
         if (width == nil) != (height == nil) { out.append("give width and height together, or neither") }
-        if let b = videoBitrateMbps, b <= 0 || b > 1000 { out.append("videoBitrateMbps must be above 0 and at most 1000") }
-        if audioBitrateKbps < 64 || audioBitrateKbps > 512 { out.append("audioBitrateKbps must be 64 to 512") }
+        out += [check("videoBitrateMbps", videoBitrateMbps), check("audioBitrateKbps", Double(audioBitrateKbps))].compactMap { $0 }
         if container == .mp4, audioCodec == .pcm { out.append("PCM audio needs the mov container") }
         if container == .mp4, videoCodec == .prores422hq || videoCodec == .prores4444 { out.append("ProRes needs the mov container") }
         if videoCodec == .h264, (dynamicRange ?? .sdr) == .hlg { out.append("HDR (HLG) needs HEVC or ProRes; H.264 here is 8-bit") }

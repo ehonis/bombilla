@@ -297,6 +297,11 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
         editor.selectAll(nil)
     }
 
+    override var refusesTyped: Bool {
+        guard let raw = currentEditor()?.string.trimmingCharacters(in: .whitespaces), raw != editBefore else { return false }
+        return parseValue(raw) == nil
+    }
+
     override func abandon() {
         super.abandon()
         syncDisplay()
