@@ -117,7 +117,6 @@ private final class ClipSound {
     /// First sample of `samples`, and the next one to hand over, in frames.
     private var start = 0, at: Int
     private var ended = false
-    private var seed: UInt32 = 73
 
     init(_ open: AudioReader.Open, after silence: Int) throws {
         at = -silence
@@ -137,15 +136,6 @@ private final class ClipSound {
             }
             if at < start {
                 let n = min(start - at, frames - done)
-                // Before the first sample of a file. After pure silence the unit
-                // puts slowed sound up to 1,200 samples late, for seconds
-                // (measured); -80 dB of noise, which is thrown away, is enough.
-                if at < 0 {
-                    for i in 0..<n {
-                        seed = seed &* 1_664_525 &+ 1_013_904_223
-                        for b in into { b.mData!.assumingMemoryBound(to: Float.self)[done + i] = (Float(seed) / Float(UInt32.max) - 0.5) * 2e-4 }
-                    }
-                }
                 at += n
                 done += n
                 continue
