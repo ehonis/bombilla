@@ -52,6 +52,9 @@ extension MainWindowController {
         }
         check("a reason that a person can act on is said, with the rest behind Details", wrong.isEmpty, wrong.joined(separator: " | "))
         let long = plain("media.import", "The film " + String(repeating: "is long and ", count: 20) + "ends"), steps = plain("media.import", "The disk " + String(repeating: "is slow and ", count: 15) + "stops. Connect it again")
+        // One long word has no space to cut at.
+        let unbroken = plain("media.import", "https://example.com/" + String(repeating: "a", count: 200)), after = plain("media.import", "No " + String(repeating: "b", count: 200))
+        check("and one long word is cut inside it", [unbroken, after].allSatisfy { $0.text.count == 160 && $0.text.hasSuffix("…") && $0.hidden }, "\(unbroken.text) | \(after.text)")
         check("a message too long for the line is cut, never taken away", long.text.hasPrefix("The film is long") && long.text.hasSuffix("…") && long.text.count <= 160 && long.hidden && steps == .init(text: "Connect it again", hidden: true), "\(long.text) | \(steps.text)")
         // And all of it can be read beside the button, in the smallest window.
         if let w = window {
@@ -59,7 +62,7 @@ extension MainWindowController {
             go(to: .edit)
             w.setContentSize(NSSize(width: 1000, height: 700))
             var cut: [String] = []
-            for line in [long.text, plain("audio.record", VoiceRecorder.notAllowed).text] {
+            for line in [long.text, unbroken.text, plain("audio.record", VoiceRecorder.notAllowed).text] {
                 show(line, details: line)
                 await pause(0.2)
                 w.contentView?.layoutSubtreeIfNeeded()
@@ -78,11 +81,29 @@ extension MainWindowController {
             !line.hidden || ["_", "call ", "videoBitrate", clip, "clip.set", "hyperframes", "mode"].contains(where: line.text.contains)
         }
         check("what only an agent can use is behind Details, and no tool, parameter or id is in the line", leaks.isEmpty, leaks.map { "\($0) → \($1.text)" }.joined(separator: " | "))
-        for _ in 0..<2 { _ = try await call("history.undo", [:]) }
         // Every tool there is, as this app and MCP write it.
         let names = (runtime.tools + uiTools).flatMap { [$0.name, $0.name.replacingOccurrences(of: ".", with: "_")] }
         let said = names.filter { self.plain("clip.add", "call \($0) first").text.contains($0) }
         check("the name of a tool never reaches the line", said.isEmpty && names.count > 200, "\(names.count) names, shown: \(said.prefix(5))")
+
+        let strange = Self.realMessages.map { ($0, self.plain("clip.move", $0.said)) }.filter { $1 != .init(text: $0.line ?? "Couldn’t move the clips", hidden: $0.line?.capitalizedFirst != $0.said.capitalizedFirst) }
+        check("every message that has a parameter's name in it, which may be a plain word, shows what it should", strange.isEmpty, strange.map { "\($0.said) → \($1.text)\($1.hidden ? " + Details" : "")" }.joined(separator: " | "))
+
+        // Which of several commands it was stands before the reason, and is for agents.
+        let several: [(String, EditorError.Code?, String)] = [
+            ("command 2 (clip.add): Main is locked", .locked, "Main is locked"), ("command 12 (clip.add): track_1a2b3c4d5e6f is locked", .locked, "This track is locked"),
+            ("command 0 (clip.add): track voice_over is locked", .locked, "This track is locked"), ("command 1 (track.set): Sea.mov exists; pass overwrite true to replace it", .conflict, "Sea.mov exists"),
+            ("command 1 (clip.move): \(clip) is not on this track", .invalid, "Couldn’t add the clip"),
+        ]
+        let numbered = several.map { ($0, self.plain("clip.add", $0.0, code: $0.1)) }.filter { $1 != .init(text: $0.2, hidden: true) }
+        check("one of several commands that is refused gives the reason alone", numbered.isEmpty, numbered.map { "\($0.0) → \($1.text)" }.joined(separator: " | "))
+        for _ in 0..<2 { _ = try await call("history.undo", [:]) }
+        await refuseBatch()
+        let reason = message?.0 ?? "nothing", more = toast.button
+        more?.1()
+        check("and so it does in the window, with the command behind Details", await shortcutAlert(window, containing: "(clip.add): ") && reason.hasSuffix(" is locked") && !reason.lowercased().contains("command") && more?.0 == "Details", "\(reason), \(more?.0 ?? "no button")")
+        if let sheet = window?.attachedSheet { window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+        _ = await until { self.window?.attachedSheet == nil }
 
         // In the window: the line, and the whole story behind it.
         show("-")
@@ -95,4 +116,63 @@ extension MainWindowController {
         _ = await until { self.window?.attachedSheet == nil }
         show("")
     }
+
+    /// Two clips at once for a main track that is locked.
+    func refuseBatch() async {
+        guard let p = project, let main = p.tracks.first(where: { $0.kind == .main }), let file = main.clips.first?.asset else { return show("no film") }
+        _ = try? await call("track.set", ["id": .string(main.id.raw), "locked": .bool(true)])
+        _ = await until { self.project?.tracks.first { $0.id == main.id }?.locked == true }
+        show("-")
+        _ = await perform([0, 2].map { AddClip(track: main.id, asset: file, start: Time(seconds: $0), sourceStart: .zero, sourceDuration: Time(seconds: 1)) }, in: openSession)
+        _ = try? await call("history.undo", [:])
+        _ = await until { self.project?.tracks.first { $0.id == main.id }?.locked == main.locked }
+    }
+
+    /// Messages that the app really gives and that hold a parameter's name which is also a plain word,
+    /// each with the line it becomes; nil: nothing in it is for a person. A new message that reads
+    /// wrong here is written anew, the rule stays (docs/architecture.md).
+    private static let realMessages: [(said: String, line: String?)] = [
+        // The name and what it takes.
+        ("window is one of history, project, agent, settings, keys, shortcuts, notes, accounts", nil),
+        ("library is one of show, hide, toggle", nil),
+        ("place is one of \(PlaceName.allCases.map(\.rawValue).joined(separator: ", "))", nil),
+        ("panel is one of \(tabLabels.joined(separator: ", "))", nil),
+        ("aspect is 3:4, 4:5, 1:1 or none", nil),
+        ("tool is select or blade", nil),
+        ("mode is makeRoom or overwrite", nil),
+        ("mode is solid, gradient, three or none", nil),
+        ("source is none, vision or imported", nil),
+        ("container is mp4 or mov", nil),
+        ("input is normal, dlogm or lut", nil),
+        ("output is frames, video, still or audio", nil),
+        ("engine is text, shape, html or script", nil),
+        ("locked must be true or false", nil),
+        ("input \"lut\" needs a .cube file, and only it takes one", nil),
+        ("path goes with input \"lut\"", nil),
+        ("input \"lut\" needs path, a .cube file", nil),
+        ("mode \"section\" needs section", nil),
+        ("mcp.token cannot be set here", nil),
+        // A reason, and then what an agent passes.
+        ("the clip would start before 0 s; use mode \"ripple\" to extend it there", "The clip would start before 0 s"),
+        ("the trimmed clip would overlap clip Beach; use mode \"ripple\" to push it, or \"roll\" to move the cut", "The trimmed clip would overlap clip Beach"),
+        ("no clip touches that edge; use mode \"place\"", "No clip touches that edge"),
+        ("clip Beach does not touch that edge; use mode \"place\"", "Clip Beach does not touch that edge"),
+        ("clip_1a2b3c4d5e6f would overlap clip_2a2b3c4d5e6f; pass ripple true or make room", nil),
+        ("track track_1a2b3c4d5e6f has 3 clips; pass force to remove them too", nil),
+        ("clip would overlap clip Beach (1-2 s) on track track_1a2b3c4d5e6f; use mode \"push\" to make room, \"overwrite\" to cut it away, or choose another start", nil),
+        ("a profile named Beach exists; pass replace true to overwrite it", "A profile named Beach exists"),
+        ("holiday.mov exists; pass overwrite true to replace it (the old file goes to the Trash)", "holiday.mov exists"),
+        ("every face found in Beach is covered already; pass person to cover one again", "Every face found in Beach is covered already"),
+        // Plain English with the same words.
+        ("no export preset YouTube to start from", "No export preset YouTube to start from"),
+        ("open a project and go to Plan first", "Open a project and go to Plan first"),
+        ("No range is marked: press I and O, or give start and end", "No range is marked: press I and O, or give start and end"),
+        ("holiday.mov appeared during the export; nothing was replaced", "holiday.mov appeared during the export; nothing was replaced"),
+        ("The person is answering a question over the window. Wait until they have", "The person is answering a question over the window. Wait until they have"),
+        ("the project changed. Choose where to save it again", "The project changed. Choose where to save it again"),
+        ("Already recording; stop first", "Already recording; stop first"),
+        ("a project holds up to 26 versions; remove one first", "A project holds up to 26 versions; remove one first"),
+        ("this version is being edited; go to another one first", "This version is being edited; go to another one first"),
+        ("end must be after start", "End must be after start"),
+    ]
 }

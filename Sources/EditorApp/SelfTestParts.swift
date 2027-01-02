@@ -104,6 +104,7 @@ extension MainWindowController {
             await typed("The light is better in the second take", window?.contentView?.allSubviews.compactMap { $0 as? AddField }.first { $0.adds == "comment" && !$0.isHiddenOrHasHiddenAncestor })
             show("")
             await Hands.click(timeline, at: NSPoint(x: timeline.visibleRect.midX, y: timeline.visibleRect.minY + 8))
+        case "batch": await refuseBatch()
         case "microphone": sayFailure("audio.record", VoiceRecorder.notAllowed)
         case "space": sayFailure("footage.copy", EditorError(.io, "/Volumes/Trip has 12 GB free and the footage is 49 GB"))
         case "notes", "notesSearch", "notesBack":

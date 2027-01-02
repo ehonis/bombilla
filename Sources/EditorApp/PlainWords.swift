@@ -21,8 +21,9 @@ enum PlainWords {
     /// What only an agent can do something with: the names of the tools, their
     /// parameters and the settings as they are registered, and the ids of this film.
     struct AgentWords {
-        private var names = Set(actions.keys).union(["ids"])
-        /// Parameters that are words of everyone ("speed", "mode"), and what they take.
+        /// The token is a setting that the settings keep to themselves.
+        private var names = Set(actions.keys).union(["ids", "mcp.token", "settings.mcp.token"])
+        /// Parameters that are words of everyone ("speed", "to"), and the values they take.
         private var plain: [String: Set<String>] = [:]
         private var isID: (String) -> Bool = { _ in false }
         private var isTrack: (String) -> Bool = { _ in false }
@@ -66,14 +67,20 @@ enum PlainWords {
 
         func has(in said: String) -> Bool {
             if [" with id ", "{\"", "[\""].contains(where: said.contains) || said.range(of: #"\b(job_[0-9a-f]{8}|[a-z]+_[0-9a-f]{12})(?!\w|\.\w)"#, options: .regularExpression) != nil { return true }
-            let words = Self.words(said)
-            return words.enumerated().contains { i, word in
-                if names.contains(word) || isKnown(word) { return true }
-                // A plain word is a parameter where it is passed or given one of its values.
-                guard let takes = plain[word] else { return false }
-                let next = words.dropFirst(i + 1).first { !["is", "must", "be", "one", "of"].contains($0) }
-                return i > 0 && words[i - 1].lowercased() == "pass" || next.map(takes.contains) == true
-            }
+            return Self.words(said).contains { names.contains($0) || isKnown($0) } || passes(said)
+        }
+
+        /// A plain word is a parameter in three shapes only. Anything else is ordinary English:
+        /// "no export preset YouTube to start from" is for the person, though "to" takes "start".
+        /// A message for agents that fits none of them is written anew, not given a fourth.
+        private func passes(_ said: String) -> Bool {
+            func takes(_ name: Substring, _ value: Substring) -> Bool { plain[String(name)]?.contains(value.trimmingCharacters(in: CharacterSet(charactersIn: ".:-"))) == true }
+            // pass overwrite …
+            if let m = said.prefixMatch(of: #/[Pp]ass (\w+)/#), plain[String(m.1)] != nil { return true }
+            // mode is makeRoom, container must be one of mp4 …
+            return said.matches(of: #/\b(\w+) (?:is|must be) (?:one of )?"?([\w.:\-]+)/#).contains { takes($0.1, $0.2) }
+                // mode "push"
+                || said.matches(of: #/\b(\w+) "([^"]*)"/#).contains { takes($0.1, $0.2) }
         }
 
         /// A track without a name is called by its id.
@@ -117,8 +124,10 @@ enum PlainWords {
     static func failure(_ tool: String, _ said: String, code: EditorError.Code? = nil, paths: [String] = [], words: AgentWords = .init()) -> Line {
         if code == .staleRevision { return Line(text: "The film changed in the meantime. Try again", hidden: true) }
         let whole = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Which one of several commands it was is for agents, and stands before everything else.
+        let said = whole.replacing(#/^command \d+ \([^)]*\): /#, with: "")
         // A log, and what macOS writes for programmers, come after the sentence.
-        var text = [whole.range(of: "\n"), whole.range(of: "Error Domain=")].compactMap { $0?.lowerBound }.min().map { whole[..<$0].trimmingCharacters(in: CharacterSet(charactersIn: " :(\r")) } ?? whole
+        var text = [said.range(of: "\n"), said.range(of: "Error Domain=")].compactMap { $0?.lowerBound }.min().map { said[..<$0].trimmingCharacters(in: CharacterSet(charactersIn: " :(\r")) } ?? said
         text = outsideQuotes(text) { shortPaths($0, paths) }
         if code == .locked { text = text.replacingOccurrences(of: " in another editor process", with: " in another Bombilla") }
         var parts = clauses(text).compactMap { joint, part -> (joint: String, text: String)? in
@@ -135,7 +144,11 @@ enum PlainWords {
         if line().count > most { parts = parts.map { ($0.joint, withoutAsides($0.text) { _ in true }) } }
         while line().count > most, parts.count > 1 { parts.removeFirst() }
         var kept = line()
-        if kept.count > most { kept = kept.prefix(most).split(separator: " ").dropLast().joined(separator: " ") + "…" }
+        if kept.count > most {
+            // Cut between two words, unless one word is most of it.
+            let start = kept.prefix(most - 1), space = start.lastIndex(of: " ") ?? start.startIndex
+            kept = start[..<(start.distance(from: start.startIndex, to: space) > most / 2 ? space : start.endIndex)] + "…"
+        }
         return Line(text: sentence(outsideQuotes(kept) { $0.replacing(#/\b([Cc])annot\b/#) { "\($0.1)an’t" } }), hidden: kept != whole)
     }
 
