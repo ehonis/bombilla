@@ -7,7 +7,7 @@ camera's card and is ejected while the film on it plays.
 usage: scripts/check-app.py <Bombilla.app> <video, 34 s or longer> <output folder> [--part NAME] [--keep]
 
 --part runs one part of ui.selfTest, for two runs side by side (the app has the
-list of parts); what this script checks itself goes with the last one.
+list of parts); what this script checks itself goes with the first one.
 --keep leaves the app running and prints how to talk to it.
 """
 import base64
@@ -122,7 +122,7 @@ try:
     parts = tool["inputSchema"]["properties"]["part"]["enum"]
     if PART not in [None, *parts]:
         raise SystemExit(f"no part {PART} in the self-test; it has {', '.join(parts)}")
-    outside = PART in (None, parts[-1])
+    outside = PART in (None, parts[0])
 
     # Something to look at: three cuts and a zoomed clip.
     p = call("project_create", path=os.path.join(home, "check.bombilla"), preset="reel")

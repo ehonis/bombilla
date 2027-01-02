@@ -1076,9 +1076,21 @@ extension MainWindowController {
             } else { check("a film for the shots", false, "") }
             try await testPlan { check($0, $1, $2) }
             try await testPlaces { check($0, $1, $2) }
+            try? FileManager.default.trashItem(at: png, resultingItemURL: nil)
+            try? FileManager.default.trashItem(at: out, resultingItemURL: nil)
+        } catch {
+            check("self-test ran to the end", false, "\(error)")
+        }
+    }
+
+    /// The self-test's part `hands`: Share, Footage, a lost file, then the mouse and keys on every control.
+    func testHands(_ path: String, in dir: URL, _ report: (String, Bool, String) -> Void) async {
+        func check(_ name: String, _ ok: Bool, _ detail: String = "") { report(name, ok, detail) }
+        do {
+            let (asset, png, out) = try await scratchFilm(path, in: dir)
             try await testPosts { check($0, $1, $2) }
             try await testFootage(out) { check($0, $1, $2) }
-            // Only now: the picture is on the timeline that was exported and played.
+            // Only now: the picture is on the timeline that was played.
             try? FileManager.default.trashItem(at: png, resultingItemURL: nil)
             await runtime.player.reopen()
             check("a lost file is named and the rest still plays", runtime.player.built?.duration == (await currentProject()?.duration) && runtime.player.lastError?.contains(png.lastPathComponent) == true,
@@ -1086,9 +1098,46 @@ extension MainWindowController {
             refreshStatus()
             check("A missing file gives a name and a way to find it", toast.text.contains("Can’t find \(png.lastPathComponent).")
                   && toast.text.contains("Find Missing Files") && !toast.text.contains(png.path) && !toast.text.contains("media.relink"), toast.text)
+            try await testInspectorEdges(asset: asset) { check($0, $1, $2) }
+            try await testDrags(asset: asset) { check($0, $1, $2) }
+            try await testAgentPresence { check($0, $1, $2) }
+            try await testHands(asset: asset) { check($0, $1, $2) }
+            try await testBlade(asset: asset) { check($0, $1, $2) }
+            try await testPastes(asset: asset) { check($0, $1, $2) }
+            try await testFine(asset: asset) { check($0, $1, $2) }
+            try await testEdits(asset: asset) { check($0, $1, $2) }
+            try await testGestures(asset: asset) { check($0, $1, $2) }
+            try await testSteps(asset: asset) { check($0, $1, $2) }
+            try await testLeaving(asset: asset) { check($0, $1, $2) }
+            try await testHeld(asset: asset) { check($0, $1, $2) }
+            try await testKeys(asset: asset) { check($0, $1, $2) }
+            go(to: .edit, tab: "Clip")
+            try await testMacCitizen { check($0, $1, $2) }
+
+            // The skill's own picker page, when the setting names it: a color
+            // set in the page and its save button (by id) set the accent, and
+            // the page's CSS is the editor's for it (a redesign that changes
+            // the math shows here).
+            if accentTab.usesSkill {
+                showTab("Accent")
+                accentTab.refresh()
+                accentTab.skill.reloadNow()
+                let loaded = await until(30) { self.accentTab.skill.ready }
+                check("Accent tab loads the skill's picker page", loaded, accentTab.skill.noteText)
+                let js = "(typeof S !== 'undefined' && typeof render === 'function' && document.getElementById('save')) ? (S.mode = 'grad', S.stops[0] = '#C0FFEE', S.stops[1] = '#7A3CFF', S.angle = 45, render(), document.getElementById('save').click(), 'clicked') : 'the page has no S, render or #save: update this check'"
+                let said = await accentTab.skill.run(js)
+                let ok = await until { await self.currentProject()?.accent?.acc == "#C0FFEE" }
+                check("the skill's picker page saves the picked color", ok, "\(said) \(await currentProject()?.accent?.css ?? "none")")
+                let same = accentTab.skill.lastCheck
+                check("the page's CSS is the editor's for the same accent", same?.same == true,
+                      same.map { "page: \($0.page) | editor: \($0.editor)" } ?? "nothing saved")
+            }
         } catch {
             check("self-test ran to the end", false, "\(error)")
         }
+        if await runtime.editor.session != nil { await testClosing { check($0, $1, $2) } }
+        _ = try? await call("project.close", [:])
+        await testNoProjectMenus { check($0, $1, $2) }
     }
 }
 

@@ -37,8 +37,10 @@ for path in glob.glob(os.path.join(ROOT, "Sources", "EditorApp", "**", "*.swift"
     with open(path) as f:
         code += re.sub(r"(?ms)^ *#if DEBUG$.*?^ *#endif$", "", f.read())
 for name in sorted(set(re.findall(r"\bfunc (test[A-Z]\w*)", code))):
-    if len(re.findall(rf"\b{name}\b", code)) == len(re.findall(rf"\bfunc {name}\b", code)):
-        wrong.append(f"nothing in ui.selfTest calls {name}")
+    # Some names are used twice, with other parameters: each wants a call.
+    written, used = len(re.findall(rf"\bfunc {name}\b", code)), len(re.findall(rf"(?<!func )\b{name}\b", code))
+    if used < written:
+        wrong.append(f"{name} is written {written} times and called {used} times in ui.selfTest")
 
 print(f"self-test: {checks} checks over {len(ran)} parts")
 for w in wrong:

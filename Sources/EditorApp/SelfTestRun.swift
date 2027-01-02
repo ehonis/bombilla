@@ -8,9 +8,9 @@ import MediaEngine
 /// (`scripts/check-parts.py`) read it from the app. Each part makes a film of
 /// its own, so it needs nothing another one left behind.
 enum SelfTestPart: String, CaseIterable {
-    /// From Welcome through every panel and place.
+    /// From Welcome through every panel, Color, Plan and the places.
     case film
-    /// The inspector's edges, the mouse and keys on the timeline, agents, menus and windows.
+    /// Share, Footage and a lost file, then the mouse and keys on the inspector and timeline, agents, menus and windows.
     case hands
 }
 
@@ -51,7 +51,7 @@ extension MainWindowController {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-uitest-\(UUID().uuidString).bombilla")
             switch part {
             case .film: await testFilm(path, in: dir, check)
-            case .hands: await testAllHands(path, in: dir, check)
+            case .hands: await testHands(path, in: dir, check)
             }
             _ = try? await call("project.close", [:])
             step("\(part.rawValue) done")
@@ -88,53 +88,43 @@ extension MainWindowController {
         return EntityID(id)
     }
 
-    /// The part `hands`. Its first section lays out the clips it wants itself.
-    private func testAllHands(_ path: String, in dir: URL, _ check: (String, Bool, String) -> Void) async {
-        do {
-            try await scratchProject(in: dir)
-            let asset = try await scratchMedia(path)
-            try await testInspectorEdges(asset: asset, check)
-            try await testDrags(asset: asset, check)
-            try await testAgentPresence(check)
-            try await testHands(asset: asset, check)
-            try await testBlade(asset: asset, check)
-            try await testPastes(asset: asset, check)
-            try await testFine(asset: asset, check)
-            try await testEdits(asset: asset, check)
-            try await testGestures(asset: asset, check)
-            try await testSteps(asset: asset, check)
-            try await testLeaving(asset: asset, check)
-            try await testHeld(asset: asset, check)
-            try await testKeys(asset: asset, check)
-            go(to: .edit, tab: "Clip")
-            try await testMacCitizen(check)
-            await testSkillPage(check)
-        } catch {
-            check("self-test ran to the end", false, "\(error)")
-        }
-        // Also after an error: these want the film as it is, and then none.
-        if await runtime.editor.session != nil { await testClosing(check) }
-        _ = try? await call("project.close", [:])
-        await testNoProjectMenus(check)
+    /// A film as it is after some work, for a part that does not start with an empty one: two cuts, an overlay, a
+    /// picture at 1 s, and words. Also gives the picture's file and a movie that is not in the film, both to use up.
+    func scratchFilm(_ path: String, in dir: URL) async throws -> (asset: EntityID, picture: URL, movie: URL) {
+        try await scratchProject(in: dir)
+        let asset = try await scratchMedia(path), files = FileManager.default, name = "bombilla-uitest-\(UUID().uuidString)"
+        func file(_ type: String) -> URL { files.temporaryDirectory.appendingPathComponent("\(name).\(type)") }
+        let picture = file("png"), movie = file("mp4"), words = file("json")
+        try files.copyItem(at: URL(fileURLWithPath: path), to: movie)
+        _ = try await stage(asset)
+
+        let img = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { r in NSColor.systemPink.setFill(); r.fill(); return true }
+        if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) { try rep.representation(using: .png, properties: [:])?.write(to: picture) }
+        _ = try await call("player.seek", ["time": .number(1)])
+        if let session = openSession { await importAndAppend([picture], in: session) }
+
+        // The Words panel hides its search while there are none.
+        let list = (0..<60).map { "{\"text\": \"w\($0)\", \"start\": \($0), \"end\": \(Double($0) + 0.6)}" }.joined(separator: ",")
+        try Data("{\"words\": [\(list)]}".utf8).write(to: words)
+        defer { try? files.trashItem(at: words, resultingItemURL: nil) }
+        _ = try await call("transcript.import", ["asset": .string(asset.raw), "path": .string(words.path)])
+        _ = await until(5) { !self.wordsPanel.words.isEmpty }
+        await rest()
+        return (asset, picture, movie)
     }
 
-    /// The skill's own picker page, when the setting names it: a color
-    /// set in the page and its save button (by id) set the accent, and
-    /// the page's CSS is the editor's for it (a redesign that changes
-    /// the math shows here).
-    private func testSkillPage(_ check: (String, Bool, String) -> Void) async {
-        guard accentTab.usesSkill else { return }
-        showTab("Accent")
-        accentTab.refresh()
-        accentTab.skill.reloadNow()
-        let loaded = await until(30) { self.accentTab.skill.ready }
-        check("Accent tab loads the skill's picker page", loaded, accentTab.skill.noteText)
-        let js = "(typeof S !== 'undefined' && typeof render === 'function' && document.getElementById('save')) ? (S.mode = 'grad', S.stops[0] = '#C0FFEE', S.stops[1] = '#7A3CFF', S.angle = 45, render(), document.getElementById('save').click(), 'clicked') : 'the page has no S, render or #save: update this check'"
-        let said = await accentTab.skill.run(js)
-        let saved = await until { await self.currentProject()?.accent?.acc == "#C0FFEE" }
-        check("the skill's picker page saves the picked color", saved, "\(said) \(await currentProject()?.accent?.css ?? "none")")
-        let same = accentTab.skill.lastCheck
-        check("the page's CSS is the editor's for the same accent", same?.same == true,
-              same.map { "page: \($0.page) | editor: \($0.editor)" } ?? "nothing saved")
+    /// Waits until the film's first picture is made and the window answers in time. An app that has only just
+    /// opened is busy with its first film for a moment, and a click then comes later than a check waits for it.
+    private func rest() async {
+        let began = ContinuousClock.now
+        var calm = 0, longest = Duration.zero
+        while calm < 10, ContinuousClock.now - began < .seconds(20) {
+            let t = ContinuousClock.now
+            try? await Task.sleep(for: .milliseconds(50))
+            let took = ContinuousClock.now - t
+            longest = max(longest, took)
+            calm = took < .milliseconds(120) && runtime.player.built?.duration == project?.duration ? calm + 1 : 0
+        }
+        FileHandle.standardError.write(Data("self-test: at rest after \(ContinuousClock.now - began), longest wait for the window \(longest)\n".utf8))
     }
 }
