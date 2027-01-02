@@ -32,7 +32,9 @@ extension MainWindowController {
         }
         click(.share)
         check("Share without a project has posts and accounts, with no Export", welcome.isHidden && rail.selected == .share && sharePlace.tabs == ["Post", "Queue", "Sent", "Accounts"] && sharePlace.tab != "Export", sharePlace.tab)
-        check("the empty Post page has no drafts column", (NSApp.delegate as? AppDelegate)?.posting.showsList == false, "")
+        let posts = (NSApp.delegate as? AppDelegate)?.posting
+        check("the empty Post page has no drafts column", posts?.showsList == false,
+              "\(sharePlace.tab), \(posts?.page.rawValue ?? "none"), open \(posts?.draft?.title ?? "none"), \(posts?.posts.filter(\.isDraft).map(\.title) ?? [])")
         handleKey("cmd+2")
         let opened = await until { self.rail.selected == .footage && self.welcome.isHidden }
         check("Footage browses sources before a project is open", opened && footagePlace.view.window === window, here.rawValue)
