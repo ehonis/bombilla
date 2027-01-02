@@ -125,7 +125,7 @@ final class PlanStrip: NSView, TakesKeys {
         NSGraphicsContext.restoreGraphicsState()
         let missing = plan.missing.count
         NSAttributedString(string: "Plan", attributes: [.foregroundColor: Theme.text, .font: Theme.font(12, .medium)]).draw(at: NSPoint(x: 14, y: 8))
-        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "All filmed", attributes: [
+        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "Nothing to shoot", attributes: [
             .foregroundColor: missing > 0 ? Theme.you : Theme.faint, .font: Theme.font(11, .medium)]).draw(at: NSPoint(x: 14, y: 25))
         if let target = plan.target {
             let s = "\(Int(plan.estimatedLength.seconds.rounded())) / \(Int(target.seconds.rounded())) s"
@@ -171,8 +171,7 @@ final class PlanStrip: NSView, TakesKeys {
         guard room > 40 else { return }
         let below: String = switch r.state {
         case .missing: "To shoot" + (r.card.takes.isEmpty ? (r.card.shot.isEmpty ? "" : " · " + r.card.shot) : " · ✦ suggestion")
-        case .filmed: "Filmed"
-        case .footage: "Has footage"
+        case .filmed, .footage: PlanBoard.state(r)
         default: r.difference.map { Self.difference($0) } ?? r.card.shot
         }
         NSAttributedString(string: below, attributes: [.foregroundColor: r.state == .missing ? Theme.you : Theme.quiet, .font: Theme.font(10.5)])
@@ -238,7 +237,8 @@ final class PlanStrip: NSView, TakesKeys {
         }
         let at = place(d.x, moving: d.card).index
         guard abs(d.x - d.from) > 4, at != plan.rows.firstIndex(where: { $0.card.id == d.card }) else { return }
-        Task { await owner?.runTool("plan.move", .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
+        guard let owner, let session = owner.openSession else { return }
+        Task { _ = await owner.callTool("plan.move", in: session, .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
     }
 
     /// Shows the card's clips.
@@ -252,7 +252,8 @@ final class PlanStrip: NSView, TakesKeys {
     // MARK: dropping footage on a card
 
     override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
-        target = row(at: convert(s.draggingLocation, from: nil))?.card.id
+        let files = (owner?.project).flatMap { p in MediaPoolPanel.drop(s.draggingPasteboard, in: p).map { $0.promise(in: p) } } ?? .nothing
+        target = files == .nothing ? nil : row(at: convert(s.draggingLocation, from: nil))?.card.id
         needsDisplay = true
         return target == nil ? [] : .copy
     }
@@ -283,17 +284,17 @@ extension MainWindowController {
 
     /// The board and strip share the same source marks. New files come in whole.
     func attach(_ files: MediaPoolPanel.Drop, to card: EntityID) {
-        let session = openSession
+        guard let session = openSession else { return }
         Task {
-            guard openSession === session else { return }
             switch files {
             case .library(let assets):
                 _ = await perform(assets.map { $0.attach(to: card) }, in: session)
             case .files(let urls, let layers):
                 var ids = layers
-                if !urls.isEmpty, let r = await callTool("media.import", .object(["paths": .array(urls.map { .string($0.path) })])) {
+                if !urls.isEmpty, let r = await callTool("media.import", in: session, .object(["paths": .array(urls.map { .string($0.path) })])) {
                     let files = (r["added"]?.arrayValue ?? []) + (r["alreadyInPool"]?.arrayValue ?? [])
                     ids += files.compactMap { $0["id"]?.stringValue }.map { EntityID($0) }
+                    sayFailed(r)
                 }
                 if !ids.isEmpty { _ = await perform(ids.map { AttachToCard(card: card, media: $0) }, in: session) }
             }
@@ -317,8 +318,7 @@ extension MainWindowController {
             if let range { args["to"] = .number(range.end.seconds) }
             if let clip { args["clip"] = .string(clip.raw) }
             Task {
-                guard let self, await self.runtime.editor.session === session else { return }
-                await self.runTool("comment.add", .object(args))
+                _ = await self?.callTool("comment.add", in: session, .object(args))
             }
         }
     }

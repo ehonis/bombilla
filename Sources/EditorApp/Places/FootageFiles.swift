@@ -3,11 +3,10 @@ import EditorCore
 import EditorKit
 
 extension MainWindowController {
-    /// Both file buttons in Footage and File › Import while there.
-    func importToPool(_ urls: [URL]) async {
-        guard let session = openSession else { return }
+    /// Both file buttons in Footage and File › Import while there, for the project they were chosen in.
+    func importToPool(_ urls: [URL], in session: EditorSession) async {
         do {
-            let result = try await call("media.import", ["paths": .array(urls.map { .string($0.path) })])
+            let result = try await holding(session) { try await call("media.import", ["paths": .array(urls.map { .string($0.path) })]) }
             await load(session)
             guard openSession === session else { return }
             let added = result["added"]?.arrayValue ?? []
@@ -21,22 +20,34 @@ extension MainWindowController {
                     footagePlace.card.browser.grid.revealPicked()
                 }
             }
-            if let failed = result["failed"]?.arrayValue, !failed.isEmpty {
-                let names = failed.compactMap { $0["path"]?.stringValue }.map { ($0 as NSString).lastPathComponent }
-                show("Couldn’t import \(names.joined(separator: ", ")). Choose another copy.")
-            }
-        } catch { show("Couldn’t import those files. Check the drive and try again.") }
+            sayFailed(result)
+        } catch {
+            show(await isOpen(session) ? "Couldn’t import those files. Check the drive and try again." : "Another project is open now, so no files were imported.")
+        }
     }
 
-    func locate(_ asset: MediaAsset, at url: URL) async {
+    /// Names the files that `media.import` could not read.
+    func sayFailed(_ result: JSONValue) {
+        let names = (result["failed"]?.arrayValue ?? []).compactMap { $0["path"]?.stringValue }.map { ($0 as NSString).lastPathComponent }
+        if !names.isEmpty { show("Couldn’t import \(names.joined(separator: ", ")). Choose another copy.") }
+    }
+
+    /// A copy of a project has the same files in it, by the same ids. Only the one that was asked about changes.
+    func locate(_ asset: MediaAsset, at url: URL, in session: EditorSession) async {
         do {
-            _ = try await call("media.relink", ["id": .string(asset.id.raw), "path": .string(url.path)])
-            mediaPanel.lookAgain()
+            _ = try await holding(session) { try await call("media.relink", ["id": .string(asset.id.raw), "path": .string(url.path)]) }
+            if await isOpen(session) { mediaPanel.lookAgain() }
         } catch {
+            guard await isOpen(session) else { return show("Another project is open now, so \(asset.name) was not replaced.") }
             if await retryFootage("Couldn’t use that file. Choose another copy.", asset.name, "Locate…", error) {
-                mediaPanel.locate(asset)
+                mediaPanel.locate(asset, in: session)
             }
         }
+    }
+
+    /// Whether this is still the project that is open. The window learns of another one a moment later.
+    private func isOpen(_ session: EditorSession) async -> Bool {
+        await runtime.editor.session === session && openSession === session
     }
 
     func checkMac(_ name: String) async {

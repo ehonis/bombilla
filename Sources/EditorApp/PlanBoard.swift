@@ -1,7 +1,6 @@
 import AppKit
 import EditorCore
 import EditorKit
-import UniformTypeIdentifiers
 
 /// A single scrolling canvas. Only cards in sight ask for pictures.
 final class PlanBoard: NSView, TakesKeys {
@@ -30,7 +29,10 @@ final class PlanBoard: NSView, TakesKeys {
     var selected: EntityID? { owner?.planPanel.open }
     var picked: Int? { rows.firstIndex { $0.card.id == selected } }
     var dropLabel = ""
+    let drops = ShotDrops()
     var drop: Int? { didSet { needsDisplay = true } }
+    /// Where a drop beside the shots puts new ones.
+    var dropLine: NSRect? { didSet { if dropLine != oldValue { needsDisplay = true } } }
 
     struct Drag {
         let source: Int, down: NSPoint
@@ -127,21 +129,27 @@ final class PlanBoard: NSView, TakesKeys {
         var end: CGFloat = 16
         if day {
             var cameras: [String] = [], shots: [String: [Int]] = [:]
-            for i in rows.indices where rows[i].state != .suggested && (!toShootOnly || rows[i].toShoot) {
+            // What has footage is done with: it waits under the rest, for a second look.
+            let covered = toShootOnly ? [] : rows.indices.filter { rows[$0].covered }
+            for i in rows.indices where rows[i].state != .suggested && !rows[i].covered && (!toShootOnly || rows[i].toShoot) {
                 let camera = rows[i].card.camera.trimmingCharacters(in: .whitespacesAndNewlines)
                 if shots[camera] == nil { cameras.append(camera) }
                 shots[camera, default: []].append(i)
             }
-            for camera in cameras {
-                groups.append((camera.isEmpty ? "No camera specified" : camera, end))
+            func group(_ title: String, _ list: [Int]) {
+                groups.append((title, end))
                 end += 32
-                for i in (shots[camera] ?? []).sorted(by: { rows[$0].card.mustHave && !rows[$1].card.mustHave }) {
+                for i in list {
                     frames[i] = NSRect(x: 16, y: end, width: w - 32, height: 76)
                     order.append(i)
                     end += 76
                 }
                 end += 20
             }
+            for camera in cameras {
+                group(camera.isEmpty ? "No camera specified" : camera, (shots[camera] ?? []).sorted { rows[$0].card.mustHave && !rows[$1].card.mustHave })
+            }
+            if !covered.isEmpty { group("Already covered", covered) }
         } else {
             order = Array(rows.indices)
             for i in rows.indices {
@@ -176,7 +184,9 @@ final class PlanBoard: NSView, TakesKeys {
     }
 
     func tick(_ c: PlanCard) {
-        change(c.id) { p, i in UpdateCard(id: c.id, shotOnDay: !p.plan[i].shotOnDay) }
+        // With footage it is done, and its check is not for anyone to take away.
+        guard rows.first(where: { $0.card.id == c.id })?.covered != true else { return }
+        change(c.id) { p, i in [UpdateCard(id: c.id, shotOnDay: !p.plan[i].shotOnDay)] }
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -204,7 +214,7 @@ final class PlanBoard: NSView, TakesKeys {
         guard let d = drag else { return }
         guard let to = d.gap, visibleRect.contains(convert(e.locationInWindow, from: nil)) else {
             cancel()
-            if d.gap != nil { owner?.show("Card put back. Drop it on the board to move it.") }
+            if d.gap != nil { owner?.show("Shot put back. Drop it on the board to move it.") }
             return
         }
         guard to != d.source else { cancel(); return }
@@ -213,8 +223,8 @@ final class PlanBoard: NSView, TakesKeys {
         drag = nil
         let order = rows.map(\.card.id)
         change(id) { p, i in
-            guard i != to, p.plan.map(\.id) == order else { return nil }
-            return MoveCard(id: id, index: to)
+            guard i != to, p.plan.map(\.id) == order else { return [] }
+            return [MoveCard(id: id, index: to)]
         }
     }
 
@@ -282,16 +292,19 @@ final class PlanBoard: NSView, TakesKeys {
 
     /// Keys can arrive faster than the window follows a command. Keep the
     /// requested order for navigation and apply each edit to the latest cut.
-    private func change(_ id: EntityID, _ command: @escaping (Project, Int) -> (any EditorCommand)?) {
+    /// `making` is the shot the commands add, which opens once it is there.
+    func change(_ id: EntityID, making new: EntityID? = nil, _ commands: @escaping (Project, Int) -> [any EditorCommand]) {
         guard let owner else { return }
+        if let new { owner.planPanel.opens(new) }
         let session = owner.openSession
         queued += 1
         edit = Task { [edit] in
             await edit?.value
             let ok = await owner.perform(in: session) { p in
-                guard let i = try? p.cardIndex(id), let change = command(p, i) else { return [] }
-                return [change]
+                guard let i = try? p.cardIndex(id) else { return [] }
+                return commands(p, i)
             }
+            if let new, !ok { owner.planPanel.gaveUp(new) }
             queued -= 1
             if queued == 0 {
                 requested = nil
@@ -299,6 +312,10 @@ final class PlanBoard: NSView, TakesKeys {
             }
         }
     }
+
+    /// The shots as the keys go through them, with what was asked for and is still on its way.
+    var ordered: [EntityID] { day ? order.map { rows[$0].card.id } : requested ?? rows.map(\.card.id) }
+    func expect(_ ids: [EntityID]) { requested = ids }
 
     func takes(_ key: String) -> Bool {
         selected != nil && (["left", "right", "up", "down", "return", "delete", "forwarddelete"].contains(key) || day && key == "space")
@@ -317,15 +334,15 @@ final class PlanBoard: NSView, TakesKeys {
         ids.insert(ids.remove(at: i), at: i + by)
         requested = ids
         change(id) { p, i in
-            guard p.plan.indices.contains(i + by) else { return nil }
-            return MoveCard(id: id, index: i + by)
+            guard p.plan.indices.contains(i + by) else { return [] }
+            return [MoveCard(id: id, index: i + by)]
         }
     }
 
     override func keyDown(with e: NSEvent) {
         if e.keyCode == 53 { cancel(); return }
         guard drag == nil, let id = selected else { return }
-        var ids = day ? order.map { rows[$0].card.id } : requested ?? rows.map(\.card.id)
+        let ids = ordered
         guard let at = ids.firstIndex(of: id) else { return }
         let key = Self.normalizedKey(e)
         if let b = owner?.binding(key), b.tool == "ui.moveCard" { return move(b.args?["by"] == .number(-1) ? -1 : 1) }
@@ -340,72 +357,13 @@ final class PlanBoard: NSView, TakesKeys {
         case "space" where day:
             if !e.isARepeat, let i = picked { tick(rows[i].card) }
         case "delete", "forwarddelete":
-            guard !e.isARepeat else { return }
-            ids.remove(at: at)
-            if !day { requested = ids }
-            if !ids.isEmpty { owner?.planPanel.show(card: ids[min(at, ids.count - 1)], reveal: false) }
-            change(id) { _, _ in RemoveCards(ids: [id]) }
+            if !e.isARepeat { remove(id) }
         default: super.keyDown(with: e)
         }
     }
+}
 
-    override func menu(for e: NSEvent) -> NSMenu? {
-        guard !day, let i = index(at: convert(e.locationInWindow, from: nil)) else { return nil }
-        owner?.planPanel.show(card: rows[i].card.id, reveal: false)
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for (label, delta) in [("Move left", -1), ("Move right", 1)] {
-            let item = menu.addItem(withTitle: label, action: #selector(shift(_:)), keyEquivalent: "")
-            let key = owner?.runtime.keymap.current.key(for: "ui.moveCard", .object(["by": .number(Double(delta))]))
-            KeyChord.apply(key, baseTitle: label, to: item, tabStop: 120)
-            item.target = self
-            item.tag = delta
-            item.isEnabled = rows.indices.contains(i + delta)
-        }
-        return menu
-    }
-
-    @objc private func shift(_ item: NSMenuItem) { move(item.tag) }
-
-    /// The mark and the drop use the same reading of the pasteboard.
-    enum Drop {
-        case reference(URL)
-        case takes(MediaPoolPanel.Drop)
-
-        var label: String {
-            switch self {
-            case .reference: "Set reference"
-            case .takes: "Attach footage"
-            }
-        }
-    }
-
-    private func read(_ board: NSPasteboard) -> Drop? {
-        guard let p = owner?.project, let files = MediaPoolPanel.drop(board, in: p) else { return nil }
-        if case .files(let urls, let layers) = files, layers.isEmpty, urls.count == 1, let url = urls.first,
-           UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true { return .reference(url) }
-        return .takes(files)
-    }
-
-    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
-    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
-        dropLabel = read(s.draggingPasteboard)?.label ?? ""
-        drop = dropLabel.isEmpty ? nil : index(at: convert(s.draggingLocation, from: nil))
-        return drop == nil ? [] : .copy
-    }
-    override func draggingExited(_ s: NSDraggingInfo?) { drop = nil }
-
-    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
-        defer { drop = nil }
-        guard let i = index(at: convert(s.draggingLocation, from: nil)), let owner, let action = read(s.draggingPasteboard) else { return false }
-        let id = rows[i].card.id
-        owner.planPanel.show(card: id)
-        switch action {
-        case .reference(let url):
-            owner.planPanel.run("plan.update", ["id": .string(id.raw), "reference": .string(url.path)])
-        case .takes(let files):
-            owner.attach(files, to: id)
-        }
-        return true
-    }
+extension PlanComparison.Row {
+    /// There is footage for it, so nobody has to film it.
+    var covered: Bool { state == .footage || state == .inCut }
 }

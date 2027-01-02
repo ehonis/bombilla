@@ -11,18 +11,19 @@ final class PlanPlace: Place {
     let board = PlanBoard()
     let bar = PlanBar()
     let inspector: TabbedPane
-    private let scroll = NSScrollView()
+    private let scroll = NSScrollView(), tools = NSStackView()
     private var selectedShot: EntityID?
     let start = PlanStart()
     private let mode = SoftTabs(labels: ["Board", "On the day"], trackingMode: .selectOne, target: nil, action: nil)
     let remaining = Toggle(checkboxWithTitle: "To shoot", target: nil, action: nil)
-    private let add = SoftButton(title: "Add card", target: nil, action: nil)
+    private let add = SoftButton(title: "Add shot", target: nil, action: nil)
+    private(set) lazy var toCut = PlanToCut(owner)
     private let list = SoftButton(title: "Shot list for your phone…", target: nil, action: nil)
     private unowned let owner: MainWindowController
 
     init(_ owner: MainWindowController) {
         self.owner = owner
-        inspector = TabbedPane([("Card", owner.planPanel), ("Agent notes", notes)])
+        inspector = TabbedPane([("Shot", owner.planPanel), ("Agent notes", notes)])
         notes.owner = owner
         inspector.onPick = { [weak self] name in
             if name == "Agent notes" { self?.notes.reload() }
@@ -43,7 +44,8 @@ final class PlanPlace: Place {
         list.action = #selector(checklist)
         list.toolTip = "Save a copy of the checklist as a web page or plain text"
 
-        let pane = Pane(), tools = NSStackView(views: [mode, add, remaining, NSView(), bar.input])
+        let pane = Pane()
+        tools.setViews([mode, add, remaining, NSView(), bar.input], in: .leading)
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.documentView = board
@@ -73,17 +75,17 @@ final class PlanPlace: Place {
             scroll.topAnchor.constraint(equalTo: bar.bottomAnchor), scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: pane.trailingAnchor), scroll.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
             start.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), start.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
-            start.topAnchor.constraint(equalTo: scroll.topAnchor), start.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            start.topAnchor.constraint(equalTo: pane.topAnchor), start.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
         ])
     }
 
-    var actions: [NSView] { [list] }
+    var actions: [NSView] { [list, toCut.button] }
     var tabs: [String] { ["Board", "On the day", "Agent notes"] }
     var tab: String {
         get { inspector.tab == "Agent notes" ? inspector.tab : board.day ? "On the day" : "Board" }
         set {
             guard tabs.contains(newValue) else { return }
-            inspector.tab = newValue == "Agent notes" ? newValue : "Card"
+            inspector.tab = newValue == "Agent notes" ? newValue : "Shot"
             if newValue == "Agent notes" { notes.reload(); return }
             board.day = newValue == "On the day"
             mode.selectedSegment = board.day ? 1 : 0
@@ -101,7 +103,7 @@ final class PlanPlace: Place {
 
     func refreshTooltips(_ app: AppDelegate) {
         add.toolTip = app.tooltip("Add a shot after this one", tool: "ui.addCard")
-        start.new.toolTip = app.tooltip("Add card", tool: "ui.addCard")
+        start.new.toolTip = app.tooltip("Add shot", tool: "ui.addCard")
         let keys = [-1.0, 1.0].compactMap { app.glyphs(tool: "ui.moveCard", args: .object(["by": .number($0)])) }
         board.toolTip = "Drag to move a shot" + (keys.isEmpty ? "" : ", or use " + keys.joined(separator: " and ")) + ". The photo symbol marks a reference picture."
     }
@@ -114,28 +116,30 @@ final class PlanPlace: Place {
         if let p, p.plan.isEmpty { plan = p.comparePlan() }
         let own = plan.rows.filter { $0.state != .suggested }
         let empty = plan.rows.isEmpty
-        let waiting = plan.missing.count
         let count = own.count
-        var parts = ["\(count) card\(count == 1 ? "" : "s")"]
+        // The words the shots themselves say.
+        func has(_ state: PlanComparison.State) -> Int { own.filter { $0.state == state }.count }
+        var parts = [PlanToCut.shots(count)]
         if board.day {
-            parts.append("\(waiting) to shoot")
-            parts.append("\(own.filter { $0.card.shotOnDay }.count) checked off")
+            parts += ["\(has(.missing)) to shoot", "\(own.filter { $0.card.shotOnDay }.count) checked off"]
         } else {
-            let cut = own.filter { $0.state == .inCut }.count
-            if cut > 0 { parts.append("\(cut) in the cut") }
-            let shot = own.count - cut - waiting
-            if shot > 0 { parts.append("\(shot) filmed") }
-            if waiting > 0 { parts.append("\(waiting) to shoot") }
-            if own.count < plan.rows.count { parts.append("\(plan.rows.count - own.count) suggested") }
+            for (n, words) in [(has(.inCut), "in the cut"), (has(.footage), has(.footage) == 1 ? "has footage" : "have footage"),
+                               (has(.filmed), "filmed, no file yet"), (has(.missing), "to shoot"), (plan.rows.count - count, "suggested")] where n > 0 {
+                parts.append("\(n) \(words)")
+            }
         }
         heading!.numbers = empty ? (p == nil ? "No project open" : "Plan the shots before you film.") : parts.joined(separator: " · ")
         list.isEnabled = !own.isEmpty
-        mode.isEnabled = !empty
+        toCut.update(plan)
+        updateLooks()
         add.isHidden = empty
         remaining.isHidden = !board.day
         if empty { remaining.state = .off }
         board.toShootOnly = remaining.state == .on
         scroll.isHidden = empty
+        // There is nothing to measure or to list before the first shot.
+        tools.isHidden = empty
+        bar.isHidden = empty
         start.isHidden = !empty
         let shape = p.map { CGFloat($0.settings.width) / CGFloat(max(1, $0.settings.height)) } ?? 1
         if empty { start.update(owner.runtime.editor.settings.current.planTemplates) }
@@ -157,9 +161,19 @@ final class PlanPlace: Place {
         if empty, board.day { tab = "Board" }
     }
 
+    /// Also when a file was found or went away.
+    func updateToCut() {
+        toCut.update()
+        updateLooks()
+    }
+
+    private func updateLooks() {
+        add.look = toCut.leads ? .plain : .main
+    }
+
     func picked(reveal: Bool) {
         selectedShot = board.selected
-        inspector.tab = "Card"
+        inspector.tab = "Shot"
         board.needsDisplay = true
         NSAccessibility.post(element: board, notification: .selectedChildrenChanged)
         bar.needsDisplay = true
@@ -175,7 +189,8 @@ final class PlanPlace: Place {
     @objc private func pick() { tab = tabs[mode.selectedSegment] }
     @objc func addCard() {
         view.window?.makeFirstResponder(board)
-        tab = "Board"
+        // On the day a shot is added to the list that is being worked through.
+        if tab != "On the day" { tab = "Board" }
         owner.planPanel.addCard()
     }
     @objc private func checklist() { owner.planPanel.saveChecklist() }

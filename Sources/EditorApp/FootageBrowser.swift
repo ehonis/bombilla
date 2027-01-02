@@ -9,7 +9,7 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
     let search = NSSearchField()
     let filters = SoftTabs(labels: FootageItem.Filter.allCases.map(\.rawValue), trackingMode: .selectOne, target: nil, action: nil)
     let sort = SoftPopUp(frame: .zero, pullsDown: false)
-    private let size = NSSlider(value: 180, minValue: 96, maxValue: 240, target: nil, action: nil)
+    private let size = NSSlider(value: 200, minValue: 96, maxValue: 320, target: nil, action: nil)
     private let sizeIcon = NSImageView()
     let scroll = NSScrollView()
     private let state = FootageState()
@@ -42,7 +42,7 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
         size.action = #selector(sizeChanged)
         size.isContinuous = true
         size.controlSize = .small
-        size.trackFillColor = Theme.you
+        size.trackFillColor = Theme.quiet
         size.setAccessibilityLabel("Thumbnail size")
         sizeIcon.image = Theme.symbol("square.grid.2x2", 13, Theme.quiet)
         scroll.hasVerticalScroller = true
@@ -83,8 +83,10 @@ final class FootageBrowser: NSView, NSSearchFieldDelegate {
             find.frame = NSRect(x: width - w, y: top, width: w, height: 26)
             top += 34
         }
-        scroll.frame = NSRect(x: 0, y: top, width: width, height: max(0, bounds.height - top))
-        state.frame = scroll.frame
+        // The pictures line up with the search field. The room around a selected one reaches past it.
+        let edge = compact ? 0 : FootageTile.inset
+        scroll.frame = NSRect(x: -edge, y: top, width: width + edge, height: max(0, bounds.height - top))
+        state.frame = NSRect(x: 0, y: top, width: width, height: scroll.frame.height)
         grid.fit()
     }
 

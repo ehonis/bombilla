@@ -10,7 +10,7 @@ extension MainWindowController {
         window?.contentView?.layoutSubtreeIfNeeded()
         let files = grid.items.prefix { $0.asset.layer == nil }
         check("Recorded shows files before layers and names both counts", !files.isEmpty && grid.items.dropFirst(files.count).allSatisfy { $0.asset.layer != nil } && card.projectSummary.contains("layers"), card.projectSummary)
-        for (id, title) in [(text, "Text layer"), (wipe, "HTML layer")] {
+        for (id, title) in [(text, "Text layer"), (wipe, "Graphic")] {
             grid.picked = [id]
             grid.revealPicked()
             let shown = await until { grid.tiles.values.contains { $0.item.id == id && $0.image != nil && $0.item.about == title } }

@@ -52,18 +52,38 @@ extension CardView {
 
     func sidebar() {
         for v in sources.arrangedSubviews { sources.removeArrangedSubview(v); v.removeFromSuperview() }
-        func group(_ title: String) {
-            if let v = sources.arrangedSubviews.last { sources.setCustomSpacing(20, after: v) }
+        func group(_ title: String, _ extra: NSView? = nil) {
+            if let v = sources.arrangedSubviews.last { sources.setCustomSpacing(18, after: v) }
             let label = NSTextField(labelWithString: title)
             label.font = Theme.font(12, .medium)
             label.textColor = Theme.quiet
-            sources.addArrangedSubview(label)
+            label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let bar = NSStackView(views: [label] + (extra.map { [$0] } ?? []))
+            bar.distribution = .fill
+            bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 2)
+            bar.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            sources.addArrangedSubview(bar)
+            bar.widthAnchor.constraint(equalTo: sources.widthAnchor).isActive = true
         }
-        func row(_ title: String, _ icon: String, _ on: Bool = false, eject: Source? = nil, action: @escaping () -> Void) {
+        func icon(_ name: String, _ tip: String, _ action: @escaping () -> Void) -> NSButton {
+            let b = SourceButton(image: Theme.symbol(name, 12) ?? NSImage(), target: nil, action: nil)
+            b.target = b
+            b.action = #selector(SourceButton.pressed)
+            b.isBordered = false
+            b.isEnabled = !busy
+            b.contentTintColor = Theme.quiet
+            b.toolTip = tip
+            b.setAccessibilityLabel(tip)
+            b.run = action
+            b.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            return b
+        }
+        func row(_ title: String, _ symbol: String, _ on: Bool = false, eject: Source? = nil, action: @escaping () -> Void) {
             let button = SourceButton(title: title, target: nil, action: nil)
-            let symbol = NSImageView(image: Theme.symbol(icon, 14) ?? NSImage())
-            symbol.contentTintColor = on ? Theme.you : Theme.text
-            symbol.widthAnchor.constraint(equalToConstant: 20).isActive = true
+            let picture = NSImageView(image: Theme.symbol(symbol, 14) ?? NSImage())
+            picture.contentTintColor = on ? Theme.text : Theme.quiet
+            picture.widthAnchor.constraint(equalToConstant: 20).isActive = true
             button.run = action
             button.target = button
             button.action = #selector(SourceButton.pressed)
@@ -72,27 +92,20 @@ extension CardView {
             button.alignment = .left
             button.font = Theme.font(13, on ? .semibold : .regular)
             button.lineBreakMode = .byTruncatingMiddle
-            button.contentTintColor = on ? Theme.you : Theme.text
+            button.contentTintColor = Theme.text
             button.isEnabled = !busy
             button.toolTip = title
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let bar = NSStackView(views: [symbol, button])
-            bar.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 4)
+            button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let bar = SourceRow(views: [picture, button])
+            bar.button = button
+            bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 4)
+            bar.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 28).isActive = true
             bar.wantsLayer = true
             bar.layer?.cornerRadius = 6
             if on { bar.layer?.backgroundColor = Theme.control.cgColor }
-            button.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            if let eject {
-                let b = SourceButton(image: Theme.symbol("eject", 12) ?? NSImage(), target: nil, action: nil)
-                b.target = b
-                b.action = #selector(SourceButton.pressed)
-                b.isBordered = false
-                b.isEnabled = !busy
-                b.toolTip = "Eject " + title
-                b.setAccessibilityLabel("Eject " + title)
-                b.run = { [weak self] in self?.eject(eject) }
-                bar.addArrangedSubview(b)
-            }
+            if let eject { bar.addArrangedSubview(icon("eject", "Eject " + title) { [weak self] in self?.eject(eject) }) }
             sources.addArrangedSubview(bar)
             bar.widthAnchor.constraint(equalTo: sources.widthAnchor).isActive = true
         }
@@ -100,11 +113,19 @@ extension CardView {
             row(p.title, p.symbol, place == p, eject: p.volume ? p : nil) { [weak self] in self?.open(p) }
         }
         row("This project", "film.stack", projectShown) { [weak self] in self?.showProject() }
-        row("Look again", "arrow.clockwise") { [weak self] in self?.reload(); self?.mainWindow?.mediaPanel.lookAgain() }
-        group("Cards and drives")
+        group("Cards and drives", icon("arrow.clockwise", "Look again for cards, drives and missing files") { [weak self] in
+            self?.reload()
+            self?.mainWindow?.mediaPanel.lookAgain()
+        })
         for p in found where p.volume { source(p) }
         if !found.contains(where: \.volume) {
-            row("No card", "sdcard", waitingForCard) { [weak self] in self?.firstCard() }
+            let none = NSTextField(labelWithString: "No card connected")
+            none.font = Theme.body
+            none.textColor = Theme.faint
+            let bar = NSStackView(views: [none])
+            bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
+            bar.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            sources.addArrangedSubview(bar)
         }
         group("Folders")
         for p in found where !p.volume && p.mac == nil { source(p) }
@@ -151,4 +172,13 @@ extension CardView {
 private final class SourceButton: NSButton {
     var run: (() -> Void)?
     @objc func pressed() { run?() }
+}
+
+/// The whole row is the button, its picture and its edges too.
+private final class SourceRow: NSStackView {
+    weak var button: NSButton?
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { button?.performClick(nil) }
+    }
+    override func mouseDown(with event: NSEvent) {}
 }

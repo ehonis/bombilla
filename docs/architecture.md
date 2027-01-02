@@ -1093,6 +1093,11 @@ window, or when the person allowed it.
   a deletion, a change of version or another paste of the same clip also brings
   pasted clips back, and leaves the playhead alone. While the film plays it is left alone. Duplicate leaves the playhead
   and goes on from the copies, which are selected.
+- **So does footage a person adds to the main track** with Return, a double-click,
+  Add to cut or Add at playhead: one after another they stand in that order, in
+  both placement modes. It is the same code and the same way back (`goOn`).
+  Titles, sounds and drops leave the playhead alone. While the film plays, each
+  goes in where the running playhead is, so one may split the one before it.
 - Volume and fades are shaped on the clip: a line over the sound, a handle at
   each end, both through `clip.setAudio`. They show on the clip under the mouse
   and on selected ones. At 44–64 points across, selecting a sound puts its
@@ -1221,6 +1226,10 @@ window, or when the person allowed it.
   Escape closes each of them from any field (`Sheets.escaping`), as a text field
   keeps the key from the Cancel button.
   An unsent comment is kept for its moment until it is sent or emptied.
+- **One sound at a time.** The film and the viewer in Footage have a player each.
+  Whichever starts pauses the other, and the viewer pauses when its window is
+  minimized or hidden. Another file put in the place of the one it shows is
+  opened instead, as that is what Return adds by then.
 - **Clicking a control leaves playback keys with the film.** In places with
   a player, Space plays and arrows step. Text, lists, the picture, the footage
   grid and the plan board and take strip keep their own keys after a click
@@ -1283,6 +1292,16 @@ window, or when the person allowed it.
   once the grid is in the window, unless the rail still has it or another
   control is in use. On a card, Space toggles the highlighted
   files that can be imported.
+- **A take is played in Footage** (`FootageViewer`), over the grid with the
+  sources still there. Space opens it, on a card a double-click or L. It has an
+  `AVPlayer` of its own, so the film's playhead and composition are untouched,
+  and it reads the original while that is here, for a picture as sharp as its
+  size. It gets the keys before the grid. I and O mark at its playhead, and
+  Return does what Return does in the grid. macOS's own preview panel was not
+  used: it has no marks, no J K L, and hides what it was opened from.
+- A cell in Footage is as wide as its picture (`FootageGrid.frames`), so rows
+  hold as many files as fit and up and down go to the nearest cell. A row is as
+  high as its highest picture.
 - A file’s optional marks live on its media asset. A library drag carries
   the asset id alongside the URL. The timeline, picture and plan use the
   marked range. Finder drops use whole files. Selection, drag and import
@@ -1411,6 +1430,35 @@ The palette sends text editing shortcuts to its search field.
   of a marked take off the main thread and uses the timeline's `Glide` on
   both axes while dragging. Only a drop changes the project, via `plan.move`.
   The camera groups on the filming list do not change story order.
+- `plan.addShots` puts the filmed shots into the cut: the first accepted take of
+  each card with no clip there, in plan order, at the end of the main track. The
+  command only knows the project. Which files are on this Mac is asked first by
+  `ShotsToCut`, for the tool `plan.addToCut` and the button alike, and holds no
+  edit up while a disk answers. What was looked at is each card's take with its
+  range, and the file by path and fingerprint: an id stays when the file behind it
+  is replaced, and when that is undone. The session compares that with its project
+  in the step that writes, so nothing comes in between and the journal holds only
+  the command. If it differs there is another look, three at most. Other changes,
+  such as new words on a card, are no reason for one, and a lock or an agent with
+  an old picture is told at once.
+- Shots without a file, a picture or a whole frame are left out and named. A frame
+  is measured before rounding (`Project.hasFrame`), for the command, the menu and
+  the buttons. A missing first take leaves its card out: another take would be a
+  choice nobody made, so the shot's menu names the one it offers.
+- What a person does belongs to the project they see. The session is taken with the
+  gesture, before a file panel opens or a task starts. An edit that waits for its
+  turn holds on to it, and `EditContext.session` does the same for a tool: with
+  another project open by then, neither changes anything. A copy of a project has
+  the same ids in it, so an id never proves that it is the same project.
+- Files dropped between shots, or on an empty plan, make a shot each, in one undo
+  step. The gap is remembered by the shots around it, as reading a file takes a
+  moment and the plan may change meanwhile. `ShotDrops` reads several drops side by
+  side and lets them in one by one in the order they were made, per project. Only
+  drops wait for each other there, never a paste or an undo. While the mouse holds
+  the files only their types are known, so a shot is promised only for what
+  `Incoming` takes by its name. Find footage
+  with a card open imports only what is checked, and attaches it: two steps, so
+  undoing the attachment keeps the import.
 - Find footage carries the shot id for the open session. Add at playhead
   uses the take’s own source range and the current placement mode. The clip
   and its explicit link to the shot are applied in one command batch.

@@ -171,13 +171,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.movie, .audio, .video, .image]
-        let poolOnly = window.here == .footage
+        let poolOnly = window.here == .footage, session = window.openSession
         panel.message = poolOnly ? "Add files to This project. The originals stay where they are." :
             "Files are used where they are, never copied. Footage goes to the end of the main track; pictures and sound go on a free track at the playhead. You can also drop files on the timeline or the picture."
         Task {
             guard await Sheets.run(panel, on: window.window, about: window) == .OK else { return }
-            if poolOnly { await window.importToPool(panel.urls) }
-            else { await window.importAndAppend(panel.urls) }
+            guard let session else { return window.show("Open or create a project first") }
+            if poolOnly { await window.importToPool(panel.urls, in: session) }
+            else { await window.importAndAppend(panel.urls, in: session) }
         }
     }
 
@@ -218,18 +219,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func copyFootage(_ sender: Any?) {
-        guard window.project != nil else { window.show("open or create a project first"); return }
+        guard let session = window.openSession else { window.show("open or create a project first"); return }
         Task {
             guard let f = await folder("Where to copy the footage the film uses. A folder of its own is best.", "Copy Here") else { return }
-            await window.copyFootage(to: f)
+            await window.copyFootage(to: f, in: session)
         }
     }
 
     @objc func findFootage(_ sender: Any?) {
-        guard window.project != nil else { window.show("open or create a project first"); return }
+        guard let session = window.openSession else { window.show("open or create a project first"); return }
         Task {
             guard let f = await folder("Where to look for files that moved. The folders in it are searched too.", "Look Here") else { return }
-            await window.findFootage(in: f)
+            await window.findFootage(in: f, for: session)
         }
     }
 
@@ -517,9 +518,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recentMenu = recentSub
         menu("File", [
             item("New Project…", #selector(newProject(_:)), "n"),
-            tool("New Card", "ui.addCard"),
-            tool("Move Card Left", "ui.moveCard", ["by": .number(-1)]),
-            tool("Move Card Right", "ui.moveCard", ["by": .number(1)]),
+            tool("New Shot", "ui.addCard"),
+            tool("Move Shot Left", "ui.moveCard", ["by": .number(-1)]),
+            tool("Move Shot Right", "ui.moveCard", ["by": .number(1)]),
             item("Open Project…", #selector(openProject(_:)), "o"),
             recent,
             .separator(),

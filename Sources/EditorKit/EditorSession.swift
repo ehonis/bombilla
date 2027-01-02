@@ -126,10 +126,7 @@ public actor EditorSession {
     /// the result shows what would be applied.
     @discardableResult
     public func apply(_ commands: [any EditorCommand], ifRevision: Int? = nil, dryRun: Bool = false) throws -> ApplyResult {
-        if let ifRevision, ifRevision != revision {
-            throw EditorError(.staleRevision, "the project is at revision \(revision), not \(ifRevision); read it again and retry")
-        }
-        if ifRevision == nil, !dryRun { try checkSeen() }
+        try checkCaller(ifRevision: ifRevision, dryRun: dryRun)
         guard !commands.isEmpty else { throw EditorError.invalid("no commands to apply") }
         var p = project
         var applied: [StoredCommand] = []
@@ -158,6 +155,14 @@ public actor EditorSession {
         if dryRun { return ApplyResult(revision: revision, dryRun: true, applied: applied) }
         try commit(.apply, commands: applied, before: project, after: p)
         return ApplyResult(revision: revision, dryRun: false, applied: applied)
+    }
+
+    /// Refuses a caller who means another state of the project than this one.
+    func checkCaller(ifRevision: Int?, dryRun: Bool) throws {
+        if let ifRevision, ifRevision != revision {
+            throw EditorError(.staleRevision, "the project is at revision \(revision), not \(ifRevision); read it again and retry")
+        }
+        if ifRevision == nil, !dryRun { try checkSeen() }
     }
 
     public func applyStored(_ stored: [StoredCommand], ifRevision: Int? = nil, dryRun: Bool = false) throws -> ApplyResult {

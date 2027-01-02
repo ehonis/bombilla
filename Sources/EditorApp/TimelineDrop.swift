@@ -84,10 +84,26 @@ final class Incoming {
         items[i].asset.kind = info.video?.codec.hasPrefix("image/") == true ? .image : .file
     }
 
+    enum Looks { case right, wrong, unknown }
+
+    /// Whether a file is footage, as far as its name and the library tell. No disk is asked, as the
+    /// mouse is still moving.
+    static func looks(_ u: URL, in p: Project) -> Looks {
+        if let known = p.media.first(where: { $0.layer == nil && $0.path == u.path }) { return known.isHyperFrames ? .wrong : .right }
+        if isNoFootage(u) { return .wrong }
+        guard let type = UTType(filenameExtension: u.pathExtension) else { return .unknown }
+        return type.conforms(to: .audiovisualContent) || type.conforms(to: .image) ? .right : .unknown
+    }
+
+    /// A folder or a text is turned away by its name.
+    private static func isNoFootage(_ u: URL) -> Bool {
+        u.hasDirectoryPath || UTType(filenameExtension: u.pathExtension)?.conforms(to: .text) == true
+    }
+
     /// What a file looks like from its name alone.
     private static func guessed(_ u: URL) -> MediaAsset? {
         let type = UTType(filenameExtension: u.pathExtension)
-        if u.hasDirectoryPath || type?.conforms(to: .text) == true { return nil }
+        if isNoFootage(u) { return nil }
         let sound = type?.conforms(to: .audio) == true, image = type?.conforms(to: .image) == true
         let info = MediaInfo(duration: image ? MediaAsset.stillDuration : guess,
                              video: sound ? nil : VideoInfo(width: 1920, height: 1080, frameRate: image ? 0 : 30, codec: image ? "image/\(u.pathExtension)" : "unknown"),

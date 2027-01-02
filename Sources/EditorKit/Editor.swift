@@ -43,6 +43,7 @@ public actor Editor {
     func adoptForTesting(_ s: EditorSession) { session = s }
 
     public func requireSession() throws -> EditorSession {
+        if let meant = EditContext.current.session, meant !== session { throw EditorError.otherProject }
         guard let session else {
             throw EditorError(.notFound, "no project is open; call project.open or project.create first")
         }

@@ -23,7 +23,7 @@ extension MainWindowController {
         for (whereAt, at) in [("inside a clip", middle), ("past the end", p.duration + Time(seconds: 2))] {
             go(to: .edit)
             timeline.go(to: at)
-            await addAtPlayhead([file])
+            if let session = openSession { await addAtPlayhead([file], in: session) }
             let library = spans()
             guard project != p else { return check("library placement \(whereAt)", false, "") }
             _ = try await call("history.undo", [:])
@@ -31,7 +31,7 @@ extension MainWindowController {
             go(to: .plan, tab: "Board")
             let before = revision
             timeline.go(to: at)
-            await addTake(take.id, of: shot.id)
+            if let session = openSession { await addTake(take.id, of: shot.id, in: session) }
             let added = timeline.selection.first.flatMap { clip(project, $0) }
             check("Make room places the shot like the library \(whereAt)",
                   added?.start == at && added?.card == shot.id && spans() == library && revision == before + 1,

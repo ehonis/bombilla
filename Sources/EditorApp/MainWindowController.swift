@@ -74,6 +74,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var presence = AgentPresence(owner: self)
     /// The run whose marks were closed by hand.
     private var closedRun: Int?
+    /// For the self-test: what happens between a gesture and the tool it calls.
+    var beforeTool: (() async -> Void)?
     let versionTabs = VersionTabs()
     let allowBar = AllowBar()
     var loopButton: SoftButton { stage.loop }
@@ -128,11 +130,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         playerView.overlay.owner = self
         playerView.onDrop = { [weak self] board in
             guard let self, let project, let files = MediaPoolPanel.drop(board, in: project) else { return false }
-            let session = openSession
-            Task {
-                guard openSession === session else { return }
-                await importAndAppend(files)
-            }
+            guard let session = openSession else { return false }
+            Task { await importAndAppend(files, in: session) }
             return true
         }
         timeline.owner = self
@@ -428,7 +427,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var uiTools: [Tool] = {
         var all = appTools() + timelineTools() + editTools() + fineTools() + [perfTool()]
         #if DEBUG
-        all += [dragTool(), handTool()] + debugStageTools()
+        all += [dragTool(), handTool(), shotsTool()] + debugStageTools()
         #endif
         return all.map(Self.startsLooksOver)
     }()
@@ -579,9 +578,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Tools called in `work` are meant for this project. With another one open by then they change nothing.
+    func holding<T>(_ session: EditorSession, _ work: () async throws -> T) async rethrows -> T {
+        var context = EditContext.current
+        context.session = session
+        return try await EditContext.$current.withValue(context, operation: work)
+    }
+
+    func callTool(_ name: String, in session: EditorSession, _ args: JSONValue) async -> JSONValue? {
+        await holding(session) { await callTool(name, args) }
+    }
+
     /// Runs a tool and returns its result; errors show in the status bar and give nil.
     func callTool(_ name: String, _ args: JSONValue) async -> JSONValue? {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return nil }
+        await beforeTool?()
         do {
             return try await tool.call(runtime.editor, arguments: args)
         } catch {

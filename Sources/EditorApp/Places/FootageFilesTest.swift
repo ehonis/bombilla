@@ -9,7 +9,7 @@ extension MainWindowController {
         card.showProject()
         card.browser.search.stringValue = "No matches"
         card.browser.changed()
-        await importToPool([url])
+        if let session = openSession { await importToPool([url], in: session) }
         let picked = mediaPanel.selected
         check("Import files clears a filter and selects the new file without editing the cut",
               picked.count == 1 && picked.first?.path == url.path && project?.tracks == before.tracks, "\(picked.map(\.name))")
@@ -21,7 +21,7 @@ extension MainWindowController {
             let offline = await until { self.mediaPanel.places[asset.id] == .missing }
             let form = sharePlace.form
             let clear = form.gone == 0
-            await addAtPlayhead([asset])
+            if let session = openSession { await addAtPlayhead([asset], in: session) }
             check("the same missing file blocks export only in the cut", offline && clear && form.gone == 1 && !form.ready, "\(form.gone)")
             try FileManager.default.moveItem(at: away, to: url)
             _ = try await call("history.undo", [:])
@@ -31,10 +31,10 @@ extension MainWindowController {
     }
 
     func testFileProblems(_ url: URL, _ check: (String, Bool, String) -> Void) async {
-        guard let asset = mediaPanel.rows.first, let window else { return }
+        guard let asset = mediaPanel.rows.first, let window, let session = openSession else { return }
         for (action, title) in [("Locate…", "Couldn’t use that file."), ("Try again", "Can’t reach")] {
             let task = Task {
-                if action == "Locate…" { await locate(asset, at: url) }
+                if action == "Locate…" { await locate(asset, at: url, in: session) }
                 else { await checkMac(UUID().uuidString) }
             }
             let shown = await until { window.attachedSheet != nil }

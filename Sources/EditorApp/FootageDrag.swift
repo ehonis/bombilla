@@ -16,6 +16,32 @@ extension MediaPoolPanel {
     enum Drop {
         case library([MediaAsset])
         case files([URL], [EntityID])
+
+        /// What shots made from it can be promised while the mouse still holds it.
+        enum Promise: Equatable {
+            case nothing, shots(Int)
+            /// The name of one doesn't tell whether it is footage.
+            case some
+
+            @MainActor var words: String {
+                switch self {
+                case .nothing: ""
+                case .shots(let n): "Add \(PlanToCut.shots(n))"
+                case .some: "Make shots from these files"
+                }
+            }
+        }
+
+        @MainActor func promise(in p: Project) -> Promise {
+            switch self {
+            case .library(let assets): return assets.isEmpty ? .nothing : .shots(assets.count)
+            case .files(let urls, let layers):
+                let all = urls.map { Incoming.looks($0, in: p) } + layers.map { id in (try? p.asset(id)) == nil ? .wrong : .right }
+                if all.contains(.unknown) { return .some }
+                let n = all.filter { $0 == .right }.count
+                return n == 0 ? .nothing : .shots(n)
+            }
+        }
     }
 
     static func drop(_ board: NSPasteboard, in p: Project) -> Drop? {

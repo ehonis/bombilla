@@ -16,7 +16,16 @@ final class PlanPanel: ControlPanel {
     private(set) var plan = PlanComparison()
     /// A card just made: its text is ready to be typed over.
     private var fresh: EntityID?
+    /// A shot made by a drop or from another: it opens too, with its text left alone.
+    private var coming: EntityID?
     private var strips: [EntityID: PlanTake] = [:]
+    /// The file panel for a reference picture. The self-test answers in its place.
+    lazy var askForPicture: @MainActor () async -> URL? = { [weak self] in
+        guard let self, let window else { return nil }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        return await Sheets.run(panel, on: window, about: owner) == .OK ? panel.url : nil
+    }
 
     override func rebuild() {
         let focused = window?.firstResponder as? PlanTake
@@ -42,6 +51,7 @@ final class PlanPanel: ControlPanel {
         project = p
         plan = c
         if side == .cards {
+            if let id = coming, c.rows.contains(where: { $0.card.id == id }) { (open, coming) = (id, nil) }
             if let fresh, c.rows.contains(where: { $0.card.id == fresh }) { open = fresh }
             if !c.rows.contains(where: { $0.card.id == open }) {
                 open = c.rows.isEmpty ? nil : c.rows[min(previous ?? 0, c.rows.count - 1)].card.id
@@ -81,8 +91,14 @@ final class PlanPanel: ControlPanel {
             return
         }
         let r = plan.rows[i], c = r.card, id = JSONValue.string(c.id.raw)
-        let status = r.state == .filmed ? "Filmed · waiting for footage" : PlanBoard.state(r)
-        full(NSStackView(views: [title(r.number.map { "Shot \($0)" } ?? "Suggested shot"), NSView(), label(status)]))
+        let top = NSStackView(views: [title(r.number.map { "Shot \($0)" } ?? "Suggested shot"), NSView(), label(PlanBoard.state(r))])
+        if r.start != nil {
+            top.addArrangedSubview(action("card.go", "Show in Edit") { [weak self] _ in
+                self?.owner?.go(to: .edit)
+                self?.owner?.planStrip.goTo(r)
+            })
+        }
+        full(top)
         if let why = c.suggested {
             let l = wide("\(c.by ?? "An agent") suggests this shot. \(why)")
             l.textColor = Theme.agent
@@ -98,12 +114,13 @@ final class PlanPanel: ControlPanel {
             l.lineBreakMode = .byTruncatingMiddle
             l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let replace = action("card.replace", "Choose…") { [weak self] _ in
-                guard let self, let window else { return }
-                let panel = NSOpenPanel()
-                panel.allowedContentTypes = [.image]
-                Task { [weak self] in
-                    guard let self, await Sheets.run(panel, on: window, about: owner) == .OK, let url = panel.url else { return }
-                    self.run("plan.update", ["id": id, "reference": .string(url.path)])
+                // The project this shot is in: another one may be open once a picture is chosen.
+                guard let self, let owner, let session = owner.openSession else { return }
+                Task {
+                    guard let path = await self.askForPicture()?.path else { return }
+                    _ = await owner.perform(in: session) { p in
+                        try p.plan[p.cardIndex(c.id)].reference == path ? [] : [UpdateCard(id: c.id, reference: path)]
+                    }
                 }
             }
             full(NSStackView(views: [l, NSView(), replace, action("card.clear", "Remove") { [weak self] _ in
@@ -118,14 +135,11 @@ final class PlanPanel: ControlPanel {
         }
         section("Takes")
         for t in c.takes { take(t, shot: c, in: p) }
-        if c.suggested == nil {
-            content.addArrangedSubview(action("card.find", "Find footage…") { [weak self] _ in self?.owner?.footagePlace.link.find(c.id) })
-        }
-        attach(to: r, in: p)
+        if c.suggested == nil { content.addArrangedSubview(addTake(to: c, in: p)) }
         section("Comments")
         buildComments(p, card: c)
         if c.suggested == nil {
-            let remove = action("card.remove", "Remove card") { [weak self] _ in self?.run("plan.remove", ["ids": .array([id])]) }
+            let remove = action("card.remove", "Remove shot") { [weak self] _ in self?.run("plan.remove", ["ids": .array([id])]) }
             content.addArrangedSubview(remove)
         }
     }
@@ -241,9 +255,10 @@ final class PlanPanel: ControlPanel {
         }
         if !suggested, shot.suggested == nil, let a, !a.isHyperFrames {
             let button = action("take.add.\(t.id)", "Add at playhead") { [weak self] _ in
-                Task { await self?.owner?.addTake(t.id, of: shot.id) }
+                guard let owner = self?.owner, let session = owner.openSession else { return }
+                Task { await owner.addTake(t.id, of: shot.id, in: session) }
             }
-            button.isEnabled = owner?.mediaPanel.places[a.id] != .missing
+            (button.isEnabled, button.toolTip) = (owner?.fits(t) == true, owner?.unfit(t))
             line.addArrangedSubview(button)
         }
         line.addArrangedSubview(action(suggested ? "take.drop.\(t.id)" : "take.off.\(t.id)", suggested ? "Dismiss" : "Detach") { [weak self] _ in
@@ -275,32 +290,51 @@ final class PlanPanel: ControlPanel {
 
     func updateTakeAvailability() {
         guard let owner, let shot = project?.plan.first(where: { $0.id == open }) else { return }
-        for t in shot.takes { controls["take.add.\(t.id)"]?.isEnabled = owner.mediaPanel.places[t.asset] != .missing }
+        for t in shot.takes {
+            guard let button = controls["take.add.\(t.id)"] else { continue }
+            (button.isEnabled, button.toolTip) = (owner.fits(t), owner.unfit(t))
+        }
     }
 
-    private func attach(to r: PlanComparison.Row, in p: Project) {
-        let card = JSONValue.string(r.card.id.raw)
-        let files = SoftPopUp(frame: .zero, pullsDown: true)
-        files.addItem(withTitle: "Attach from Media")
-        let media = p.media.filter { !$0.isHyperFrames }
-        for a in media { files.menu?.addItem(NSMenuItem(title: a.name, action: nil, keyEquivalent: "")) }
-        files.isEnabled = !media.isEmpty
-        register(files, "card.file") { [weak self] b in
-            guard let k = (b as? NSPopUpButton)?.indexOfSelectedItem, k > 0 else { return }
-            self?.owner?.attach(.library([media[k - 1]]), to: r.card.id)
+    /// Every way to give a shot its footage, in one menu: look for it, a file that came in lately,
+    /// or what is selected on the timeline.
+    private func addTake(to shot: PlanCard, in p: Project) -> NSView {
+        let menu = SoftPopUp(frame: .zero, pullsDown: true)
+        menu.addItem(withTitle: "Add take")
+        menu.setAccessibilityLabel("Add take")
+        menu.addItem(withTitle: "Find in Footage…")
+        let files = Array(p.media.filter { !$0.isHyperFrames }.suffix(12).reversed())
+        if !files.isEmpty { menu.menu?.addItem(.separator()) }
+        for file in files {
+            let item = NSMenuItem(title: file.name, action: nil, keyEquivalent: "")
+            item.representedObject = file.id.raw
+            menu.menu?.addItem(item)
         }
-        let selected = action("card.attach", "Attach selected clips") { [weak self] _ in
-            guard let self, let picked = owner?.timeline.selection.sorted(), !picked.isEmpty else { self?.owner?.show("Select clips in Edit, then attach them."); return }
-            run("plan.attach", ["card": card, "clips": .array(picked.map { .string($0.raw) })])
+        menu.menu?.addItem(.separator())
+        menu.addItem(withTitle: Self.selectedClips(0))
+        menu.menu?.autoenablesItems = false
+        menu.menu?.delegate = self
+        register(menu, "card.file") { [weak self] b in
+            guard let self, let item = (b as? NSPopUpButton)?.selectedItem else { return }
+            if let id = item.representedObject as? String, let file = files.first(where: { $0.id.raw == id }) {
+                owner?.attach(.library([file]), to: shot.id)
+            } else if item.title == "Find in Footage…" {
+                owner?.footagePlace.link.find(shot.id)
+            } else if let clips = owner?.timeline.selection.sorted(), !clips.isEmpty {
+                run("plan.attach", ["card": .string(shot.id.raw), "clips": .array(clips.map { .string($0.raw) })])
+            }
         }
-        full(NSStackView(views: [files, selected]))
-        if r.start != nil {
-            content.addArrangedSubview(action("card.go", "Go to clips") { [weak self] _ in
-                self?.owner?.go(to: .edit)
-                self?.owner?.planStrip.goTo(r)
-            })
-        }
+        menuNeedsUpdate(menu.menu!)
+        return menu
     }
+
+    private static func selectedClips(_ n: Int) -> String { "Selected clips (\(n))" }
+
+    /// A shot that is on its way: it is the open one once it is there.
+    func opens(_ id: EntityID) { coming = id }
+    /// It was refused, so nobody waits for it.
+    func gaveUp(_ id: EntityID) { if coming == id { coming = nil } }
+    var waitsForCard: Bool { coming != nil }
 
     func addCard() {
         let id = EntityID.random("card")
@@ -330,7 +364,7 @@ final class PlanPanel: ControlPanel {
             status("Shot list saved.")
             return true
         } catch let error as EditorError where error.code == .invalid {
-            status(error.parameter == "path" ? "Use a name ending in .html, .txt or .md." : "Add a card before saving the shot list.")
+            status(error.parameter == "path" ? "Use a name ending in .html, .txt or .md." : "Add a shot before saving the shot list.")
         } catch let error as EditorError where error.code == .io {
             status("Couldn’t save the shot list. Choose a folder you can write to.")
         } catch {
@@ -411,6 +445,15 @@ final class PlanPanel: ControlPanel {
             top.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -26),
         ])
         return box
+    }
+}
+
+extension PlanPanel: NSMenuDelegate {
+    /// The clips are selected in Edit, after this menu was made.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let n = owner?.timeline.selection.count ?? 0
+        menu.items.last?.title = Self.selectedClips(n)
+        menu.items.last?.isEnabled = n > 0
     }
 }
 

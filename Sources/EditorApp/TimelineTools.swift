@@ -44,34 +44,43 @@ extension MainWindowController {
     /// Imports files and puts them on the timeline, the way a person expects:
     /// footage at the end of the main track, pictures and sound on a free
     /// track at the playhead. One undo step.
-    func importAndAppend(_ urls: [URL]) async {
-        await importAndAppend(.files(urls, []))
+    func importAndAppend(_ urls: [URL], in session: EditorSession) async {
+        await importAndAppend(.files(urls, []), in: session)
     }
 
-    func importAndAppend(_ drop: MediaPoolPanel.Drop) async {
-        guard let session = openSession, let p = project else { return show("Open or create a project first") }
+    func importAndAppend(_ drop: MediaPoolPanel.Drop, in session: EditorSession) async {
+        guard session === openSession, let p = project else { return show("Another project is open now, so nothing was added") }
         let files = Incoming(drop, in: p, prober: runtime.editor.prober) {}
         await files.reading?.value
         await place(files, in: session, footageAtEnd: true)
-        timeline.zoomToFit()
+        if session === openSession { timeline.zoomToFit() }
     }
 
     /// Puts files and layers of the library at the playhead.
-    func addAtPlayhead(_ assets: [MediaAsset]) async {
-        guard let session = openSession else { return }
+    func addAtPlayhead(_ assets: [MediaAsset], in session: EditorSession) async {
         await place(Incoming(library: assets), in: session, footageAtEnd: false)
     }
 
+    /// One after another: the second of two quick ones starts from the playhead the first one left.
     private func place(_ files: Incoming, in session: EditorSession, footageAtEnd: Bool) async {
-        let playhead = timeline.pendingSeek ?? runtime.player.currentTime, mode = timelineSettings.landing, ids = Landing.IDs()
-        guard await perform(in: session, { p in
-            let end = p.tracks.first { $0.kind == .main }?.end
-            return files.commands(in: p) { Landing.addAtPlayhead($0, playhead, mode, footageAt: footageAtEnd ? end : nil, ids: ids, in: p) }
-        }) else { return }
-        if let p = project, let trouble = files.trouble(in: p) { show(trouble) }
-        let clips = Set(files.items.map(\.clip)).filter { (try? project?.locate(clip: $0)) != nil }
-        guard !clips.isEmpty else { return }
-        timeline.select(clips.sorted())
-        timeline.reveal(clips)
+        _ = try? await inTurn { [self] in
+            let from = playhead, mode = timelineSettings.landing, ids = Landing.IDs()
+            guard await perform(in: session, { p in
+                let end = p.tracks.first { $0.kind == .main }?.end
+                return files.commands(in: p) { Landing.addAtPlayhead($0, from, mode, footageAt: footageAtEnd ? end : nil, ids: ids, in: p) }
+            }), session === openSession else { return }
+            if let p = project, let trouble = files.trouble(in: p) { show(trouble) }
+            let clips = Set(files.items.map(\.clip)).filter { clip(project, $0) != nil }
+            guard !clips.isEmpty else { return }
+            timeline.select(clips.sorted())
+            timeline.reveal(clips)
+            if !footageAtEnd { goOn(after: clips, to: endOnMain(of: clips), from: from, seed: ids.seed) }
+        }
+    }
+
+    /// Where the footage among `clips` ends. A title, a still or a sound lies over or under the
+    /// film, so it leaves the playhead alone: nil.
+    func endOnMain(of clips: Set<EntityID>) -> Time? {
+        project?.tracks.filter { $0.kind == .main }.flatMap(\.clips).filter { clips.contains($0.id) }.map(\.end).max()
     }
 }

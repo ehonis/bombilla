@@ -21,6 +21,10 @@ struct FootageItem: Equatable {
     var sound: Bool { asset.info.video == nil }
     var canMark: Bool { source == nil && asset.kind == .file && length > 0 }
     var missing: Bool { place != .here }
+    /// The disk has not said yet where this file of the project is.
+    var isSought: Bool { source == nil && asset.layer == nil && local == nil && place != .missing }
+    /// There is a file to open large.
+    var plays: Bool { source?.problem == nil && place != .missing }
     var recordedTime: String {
         guard recorded > 0 else { return "Recording time unknown" }
         return Date(timeIntervalSince1970: recorded).formatted(date: .abbreviated, time: .shortened)
@@ -48,6 +52,12 @@ struct FootageItem: Equatable {
         if let layerType { return layerType }
         let kind = asset.isImage ? "Picture" : sound ? "Sound" : "Video"
         return kind + (used ? "" : " · Unused")
+    }
+
+    /// "0:12", "1:02:05".
+    static func clock(_ seconds: Double) -> String {
+        let s = max(1, Int(seconds.rounded())), m = s / 60
+        return m < 60 ? String(format: "%d:%02d", m, s % 60) : String(format: "%d:%02d:%02d", m / 60, m % 60, s % 60)
     }
 
     enum Filter: String, CaseIterable {

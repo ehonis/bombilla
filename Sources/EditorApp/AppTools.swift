@@ -64,7 +64,7 @@ extension MainWindowController {
                     return .object(["loop": p.loop.map { .object(["start": .number($0.start.seconds), "end": .number($0.end.seconds)]) } ?? .null])
                 }
             },
-            Tool("ui.addCard", .write, "Press Add card in Plan. For a shot with details, use plan_add.") { _, _ in
+            Tool("ui.addCard", .write, "Press Add shot in Plan. For a shot with details, use plan_add.") { _, _ in
                 try await MainActor.run {
                     guard w.value.keyCounts("ui.addCard") else { throw EditorError.invalid("Open a project and go to Plan first") }
                     w.value.planPlace.addCard()
@@ -140,14 +140,30 @@ extension MainWindowController {
                     return w.value.uiState()
                 }
             },
-            Tool("ui.footage", .manage, "Go to Footage, which shows a card or folder with pictures of its clips, for the person to choose what to import. Without a path it shows the first card.", [
+            Tool("ui.footage", .manage, "Go to Footage, which shows a card or folder with pictures of its clips, for the person to choose what to import. Without a path it shows the first card. With `media` it shows files of the project instead: selected, and with `play` the first one large and playing, to show the person a take.", [
                 Parameter("path", .string, "Card or folder"),
                 Parameter("on", .string, "Another Mac (mac.set) it is on"),
+                Parameter("media", .array(.id), "Files of the project to select"),
+                Parameter("play", .boolean, "Play the first of `media`. Refused while the person types there, or answers a question"),
             ]) { _, args in
                 let path = try args.string("path"), mac = try args.string("on")
+                let media = (try args.strings("media") ?? []).map { EntityID($0) }, play = try args.bool("play") ?? false
                 return try await MainActor.run {
                     let me = w.value
+                    for id in media { _ = try me.project?.asset(id) }
+                    // The files take the search, the selection and the keyboard, in Footage as on the way there.
+                    try me.leaveTyping()
+                    // Before going there: a refusal leaves the window as it is.
+                    let card = me.footagePlace.card
+                    try card.free()
                     try me.goAsked(.footage, nil)
+                    if !media.isEmpty {
+                        let playing = try card.show(media, play: play)
+                        var out: [String: JSONValue] = ["place": .string(me.here.rawValue), "playing": .bool(playing),
+                                                        "selected": .array(media.filter(card.browser.grid.picked.contains).map { .string($0.raw) })]
+                        if play, !playing, let name = me.project?.media.first(where: { $0.id == media.first })?.name { out["why"] = .string("\(name) is not on this Mac. footage_find looks for it") }
+                        return .object(out)
+                    }
                     if let path { me.footagePlace.card.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
                     else { me.footagePlace.card.firstCard() }
                     return .object(["place": .string(me.here.rawValue), "path": me.footagePlace.card.place.map { .string($0.path) } ?? .null])
@@ -261,13 +277,19 @@ extension MainWindowController {
         guard window?.attachedSheet == nil else { throw EditorError(.conflict, "the person is answering a question over the window. Wait until they have") }
     }
 
+    /// An agent never takes the keyboard, the search, the selection or the quiet from a person who
+    /// types or has the palette open. A window that is not in front has nobody at it.
+    private func leaveTyping() throws {
+        guard EditContext.current.author.kind == .agent else { return }
+        try askable()
+        if NSApp.isActive, window?.isKeyWindow == true, palette != nil || (window as? EditorWindow)?.typing == true {
+            throw EditorError(.conflict, "Nothing was shown: the person is typing or has the palette open. Wait until they are done, then try again.")
+        }
+    }
+
     fileprivate func goAsked(_ name: PlaceName, _ tab: String?) throws {
         if name != here || (tab != nil && tab != place.tab) { try askable() }
-        if name == .footage, here != name, EditContext.current.author.kind == .agent,
-           NSApp.isActive, window?.isKeyWindow == true,
-           palette != nil || (window as? EditorWindow)?.typing == true {
-            throw EditorError(.conflict, "Wait until the person finishes typing or closes the palette before going to Footage.")
-        }
+        if name == .footage, here != name { try leaveTyping() }
         go(to: name, tab: tab)
         guard here == name, tab == nil || place.tab == tab else { throw EditorError(.conflict, stays) }
     }
@@ -389,6 +411,7 @@ extension MainWindowController {
 
     func call(_ name: String, _ args: [String: JSONValue]) async throws -> JSONValue {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { throw EditorError(.notFound, "no tool \(name)") }
+        await beforeTool?()
         return try await tool.call(runtime.editor, arguments: .object(args))
     }
 
@@ -868,7 +891,7 @@ extension MainWindowController {
             if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) { try? rep.representation(using: .png, properties: [:])?.write(to: png) }
             _ = try await call("player.seek", ["time": .number(1)])
             _ = await until { abs(self.runtime.player.currentTime.seconds - 1) < frame }
-            await importAndAppend([png])
+            if let session = openSession { await importAndAppend([png], in: session) }
             ok = await until {
                 guard let p = await self.currentProject(), let a = p.media.first(where: { $0.path == png.path }) else { return false }
                 return p.tracks.contains { t in t.kind == .overlay && t.clips.contains { $0.asset == a.id && abs($0.start.seconds - 1) < frame } }
@@ -1075,6 +1098,9 @@ extension MainWindowController {
             try await testPicture { check($0, $1, $2) }
             try await testColor { check($0, $1, $2) }
             try await testControls { check($0, $1, $2) }
+            if let film = await currentProject()?.media.first(where: { $0.info.video != nil && !$0.isImage && $0.info.duration.seconds >= 34 }) {
+                try await testShots(film.id) { check($0, $1, $2) }
+            } else { check("a film for the shots", false, "") }
             try await testPlan { check($0, $1, $2) }
             try await testPlaces { check($0, $1, $2) }
             try await testPosts { check($0, $1, $2) }
