@@ -46,6 +46,10 @@ import Testing
         #expect(fits?["problem"] == nil && fits?["chunks"]?.arrayValue?.isEmpty == false)
     }
 
+    @Test func whatACheckerWroteHasNothingMeantForATerminal() {
+        #expect(HyperFramesTools.plain("\u{1B}[?25l\u{1B}[1;31m2 errors\u{1B}[0m\u{1B}[?25h") == "2 errors")
+    }
+
     @Test func aMacWithoutHyperFramesIsNoFaultOfThePage() async throws {
         let (r, _, dir) = try await bench()
         defer { try? FileManager.default.removeItem(at: dir) }

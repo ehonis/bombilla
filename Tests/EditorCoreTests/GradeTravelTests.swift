@@ -161,6 +161,8 @@ import Testing
         try run(&p, CreateLook(name: "Morning", id: "look"))
         try run(&p, AssignLook(look: "look", clips: ["one", "two"]))
         #expect(!p.needsWordsOnGrades(["one", "title_clip"]) && !p.needsWordsOnGrades(["one", "two", "title_clip"]))
+        // No words, and still the title gets none of a look made for the footage.
+        #expect(p.takingNewGrade(["one", "title_clip"]) == ["one"])
         // A new look for the title alone still goes to the title alone.
         #expect(p.needsWordsOnGrades(["title_clip", "one"]) && p.takingNewGrade(["title_clip", "one"]) == ["title_clip"])
         try run(&p, AssignLook(look: nil, clips: ["two"]))

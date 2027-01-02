@@ -378,8 +378,8 @@ public enum HyperFramesTools {
         return tools
     }
 
-    /// Command output without terminal color codes.
+    /// Command output without what it tells the terminal: colors, hiding the cursor.
     static func plain(_ s: String) -> String {
-        s.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
+        s.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
     }
 }
