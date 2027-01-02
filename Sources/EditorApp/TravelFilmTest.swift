@@ -19,10 +19,13 @@ extension MainWindowController {
         _ = await until { self.clip(self.project, title) != nil && self.look(of: ids[0])?.id == day.id }
         guard let film = project else { return }
         func back() async throws {
-            for _ in 0..<6 where project?.sameFilm(as: film) != true || project?.version != film.version {
+            func isBack(_ p: Project?) -> Bool { p?.sameFilm(as: film) == true && p?.version == film.version }
+            // Asked of the session: a window that is late would have one step too many undone.
+            for _ in 0..<6 {
+                if isBack(await currentProject()) { break }
                 _ = try await own("history.undo", [:])
-                _ = await until(1) { self.project?.sameFilm(as: film) == true && self.project?.version == film.version }
             }
+            _ = await until { isBack(self.project) }
         }
         func ready(_ id: EntityID, _ place: PlaceName, _ tab: String) async {
             go(to: place, tab: tab)
@@ -37,6 +40,7 @@ extension MainWindowController {
         try await press("alt+cmd+c")
         check("A grade to paste in this film", await until { self.copiedGrade?.look?.id == day.id }, toast.text)
         typealias Act = () -> Void
+        let answers = "A button that answers"
         let edits: [(String, () async -> Act?)] = [
             ("⌥⌘V", { await ready(ids[1], .color, "Grade"); return { _ = self.handleKey("alt+cmd+v") } }),
             ("Paste Grade in the strip's menu", {
@@ -66,7 +70,7 @@ extension MainWindowController {
                 field.onChange?("#00AAFF", true)
                 return b.map { b in { send(b) } }
             }),
-            ("A button that answers", {
+            (answers, {
                 await ready(ids[0], .edit, "Clip")
                 return self.measure().map { name in { self.clipPanel.ask("clip.setAudio", ["ids": .array([.string(ids[0].raw)]), "gainDB": .number(-3)], from: name, "Working") { _ in "Done." } } }
             }),
@@ -75,10 +79,12 @@ extension MainWindowController {
             try await back()
             guard let act = await make() else { check("\(name), and another version opens", false, "not there"); continue }
             show("-")
+            clipPanel.answer = nil
             let was = await session.revision
             act()
             meanwhile { _ = try? await session.apply([AddVersion(name: "Short")]) }
-            let said = await until { self.message?.0.contains(words) == true || self.clipPanel.answer?.text == words }
+            // Where this one says it: under its button, or at the bottom.
+            let said = await until { name == answers ? self.clipPanel.answer?.text == words : self.message?.0.contains(words) == true }
             _ = await until { self.project?.version != film.version }
             await pause(0.2)
             let now = await currentProject(), more = await session.revision - was
@@ -92,6 +98,7 @@ extension MainWindowController {
         await perform([AddVersion(name: "Short")], in: session)
         _ = await until { self.project?.version != film.version }
         let n = await steps()
+        show("-")
         send(open?.item(withTitle: "Paste Grade"))
         let paste = await until { self.message?.0.contains(words) == true }
         send(open?.item(withTitle: "Copy Grade"))
@@ -121,6 +128,19 @@ extension MainWindowController {
         _ = await until { self.clip(self.project, ids[0]) == nil }
         let shot = clip(project, ids[1])?.start, over = clip(project, title)?.start
         check("What a button of the Clip panel cuts takes the titles along", shot != nil && shot != c.start && over == shot, "shot \(shot?.seconds ?? -1), title \(over?.seconds ?? -1)")
+        try await back()
+
+        // What goes wrong for a reason of its own says that one, also with another version open by then.
+        let still = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-still-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: still) }
+        await pick([try await stills(film, still, session)[0]])
+        let find = await steady { self.clipPanel.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Find & cover" } }
+        clipPanel.answer = nil
+        send(find)
+        meanwhile { _ = try? await session.apply([AddVersion(name: "Short")]) }
+        _ = await until(30) { self.clipPanel.answer?.isBusy == false }
+        let other = await currentProject()?.version != film.version
+        check("With another version open, a button that fails for its own reason says that one", other && clipPanel.answer?.text == "No face found. Use Box by hand.", clipPanel.answer?.text ?? "none")
         try await back()
     }
 

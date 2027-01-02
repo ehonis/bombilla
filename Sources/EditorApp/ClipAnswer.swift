@@ -164,17 +164,19 @@ extension ClipInspectorView {
             } catch {
                 watch.cancel()
                 let stopped = error is CancellationError || (error as? EditorError)?.message == "cancelled"
-                let beeps = isMine() && !stopped, other = await otherFilm()
+                let beeps = isMine() && !stopped, other = await otherFilm(error)
                 tell(stopped ? "Stopped." : other ?? trouble(tool, error, about: scope), failed: !stopped)
                 if beeps { NSSound.beep() }
             }
         }
     }
 
-    /// What to say when the film the button was pressed for is not the open one any more: that is why, not the clip.
-    private func otherFilm() async -> String? {
+    /// What to say when it was refused because another film is open than the one the button was pressed for.
+    /// Anything else that went wrong keeps its own reason, whatever is open by then.
+    private func otherFilm(_ error: any Error) async -> String? {
         guard let session = await owner?.runtime.editor.session else { return nil }
-        do { try session.checkFilm(await session.project) } catch { return EditorError.words(of: error) }
+        let said = EditorError.words(of: error)
+        do { try session.checkFilm(await session.project) } catch { return EditorError.words(of: error) == said ? said : nil }
         return nil
     }
 
