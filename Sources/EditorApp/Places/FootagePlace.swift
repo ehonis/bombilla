@@ -29,6 +29,7 @@ final class FootagePlace: Place {
         card.setContentHuggingPriority(.defaultLow, for: .vertical)
         link.setHuggingPriority(.required, for: .vertical)
         card.onSelection = { [weak self] in self?.link.update() }
+        card.onToCut = { [weak self] in self?.updateEdit() }
         more.addItem(withTitle: "Manage")
         for (name, action) in [("Make previews", #selector(AppDelegate.makePreviews(_:))), ("Copy used footage…", #selector(AppDelegate.copyFootage(_:))),
                                ("Find missing files…", #selector(AppDelegate.findFootage(_:)))] {
@@ -45,6 +46,9 @@ final class FootagePlace: Place {
     }
 
     var actions: [NSView] { [more, edit] }
+
+    /// One light button at a time: with files selected, adding them is what comes next.
+    private func updateEdit() { edit.look = card.toCut.isHidden ? .main : .plain }
 
     func willShow() {
         owner.mediaPanel.lookAgain()

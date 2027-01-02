@@ -50,6 +50,12 @@ struct FootageItem: Equatable {
         return kind + (used ? "" : " · Unused")
     }
 
+    /// "0:12", "1:02:05".
+    static func clock(_ seconds: Double) -> String {
+        let s = max(1, Int(seconds.rounded())), m = s / 60
+        return m < 60 ? String(format: "%d:%02d", m, s % 60) : String(format: "%d:%02d:%02d", m / 60, m % 60, s % 60)
+    }
+
     enum Filter: String, CaseIterable {
         case all = "All", video = "Video", sound = "Sound", pictures = "Pictures", unused = "Unused", missing = "Missing"
 

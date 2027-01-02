@@ -8,11 +8,13 @@ import MediaEngine
 /// the outstanding requests with the ones for the new viewport.
 @MainActor
 final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
-    func takes(_ key: String) -> Bool { !items.isEmpty && ["left", "right", "up", "down"].contains(key) }
+    func takes(_ key: String) -> Bool { !items.isEmpty && ["left", "right", "up", "down"].contains(key.replacingOccurrences(of: "shift+", with: "")) }
     weak var pool: MediaPoolPanel?
     var toggle: ((FootageItem, Bool) -> Void)?
     var ticked = Set<String>() { didSet { for tile in tiles.values { tile.refresh() } } }
     var onSelection: (() -> Void)?
+    /// Opens a file large, at a time when the pointer is on one. Only Footage has the room for it.
+    var onOpen: ((FootageItem, Double?) -> Void)?
     var picked = Set<EntityID>() {
         didSet {
             guard picked != oldValue else { return }
@@ -21,10 +23,14 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         }
     }
     let compact: Bool
-    var size: CGFloat = 180
+    /// How high the pictures are.
+    var size: CGFloat = 200
     private(set) var items: [FootageItem] = []
     private(set) var tiles: [Int: FootageTile] = [:]
-    private var columns = 1, cell = NSSize.zero
+    private struct Line { var files: Range<Int>, y: CGFloat, height: CGFloat }
+    private var frames: [NSRect] = [], rows: [Line] = []
+    /// Where a run of selected files began, and the end that ⇧ and the arrows move.
+    private var anchor: Int?, head: Int?
     private let films = Filmstrips()
     let scrub = FootageSkim()
     private var sounds: [Int: Task<Void, Never>] = [:]
@@ -33,7 +39,6 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
     private var marking = false
     private var returnPoint: NSPoint?
     var listening: Bool { player != nil }
-    private var anchor: Int?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func becomeFirstResponder() -> Bool {
@@ -69,7 +74,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
 
     func display(_ list: [FootageItem], reset: Bool) {
         if list != items {
-            if list.map(\.id) != items.map(\.id) { clear(); anchor = nil }
+            if list.map(\.id) != items.map(\.id) { clear(); (anchor, head) = (nil, nil) }
             items = list
             for (i, tile) in tiles {
                 let next = items[i]
@@ -87,20 +92,56 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
 
     var showDetails: Bool { !compact && size >= 180 && items.first?.source != nil }
 
+    /// The size of a file's picture in the grid: as high as the slider says, unless that makes it too wide.
+    private func picture(_ item: FootageItem, most: CGFloat) -> NSSize {
+        // A sound's wave takes the room of an upright picture.
+        var aspect: CGFloat = 9 / 16
+        if let v = item.asset.info.video, v.width > 0, v.height > 0 { aspect = CGFloat(v.width) / CGFloat(v.height) }
+        let w = max(24, min(size * aspect, size * 1.25, most))
+        return NSSize(width: w.rounded(), height: max(20, min(size, w / aspect).rounded()))
+    }
+
+    /// Every cell is as wide as its picture with a little room, so the files of a shoot stand close
+    /// whatever shape they have. A row is as high as its highest picture.
     func fit() {
         guard let clip = enclosingScrollView?.contentView else { return }
         let width = max(1, clip.bounds.width)
-        columns = compact ? 1 : max(1, Int(width / (size + 12)))
-        cell = NSSize(width: floor(width / CGFloat(columns)), height: compact ? 72 : ceil(size * 0.82) + 88 + (showDetails ? 34 : 0))
-        let lines = (items.count + columns - 1) / columns
-        let next = NSSize(width: width, height: max(clip.bounds.height, CGFloat(lines) * cell.height))
+        (frames, rows) = ([], [])
+        var y: CGFloat = 0
+        if compact {
+            for i in items.indices {
+                frames.append(NSRect(x: 0, y: y + 3, width: width, height: 66))
+                rows.append(Line(files: i..<i + 1, y: y, height: 72))
+                y += 72
+            }
+        } else {
+            let caption = FootageTile.caption + (showDetails ? 34 : 0), least: CGFloat = showDetails ? 168 : 132
+            var x: CGFloat = 0, first = 0, high: CGFloat = 0
+            func close(_ end: Int) {
+                guard end > first else { return }
+                let h = high + FootageTile.inset + caption
+                for i in first..<end { frames[i].size.height = h }
+                rows.append(Line(files: first..<end, y: y, height: h + 8))
+                (y, x, first, high) = (y + h + 8, 0, end, 0)
+            }
+            for (i, item) in items.enumerated() {
+                let box = picture(item, most: width - 24), w = max(least, box.width + 24)
+                if x > 0, x + w - 8 > width { close(i) }
+                frames.append(NSRect(x: x, y: y, width: min(w - 8, width), height: 0))
+                (x, high) = (x + w, max(high, box.height))
+            }
+            close(items.count)
+        }
+        let next = NSSize(width: width, height: max(clip.bounds.height, y))
         if frame.size != next { setFrameSize(next) }
         showVisible()
     }
 
-    private func rect(_ i: Int) -> NSRect {
-        NSRect(x: CGFloat(i % columns) * cell.width, y: CGFloat(i / columns) * cell.height, width: cell.width, height: cell.height)
-            .insetBy(dx: compact ? 0 : 5, dy: 3)
+    /// The picture of a file, in the coordinates of its tile.
+    func picture(in tile: FootageTile) -> NSRect {
+        let box = picture(tile.item, most: bounds.width - 24)
+        let low = tile.bounds.height - FootageTile.caption - (showDetails ? 34 : 0)
+        return NSRect(x: FootageTile.inset, y: low - box.height, width: box.width, height: box.height)
     }
 
     private func remove(_ i: Int) {
@@ -117,16 +158,17 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
     }
 
     @objc func showVisible() {
-        guard window != nil, !isHiddenOrHasHiddenAncestor, cell.height > 0 else { clear(); return }
+        guard window != nil, !isHiddenOrHasHiddenAncestor, frames.count == items.count else { clear(); return }
         let seen = visibleRect
-        let start = max(0, Int(floor(seen.minY / cell.height)) * columns)
-        let end = min(items.count, Int(ceil(seen.maxY / cell.height)) * columns)
-        let range = min(start, end)..<end
+        let lines = rows.filter { $0.y < seen.maxY && $0.y + $0.height > seen.minY }
+        let range = (lines.first?.files.lowerBound ?? 0)..<(lines.last?.files.upperBound ?? 0)
         for i in tiles.keys where !range.contains(i) { remove(i) }
         for i in range {
-            if let tile = tiles[i] { tile.frame = rect(i); continue }
+            if let tile = tiles[i] { tile.frame = frames[i]; continue }
             let item = items[i], tile = FootageTile(item, grid: self)
-            tile.frame = rect(i)
+            // A graphic's picture takes a moment to find. Until then it looks as it did.
+            if item.asset.layer != nil { tile.image = pool?.drawn[item.id] }
+            tile.frame = frames[i]
             tiles[i] = tile
             addSubview(tile)
             if item.asset.layer != nil { tile.showLayer() } else { sound(i, tile) }
@@ -154,6 +196,10 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
             guard let tile = tiles[i], tile !== hovered, !tile.item.sound, let url = tile.render?.url ?? tile.item.local.map({ URL(fileURLWithPath: $0) }) else { continue }
             let t = tile.render?.time ?? tile.item.length / 2
             let image = films.picture(url, at: t, level: Filmstrips.level(max(t / 8, 0.125)), still: tile.item.asset.isImage)
+            if tile.item.asset.layer != nil {
+                guard let image else { continue }
+                pool?.drawn[tile.item.id] = image
+            }
             if image !== tile.image { tile.image = image; tile.needsDisplay = true }
         }
         films.end()
@@ -205,9 +251,10 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         window?.makeFirstResponder(self)
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
         if flags.contains(.shift), let anchor {
+            head = i
             picked = Set(items[min(i, anchor)...max(i, anchor)].map(\.id))
         } else {
-            anchor = i
+            (anchor, head) = (i, i)
             if flags.contains(.command) { picked.formSymmetricDifference([item.id]) }
             else { picked = [item.id] }
         }
@@ -219,12 +266,12 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
     func revealPicked() {
         window?.contentView?.layoutSubtreeIfNeeded()
         if let i = items.firstIndex(where: { picked.contains($0.id) }) {
-            scrollToVisible(rect(i))
+            scrollToVisible(frames[i])
             window?.makeFirstResponder(self)
         }
     }
 
-    func add() {
+    @objc func add() {
         guard items.first?.source == nil else { return }
         if let owner = pool?.owner, owner.here == .footage, owner.footagePlace.link.shot != nil {
             owner.footagePlace.link.attach()
@@ -247,7 +294,9 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
             pool.mark(tile.item.asset, fraction: f, start: key.hasSuffix("i"))
             return true
         }
+        let pointed = marking ? hovered : nil
         marking = false
+        if plays(key), open(pointed) { return true }
         guard window?.firstResponder === self else { return false }
         if key == "space", items.first?.source != nil {
             let group = items.filter { picked.contains($0.id) && $0.source?.inProject == false && $0.source?.problem == nil }
@@ -259,12 +308,47 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         return true
     }
 
+    /// Space and the key for Play open a file. On a card Space checks files for import instead.
+    private func plays(_ key: String) -> Bool {
+        guard onOpen != nil, let window, (window as? EditorWindow)?.typing != true,
+              window.firstResponder === self || window.firstResponder === window else { return false }
+        if key == "space" { return items.first?.source == nil }
+        let binding = pool?.owner?.binding(key)
+        return binding?.tool == "player.shuttle" && binding?.args?["action"]?.stringValue == "forward"
+    }
+
+    /// The file under the pointer, from where it was skimmed to, or the first that is selected.
+    @discardableResult
+    func open(_ tile: FootageTile?) -> Bool {
+        if let tile {
+            let seconds = tile.fraction.map { $0 * tile.item.length }
+            if !picked.contains(tile.item.id) { pick(tile.item, flags: []) }
+            onOpen?(tile.item, seconds)
+            return true
+        }
+        guard let item = items.first(where: { picked.contains($0.id) }) else { return false }
+        onOpen?(item, nil)
+        return true
+    }
+
     override func keyDown(with event: NSEvent) {
-        let offsets: [UInt16: Int] = [123: -1, 124: 1, 125: columns, 126: -columns]
-        guard let delta = offsets[event.keyCode], !items.isEmpty else { super.keyDown(with: event); return }
-        let i = min(items.count - 1, max(0, (items.firstIndex { picked.contains($0.id) } ?? -delta) + delta))
-        pick(items[i], flags: [])
-        scrollToVisible(rect(i))
+        guard let i = target(event.keyCode) else { super.keyDown(with: event); return }
+        pick(items[i], flags: event.modifierFlags.contains(.shift) ? .shift : [])
+        scrollToVisible(frames[i])
+    }
+
+    /// The file an arrow leads to. Up and down keep to what stands nearest over or under it.
+    private func target(_ code: UInt16) -> Int? {
+        guard [123, 124, 125, 126].contains(code), !items.isEmpty, frames.count == items.count else { return nil }
+        let first = items.firstIndex { picked.contains($0.id) }
+        // A file selected from elsewhere, as by an import, is where a run begins.
+        if let a = anchor, let h = head, items.indices.contains(a), items.indices.contains(h), picked.contains(items[h].id) {} else { (anchor, head) = (first, first) }
+        guard let now = head else { return code == 123 || code == 126 ? items.count - 1 : 0 }
+        if code == 123 { return max(0, now - 1) }
+        if code == 124 { return min(items.count - 1, now + 1) }
+        guard let row = rows.firstIndex(where: { $0.files.contains(now) }), rows.indices.contains(row + (code == 125 ? 1 : -1)) else { return now }
+        let x = frames[now].midX
+        return rows[row + (code == 125 ? 1 : -1)].files.min { abs(frames[$0].midX - x) < abs(frames[$1].midX - x) }
     }
 
     /// The self-test supplies the pasteboard AppKit would give the destination.

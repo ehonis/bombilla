@@ -57,11 +57,13 @@ final class ShotFootage: NSStackView {
         title.stringValue = "Shot \(number)" + (name.isEmpty ? "" : " · \(name)")
         title.toolTip = title.stringValue
         add.title = "Attach to shot \(number)"
+        // On a card the button that imports attaches as well.
+        add.isHidden = !owner.footagePlace.card.projectShown
         add.isEnabled = !attaching && owner.footagePlace.card.projectShown && !owner.footagePlace.card.browser.grid.selection.isEmpty
         cancel.isEnabled = !attaching
     }
 
-    @objc private func back() {
+    @objc func back() {
         guard let owner, let shot else { return }
         clear()
         if owner.here == .footage, owner.go(to: .plan, tab: "Board") { owner.planPanel.show(card: shot) }
@@ -80,6 +82,15 @@ final class ShotFootage: NSStackView {
                   self.shot == shot, self.session === session else { return }
             back()
         }
+    }
+}
+
+extension ShotFootage {
+    /// Files just imported for the shot in hand. Back to the shot when they are `done`.
+    func attach(imported files: [MediaAsset], done: Bool) async {
+        guard let owner, let shot, let session = owner.openSession, !files.isEmpty,
+              await owner.perform(files.map { $0.attach(to: shot) }, in: session), self.shot == shot, done else { return }
+        back()
     }
 }
 

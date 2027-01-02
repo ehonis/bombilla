@@ -18,6 +18,9 @@ final class MediaPoolPanel: NSView {
     static let layerType = NSPasteboard.PasteboardType("bombilla.layer")
     enum Place: String { case here = "", preview = "preview only", missing }
     private(set) var places: [EntityID: Place] = [:]
+    /// The last picture of every graphic, so that no visit starts with symbols.
+    var drawn: [EntityID: CGImage] = [:]
+
 
     private lazy var add = SoftButton(title: "Import and add…", target: self, action: #selector(importFiles))
     private lazy var camera = SoftButton(title: "Camera…", target: self, action: #selector(fromCard))
@@ -47,7 +50,7 @@ final class MediaPoolPanel: NSView {
         guard p?.media != old?.media || p?.tracks != old?.tracks || p?.plan != old?.plan || p?.versions != old?.versions || p?.id != old?.id else { return }
         let changed = p?.id != old?.id
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
-        if changed { places = [:]; files = [:]; originals = [:] }
+        if changed { places = [:]; files = [:]; originals = [:]; drawn = [:] }
         if p?.media != old?.media {
             let paths = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.path) })
             for a in old?.media ?? [] where paths[a.id] != a.path { originals[a.id] = nil }
@@ -117,10 +120,17 @@ final class MediaPoolPanel: NSView {
     private var taken: Set<UInt16> = []
 
     func takeFootageKey(_ key: String, code: UInt16?, held: Bool) -> Bool {
+        let viewer = owner?.here == .footage ? owner?.footagePlace.card.viewer : nil
         if let code {
-            if held { return taken.contains(code) }
+            // A held arrow goes on stepping. Any other key did its work on the press.
+            if held {
+                guard taken.contains(code) else { return false }
+                _ = viewer?.take(key, held: true)
+                return true
+            }
             taken.remove(code)
         }
+        if let code, viewer?.take(key, held: false) == true { taken.insert(code); return true }
         let grid = owner?.here == .footage ? full?.grid : browser.grid
         guard grid?.take(key) == true, let code else { return false }
         taken.insert(code)
@@ -146,8 +156,12 @@ final class MediaPoolPanel: NSView {
 
     @objc func addAtPlayhead() {
         guard let owner else { return }
-        guard !selected.isEmpty else { return }
-        let files = selected, session = owner.openSession
+        let files = selected.filter { places[$0.id] != .missing }, session = owner.openSession
+        // A missing file can't go in. Return, a double-click and the button ask where it is now.
+        guard !files.isEmpty else {
+            if let lost = selected.first { locate(lost) }
+            return
+        }
         let show = owner.here == .footage
         Task {
             let latest = await marked(files)
@@ -201,7 +215,7 @@ final class MediaPoolPanel: NSView {
                 i.target = self
                 i.representedObject = c.id.raw
             }
-            m.addItem(withTitle: "Attach to plan card", action: nil, keyEquivalent: "").submenu = sub
+            m.addItem(withTitle: "Attach to shot", action: nil, keyEquivalent: "").submenu = sub
         }
         if selected.contains(where: { $0.layer == nil }) {
             item("Locate original…", #selector(relink))

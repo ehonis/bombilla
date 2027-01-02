@@ -8,7 +8,7 @@ extension FootageItem {
         switch asset.layer?.engine {
         case .text: "textformat"
         case .shape: "square.on.circle"
-        case .html: "globe"
+        case .html: "square.on.circle"
         case .script, nil: sound ? "waveform" : asset.isImage ? "photo" : "film"
         }
     }
@@ -18,7 +18,7 @@ extension FootageItem {
         switch layer.engine {
         case .text: return "Text layer"
         case .shape: return "Shape layer"
-        case .html: return "HTML layer"
+        case .html: return "Graphic"
         case .script:
             switch layer.output {
             case .audio: return "Sound layer"
@@ -43,6 +43,7 @@ extension FootageTile {
                 guard let (picture, _) = try? await engine.layers.frame(asset, params: p.resolvedParams(asset), at: 0, project: p.id, package: package),
                       !Task.isCancelled else { return }
                 self?.image = Self.small(picture)
+                self?.grid?.pool?.drawn[asset.id] = self?.image
                 self?.needsDisplay = true
                 return
             }
