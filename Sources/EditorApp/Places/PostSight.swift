@@ -37,8 +37,11 @@ private extension NSWindow {
             return w.alphaValue > 0 ? w.frame : nil
         }
     }
+}
 
-    /// Of a window the app does not know as its own. The app in use has the menu bar's in its list.
+extension NSWindow {
+    /// Where the window server has a window, also one the app does not know as its own: the app in
+    /// use has the menu bar's in its list. One that just opened may not be in its place yet.
     static func place(of number: Int) -> CGRect {
         var id = UnsafeRawPointer(bitPattern: UInt(number))
         guard let one = withUnsafeMutablePointer(to: &id, { CFArrayCreate(nil, $0, 1, nil) }),

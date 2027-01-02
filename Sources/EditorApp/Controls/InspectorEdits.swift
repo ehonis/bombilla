@@ -30,7 +30,9 @@ enum InspectorEdits {
             guard let owner else { return false }
             // Unless the next drag has begun by now: its own end comes.
             defer { if owner.previewCount == seen { owner.endPreview() } }
-            guard let session, let now = await owner.runtime.editor.session?.project, owner.openSession === session else { return false }
+            // Another film may be open by now. The tool refuses it then and says so: what was set is not lost without a word.
+            guard let session else { return false }
+            let now = await session.project
             guard let (tool, args) = make(now), result(of: tool, args, on: now) != now else { return true }
             let done = await owner.callTool(tool, in: session, .object(args)) != nil
             if !done {

@@ -255,6 +255,10 @@ extension MainWindowController {
             if openSession?.url.path != path { _ = try? await call("project.open", ["path": .string(path)]) }
             return await until(8) { self.openSession?.url.path == path && self.project?.plan.contains { $0.id == next } == true }
         }
+        var said: [String] = []
+        onMessage = { said.append($0) }
+        defer { onMessage = nil }
+        func refusals() -> Int { said.count { $0.contains("Another project is open now") } }
         let gestures: [(String, (EditorSession) async -> Void)] = [
             ("Import files", { await self.importToPool([files[2]], in: $0) }),
             ("Locate", { await self.locate(file, at: files[2], in: $0) }),
@@ -269,8 +273,10 @@ extension MainWindowController {
             window?.contentView?.layoutSubtreeIfNeeded()
             let was = await mine.project
             var ran = false
-            show("")
+            said = []
             beforeTool = { [weak self] in
+                // Plan also reads its notes when it comes up. Only the gesture's own tool is meant for a project.
+                guard EditContext.current.session === mine else { return }
                 self?.beforeTool = nil
                 _ = try? await self?.call("project.open", ["path": .string(copy.path)])
                 ran = true
@@ -278,20 +284,40 @@ extension MainWindowController {
             await act(mine)
             let came = await until { ran }, open = await opened(copy.path), switched = came && open
             beforeTool = nil
-            let told = await until { self.message?.0.contains("Another project is open now") == true }
+            let told = await until { refusals() > 0 }
             let theirs = await runtime.editor.session?.project, left = await mine.project
             check("\(name): another project that opens before the tool runs keeps its own, and so does the first", switched && told && theirs == was && left == was && window?.attachedSheet == nil,
-                  "\(switched) \(theirs == was) \(left == was) \(message?.0 ?? "")")
+                  "\(switched) \(theirs == was) \(left == was) \(said)")
+        }
+        // An edit waits for the one before it, and the other project is open by its turn.
+        if await opened(home), let mine = openSession {
+            go(to: .plan, tab: "Board")
+            let was = await mine.project, gate = Gate()
+            var held = false
+            said = []
+            beforeTool = {
+                guard EditContext.current.session === mine else { return }
+                held = true
+                await gate.pass()
+            }
+            for card in [next, shot] { planPanel.run("plan.update", ["id": .string(card.raw), "what": .string("Changed")]) }
+            let waited = await until { held }, switched = await opened(copy.path)
+            gate.open()
+            let told = await until { refusals() == 2 }
+            beforeTool = nil
+            let theirs = await runtime.editor.session?.project, left = await mine.project
+            check("an edit whose turn comes after another project opened says so as well, and changes neither", waited && switched && told && theirs == was && left == was,
+                  "\(waited) \(switched) \(theirs == was) \(left == was) \(said)")
         }
         // A menu and a file panel stay open as long as the person likes.
         func answered(_ name: String, _ act: () async -> Bool) async {
             guard await opened(home), let mine = openSession else { return check("the project again for \(name)", false, "") }
             let was = await mine.project
-            show("")
-            let acted = await act(), told = await until { self.message?.0.contains("Another project is open now") == true }
+            said = []
+            let acted = await act(), told = await until { refusals() > 0 }
             let theirs = await runtime.editor.session?.project, left = await mine.project
             check("\(name): another project that opens before the answer keeps its own, and so does the first", acted && told && openSession?.url.path == copy.path && theirs == was && left == was,
-                  "\(acted) \(theirs == was) \(left == was) \(message?.0 ?? "")")
+                  "\(acted) \(theirs == was) \(left == was) \(said)")
         }
         func attachItem() -> NSMenuItem? {
             go(to: .edit)
