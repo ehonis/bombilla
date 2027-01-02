@@ -408,6 +408,9 @@ final class ExportModel {
         }
     }
 
+    /// Connecting to another Mac alone may take 15 seconds. After this it is as good as off. Checks make it shorter.
+    static var patience = 20.0
+
     /// Where the film goes, and the Mac that has the originals: nil for this one, else the one that
     /// made it before. A disk that is silent holds up nobody: after two seconds it is said.
     private func way(to r: ExportRecord, _ p: Project, in package: URL, over old: String) async throws -> (URL, String?) {
@@ -422,8 +425,7 @@ final class ExportModel {
         let names = away[0] + (away.count > 1 ? " and \(away.count - 1) more" : "")
         guard let mac = r.on else { throw EditorError(.notFound, "The original\(away.count > 1 ? "s" : "") of \(names) can’t be found. Connect the disk and try again.") }
         let asks = Task { _ = try await owner.call("mac.check", ["name": .string(mac)]) }
-        // Connecting alone may take it 15 seconds. After that it is as good as off.
-        let limit = Task { try await Task.sleep(for: .seconds(20)); asks.cancel() }
+        let limit = Task { try await Task.sleep(for: .seconds(Self.patience)); asks.cancel() }
         defer { limit.cancel() }
         do { try await asks.value } catch { throw EditorError(.notFound, "The original\(away.count > 1 ? "s" : "") of \(names) can’t be found here, and \(mac) doesn’t answer. Connect the disk or that Mac and try again.") }
         return (to, mac)

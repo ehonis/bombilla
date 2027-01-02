@@ -46,7 +46,7 @@ public struct EditContext: Sendable {
         public var session: UUID
         public var version: EntityID
 
-        public init(_ session: EditorSession, _ p: Project) { (self.session, version) = (session.instanceID, p.version ?? p.id) }
+        public init(_ session: EditorSession, _ p: Project) { (self.session, version) = (session.instanceID, p.openCut) }
     }
 
     public init(author: Author, seen: Int? = nil, follows: Bool = false) {

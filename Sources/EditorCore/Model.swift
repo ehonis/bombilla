@@ -493,6 +493,8 @@ public struct Project: Codable, Equatable, Sendable {
     /// Which version this was, where the others were removed: what was made from one of them is not
     /// of this one.
     public var lastVersion: EntityID?
+    /// Names the cut that is open: its version, or the one that was left of several, or the project that never had any.
+    public var openCut: EntityID { version ?? lastVersion ?? id }
 
     public init(id: EntityID, name: String, settings: ProjectSettings) {
         self.formatVersion = Self.formatVersion

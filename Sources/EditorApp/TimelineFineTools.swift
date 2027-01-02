@@ -65,14 +65,14 @@ extension MainWindowController {
 
     /// Cuts the marked range, or the given one, out of every open track in one step and says so.
     func deleteRange(_ a: Time?, _ b: Time?) async throws -> JSONValue {
-        guard let session = openSession, let version = project?.version ?? project?.id else { throw EditorError.invalid("Open or create a project first") }
+        guard let session = openSession, let version = project?.openCut else { throw EditorError.invalid("Open or create a project first") }
         let marks = timeline.markedRange
         guard let from = a ?? marks?.start, let until = b ?? marks?.end, from < until else {
             throw EditorError.invalid("No range is marked: press I and O, or give start and end")
         }
         var to = until, closed = false
         try await edit(in: session) { p in
-            guard p.version ?? p.id == version else { throw EditorError.invalid("Another version is open now, so nothing was cut") }
+            guard p.openCut == version else { throw EditorError.invalid("Another version is open now, so nothing was cut") }
             to = Time.min(until, p.duration)
             guard from < to else { throw EditorError.invalid("The film ends before \(Self.short(from)), so nothing was cut") }
             closed = p.tracks.contains(where: \.locked)

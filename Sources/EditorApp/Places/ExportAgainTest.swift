@@ -99,6 +99,7 @@ extension MainWindowController {
             Disks.stayed(original)
             let kept = (try? books.post(d.id)).map(posting.onlooker.has) == true, why = form.refused[d.record.id] ?? ""
             check("B2 without the originals it says what to connect, and nothing is started, waits or is forgotten", has && told && why.contains("Connect") && why.contains("A Mac that left") && desk.started.count == n && posting.wait == nil && kept, "\(has) \(why) \(desk.started.count - n) \(kept)")
+            try await deaf(check, d.record, into: d.id, original, folder) { desk.started.count }
         }
 
         // Another project, or none, while the film is made.
@@ -407,6 +408,34 @@ private extension MainWindowController {
         let now = try? Editor.mark(u)
         check("B3 the person takes the file as it is, and looks at it anew", await until(5) { posting.draft?.parts.first?.fingerprint == now } && now != was && (try? posting.poster.book.post(id)).map(posting.onlooker.has) == false, "\(now ?? "none")")
         posting.discard()
+    }
+
+    /// B8: the other Mac's program does not listen and keeps its output open for `holds` seconds.
+    private func deaf(_ check: (String, Bool, String) -> Void, _ record: ExportRecord, into id: String, _ original: String, _ folder: URL, patience: Double = 1, holds: Int = 12, started: () -> Int) async throws {
+        let form = sharePlace.form, peer = folder.appendingPathComponent("deaf"), limit = ExportModel.patience, n = started(), name = "A Mac that is deaf"
+        try Data("#!/bin/sh\ntrap '' TERM\nexec /bin/sleep \(holds)\n".utf8).write(to: peer)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: peer.path)
+        var r = record
+        r.on = name
+        let was = ProcessInfo.processInfo.environment["BOMBILLA_SSH"]
+        setenv("BOMBILLA_SSH", peer.path, 1)
+        ExportModel.patience = patience
+        try runtime.editor.settings.update { $0.macs[name] = .init(ssh: "deaf") }
+        Disks.leaving(original)
+        defer {
+            Disks.stayed(original)
+            ExportModel.patience = limit
+            if let was { setenv("BOMBILLA_SSH", was, 1) } else { unsetenv("BOMBILLA_SSH") }
+            _ = try? runtime.editor.settings.update { $0.macs[name] = nil }
+        }
+        let begun = Date()
+        form.again(r, into: id, over: record.path)
+        let asked = form.checking
+        _ = await until(Double(holds) + 10) { !form.checking }
+        let took = Date().timeIntervalSince(begun), why = form.refused[r.id] ?? ""
+        // Nothing of it comes later either.
+        try? await Task.sleep(for: .seconds(max(1, Double(holds) + 1 - took)))
+        check("B8 another Mac that never ends leaves the form free five seconds after the limit, and nothing starts later", asked && took < patience + 5 && why.contains(name) && started() == n && !form.isBusy && (NSApp.delegate as? AppDelegate)?.posting.wait == nil, "free after \(took) s, \(why) \(started() - n) started")
     }
 
     /// Whoever starts last plays alone.

@@ -104,6 +104,30 @@ import Testing
         try await two.close()
     }
 
+    /// B7a: with one version left the list is empty again, as it was before there were any. It is still another film,
+    /// and the one that was left is still itself.
+    @Test func theVersionThatIsLeftIsNotTheFilmFromBefore() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try await open(dir.appendingPathComponent("one.bombilla"))
+        var before = person, ofB = person
+        before.film = EditContext.Film(s, await s.project)
+        try await s.apply([AddVersion(name: "B")])
+        let both = await s.project
+        ofB.film = EditContext.Film(s, both)
+        try await s.apply([RemoveVersion(id: both.versions[0].id)])
+        let left = await s.project
+        #expect(left.version == nil && left.tracks[0].clips.count > 1)
+        await EditContext.$current.withValue(before) {
+            let e = await #expect(throws: EditorError.self) { try await s.apply([RemoveClips(ids: ["a"])]) }
+            #expect(e?.message == "Another version is open now, so nothing was changed")
+        }
+        #expect(await s.project == left)
+        try await EditContext.$current.withValue(ofB) { try await s.apply([RemoveClips(ids: ["a"])]) }
+        #expect(await s.project != left)
+        try await s.close()
+    }
+
     /// What a key with a batch of its own runs (`runBinding`): without the
     /// switch's word, as from an agent.
     @Test(arguments: [
