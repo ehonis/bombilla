@@ -334,11 +334,15 @@ class SoftField: NSTextField, Hovering {
         restyle()
     }
 
-    func restyle() {
-        layer?.backgroundColor = (isEditingText ? Theme.ground : hovered && isEnabled ? Theme.controlHover : shy ? .clear : Theme.control).cgColor
-        layer?.borderWidth = isEditingText ? FocusRing.width : (shy ? 0 : Accessibility.hairlineWidth)
-        layer?.borderColor = (isEditingText ? Theme.you : Accessibility.hairline).cgColor
+    @objc func restyle() {
+        let lit = FocusRing.isLit(self, typing: isEditingText), shy = shy && !isEditingText
+        layer?.backgroundColor = (lit ? Theme.ground : hovered && isEnabled ? Theme.controlHover : shy ? .clear : Theme.control).cgColor
+        layer?.borderWidth = lit ? FocusRing.width : (shy ? 0 : Accessibility.hairlineWidth)
+        layer?.borderColor = (lit ? Theme.you : Accessibility.hairline).cgColor
     }
+
+    override var isEnabled: Bool { didSet { restyle() } }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); FocusRing.follow(self, #selector(restyle)); restyle() }
 
     override var intrinsicContentSize: NSSize {
         let s = super.intrinsicContentSize

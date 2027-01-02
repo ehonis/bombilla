@@ -12,7 +12,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
     weak var owner: MainWindowController?
 
     private let picker = SoftPopUp(frame: .zero, pullsDown: false)
-    let search = NSSearchField()
+    let search: NSSearchField = SoftSearchField()
     let text = NSTextView()
     let status = NSTextField(labelWithString: "")
     /// Shown in place of the words while there are none.
@@ -205,7 +205,7 @@ final class TranscriptPanel: NSView, NSTextViewDelegate, NSSearchFieldDelegate {
     @objc private func importJSON() {
         guard let p = project else { return }
         let files = p.media.filter { $0.info.audio != nil && !$0.isHyperFrames }
-        guard !files.isEmpty else { owner?.show("import a file with sound first"); return }
+        guard !files.isEmpty else { owner?.show("Import a file with sound first"); return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.message = "A transcript JSON: {\"words\": [...]} or Edits' {\"segments\": [...]}; times in the media file"

@@ -185,6 +185,7 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
     }
 
     func numberOfRows(in t: NSTableView) -> Int { rows.count }
+    func tableView(_ t: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { QuietRow() }
     func tableView(_ t: NSTableView, viewFor c: NSTableColumn?, row: Int) -> NSView? {
         let l = NSTextField(labelWithString: rows[row].name)
         l.font = .systemFont(ofSize: 12, weight: { if case .file = rows[row] { .regular } else { .semibold } }())

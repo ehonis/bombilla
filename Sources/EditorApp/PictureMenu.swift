@@ -37,9 +37,13 @@ extension MainWindowController {
         return !p.tracks[t].locked && p.tracks[t].kind != .audio && (clip.transform.isMoved || KeyframeProperty.place.contains { clip.keyframes[$0.rawValue] != nil })
     }
 
-    @objc func cropOnPicture(_ sender: Any?) {
+    @objc func cropOnPicture(_ sender: Any?) { pictureMode(.crop) }
+
+    /// Puts the handles on the picture, or takes them off. With nothing chosen they are
+    /// for the clip the panels show, which is chosen by it.
+    func pictureMode(_ m: PictureOverlay.Mode) {
         if timeline.selection.isEmpty, let id = shownClip { timeline.select([id]) }
-        playerView.overlay.toggleCropMode()
+        if m == .mask { playerView.overlay.toggleMaskMode() } else { playerView.overlay.toggleCropMode() }
     }
 
     @objc func resetPosition(_ sender: Any?) { effectsPanel.resetPlace() }

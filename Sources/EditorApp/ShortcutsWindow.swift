@@ -8,8 +8,8 @@ import EditorKit
 @MainActor
 final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     weak var app: AppDelegate?
-    let table = NSTableView()
-    let filter = NSSearchField()
+    let table = KeysTable()
+    let filter: NSSearchField = SoftSearchField()
     private(set) var rows: [(group: String, key: String, action: String)] = []
     struct Action {
         let group: String, title: String
@@ -18,7 +18,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     }
     private var actions: [Action] = []
     private(set) var shown: [Action] = []
-    lazy var change = SoftButton(title: "Change Keys…", target: self, action: #selector(changeKeys))
+    lazy var change = SoftButton(title: "Change key…", target: self, action: #selector(changeKeys))
 
     init(app: AppDelegate) {
         self.app = app
@@ -36,11 +36,17 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         }
         table.dataSource = self
         table.delegate = self
-        table.rowHeight = 26
+        table.rowHeight = 30
+        table.headerView = nil
+        table.setAccessibilityLabel("Keyboard shortcuts")
+        table.target = self
+        table.doubleAction = #selector(changeKeys)
+        table.onReturn = { [weak self] in self?.changeKeys() }
         table.tableColumns.last?.resizingMask = .autoresizingMask
         let scroll = NSScrollView()
         scroll.documentView = table
         Theme.dress(table)
+        scroll.layer?.cornerRadius = Theme.cardRadius
         scroll.hasVerticalScroller = true
         filter.placeholderString = "Find a key or an action"
         filter.delegate = self
@@ -96,7 +102,8 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     }
 
     static func group(_ tool: String) -> String {
-        if ["ui.landing", "ui.snap", "ui.tool", "ui.split", "ui.mark"].contains(tool) { return "Timeline" }
+        if ["ui.fullPicture", "ui.loop", "ui.followPlayhead"].contains(tool) { return "Playback" }
+        if ["ui.landing", "ui.snap", "ui.tool", "ui.split", "ui.mark", "ui.follow", "ui.deleteRange", "ui.comment", "ui.zoom"].contains(tool) { return "Timeline" }
         if ["ui.copyGrade", "ui.pasteGrade"].contains(tool) { return "Color" }
         if ["ui.copy", "ui.paste", "ui.duplicate", "ui.nudge"].contains(tool) { return "Clips" }
         if tool == "ui.addCard" || tool == "ui.moveCard" { return "Plan" }
@@ -185,6 +192,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { QuietRow() }
 
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
         let r = shown[row]
@@ -217,7 +225,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     }
 
     @objc private func changeKeys() {
-        guard shown.indices.contains(table.selectedRow) else { return }
+        guard change.isEnabled, shown.indices.contains(table.selectedRow) else { return }
         let row = shown[table.selectedRow], q = filter.stringValue.lowercased()
         guard let b = row.bindings.first(where: { $0.key.contains(q) || Self.keyName($0.key).lowercased().contains(q) }) ?? row.bindings.first else { return }
         app?.showSettings(nil)

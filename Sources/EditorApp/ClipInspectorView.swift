@@ -213,7 +213,7 @@ final class ClipInspectorView: ControlPanel {
 
         // Slip and replace: only what runs has other parts to slip to, and any
         // single clip can show other media, a still or a title too.
-        let replace = count == 1 ? replaceMenu(asset) : nil, moves = asset.layer == nil ? anchorRow(clip) : nil
+        let replace = count == 1 ? replaceMenu(asset) : nil, moves = asset.layer == nil ? anchorRow(clip, name: 90) : nil
         let slips = count == 1 && !asset.isImage && !isNativeLayer
         if slips || replace != nil || moves != nil {
             let name = slips ? (replace == nil ? "Slip" : "Slip and replace") : replace != nil ? "Replace" : "Moves with a marker"

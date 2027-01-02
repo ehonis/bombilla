@@ -2,7 +2,7 @@ import AppKit
 import EditorCore
 
 extension MainWindowController {
-    func testLayerPictures(_ text: EntityID, _ wipe: EntityID, _ check: (String, Bool, String) -> Void) async {
+    func testLayerPictures(_ text: EntityID, _ wipe: EntityID, _ check: (String, Bool, String) -> Void) async throws {
         go(to: .footage)
         let card = footagePlace.card, grid = card.browser.grid
         card.showProject()
@@ -17,5 +17,6 @@ extension MainWindowController {
             check("Footage shows the picture of a \(title)", shown, "\(grid.items.map(\.about))")
         }
         go(to: .edit)
+        try await testLayersAtOnce(text, wipe, check)
     }
 }

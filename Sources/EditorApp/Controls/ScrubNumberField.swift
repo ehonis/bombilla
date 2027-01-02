@@ -213,6 +213,8 @@ final class ScrubNumberField: SoftField, InspectorControl, NSTextFieldDelegate {
             NSCursor.resizeLeftRight.set()
         }
         let mods = e.modifierFlags.intersection([.option, .shift])
+        // As on a slider: letting go of Option can move the hand a little before the mouse is up.
+        if modifiers.contains(.option), !mods.contains(.option), abs(x - lastX) <= 3 { return }
         if mods != modifiers {
             anchor = value
             dragStart = lastX

@@ -14,7 +14,7 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
     /// What has the keyboard after a search.
     var list: NSView { table }
     let text = NSTextView()
-    let search = NSSearchField()
+    let search: NSSearchField = SoftSearchField()
     private let info = NSTextField(labelWithString: "")
     private let goButton = SoftButton(title: "Go to its time", target: nil, action: nil)
     private let clipsButton = SoftButton(title: "Select its clips", target: nil, action: nil)
@@ -326,14 +326,5 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
         guard let ids = shown?["clips"]?.arrayValue?.compactMap(\.stringValue) else { return }
         owner?.go(to: .edit)
         owner?.timeline.select(ids.map { EntityID($0) })
-    }
-}
-
-/// A row picked in a list: a shade lighter, no system color.
-final class QuietRow: NSTableRowView {
-    override var isEmphasized: Bool { get { false } set {} }
-    override func drawSelection(in dirty: NSRect) {
-        Theme.control.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: Theme.controlRadius, yRadius: Theme.controlRadius).fill()
     }
 }

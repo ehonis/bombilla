@@ -22,7 +22,7 @@ struct SettingName {
                      "talkingHeadSpeed": "Talking head speed", "previewMbps": "Preview bit rate", "stallSeconds": "Stop after no progress",
                      "parallel": "Parallel jobs", "speedOverQuality": "Favor speed over quality", "undoDepth": "Undo steps",
                      "bitrateKbps": "Bit rate", "videoBitrateMbps": "Video bit rate", "audioBitrateKbps": "Audio bit rate",
-                     "macs": "Other Macs", "landing": "When placing clips", "visionFps": "Analysis rate", "blinkFps": "Blink rate"]
+                     "macs": "Other Macs", "landing": "When placing clips", "follow": "Titles and sounds move with their shot", "visionFps": "Analysis rate", "blinkFps": "Blink rate"]
         let units = ["blur": "px", "offsetX": "px", "offsetY": "px", "peakRadius": "px", "restRadius": "px",
                      "cutInset": "px", "motionReach": "px", "joinFade": "s", "minPause": "s", "keepBeforeWord": "s", "keepAfterWord": "s", "talkingHeadSpeed": "×",
                      "speechPercentile": "%", "sampleRate": "Hz", "frameRate": "fps", "width": "px", "height": "px",

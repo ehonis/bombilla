@@ -40,7 +40,9 @@ extension PlanStrip {
             let item: Landing.Item
             do { item = try owner.takeItem(take, in: project) }
             catch {
-                if owner.message?.0 != "\(error)" { owner.show("\(error)") }
+                // Said once, not again with every move of the mouse.
+                let line = owner.plain("plan.attach", error)
+                if owner.message?.0 != line.text { owner.say(line, PlainWords.message(error)) }
                 return
             }
             t.beginDrag()

@@ -14,7 +14,7 @@ final class AddKeySheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private unowned let app: AppDelegate
     private let advanced: Bool
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
-    let search = NSSearchField(), table = NSTableView(), recorder = KeyRecorder()
+    let search: NSSearchField = SoftSearchField(), table = KeysTable(), recorder = KeyRecorder()
     let tool = SoftField(frame: .zero), arguments = SoftField(frame: .zero)
     let note = NSTextField(wrappingLabelWithString: "")
     private(set) lazy var add = SoftButton(title: "Add", target: self, action: #selector(finish))
@@ -59,7 +59,7 @@ final class AddKeySheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         title.font = Theme.heading
         search.placeholderString = "Find an action"
         search.delegate = self
-        for (id, width) in [("action", 270.0), ("keys", 100.0)] {
+        for (id, width) in [("action", 240.0), ("keys", 100.0)] {
             let c = NSTableColumn(identifier: .init(id))
             c.width = width
             table.addTableColumn(c)
@@ -210,6 +210,7 @@ final class AddKeySheet: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { QuietRow() }
 
     func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
         let a = shown[row], keys = col?.identifier.rawValue == "keys"

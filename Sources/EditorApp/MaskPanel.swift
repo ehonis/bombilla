@@ -126,6 +126,6 @@ extension ClipInspectorView {
     }
 
     @objc func toggleMaskOnPicture() {
-        owner?.playerView.overlay.toggleMaskMode()
+        owner?.pictureMode(.mask)
     }
 }

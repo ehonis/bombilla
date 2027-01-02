@@ -220,20 +220,20 @@ extension ClipInspectorView {
                 c.files[path] = .some(try Data(contentsOf: url))
                 c.values[param] = .text(path)
                 try await LayerEdit.write(c, to: asset.id, editor: editor)
-            } catch { owner?.show("\(error)") }
+            } catch { owner?.sayFailure("layer.write", error) }
         }
     }
 
     // MARK: anchor, credit
 
     /// The marker the clips go along with; nil while the film has none.
-    func anchorRow(_ clip: Clip) -> NSView? {
+    func anchorRow(_ clip: Clip, name width: CGFloat = 104) -> NSView? {
         guard let p = project, !p.markers.isEmpty else { return nil }
-        let row = NSStackView(views: [fixed(label("Moves with"), 90), markerPopup("anchor", clip.anchor, p) { [weak self] m in
+        let row = NSStackView(views: [fixed(label("Moves with"), width), markerPopup("anchor", clip.anchor, p) { [weak self] m in
             guard let self else { return }
             self.run("clip.setAnchor", ["ids": self.ids, "marker": m.map { .string($0.raw) } ?? .null])
         }])
-        row.spacing = 8
+        row.spacing = 6
         row.alignment = .centerY
         return row
     }

@@ -154,7 +154,7 @@ final class PictureOverlay: NSView, TakesKeys {
             mode = .transform   // which updates again
             return
         }
-        let could = [problem(.crop) == nil, problem(.mask) == nil]
+        let shown = owner?.lastPanelTarget.first, could = [problem(.crop, of: shown) == nil, problem(.mask, of: shown) == nil]
         if could != couldEnter { couldEnter = could; onModeChange?() }
         guard drag == nil else { return }
         let t = owner?.timeline.playhead ?? .zero

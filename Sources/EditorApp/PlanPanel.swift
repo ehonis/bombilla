@@ -413,6 +413,8 @@ final class PlanPanel: ControlPanel {
         }
         let who = label(c.by ?? "You")
         who.textColor = color
+        who.toolTip = who.stringValue
+        who.lineBreakMode = .byTruncatingTail
         let resolve = action("comment.resolve.\(c.id)", c.resolved ? "Reopen" : "Resolve") { [weak self] _ in self?.run("comment.update", ["id": id, "resolved": .bool(!c.resolved)]) }
         let remove = action("comment.remove.\(c.id)", "Delete") { [weak self] _ in self?.run("comment.remove", ["ids": .array([id])]) }
         func says(_ s: String) -> NSTextField {
@@ -422,12 +424,14 @@ final class PlanPanel: ControlPanel {
             l.isSelectable = true
             return l
         }
-        let top = NSStackView(views: side == .cards ? [who, NSView(), resolve, remove] : [when, who, NSView(), resolve, remove])
+        // In the narrowest library a marked range leaves no room beside it for the buttons: they stand
+        // under what they are about, and over the field, which has no buttons.
+        let top = CommentHead(side == .cards ? nil : when, who), foot = NSStackView(views: [resolve, remove, NSView()])
         var rows: [NSView] = [top, says(c.text)]
         for r in c.replies { rows.append(says("\(r.by ?? "You"): \(r.text)")) }
         let answer = draftField("comment.reply.\(c.id)", adds: "reply", about: c.id, answers: true) { ("comment.reply", ["id": id, "text": .string($0)]) }
         answer.placeholderString = "Reply"
-        rows.append(answer)
+        rows += [foot, answer]
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -455,6 +459,46 @@ extension PlanPanel: NSMenuDelegate {
         let n = owner?.timeline.selection.count ?? 0
         menu.items.last?.title = Self.selectedClips(n)
         menu.items.last?.isEnabled = n > 0
+    }
+}
+
+/// The time of a comment and who wrote it: on one line where the whole name fits
+/// beside the time, else the name has a line of its own.
+private final class CommentHead: NSView {
+    private let when: NSView?, who: NSTextField
+    private let gap: CGFloat = 8
+
+    init(_ when: NSView?, _ who: NSTextField) {
+        (self.when, self.who) = (when, who)
+        super.init(frame: .zero)
+        for v in [when, who].compactMap({ $0 }) { addSubview(v) }
+        setContentHuggingPriority(.required, for: .vertical)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    private var time: NSSize { when?.intrinsicContentSize ?? .zero }
+    private var name: NSSize { let s = who.intrinsicContentSize; return NSSize(width: ceil(s.width), height: ceil(s.height)) }
+    private var besides: Bool { when == nil || time.width + gap + name.width <= bounds.width }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: besides ? max(time.height, name.height) : time.height + 4 + name.height)
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let old = intrinsicContentSize.height
+        super.setFrameSize(size)
+        if intrinsicContentSize.height != old { invalidateIntrinsicContentSize() }
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        when?.frame = NSRect(x: 0, y: besides ? ((bounds.height - time.height) / 2).rounded() : 0, width: min(bounds.width, time.width), height: time.height)
+        let x = besides && when != nil ? time.width + gap : 0
+        // A label's frame is wider than its words.
+        who.frame = who.frame(forAlignmentRect: NSRect(x: x, y: besides ? ((bounds.height - name.height) / 2).rounded() : time.height + 4, width: min(name.width, max(0, bounds.width - x)), height: name.height))
     }
 }
 
@@ -499,7 +543,7 @@ private final class PlanText: ParamField {
 }
 
 /// A card: filled when there is footage, dashed while there is none.
-private final class CardBox: NSView {
+final class CardBox: NSView {
     let color: NSColor, dashed: Bool, open: Bool
 
     init(color: NSColor, dashed: Bool, open: Bool) {

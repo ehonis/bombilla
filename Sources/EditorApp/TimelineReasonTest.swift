@@ -43,7 +43,7 @@ extension MainWindowController {
         if let d = HandDrag(self, clip: b, [.command, .shift]) {
             d.go(by: 140, 0, [.command, .shift, .control])
             let p = timeline.plan
-            check("a slide that is refused says why, in red\(which)", p?.label.hasSuffix(why) == true && p?.limited == true && p?.note.isEmpty == true && !d.takes && timeline.shown?.tracks == start.tracks, "\(p?.label ?? "") \(p?.note ?? "")")
+            check("a slide that is refused says why, in red\(which)", p?.label.hasSuffix(short ? why : " is in the way") == true && p?.label.contains("keeps step with its shot, and ") == true && whole() && p?.limited == true && p?.note.isEmpty == true && !d.takes && timeline.shown?.tracks == start.tracks, "\(p?.label ?? "") \(p?.note ?? ""), whole \(whole())")
             d.go(by: -100, 0, [.command, .shift, .control])
             check("  and one that fits slides\(which)", timeline.plan?.label.hasPrefix("Slide +1.00 s") == true && timeline.plan?.limited == false && d.takes, timeline.plan?.label ?? "")
             d.go(by: 100, 0, [.command, .shift, .control])

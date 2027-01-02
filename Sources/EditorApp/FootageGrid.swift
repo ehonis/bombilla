@@ -148,7 +148,6 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         guard let tile = tiles.removeValue(forKey: i) else { return }
         leave(tile)
         sounds.removeValue(forKey: i)?.cancel()
-        tile.loading?.cancel()
         tile.removeFromSuperview()
     }
 
@@ -166,12 +165,10 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         for i in range {
             if let tile = tiles[i] { tile.frame = frames[i]; continue }
             let item = items[i], tile = FootageTile(item, grid: self)
-            // A graphic's picture takes a moment to find. Until then it looks as it did.
-            if item.asset.layer != nil { tile.image = pool?.drawn[item.id] }
             tile.frame = frames[i]
             tiles[i] = tile
             addSubview(tile)
-            if item.asset.layer != nil { tile.showLayer() } else { sound(i, tile) }
+            if item.asset.layer != nil { tile.showLayer(); pool?.layers.look(item.id) } else { sound(i, tile) }
         }
         pictures()
     }
@@ -193,13 +190,9 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
     func pictures() {
         films.begin()
         for i in tiles.keys.sorted() {
-            guard let tile = tiles[i], tile !== hovered, !tile.item.sound, let url = tile.render?.url ?? tile.item.local.map({ URL(fileURLWithPath: $0) }) else { continue }
-            let t = tile.render?.time ?? tile.item.length / 2
+            guard let tile = tiles[i], tile !== hovered, !tile.item.sound, tile.item.asset.layer == nil, let url = tile.item.local.map({ URL(fileURLWithPath: $0) }) else { continue }
+            let t = tile.item.length / 2
             let image = films.picture(url, at: t, level: Filmstrips.level(max(t / 8, 0.125)), still: tile.item.asset.isImage)
-            if tile.item.asset.layer != nil {
-                guard let image else { continue }
-                pool?.drawn[tile.item.id] = image
-            }
             if image !== tile.image { tile.image = image; tile.needsDisplay = true }
         }
         films.end()

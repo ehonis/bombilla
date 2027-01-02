@@ -171,6 +171,8 @@ import Testing
         for c in landings {
             #expect(!c.isEmpty)
             #expect(c.following(in: p).follows.refusal == why)
+            // Where there is little room the names give way, never the reason.
+            #expect(c.following(in: p).follows.refusal(names: 3) == "cam keeps step with its shot, and so… is in the way")
             var q = p
             let e = #expect(throws: EditorError.self) { for var c in c.following(in: p) { try c.prepare(in: q); try c.apply(to: &q) } }
             #expect(e?.message == why)

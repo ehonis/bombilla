@@ -214,10 +214,11 @@ extension MainWindowController {
     /// down would swallow the next press.
     func look(without: Bool) {
         guard without != isWithoutLooks else { return }
-        guard let p = project else { isWithoutLooks = false; inspector.hold.letGo(); return }
+        guard let p = project else { isWithoutLooks = false; inspector.hold.letGo(); inspector.hold.show(false); return }
         isWithoutLooks = without
         guard without else {
             inspector.hold.letGo()
+            inspector.hold.show(false)
             // Also after a quick tap, with the picture without them still on its way:
             // the end waits for it, and leaves alone a drag that has begun by then.
             preview(p)
@@ -226,6 +227,8 @@ extension MainWindowController {
             if previewCount == count { endPreview() }
             return
         }
+        // Held by its key, the button says what the picture shows, and where to find it.
+        inspector.hold.show(true)
         preview(p)
     }
 

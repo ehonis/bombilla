@@ -27,6 +27,9 @@ final class RotaryDial: NSControl, InspectorControl, Hovering, TakesKeys {
     private var dragPrevPointerAngle: Double = 0
     private var dragAccumAngle: Double = 0
     private var dragMoved = false
+    private var lastPoint = NSPoint.zero
+    /// The last move was a fine one, and whether any was: then no step pulls the angle to it.
+    private var fine = false, usedFine = false
 
     var isFinal: Bool { !tracking }
     var isDefault: Bool { abs(angle - defaultAngle) < 0.05 }
@@ -164,17 +167,23 @@ final class RotaryDial: NSControl, InspectorControl, Hovering, TakesKeys {
         dragAccumAngle = angle
         dragPrevPointerAngle = pointerAngle(for: e)
         dragMoved = false
+        lastPoint = e.locationInWindow
+        (fine, usedFine) = (false, false)
     }
 
     override func mouseDragged(with e: NSEvent) {
         guard tracking else { return }
+        let mods = e.modifierFlags, p = e.locationInWindow
+        // As on a slider: letting go of Option can move the hand a little before the mouse is up.
+        if fine, !mods.contains(.option), hypot(p.x - lastPoint.x, p.y - lastPoint.y) <= 3 { return }
+        (fine, lastPoint) = (mods.contains(.option), p)
+        if fine { usedFine = true }
         dragMoved = true
         let cur = pointerAngle(for: e)
         var delta = cur - dragPrevPointerAngle
         if delta > 180 { delta -= 360 }
         if delta < -180 { delta += 360 }
         dragPrevPointerAngle = cur
-        let mods = e.modifierFlags
         dragAccumAngle += mods.contains(.option) ? delta * 0.1 : delta
         var candidate = dragAccumAngle
         if range == 0...360 {
@@ -184,7 +193,7 @@ final class RotaryDial: NSControl, InspectorControl, Hovering, TakesKeys {
         }
         if mods.contains(.shift), snapStep > 0 {
             candidate = (candidate / snapStep).rounded() * snapStep
-        } else if !mods.contains(.option), !mods.contains(.command) {
+        } else if !usedFine, !mods.contains(.command) {
             if let hit = detents.first(where: { abs($0 - candidate) < 1 }) { candidate = hit }
         }
         let rounded = mods.contains(.option) ? (candidate * 10).rounded() / 10 : candidate.rounded()

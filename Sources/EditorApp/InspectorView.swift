@@ -1115,7 +1115,7 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     @objc func loadProfile() {
-        guard let owner, let name = selectedPreset else { owner?.show("no saved looks yet"); return }
+        guard let owner, let name = selectedPreset else { owner?.show("No saved looks yet"); return }
         guard !selection.isEmpty else { owner.show("Select a clip first"); return }
         let ids = Self.ids(project?.withPicture(selection) ?? selection)
         remember(name)

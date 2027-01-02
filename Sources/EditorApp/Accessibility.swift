@@ -8,7 +8,17 @@ enum Accessibility {
     static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// True when the person turned on Increase Contrast in System Settings.
-    static var increaseContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+    static var increaseContrast: Bool {
+        #if DEBUG
+        if staged { return true }
+        #endif
+        return NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+
+    #if DEBUG
+    /// Shown as with Increase Contrast, for a picture of it (`ui.stage`).
+    static var staged = false
+    #endif
 
     /// Animation duration, or zero when Reduce Motion is on.
     static func duration(_ seconds: TimeInterval) -> TimeInterval {

@@ -257,7 +257,7 @@ final class SkillPickerView: NSView, WKScriptMessageHandlerWithReply, WKNavigati
             history = Array(history.prefix(12))
             return (["ok": true], nil)
         } catch {
-            owner.show("Accent: \(error)")
+            owner.sayFailure("project.setAccent", error)
             return (["ok": false, "error": "\(error)"], nil)
         }
     }
