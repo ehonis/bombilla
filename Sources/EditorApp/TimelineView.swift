@@ -668,7 +668,7 @@ final class TimelineView: NSView {
         } else if let m = markedRange, let edge = markEdge(at: p) {
             drag = .markEdge(other: edge == .start ? m.end : m.start, grab: p.x - x(edge == .start ? m.start : m.end))
         } else {
-            if !e.modifierFlags.contains(.shift) { selection = [] }
+            // The ruler only moves the playhead: what is picked stays picked.
             if let c = comment(at: p) {
                 scrub(to: x(c.range.start))
                 owner?.showComment(c.comment.id)
