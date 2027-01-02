@@ -76,12 +76,14 @@ public final class FilmScreen {
             while !Task.isCancelled, let self, let held {
                 let item = film.player?.currentItem
                 if item?.status == .failed { return letGo() }
-                if film.isReadyForDisplay, let now = film.displayedPixelBuffer() {
-                    if LateFrames.signature(of: now) != held.build { return letGo() }
-                } else if film.isReadyForDisplay, item?.status == .readyToPlay {
-                    // It need not give its picture out while it plays.
-                    silent += 1
-                    if silent > 50 { return letGo() }
+                if film.isReadyForDisplay {
+                    let now = film.displayedPixelBuffer().map { LateFrames.signature(of: $0) }
+                    if let now, now != held.build { return letGo() }
+                    // While it plays it need not give its picture out, and a smaller one is a copy
+                    // without the name. Nothing stays for good: without this the layer shows what it
+                    // has, which is not black.
+                    if item?.status == .readyToPlay { silent += 1 }
+                    if silent > (now.flatMap { $0 } == nil ? 50 : 200) { return letGo() }
                 }
                 try? await Task.sleep(for: .milliseconds(10))
             }
