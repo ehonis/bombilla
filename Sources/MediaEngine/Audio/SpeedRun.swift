@@ -7,7 +7,24 @@ import Foundation
 /// A stretch of a file heard at another speed, which gets a sound file of its
 /// own. Clips that carry on from each other at one speed (a split) are one
 /// run, so a cut changes no sound and makes no file.
+///
+/// Where a run meets other sound the two waves do not fit each other, which
+/// clicks. So its file fades in and out within 2 ms, and so does a clip at its
+/// own speed beside it. A volume ramp cannot do that: the mixer needs 25 ms
+/// from silence to full, and short ramps come out differently from one read to
+/// the next (measured). What such a clip gets instead is made as well.
 struct SpeedRun: Hashable, Sendable {
+    enum Part: String, Sendable {
+        /// At another speed.
+        case run
+        /// 2 ms at the start or end of a clip at its own speed: laid over its
+        /// sound, it takes away just what a fade would.
+        case edge
+        /// All of such a clip, for a file that is not 48 kHz. AVFoundation plays
+        /// those up to 70 samples off, so nothing fits over them (measured).
+        case copy
+    }
+
     var path: String
     /// The file as it is there now: a project may remember an older one.
     var stamp: String
@@ -17,17 +34,30 @@ struct SpeedRun: Hashable, Sendable {
     var sourceStart: Time
     var sourceDuration: Time
     var duration: Time
+    var part = Part.run
+    var fadesIn = true, fadesOut = true
+
+    /// Long enough for a deep tone not to click, short enough for a word at the cut.
+    static let fade = Time(seconds: 0.002)
+    /// The same for what the stretcher is given, in the time it is heard: it
+    /// smears a hard edge over the 20 ms around it, where no fade reaches.
+    private static let fadeBefore = Time(seconds: 0.0015)
+    /// A longer clip is not copied, and keeps its hard edge: 115 MB in stereo.
+    static let longestCopy = Time(seconds: 300)
+    private static let sample = Time.ticksPerSecond / Int64(PitchStretcher.rate)
+    /// On a whole sample: from between two, AVFoundation plays one too many at the end.
+    static func onSample(_ t: Time) -> Time { Time(ticks: t.ticks / sample * sample) }
 
     /// Changes with anything that changes the samples. The stretcher is part
     /// of macOS, so its version counts as well.
     static let version: String = {
         let v = ProcessInfo.processInfo.operatingSystemVersion
-        return "stretch-2|\(v.majorVersion).\(v.minorVersion)"
+        return "stretch-3|\(v.majorVersion).\(v.minorVersion)"
     }()
 
     var speed: Double { Double(sourceDuration.ticks) / Double(duration.ticks) }
     var key: String {
-        let all = "\(Self.version)|\(path)|\(stamp)|\(channels)|\(sourceStart.ticks)|\(sourceDuration.ticks)|\(duration.ticks)"
+        let all = "\(Self.version)|\(path)|\(stamp)|\(channels)|\(sourceStart.ticks)|\(sourceDuration.ticks)|\(duration.ticks)|\(part.rawValue)|\(fadesIn)|\(fadesOut)"
         return SHA256.hash(data: Data(all.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -44,40 +74,88 @@ struct SpeedRun: Hashable, Sendable {
         return Int(s.size) >= bytes && Int(s.size) < bytes + 65_536
     }
 
-    /// Where in its run a clip's sound starts.
-    struct Place { var run: SpeedRun, offset: Time }
+    /// What a clip plays of a file: from where in it, and from when on.
+    struct Place { var run: SpeedRun, offset = Time.zero, start: Time, length: Time }
 
-    /// The runs of a track's clips, by clip. Muted clips have none, and
-    /// neither has a speed the stretcher cannot do (a held frame, say).
-    static func places(_ clips: [Clip], file: (EntityID) -> (path: String, stamp: String, channels: Int)?) -> [EntityID: Place] {
-        var out: [EntityID: Place] = [:], run: SpeedRun?, members: [(id: EntityID, offset: Time)] = [], last: Clip?
-        func close() {
-            if let run { for m in members { out[m.id] = Place(run: run, offset: m.offset) } }
-            (run, members, last) = (nil, [], nil)
-        }
-        for c in clips {
-            guard c.sourceDuration != c.duration, !c.muted, let f = file(c.asset), c.duration.ticks > 0, PitchStretcher.speeds.contains(c.speed) else { close(); continue }
-            if let l = last, var r = run, l.asset == c.asset, l.end == c.start, l.sourceEnd == c.sourceStart {
-                let before = r.duration
-                r.duration = r.duration + c.duration
-                let split = Double(before.ticks) * (Double((r.sourceDuration + c.sourceDuration).ticks) / Double(r.duration.ticks))
+    struct Source { var path: String, stamp: String, channels: Int, rate: Double }
+
+    /// What the clips of a track play from made files, by clip: one at another
+    /// speed its run, one beside it its edges or a copy. Muted clips have
+    /// nothing, and neither has a speed the stretcher cannot do (a held frame, say).
+    /// One without any, but in here, starts on a whole sample like those it carries on with.
+    static func places(_ clips: [Clip], file: (EntityID) -> Source?) -> [EntityID: [Place]] {
+        // Clips that carry on from each other, as one.
+        var chains: [(run: SpeedRun, members: [(clip: Clip, offset: Time)])] = []
+        for c in clips where !c.muted && c.duration.ticks > 0 && PitchStretcher.speeds.contains(c.speed) {
+            guard let f = file(c.asset) else { continue }
+            let part = c.sourceDuration != c.duration ? Part.run : f.rate == PitchStretcher.rate ? .edge : .copy
+            if let (r, members) = chains.last, let l = members.last?.clip, r.part == part, l.asset == c.asset, l.end == c.start, l.sourceEnd == c.sourceStart {
+                let all = (source: r.sourceDuration + c.sourceDuration, film: r.duration + c.duration)
+                let split = Double(r.duration.ticks) * (Double(all.source.ticks) / Double(all.film.ticks))
                 // A split rounds the source to a tick: less than a sample, and no change of speed.
-                if abs(split - Double(r.sourceDuration.ticks)) < Double(Time.ticksPerSecond) / PitchStretcher.rate {
-                    r.sourceDuration = r.sourceDuration + c.sourceDuration
-                    members.append((c.id, before))
-                    (run, last) = (r, c)
+                if abs(split - Double(r.sourceDuration.ticks)) < Double(sample) {
+                    chains[chains.count - 1].members.append((c, r.duration))
+                    (chains[chains.count - 1].run.sourceDuration, chains[chains.count - 1].run.duration) = all
                     continue
                 }
             }
-            close()
-            run = SpeedRun(path: f.path, stamp: f.stamp, channels: f.channels, sourceStart: c.sourceStart, sourceDuration: c.sourceDuration, duration: c.duration)
-            (members, last) = ([(c.id, .zero)], c)
+            chains.append((SpeedRun(path: f.path, stamp: f.stamp, channels: f.channels, sourceStart: c.sourceStart, sourceDuration: c.sourceDuration, duration: c.duration, part: part), [(c, .zero)]))
         }
-        close()
+        var out: [EntityID: [Place]] = [:]
+        for (i, chain) in chains.enumerated() {
+            var run = chain.run
+            let start = chain.members[0].clip.start, end = start + run.duration
+            if run.part != .run {
+                run.fadesIn = i > 0 && chains[i - 1].run.part == .run && chains[i - 1].members.last!.clip.end == start
+                run.fadesOut = i + 1 < chains.count && chains[i + 1].run.part == .run && chains[i + 1].members[0].clip.start == end
+                guard run.fadesIn || run.fadesOut else { continue }
+            }
+            switch run.part {
+            case .run: break
+            case .copy: if run.duration > longestCopy { continue }
+            case .edge:
+                for m in chain.members { out[m.clip.id] = [] }
+                func add(to c: Clip, in fadesIn: Bool) {
+                    let length = onSample(Time.min(fade, Time(ticks: c.duration.ticks / 2))), inside = fadesIn ? .zero : c.duration - length
+                    guard length > .zero else { return }
+                    let e = SpeedRun(path: run.path, stamp: run.stamp, channels: run.channels, sourceStart: onSample(c.sourceStart) + inside, sourceDuration: length, duration: length,
+                                     part: .edge, fadesIn: fadesIn, fadesOut: !fadesIn)
+                    out[c.id]!.append(Place(run: e, start: c.start + inside, length: length))
+                }
+                if run.fadesIn { add(to: chain.members[0].clip, in: true) }
+                if run.fadesOut { add(to: chain.members.last!.clip, in: false) }
+                continue
+            }
+            for m in chain.members { out[m.clip.id] = [Place(run: run, offset: m.offset, start: m.clip.start, length: m.clip.duration)] }
+        }
         return out
     }
 
     // MARK: making its file
+
+    /// How loud sample `i` of `length` is: nothing outside and where it fades to, all of it once the fade is over.
+    private func level(_ i: Int, of length: Double, fade: Double) -> Float {
+        guard i >= 0, Double(i) < length else { return 0 }
+        let n = min(fade, part == .edge ? length : length / 2)
+        let near = min(fadesIn ? Double(i) : .infinity, fadesOut ? length - Double(i) : .infinity)
+        return near >= n ? 1 : near <= 0 ? 0 : Float(0.5 - 0.5 * cos(.pi * near / n))
+    }
+
+    /// Fades sound whose first sample is sample `first` of `length`. An edge
+    /// becomes what its clip has too much of.
+    private func soften(_ sound: UnsafeMutableAudioBufferListPointer, _ frames: Int, from first: Int, of length: Double, fade: Double) {
+        // Nothing to do in the middle, which is nearly all of it.
+        let n = Int(fade.rounded(.up)), middle = n..<max(n, Int(length) - n)
+        var i = 0
+        while i < frames {
+            let at = first + i
+            if middle.contains(at) { i = middle.upperBound - first; continue }
+            var by = level(at, of: length, fade: fade)
+            if part == .edge, at >= 0, Double(at) < length { by -= 1 }
+            for b in sound { b.mData!.assumingMemoryBound(to: Float.self)[i] *= by }
+            i += 1
+        }
+    }
 
     /// Writes the run's sound as 48 kHz float. Before and after the run the
     /// stretcher is given silence: sound that was cut away must not be heard
@@ -88,38 +166,53 @@ struct SpeedRun: Hashable, Sendable {
         let rate = PitchStretcher.rate
         let from = Time(ticks: sourceStart.ticks - Int64((Double(PitchStretcher.lead) * speed / rate * Double(Time.ticksPerSecond)).rounded()))
         let has = try await track.load(.timeRange)
-        let a = Time.max(sourceStart, time(has.start)), b = Time.min(sourceEnd, time(has.end))
+        let a = Time.max(sourceStart, time(has.start)), b = Time.min(sourceStart + sourceDuration, time(has.end))
         var source: ClipSound?
         if b > a {
             let plain = AVMutableComposition()
             let ct = plain.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-            try ct.insertTimeRange(CMTimeRange(start: cm(a), end: cm(b)), of: track, at: .zero)
-            source = try ClipSound(try await AudioReader.open(plain), after: Int(((a - from).seconds * rate).rounded()))
+            // With a little around it, which is cut off again: converting another
+            // sample rate goes wrong for the first and last half millisecond.
+            let around = Time(seconds: 0.01), first = Time.max(a - around, time(has.start)), last = Time.min(b + around, time(has.end))
+            try ct.insertTimeRange(CMTimeRange(start: cm(first), end: cm(last)), of: track, at: .zero)
+            source = try ClipSound(try await AudioReader.open(plain), after: Int(((first - (part == .run ? from : sourceStart)).seconds * rate).rounded()))
         }
-        try stretch(source, to: url)
+        try write(source, to: url)
     }
 
-    private var sourceEnd: Time { sourceStart + sourceDuration }
-
-    private func stretch(_ source: ClipSound?, to url: URL) throws {
+    private func write(_ source: ClipSound?, to url: URL) throws {
         defer { source?.close() }
         let format = AVAudioFormat(standardFormatWithSampleRate: PitchStretcher.rate, channels: AVAudioChannelCount(channels))!
-        let stretcher = try PitchStretcher(speed: speed, format: format) { into, frames in try source?.next(into, frames) }
+        // Counted from where the run starts, in what the stretcher is given.
+        var given = -Int((Double(PitchStretcher.lead) * speed).rounded())
+        let taken = sourceDuration.seconds * PitchStretcher.rate, soft = Self.fadeBefore.seconds * PitchStretcher.rate * speed
+        let stretcher = part == .run ? try PitchStretcher(speed: speed, format: format) { into, frames in
+            try source?.next(into, frames)
+            soften(into, frames, from: given, of: taken, fade: soft)
+            given += frames
+        } : nil
+        let heard = duration.seconds * PitchStretcher.rate, fade = Self.fade.seconds * PitchStretcher.rate
         func saved<T>(_ work: () throws -> T) throws -> T {
             do { return try work() } catch { throw SoundFailure.saving(error, in: url.deletingLastPathComponent(), needs: bytes) }
         }
         let file = try saved { try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false) }
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384)!
-        var skip = PitchStretcher.lead
+        var skip = part == .run ? PitchStretcher.lead : 0
         var left = frames
         while left > 0 {
             try Task.checkCancellation()
-            try stretcher.fill(buffer)
+            if let stretcher { try stretcher.fill(buffer) } else {
+                buffer.frameLength = buffer.frameCapacity
+                let list = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+                for b in list { memset(b.mData!, 0, Int(b.mDataByteSize)) }
+                try source?.next(list, Int(buffer.frameLength))
+            }
             let n = Int(buffer.frameLength), drop = min(skip, n), keep = min(left, n - drop)
             skip -= drop
             guard keep > 0 else { continue }
             if drop > 0 { for c in 0..<Int(format.channelCount) { memmove(buffer.floatChannelData![c], buffer.floatChannelData![c] + drop, keep * 4) } }
             buffer.frameLength = AVAudioFrameCount(keep)
+            soften(UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList), keep, from: frames - left, of: heard, fade: fade)
             try saved { try file.write(from: buffer) }
             left -= keep
         }

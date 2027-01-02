@@ -25,18 +25,24 @@ public actor StretchedSounds {
     final class Lease: Sendable {
         let files: [SpeedRun: URL]
         let wanted: Set<String>
-        /// Some were not there yet.
-        let pending: Bool
+        /// Those that were not there yet.
+        let missing: Set<String>
+        var pending: Bool { !missing.isEmpty }
         /// Why some cannot be made, if so.
         let problems: [SpeedRun: SoundFailure]
         /// Keeps other programs from deleting them.
         private let lock: FolderLock?
+        /// Called when nobody plays or builds with it any more.
+        private let over: (@Sendable () -> Void)?
 
-        init(_ files: [SpeedRun: URL] = [:], wanted: [URL] = [], problems: [SpeedRun: SoundFailure] = [:], lock: FolderLock? = nil) {
-            (self.files, self.problems, self.lock) = (files, problems, lock)
-            self.wanted = Set(wanted.map(\.path)).union(files.values.map(\.path))
-            pending = self.wanted.count > files.count
+        init(_ files: [SpeedRun: URL] = [:], wanted: [URL] = [], problems: [SpeedRun: SoundFailure] = [:], lock: FolderLock? = nil, over: (@Sendable () -> Void)? = nil) {
+            (self.files, self.problems, self.lock, self.over) = (files, problems, lock, over)
+            let there = Set(files.values.map(\.path))
+            self.wanted = there.union(wanted.map(\.path))
+            missing = self.wanted.subtracting(there)
         }
+
+        deinit { over?() }
 
         var isWhole: Bool { files.allSatisfy { $0.isHeld(by: $1) } }
     }
@@ -59,6 +65,8 @@ public actor StretchedSounds {
     /// What the player waits for, and how many of those are being made.
     private var queue: [(run: SpeedRun, url: URL)] = []
     private var busy = 0
+    private var filling: [UUID: (path: String, task: Task<Void, Never>)] = [:]
+    /// By file, so what one project lacks says nothing about another.
     private var failures: [String: (run: SpeedRun, url: URL, why: SoundFailure, retry: Date)] = [:]
     private var discarded: Set<String> = []
     private var retrying: Task<Void, Never>?
@@ -89,6 +97,7 @@ public actor StretchedSounds {
         if need == .ready { return ready(runs, all, lock) }
         // Held from the start, so making the last one cannot push out the first.
         let lease = hold(Lease(all, lock: lock)), before = changes
+        var failed: Error?
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 var left = all.makeIterator()
@@ -96,7 +105,10 @@ public actor StretchedSounds {
                 for _ in 0..<Self.parallel { launch() }
                 while try await group.next() != nil { launch() }
             }
-        } catch let e as SoundFailure { throw e.error }
+        } catch { failed = (error as? SoundFailure)?.error ?? error }
+        // The player may have waited for the same, or given up on it.
+        await tell()
+        if let failed { throw failed }
         try Task.checkCancellation()
         if changes != before { prune() }
         return lease
@@ -106,16 +118,34 @@ public actor StretchedSounds {
         var there: [SpeedRun: URL] = [:], missing: [(run: SpeedRun, url: URL)] = [], problems: [SpeedRun: SoundFailure] = [:], seen = Set<SpeedRun>()
         for run in runs where seen.insert(run).inserted {
             let url = all[run]!
-            if run.isHeld(by: url) { there[run] = url; touch(url) }
+            if run.isHeld(by: url) {
+                there[run] = url
+                touch(url)
+                // Somebody else repaired it, and the player may not be the one who asks here.
+                if failures.removeValue(forKey: url.path) != nil { changes += 1; untold = true }
+            }
             // Not again at every edit: it was tried a moment ago, and will be.
-            else if let f = failures[run.key] { problems[run] = f.why }
+            else if let f = failures[url.path] { problems[run] = f.why }
             else { missing.append((run, url)) }
         }
+        let lease = hold(Lease(there, wanted: Array(all.values), problems: problems, lock: lock) { [weak self] in
+            _ = Task<Void, Never> { await self?.letUnwantedGo() }
+        })
         // What an edit made unnecessary is not made any more.
         queue = missing
         pump()
-        if !problems.isEmpty { retryLater() }
-        return hold(Lease(there, wanted: Array(all.values), problems: problems, lock: lock))
+        retryLater()
+        if untold { _ = Task<Void, Never> { await self.tell() } }
+        return lease
+    }
+
+    /// A project was closed, or an edit took a clip away: what nobody plays is
+    /// not made, nor tried again. An export waits for its own.
+    private func letUnwantedGo() {
+        let wanted = wanted
+        queue.removeAll { !wanted.contains($0.url.path) }
+        failures = failures.filter { wanted.contains($0.key) }
+        for f in filling.values where !wanted.contains(f.path) { f.task.cancel() }
     }
 
     private func hold(_ l: Lease) -> Lease {
@@ -141,48 +171,62 @@ public actor StretchedSounds {
         if busy == 0, !queue.isEmpty { told = Date() }
         while busy < Self.parallel, !queue.isEmpty {
             let (run, url) = queue.removeFirst()
+            if filling.values.contains(where: { $0.path == url.path && !$0.task.isCancelled }) { continue }
             busy += 1
-            _ = Task<Void, Never> {
-                do { try await self.make(run, to: url); self.untold = true } catch is CancellationError {} catch {
+            let id = UUID()
+            filling[id] = (url.path, Task<Void, Never> {
+                do { try await self.make(run, to: url) } catch is CancellationError {} catch {
                     let why = error as? SoundFailure ?? SoundFailure(kind: .source, error: EditorError(.io, error.localizedDescription))
-                    if self.failures[run.key]?.why != why { self.changes += 1; self.untold = true }
-                    self.failures[run.key] = (run, url, why, Date().addingTimeInterval(self.patience))
-                    self.retryLater()
+                    if self.wanted.contains(url.path) {
+                        if self.failures[url.path]?.why != why { self.changes += 1; self.untold = true }
+                        self.failures[url.path] = (run, url, why, Date().addingTimeInterval(self.patience))
+                        self.retryLater()
+                    }
                 }
-                await self.finished()
-            }
+                self.filling[id] = nil
+                self.busy -= 1
+                self.pump()
+                if self.untold, self.isIdle { self.prune() }
+                await self.tell()
+            })
         }
     }
 
-    private func finished() async {
-        busy -= 1
-        pump()
-        let idle = busy == 0 && queue.isEmpty
-        guard untold, idle || told.timeIntervalSinceNow < -3 else { return }
+    private var isIdle: Bool { busy == 0 && queue.isEmpty }
+
+    /// Tells the player what came, once.
+    private func tell() async {
+        guard untold, isIdle || told.timeIntervalSinceNow < -3 else { return }
         (untold, told) = (false, Date())
-        if idle { prune() }
         await onChange?()
+    }
+
+    /// A file is there, whoever made it: who plays without it hears of it.
+    private func arrived(_ url: URL, made: Bool) {
+        let failed = failures.removeValue(forKey: url.path) != nil
+        let missed = leases.contains { $0.lease?.missing.contains(url.path) == true }
+        if made || failed || missed { changes += 1 }
+        if missed { untold = true }
     }
 
     /// What failed is tried again for as long as a composition wants it, so
     /// its sound comes back when the disk has room or the file is there.
     private func retryLater() {
-        guard retrying == nil else { return }
-        retrying = Task<Void, Never> { [weak self, patience] in
-            try? await Task.sleep(nanoseconds: UInt64(patience * 1e9))
+        guard retrying == nil, let next = failures.values.map(\.retry).min() else { return }
+        retrying = Task<Void, Never> { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0.01, next.timeIntervalSinceNow) * 1e9))
             await self?.tryAgain()
         }
     }
 
     private func tryAgain() {
         retrying = nil
-        let held = held
-        for (key, f) in failures where f.retry <= Date() {
-            if !held.contains(f.url.path) { failures[key] = nil }
-            else if !queue.contains(where: { $0.url == f.url }) { queue.append((f.run, f.url)) }
+        for (path, f) in failures where f.retry <= Date() {
+            failures[path]!.retry = Date().addingTimeInterval(patience)
+            if !queue.contains(where: { $0.url == f.url }) { queue.append((f.run, f.url)) }
         }
         pump()
-        if !failures.isEmpty { retryLater() }
+        retryLater()
     }
 
     /// Makes one, or waits for it when it is being made already. When the one
@@ -192,12 +236,11 @@ public actor StretchedSounds {
         while let m = making[id], m.cancelled { _ = await m.task.result }
         try Task.checkCancellation()
         if making[id] == nil {
-            if run.isHeld(by: url) { touch(url); return }
+            if run.isHeld(by: url) { touch(url); arrived(url, made: false); return }
             making[id] = Making(path: run.path, task: Task<Void, Error> {
                 defer { self.making[id] = nil }
                 do { try await MediaReads.stretching.run { try await Self.write(run, to: url) } } catch let e where !(e is CancellationError) { throw Self.named(e, run) }
-                self.failures[run.key] = nil
-                self.changes += 1
+                self.arrived(url, made: true)
             })
         }
         making[id]!.waiting += 1
@@ -246,7 +289,7 @@ public actor StretchedSounds {
         for run in bad {
             let url = Self.url(run, project: project)
             try? FileManager.default.removeItem(at: url)
-            if !discarded.insert(run.key).inserted { failures[run.key] = (run, url, Self.unopenable(run), Date().addingTimeInterval(patience)) }
+            if !discarded.insert(url.path).inserted { failures[url.path] = (run, url, Self.unopenable(run), Date().addingTimeInterval(patience)) }
         }
         changes += 1
     }
@@ -273,6 +316,8 @@ public actor StretchedSounds {
         let target = project.map(Self.folder) ?? Self.cacheRoot
         guard FileManager.default.fileExists(atPath: target.path) else { return false }
         try FileManager.default.trashItem(at: target, resultingItemURL: nil)
+        // What could not be made before may work now.
+        failures = failures.filter { !$0.key.hasPrefix(target.path + "/") }
         changes += 1
         await onChange?()
         return true
@@ -284,8 +329,10 @@ public actor StretchedSounds {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
     }
 
+    private var wanted: Set<String> { Set(leases.compactMap(\.lease).flatMap(\.wanted)) }
+
     /// Files some composition plays or waits for, and those being made.
-    var held: Set<String> { Set(leases.compactMap(\.lease).flatMap(\.wanted)).union(making.keys) }
+    var held: Set<String> { wanted.union(making.keys) }
 
     /// Deletes what was not used for longest once there is too much, never
     /// what a composition plays, in this program or another: those are in

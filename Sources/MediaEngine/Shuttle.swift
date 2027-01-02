@@ -12,7 +12,7 @@ extension PlayerController {
         case .slowReverse: play(rate: -0.5)
         case .forward, .reverse:
             let sign: Float = action == .reverse ? -1 : 1
-            let next = [1, 2, 4, 8].first { Float($0) > sign * player.rate } ?? 8
+            let next = [1, 2, 4, 8].first { Float($0) > sign * rate } ?? 8
             play(rate: sign * Float(next))
         }
     }

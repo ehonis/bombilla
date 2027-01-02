@@ -40,9 +40,28 @@ struct StretchedSoundTests {
         for s in [1.0, 2.5, 1.7] { _ = p.tracks[1].split(at: Time(seconds: s).snapped(to: .fps30), ids: &ids) }
         #expect(p.tracks[1].clips.count == 5)
         let cut = try await film.media.composition(for: p), after = try await ClickFilm.read(cut.composition, cut.audioMix)
-        #expect(files(film) == made && made.count == 1, "no new file")
+        #expect(files(film) == made && made.count == 2, "no new file: one sound, and the edge beside it")
         #expect(before == after)
         #expect(Self.scaled(cut) == 0, "nothing is left for AVFoundation to stretch")
+    }
+
+    /// Nor is one in a clip at its own speed that meets a fast one, wherever
+    /// between two samples of the file it starts.
+    @Test(arguments: [48_000.0, 44_100])
+    func splittingBesideAFastClipChangesNoSample(_ rate: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let a = try await film.tone(hz: 5_000, seconds: 8, rate: rate)
+        for ticks in 0..<5 {
+            var p = film.project(a, [(4, 1.5, 1.5), (1, 2, 1), (5, 1.5, 1.5)])
+            p.tracks[1].clips[1].sourceStart = p.tracks[1].clips[1].sourceStart + Time(ticks: Int64(ticks))
+            let whole = try await film.media.composition(for: p), before = try await ClickFilm.read(whole.composition, whole.audioMix)
+            var ids = IDGenerator(seed: "cut")
+            for s in [1.5, 2.2] { _ = p.tracks[1].split(at: Time(seconds: s).snapped(to: .fps30), ids: &ids) }
+            let cut = try await film.media.composition(for: p), after = try await ClickFilm.read(cut.composition, cut.audioMix)
+            let apart = zip(before, after).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+            #expect(p.tracks[1].clips.count == 5 && before.count == after.count && apart.isEmpty, "\(ticks) ticks: \(apart.count) samples differ from \(apart.first ?? 0)")
+        }
     }
 
     /// Until its sound is made a fast clip is silent and everything else is in
@@ -85,7 +104,8 @@ struct StretchedSoundTests {
     @Test func anythingThatChangesTheSoundChangesTheKey() {
         let r = SpeedRun(path: "/a.mov", stamp: "1", channels: 2, sourceStart: Time(seconds: 1), sourceDuration: Time(seconds: 2), duration: Time(seconds: 1))
         var all = [r]
-        for change in [{ $0.path = "/b.mov" }, { $0.stamp = "2" }, { $0.channels = 1 }, { $0.sourceStart = .zero }, { $0.sourceDuration = Time(seconds: 3) }, { $0.duration = Time(seconds: 2) }] as [(inout SpeedRun) -> Void] {
+        for change in [{ $0.path = "/b.mov" }, { $0.stamp = "2" }, { $0.channels = 1 }, { $0.sourceStart = .zero }, { $0.sourceDuration = Time(seconds: 3) }, { $0.duration = Time(seconds: 2) },
+                       { $0.part = .copy }, { $0.fadesIn = false }, { $0.fadesOut = false }] as [(inout SpeedRun) -> Void] {
             var other = r
             change(&other)
             all.append(other)
@@ -105,8 +125,10 @@ struct StretchedSoundTests {
         await #expect(throws: EditorError.self) { _ = try await sounds.files([run], project: film.id, need: .exact) }
         let (told, tell) = AsyncStream<Void>.makeStream()
         await sounds.setOnChange { tell.yield() }
-        #expect(try await sounds.files([run], project: film.id, need: .ready).pending)
+        // Whoever waits keeps what it waits for: for nobody nothing is made.
+        let waiting = try await sounds.files([run], project: film.id, need: .ready)
         for await _ in told { break }
+        #expect(waiting.pending)
         let after = try await sounds.files([run], project: film.id, need: .ready)
         #expect(after.pending && after.problems[run]?.kind == .source && after.problems[run]?.error.message.contains("bad.mov") == true)
         #expect(files(film).isEmpty)
@@ -150,7 +172,7 @@ struct StretchedSoundTests {
         #expect(try await film.media.composition(sound: .exact).composition === one.composition)
         for u in StretchedSounds.cached(film.id.raw) { try FileManager.default.removeItem(at: u) }
         let two = try await film.media.composition(sound: .exact)
-        #expect(two.composition !== one.composition && two.sounds.isWhole && files(film).count == 1)
+        #expect(two.composition !== one.composition && two.sounds.isWhole && files(film).count == 2)
     }
 
     /// A file just made, which no composition plays yet: the one that waits
@@ -164,7 +186,7 @@ struct StretchedSoundTests {
         let early = try await film.media.composition(for: p, sound: .ready)
         for await _ in told { break }
         let made = StretchedSounds.cached(film.id.raw).map(\.lastPathComponent), held = await film.media.sounds.held
-        #expect(made.count == 1 && made.allSatisfy { m in held.contains { $0.hasSuffix(m) } })
+        #expect(made.count == 2 && made.allSatisfy { m in held.contains { $0.hasSuffix(m) } })
         #expect(early.sounds.pending)
     }
 

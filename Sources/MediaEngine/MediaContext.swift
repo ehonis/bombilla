@@ -42,6 +42,8 @@ public actor MediaContext {
     /// would show an edit only when an export has all of its sound.
     private let waitingBuilder = CompositionBuilder()
     private var cached: [PreviewMode: (session: UUID, revision: Int, project: Project, files: [String], renders: Int, sounds: Int, built: BuiltComposition)] = [:]
+    /// Closed projects: one still being built when it closed is not kept either.
+    private var closed: Set<UUID> = []
 
     public init(editor: Editor) {
         self.editor = editor
@@ -79,6 +81,7 @@ public actor MediaContext {
         let built = try await builder(mode, sound).build(
             mode.partial ? project.withoutMissing(package: session.url) : project, package: session.url, hyperframes: hyperframes,
             layers: layers, mattes: mattes, sounds: sounds, sound: sound, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
+        if closed.contains(session.instanceID) { return built }
         // One that waited may be behind what the player has by now.
         if let c = cached[mode], c.session == session.instanceID, c.revision > revision { return built }
         cached[mode] = (session.instanceID, revision, project, files, renders, changes, built)
@@ -107,8 +110,12 @@ public actor MediaContext {
     /// change, nearest to the playhead first. Runs until cancelled.
     public nonisolated func followLayers(playhead: @escaping @Sendable () async -> Time) async {
         var project: Task<Void, Never>?
+        var last: UUID?
         for await ref in await editor.sessions() {
             project?.cancel()
+            // Also where nothing plays, and only tools ask for the composition.
+            if let last, last != ref?.session.instanceID { await close(last) }
+            last = ref?.session.instanceID
             guard let session = ref?.session else { await layers.follow(nil, package: nil); continue }
             let layers = layers
             project = Task {
@@ -127,6 +134,13 @@ public actor MediaContext {
 
     /// Drops the cached composition, for example after effect plug-ins reload.
     public func invalidate() { cached = [:] }
+
+    /// Drops what it kept for a project that is not open any more, and with it
+    /// the sounds still to be made.
+    func close(_ session: UUID) {
+        closed.insert(session)
+        cached = cached.filter { $0.value.session != session }
+    }
 
     /// Closes the files it keeps open between builds.
     public func letGo() async {

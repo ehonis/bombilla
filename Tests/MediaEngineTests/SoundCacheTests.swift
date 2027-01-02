@@ -225,6 +225,128 @@ struct SoundCacheTests {
         try await session.close()
     }
 
+    /// A player whose sounds cannot be written, as the app sets it up.
+    @MainActor func stuckPlayer(_ film: ClickFilm, patience: Double, _ pieces: [(Double, Double, Double)]) async throws -> (player: PlayerController, session: EditorSession, inTheWay: URL) {
+        let session = try await open(film.project(try await film.tone(seconds: 10), pieces), film), inTheWay = StretchedSounds.folder(film.id.raw)
+        try FileManager.default.createDirectory(at: StretchedSounds.cacheRoot, withIntermediateDirectories: true)
+        try Data().write(to: inTheWay)
+        let player = PlayerController(media: film.media)
+        player.player.volume = 0
+        await film.media.sounds.setPatience(patience)
+        await film.media.sounds.setOnChange { await MainActor.run { _ = Task<Void, Never> { await player.soundsChanged() } } }
+        await player.follow()
+        let until = Date().addingTimeInterval(20)
+        while player.soundProblem == nil, Date() < until { try await Task.sleep(nanoseconds: 5_000_000) }
+        #expect(player.soundProblem != nil)
+        return (player, session, inTheWay)
+    }
+
+    /// An export gets the sound made, or another Bombilla does: the player has
+    /// it as well, once, and nobody has to edit anything for it.
+    @Test(arguments: [false, true]) @MainActor func whoeverRepairsItThePlayerHasIt(_ elsewhere: Bool) async throws {
+        let film = try ClickFilm(), other = try ClickFilm()
+        defer { film.done(); other.done() }
+        let (player, session, inTheWay) = try await stuckPlayer(film, patience: elsewhere ? 0.3 : 60, [(0, 1.5, 1.5), (4, 1, 1)])
+        var builds = 0
+        player.onRebuild = { builds += 1 }
+        try FileManager.default.removeItem(at: inTheWay)
+        _ = try await (elsewhere ? other : film).media.composition(for: await session.project)
+        let until = Date().addingTimeInterval(20)
+        while player.soundProblem != nil, Date() < until { try await Task.sleep(nanoseconds: 5_000_000) }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        await player.soundsChanged()
+        #expect(player.soundProblem == nil && player.built?.sounds.pending == false && builds == 1, "\(builds) rebuilds")
+        player.player.replaceCurrentItem(with: nil)
+        try await session.close()
+    }
+
+    /// With its project closed, or another one open, nothing is made for it any
+    /// more, and nothing that comes late is said. An export keeps what it waits for.
+    @Test(arguments: [false, true]) @MainActor func aClosedProjectMakesNoSound(_ another: Bool) async throws {
+        let film = try ClickFilm(), next = try ClickFilm()
+        defer { film.done(); next.done() }
+        let (player, session, inTheWay) = try await stuckPlayer(film, patience: 0.3, (0..<20).map { (Double($0) * 0.1, 1.5, 1.5) })
+        let p = await session.project
+        var second: EditorSession?
+        if another {
+            second = try EditorSession.create(at: film.folder.appendingPathComponent("next.bombilla"), project: next.project(p.media[0], [(1, 1, 1)]))
+            await film.media.editor.adoptForTesting(second!)
+            try await session.close()
+        } else { try await film.media.editor.closeProject() }
+        await player.follow()
+        try FileManager.default.removeItem(at: inTheWay)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        #expect(StretchedSounds.cached(film.id.raw).isEmpty)
+        #expect(await film.media.sounds.held.isEmpty)
+        // A sound that was on its way tells a player that has nothing open.
+        await player.rebuild()
+        #expect(player.lastError == nil && player.soundProblem == nil && (player.built != nil) == another)
+        #expect(try await film.media.composition(for: p).sounds.isWhole, "an export of it still has its sound")
+        player.player.replaceCurrentItem(with: nil)
+        try await second?.close()
+    }
+
+    /// Made for a project that is closed while it is built: it comes too late.
+    @Test @MainActor func aLateBuildDoesNotComeBack() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        _ = try await open(film.project(try await film.tone(), [(0, 1.5, 1.5), (2, 1, 1)]), film)
+        let player = PlayerController(media: film.media), editor = await film.media.editor
+        await player.follow()
+        await film.media.invalidate()
+        let late = Task { await player.rebuild() }
+        for _ in 0..<3 { await Task.yield() }
+        try await editor.closeProject()
+        await player.follow()
+        await late.value
+        #expect(player.built == nil && player.player.currentItem == nil && player.lastError == nil && player.revision == -1)
+    }
+
+    enum Command: CaseIterable { case pause, step, toggle, fast, reverse, slower, loop, play }
+
+    /// New sound puts a new item in the player, which takes a moment. What the
+    /// person does in that moment counts, whatever played before.
+    @Test @MainActor func theLastTransportCommandWins() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let session = try await open(film.project(try await film.source(12), [(0, 5, 1), (1, 4, 2), (2, 4, 1)]), film), player = PlayerController(media: film.media)
+        player.player.volume = 0
+        _ = try await film.media.composition(for: await session.project)
+        await player.follow()
+        for command in Command.allCases {
+            player.pause()
+            player.setLoop(nil)
+            await player.seek(Time(seconds: 3.2))
+            if command != .play { player.play() }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            await film.media.invalidate()
+            let old = player.player.currentItem, rebuilt = Task { await player.rebuild() }, until = Date().addingTimeInterval(5)
+            while player.player.currentItem === old, Date() < until { await Task.yield() }
+            #expect(player.isPlaying == (command != .play), "\(command): what it goes on with is what is shown")
+            switch command {
+            case .pause: player.pause()
+            case .step: await player.step(frames: 2)
+            case .toggle: player.togglePlay()
+            case .fast: player.shuttle(.forward)
+            case .reverse: player.play(rate: -1)
+            case .slower: player.play(rate: 0.5)
+            case .loop: player.setLoop(TimeRange(start: Time(seconds: 5), duration: Time(seconds: 0.4))); player.play()
+            case .play: player.play()
+            }
+            let asked = player.currentTime
+            await rebuilt.value
+            let want: Float = switch command { case .pause, .step, .toggle: 0; case .fast: 2; case .reverse: -1; case .slower: 0.5; case .loop, .play: 1 }
+            #expect(player.player.rate == want && player.rate == want, "\(command): \(player.player.rate)")
+            if want == 0 { try await Task.sleep(nanoseconds: 150_000_000) }
+            while want != 0, player.currentTime == asked, Date() < until { try await Task.sleep(nanoseconds: 5_000_000) }
+            let moved = (player.currentTime - asked).seconds
+            #expect(want == 0 ? moved == 0 : want < 0 ? moved < 0 : moved > 0, "\(command): \(moved) s on")
+        }
+        player.pause()
+        player.player.replaceCurrentItem(with: nil)
+        try await session.close()
+    }
+
     /// Share knows a full disk by these words, and the window says to make room.
     @Test func aFullDiskStaysAFullDisk() throws {
         let folder = FileManager.default.temporaryDirectory

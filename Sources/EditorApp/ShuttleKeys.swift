@@ -57,7 +57,7 @@ final class ShuttleKeys {
     }
 
     private func stopChord() {
-        if slowRequest == player.playRequest, abs(player.player.rate) == 0.5 { player.pause() }
+        if slowRequest == player.playRequest, abs(player.rate) == 0.5 { player.pause() }
         slowRequest = nil
         slow?.cancel()
         slow = nil

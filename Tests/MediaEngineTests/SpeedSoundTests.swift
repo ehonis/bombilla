@@ -28,12 +28,12 @@ struct ClickFilm {
     }
 
     /// Six seconds of 440 Hz where `heard` says so, and silence elsewhere.
-    func tone(channels: Int = 2, hz: Double = 440, name: String = "tone", seconds: Double = 6, _ heard: (Double) -> Bool = { _ in true }) async throws -> MediaAsset {
-        let u = folder.appendingPathComponent("\(name).wav"), fmt = AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: AVAudioChannelCount(channels))!
-        let n = Int(Self.rate * seconds), b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
+    func tone(channels: Int = 2, hz: Double = 440, name: String = "tone", seconds: Double = 6, rate: Double = Self.rate, _ heard: (Double) -> Bool = { _ in true }) async throws -> MediaAsset {
+        let u = folder.appendingPathComponent("\(name).wav"), fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: AVAudioChannelCount(channels))!
+        let n = Int(rate * seconds), b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
         b.frameLength = AVAudioFrameCount(n)
         for i in 0..<n {
-            let t = Double(i) / Self.rate, v = heard(t) ? Float(0.4 * sin(2 * .pi * hz * t)) : 0
+            let t = Double(i) / rate, v = heard(t) ? Float(0.4 * sin(2 * .pi * hz * t)) : 0
             for c in 0..<channels { b.floatChannelData![c][i] = v }
         }
         try { try AVAudioFile(forWriting: u, settings: fmt.settings).write(from: b) }()
@@ -200,6 +200,80 @@ struct SpeedSoundTests {
             let db = 20 * log10(StretchedSoundTests.level(s, from, to) / mid)
             #expect(abs(db) < 3, "\(db) dB at \(from) s")
         }
+    }
+
+    // MARK: where two sounds meet
+
+    /// The biggest step from one sample to the next within 10 ms of a time.
+    static func step(_ a: [Float], at t: Double) -> Float {
+        let i = Int(t * ClickFilm.rate)
+        return (i - 480..<min(a.count, i + 480)).reduce(0) { max($0, abs(a[$1] - a[$1 - 1])) }
+    }
+
+    /// A deep tone that goes on, or jumps, at a change of speed or at a cut in
+    /// a fast clip: the two waves do not fit, and must not click. A file that
+    /// is not 48 kHz is played less exactly, and must not click either.
+    @Test(arguments: [1.22, 1.5, 2], [48_000.0, 44_100])
+    func aJoinDoesNotClick(_ speed: Double, _ rate: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let a = try await film.tone(hz: 120, seconds: 9, rate: rate), natural: Float = 0.0064
+        for i in 0..<4 {
+            // Off the samples of the file, and at every phase of the wave.
+            let from = 0.50321 + Double(i) / 480
+            let p = film.project(a, [(from, 1, 1), (from + 1, speed, speed), (from + 1 + speed, 1, 1), (from + 3, speed, speed), (from + 0.5, speed, speed)])
+            let b = try await film.media.composition(for: p), s = try await ClickFilm.read(b.composition, b.audioMix)
+            let steps = p.tracks[1].clips.dropFirst().map { Self.step(s, at: $0.start.seconds) }
+            #expect(steps.allSatisfy { $0 < 2 * natural }, "\(steps)")
+            for c in p.tracks[1].clips { #expect(StretchedSoundTests.level(s, c.start.seconds + 0.1, c.end.seconds - 0.1) > 0.27, "\(c.id) is heard") }
+            for _ in 0..<5 { #expect(try await ClickFilm.read(b.composition, b.audioMix) == s, "the same at every read") }
+        }
+    }
+
+    /// The same in the finished film.
+    @Test(arguments: [ExportPreset.Container.mov, .mp4])
+    func aJoinDoesNotClickInAnExport(_ container: ExportPreset.Container) async throws {
+        let film = try ClickFilm(), x = try ExportTests()
+        defer { film.done() }
+        let p = film.project(try await film.tone(hz: 120), [(0.5065, 1.22, 1.22), (1.7265, 1, 1), (3, 1.5, 1.5)])
+        var preset = x.preset
+        (preset.container, preset.audioCodec) = (container, container == .mov ? .pcm : .aac)
+        let url = film.folder.appendingPathComponent("film.\(container.rawValue)")
+        _ = try await ExportEngine.run(project: p, revision: 1, preset: preset, options: x.options, to: url, media: film.media, cacheFolder: x.cache) { _, _, _ in }
+        let s = try await ClickFilm.read(AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
+        let steps = p.tracks[1].clips.dropFirst().map { Self.step(s, at: $0.start.seconds) }
+        #expect(steps.allSatisfy { $0 < 0.013 }, "\(steps)")
+    }
+
+    /// Only a clip beside one at another speed gets anything: its edges, or in
+    /// another sample rate a copy of all it carries on with. A word at its cut stays a word.
+    @Test func onlyWhatMeetsAFastClipFades() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let a = try await film.tone { $0 >= 1 && $0 < 2 }
+        func parts(_ p: Project, _ rate: Double) -> [String] {
+            let of = SpeedRun.places(p.tracks[1].clips) { _ in SpeedRun.Source(path: a.path, stamp: "", channels: 2, rate: rate) }
+            func said(_ place: SpeedRun.Place) -> String {
+                let run = place.run
+                return run.part.rawValue + (run.fadesIn ? " in" : "") + (run.fadesOut ? " out" : "")
+            }
+            return p.tracks[1].clips.map { c -> String in (of[c.id] ?? []).map(said).joined(separator: ", ") }
+        }
+        // The first three carry on from each other.
+        var p = film.project(a, [(0, 1, 1), (1, 1, 1), (2, 1, 1), (3.5, 2, 2), (0, 1, 1), (3.5, 2, 2), (1, 1, 1), (4, 1, 1)])
+        #expect(parts(p, 48_000) == ["", "", "edge out", "run in out", "edge in, edge out", "run in out", "edge in", ""])
+        #expect(parts(p, 44_100) == ["copy out", "copy out", "copy out", "run in out", "copy in out", "run in out", "copy in", ""])
+        p.tracks[1].clips[3].muted = true
+        #expect(parts(p, 48_000) == ["", "", "", "", "edge out", "run in out", "edge in", ""])
+        for i in p.tracks[1].clips.indices { p.tracks[1].clips[i].sourceDuration = p.tracks[1].clips[i].duration }
+        let none = parts(p, 44_100).filter { !$0.isEmpty }
+        #expect(none == [], "no change of speed, nothing is different")
+        let long = film.project(a, [(0, 301, 1), (400, 2, 2)])
+        #expect(parts(long, 44_100) == ["", "run in out"] && parts(long, 48_000) == ["edge out", "run in out"])
+
+        let word = film.project(a, [(3, 2, 2), (1, 1, 1), (3, 2, 2)]), b = try await film.media.composition(for: word), s = try await ClickFilm.read(b.composition, b.audioMix)
+        let mid = StretchedSoundTests.level(s, 1.4, 1.6)
+        for from in [1, 1.98] { #expect(20 * log10(StretchedSoundTests.level(s, from, from + 0.02) / mid) > -1) }
     }
 
     /// The export itself asks for the sound and waits for it: nothing is made

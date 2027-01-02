@@ -684,11 +684,31 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
     source at 0.85, without it at 0.99, as AVFoundation's did.
   - Around the clip the stretcher is given silence: it looks some 20 ms around,
     and sound that was cut away was heard at the edges. A word that starts
-    right at the cut starts as loud as with AVFoundation, mostly within 1 dB in
-    its first 20 ms. Its end fades a little, by up to 2.4 dB in the last
-    20 ms, but it is heard: AVFoundation ran late there and lost the last
+    right at the cut is at most 1.5 dB softer in its first and last 20 ms from
+    0.8× up, and 2.6 dB at 0.5×, and all of it is heard: AVFoundation ran late there and lost the last
     15 ms of it (-36 dB or less at most speeds). The clip's own sound
     mirrored at its edges was worse, up to 4.5 dB down for a tone.
+  - **Where a sped clip meets other sound** the two waves do not fit, and the
+    step between them clicks: up to 0.41 for a tone of 0.4, where
+    AVFoundation's stretching smoothed it over. So a run fades in and out within 2 ms,
+    in its file. What the stretcher is given fades within 1.5 ms as well, or
+    it smears the hard edge over the 20 ms around it. Inside a
+    run (a split) nothing fades. A clip at its own speed beside it fades too, by one of two files:
+    - Of a 48 kHz file, an *edge*: 2 ms that lie over the clip's own sound
+      and take away exactly what a fade would (it fits to 3e-8). Until it is
+      made the clip plays as it is. The clip starts on a whole
+      sample of its file, at most 21 µs early: from between two, AVFoundation
+      plays one sample too many at the end.
+    - Of any other sample rate, a *copy* at 48 kHz of the clip and all it carries on
+      with, which takes its place once it is made. AVFoundation converts such a file up
+      to 70 samples off, depending on where in the film it is, so nothing fits over
+      it, and a film with one beside a sped clip read differently from one read to
+      the next. Above five minutes (115 MB in stereo) there is no copy and the edge stays hard,
+      as between two clips at their own speed.
+    - Why not volume ramps: the mixer never moves a volume faster than from
+      nothing to full in 25 ms, so a ramp of 5 ms only dips to 0.8, and
+      short ramps differ from read to read, by up to 0.001 (measured). That long a
+      ramp takes 7 dB off the start of a word. A film without a change of speed has none of this.
   - A file has as many channels as its source, two at most. In two, one channel
     measures 3 LU louder, and `audio_normalize` would turn a fast clip down.
   - Files are in `~/Library/Caches/Bombilla/sound/<project>/`, named by a SHA-256 of the
@@ -699,20 +719,26 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
     written beside their place and moved there when whole, and made again when
     missing, of the wrong length or not to be opened, so nothing of them is in a project.
   - Whoever plays files of a project holds a shared `flock` on its folder, and
-    only a folder nobody else holds is trimmed. So the app and the command
-    line leave each other's files alone, and a program that ends lets go.
+    only a folder nobody else holds is trimmed. So making room in one program
+    never takes what another one plays, and a program that ends lets go.
+    `export_clearCache` does not ask: it throws them away whoever plays them, and they are made again.
   - Export and loudness wait for them, in a composition builder of their own. The player does not: a clip whose
     sound is not there yet is silent, everything else is in step, and the
     player is rebuilt once all of them are there, and every 3 s while there are
     more to make. A rebuild while playing holds the playhead until the new
     item has landed. That takes 29 ms for a clip of 3 s, 0.42 s
     for a minute and 4.2 s for ten (debug build); a film of 98 clips of 2.9 s, all at 1.22,
-    1.0 s the first time and 3.7 ms for each build after (0.8 ms
-    before). Rendering its sound for an export takes 0.71 s (0.75 s before).
+    1.3 s the first time and 4.5 ms for each build after (0.8 ms
+    before), and with every other one at 1.22 0.8 s and 7.8 ms. Rendering its sound for an export takes 0.71 s (0.75 s before).
   - A cancelled export makes no more of them, except one the player waits for too.
   - A clip whose sound cannot be made is silent and the film plays. The window
     and `player_state.soundError` name the clip and the reason, and it is tried
-    again every 30 s for as long as it is wanted. An export stops with that reason.
+    again every 30 s for as long as it is wanted. When it is there, whoever made it (an
+    export, another Bombilla), the player gets it, once. An export stops with that reason.
+  - Nothing is made for a composition that is gone. When a project is closed or
+    another one opened, what its player still waited for is dropped; an export goes on.
+  - The player gets a new item when sound arrives, which takes a moment. What is
+    pressed in that moment (pause, a step, another speed) counts, not what played before.
   - The files have composition tracks of their own, one for each number of channels,
     beside the track's other clips. On one track with two kinds of sound (compressed and not, or two
     sample rates) the tap for gains above 0 dB stops the player at 0 s and

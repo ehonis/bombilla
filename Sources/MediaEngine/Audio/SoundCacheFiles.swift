@@ -71,11 +71,11 @@ public struct SoundProblem: Equatable, Sendable {
     let why: SoundFailure
 
     /// The first such clip on the timeline, if there is one.
-    init?(_ p: Project, _ places: [EntityID: SpeedRun.Place], _ lease: StretchedSounds.Lease) {
+    init?(_ p: Project, _ places: [EntityID: [SpeedRun.Place]], _ lease: StretchedSounds.Lease) {
         guard !lease.problems.isEmpty else { return nil }
         var silent: [(clip: Clip, why: SoundFailure)] = []
         for c in p.tracks.flatMap(\.clips) {
-            if let run = places[c.id]?.run, let why = lease.problems[run] { silent.append((c, why)) }
+            if let run = places[c.id]?.first?.run, run.part == .run, let why = lease.problems[run] { silent.append((c, why)) }
         }
         guard let first = silent.min(by: { $0.clip.start < $1.clip.start }) else { return nil }
         (clip, start, others, why) = (first.clip.id, first.clip.start, silent.count - 1, first.why)
