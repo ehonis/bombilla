@@ -107,7 +107,9 @@ public actor Editor {
     public static func packageURL(_ path: String) -> URL {
         var p = (path as NSString).expandingTildeInPath
         if !p.hasSuffix("." + ProjectStore.packageExtension) { p += "." + ProjectStore.packageExtension }
-        return URL(fileURLWithPath: p).standardizedFileURL
+        // The package is a directory even before it exists. Otherwise its
+        // URL gains a trailing slash on Open and no longer matches Create.
+        return URL(fileURLWithPath: p, isDirectory: true).standardizedFileURL
     }
 
     /// Size and modification time of a file, to notice when it changes.
