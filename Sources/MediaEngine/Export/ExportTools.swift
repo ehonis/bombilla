@@ -94,7 +94,7 @@ public enum ExportTools {
     static func keep(_ file: URL, project: Project, package: URL?, preset: String, format: ExportPreset, digest: String, on: String? = nil, settings: UserSettingsStore) {
         do {
             try ExportBook(directory: settings.directory).add(ExportRecord(project: project, package: package, path: file.path, preset: preset, format: format,
-                                                                           digest: digest, fingerprint: Editor.fingerprint(file), on: on))
+                                                                           digest: digest, fingerprint: Editor.fingerprint(file), mark: Editor.mark(file), on: on))
         } catch { FileHandle.standardError.write(Data("[export] not remembered: \(error)\n".utf8)) }
     }
 
@@ -185,7 +185,8 @@ public enum ExportTools {
                 let target = url
                 let replace = try args.bool("overwrite") == true, draft = try args.bool("draft") ?? false
                 let link = try args.string("on").map { try MacLink($0, settings: editor.settings.current) }
-                let id = await jobs.start("export") { ctx in
+                let about = JSONValue.object(["path": .string(target.path), "projectId": .string(project.id.raw), "project": .string(project.name)])
+                let id = await jobs.start("export", about: about) { ctx in
                     let report: ExportEngine.Report
                     if let link {
                         // This Mac sends, waits and fetches: asleep it would do neither.

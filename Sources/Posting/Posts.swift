@@ -229,8 +229,9 @@ public final class PostBook: Sendable {
         try locked {
             var p = try post(id)
             guard p.isDraft else { throw EditorError(.conflict, "\(id) was sent already; prepare a new post") }
+            let was = p
             edit(&p)
-            try write(p)
+            if p != was { try write(p) }
         }
     }
 

@@ -56,10 +56,11 @@ struct ExportEndTests {
         let r = try #require(book.recent(of: p.id.raw).first, "\(done)")
         let mark = try Editor.fingerprint(out), cut = try await b.project
         #expect(r.path == out.path && r.preset == "reel" && r.digest == digest && r.fingerprint == mark)
-        #expect(book.outdated(out.path, open: cut) != nil)
+        let whole = try Editor.mark(out)
+        #expect(r.changed(at: cut) && book.record(of: out.path) == r && r.mark == whole)
         try await b.call("history.undo")
         let back = try await b.project
-        #expect(book.outdated(out.path, open: back) == nil)
+        #expect(!r.changed(at: back))
         // One that is stopped leaves no record, and lets the Mac sleep.
         let stopped = try #require(try await b.call("export.start", ["path": .string(out.path), "preset": .string("story"), "overwrite": .bool(true)])["jobId"]?.stringValue)
         try await b.runtime.jobs.cancel(stopped)

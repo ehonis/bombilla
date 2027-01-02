@@ -120,6 +120,16 @@ public actor Editor {
         let mtime = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         return "\(size)-\(Int64(mtime * 1000))"
     }
+
+    /// The same with the file's own number on its disk: another one put in its place is another
+    /// file, even as large and as old.
+    public static func mark(_ url: URL) throws -> String {
+        let n = try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber
+        return "\(try fingerprint(url))-\(n?.uint64Value ?? 0)"
+    }
+
+    /// Whether the mark of a file is the one that was kept, which can be without the number.
+    public static func fits(_ mark: String, _ kept: String) -> Bool { mark == kept || mark.hasPrefix(kept + "-") }
 }
 
 /// A sendable handle to a session, for streams.

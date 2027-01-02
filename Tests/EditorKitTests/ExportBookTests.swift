@@ -20,8 +20,17 @@ import Testing
     }
 
     private func record(_ p: Project, _ u: URL, package: URL? = nil, date: Date = Date()) throws -> ExportRecord {
-        ExportRecord(project: p, package: package, path: u.path, date: date, preset: "reel", format: nil, digest: try p.renderDigest(), fingerprint: try Editor.fingerprint(u))
+        ExportRecord(project: p, package: package, path: u.path, date: date, preset: "reel", format: nil, digest: try p.renderDigest(), fingerprint: try Editor.fingerprint(u), mark: try Editor.mark(u))
     }
+
+    private func run(_ command: some EditorCommand, _ p: inout Project) throws {
+        var c = command
+        try c.prepare(in: p)
+        try c.apply(to: &p)
+    }
+
+    /// The export whose film changed since, as the app finds it for the files on its pages.
+    private func outdated(_ book: ExportBook, _ u: URL, open: Project?) async -> ExportRecord? { await CutSweep(book).look(at: [u.path], open: open).changed[u.path] }
 
     @Test func theLastTenOfEachProjectStayForTheNextSession() throws {
         let dir = tempDir(), a = film(), b = film("project_b")
@@ -37,26 +46,34 @@ import Testing
         #expect(book.all(of: "../../settings").isEmpty)
     }
 
-    @Test func aCutMadeAfterTheExportMakesItsFileOld() throws {
+    @Test func aCutMadeAfterTheExportMakesItsFileOld() async throws {
         let dir = tempDir(), p = film(), book = ExportBook(directory: dir)
         defer { try? FileManager.default.removeItem(at: dir) }
         let u = try file("film.mp4", "film", in: dir)
         try book.add(record(p, u))
-        #expect(book.outdated(u.path, open: p) == nil)
+        #expect(await outdated(book, u, open: p) == nil)
         var cut = p
         cut.tracks[0].clips[0].duration = Time(seconds: 2)
-        #expect(book.outdated(u.path, open: cut)?.path == u.path)
+        #expect(await outdated(book, u, open: cut)?.path == u.path)
         // Moved by the person, it is still that export.
         let moved = dir.appendingPathComponent("renamed.mp4")
         try FileManager.default.moveItem(at: u, to: moved)
-        #expect(book.outdated(moved.path, open: cut)?.path == u.path)
+        #expect(await outdated(book, moved, open: cut)?.path == u.path)
+        // A copy beside it is another file, though as large and as old.
+        let copy = dir.appendingPathComponent("copy.mp4")
+        try FileManager.default.copyItem(at: moved, to: copy)
+        try FileManager.default.setAttributes([.modificationDate: try #require(FileManager.default.attributesOfItem(atPath: moved.path)[.modificationDate])], ofItemAtPath: copy.path)
+        #expect(try Editor.fingerprint(copy) == Editor.fingerprint(moved))
+        let found = book.record(of: copy.path)
+        #expect(found == nil)
         // A file Bombilla did not make says nothing, at the old place too.
         let other = try file("film.mp4", "somebody else's film", in: dir)
-        #expect(book.record(of: other.path) == nil && book.outdated(other.path, open: cut) == nil)
-        #expect(book.outdated(dir.appendingPathComponent("none.mp4").path, open: cut) == nil)
+        #expect(book.record(of: other.path) == nil)
+        #expect(await outdated(book, other, open: cut) == nil)
+        #expect(await outdated(book, dir.appendingPathComponent("none.mp4"), open: cut) == nil)
     }
 
-    @Test func aFileIsComparedWithTheVersionItWasMadeFrom() throws {
+    @Test func aFileIsComparedWithTheVersionItWasMadeFrom() async throws {
         let dir = tempDir(), book = ExportBook(directory: dir)
         defer { try? FileManager.default.removeItem(at: dir) }
         var p = film()
@@ -69,11 +86,12 @@ import Testing
         var other = try #require(p.showing("v2"))
         #expect(other.version == "v2")
         other.tracks[0].clips[0].duration = Time(seconds: 1)
-        #expect(book.outdated(u.path, open: other) == nil)
+        #expect(await outdated(book, u, open: other) == nil)
         #expect(book.record(of: u.path)?.isShown(in: other) == false)
         // A cut in its own.
         p.tracks[0].clips[0].duration = Time(seconds: 1)
-        #expect(book.outdated(u.path, open: p) != nil && book.record(of: u.path)?.isShown(in: p) == true)
+        #expect(await outdated(book, u, open: p) != nil)
+        #expect(book.record(of: u.path)?.isShown(in: p) == true)
     }
 
     @Test func aFormatThatLeftThingsOpenComesBackOverAPresetThatFilledThem() {
@@ -98,14 +116,148 @@ import Testing
         let u = try file("film.mp4", "film", in: dir)
         try book.add(record(await session.project, u, package: session.url))
         try await editor.closeProject()
-        #expect(book.outdated(u.path, open: nil) == nil)
-        #expect(book.outdated(u.path, open: film()) == nil)
+        #expect(await outdated(book, u, open: nil) == nil)
+        #expect(await outdated(book, u, open: film()) == nil)
         let again = try await editor.openProject(at: session.url.path)
         let main = await again.project.tracks[0].id
         _ = try await again.apply([SetTrack(id: main, solo: true)])
         // Open somewhere, its folder alone does not tell.
-        #expect(book.outdated(u.path, open: nil) == nil)
+        #expect(await outdated(book, u, open: nil) == nil)
         try await editor.closeProject()
-        #expect(book.outdated(u.path, open: nil) != nil)
+        #expect(await outdated(book, u, open: nil) != nil)
+    }
+
+    @Test func aRemovedVersionIsNotTakenForAnother() throws {
+        let dir = tempDir(), before = film()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let u = try file("film.mp4", "film", in: dir), first = try record(before, u)
+        var p = before
+        try run(AddVersion(), &p)
+        let second = try record(p, u), b = try #require(p.version), a = try #require(p.versions.first { $0.id != b }?.id)
+        // From before there were versions, it is of the first of them.
+        #expect(first.isShown(in: try #require(p.showing(a))) && !first.isShown(in: p) && second.isShown(in: p))
+        // Three of them, and the one of the film goes.
+        try run(AddVersion(), &p)
+        try run(RemoveVersion(id: b), &p)
+        #expect(!second.isShown(in: p) && second.film(in: p) == nil && !second.changed(at: p))
+        // With one left nothing says which it was: no line, and nothing is made from it.
+        try run(RemoveVersion(id: a), &p)
+        #expect(p.versions.isEmpty && !second.isShown(in: p) && !second.changed(at: p))
+    }
+
+    @Test func aCopyOfTheProjectIsNotTheProject() throws {
+        let dir = tempDir(), fm = FileManager.default, p = film()
+        defer { try? fm.removeItem(at: dir) }
+        let own = dir.appendingPathComponent("Film.bombilla"), copy = dir.appendingPathComponent("Film copy.bombilla"), moved = dir.appendingPathComponent("Moved.bombilla")
+        for d in [own, copy] { try fm.createDirectory(at: d, withIntermediateDirectories: true); try Data("{}".utf8).write(to: d.appendingPathComponent("project.json")) }
+        let r = try record(p, file("film.mp4", "film", in: dir), package: own)
+        #expect(!r.isCopy(own) && r.isCopy(copy))
+        // Moved, it is the same one still.
+        try fm.moveItem(at: own, to: moved)
+        #expect(!r.isCopy(moved))
+    }
+
+    @Test func aFilmMadeAgainGetsTheNextName() throws {
+        let dir = tempDir(), p = film(), book = ExportBook(directory: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func next(_ name: String) -> String { book.free(beside: dir.appendingPathComponent(name), of: p.id.raw).lastPathComponent }
+        let one = try file("Film.mp4", "1", in: dir)
+        #expect(next("Film.mp4") == "Film 2.mp4")
+        let two = try file("Film 2.mp4", "2", in: dir)
+        for u in [one, two] { try book.add(record(p, u)) }
+        #expect(next("Film.mp4") == "Film 3.mp4" && next("Film 2.mp4") == "Film 3.mp4")
+        // Deleted, its name still stands for that film, in a post for example.
+        for u in [one, two] { try FileManager.default.removeItem(at: u) }
+        #expect(next("Film.mp4") == "Film 3.mp4" && next("Film 2.mp4") == "Film 3.mp4")
+        #expect(next("Trip 2026.mp4") == "Trip 2026 2.mp4")
+    }
+
+    @Test func tenDifferentFilesAndWhatDraftsHoldOutlastManyExports() throws {
+        let dir = tempDir(), p = film(), book = ExportBook(directory: dir), posts = dir.appendingPathComponent("posts")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let draft = try file("draft.mp4", "in a draft", in: dir), sent = try file("sent.mp4", "was sent", in: dir)
+        for u in [draft, sent] { try book.add(record(p, u)) }
+        for i in 0..<9 { try book.add(record(p, file("\(i).mp4", "film \(i)", in: dir))) }
+        try FileManager.default.createDirectory(at: posts, withIntermediateDirectories: true)
+        for (name, u, state) in [("post_a", draft, "draft"), ("post_b", sent, "posted")] {
+            let part = ["file": u.path, "fingerprint": try Editor.mark(u), "state": state]
+            try JSONSerialization.data(withJSONObject: ["parts": [part]]).write(to: posts.appendingPathComponent(name + ".json"))
+        }
+        // One place again and again, as somebody does who looks at a film after each cut.
+        let same = try record(p, file("same.mp4", "again", in: dir))
+        for i in 0..<130 {
+            var r = same
+            (r.id, r.date) = ("export_\(i)", Date(timeIntervalSinceNow: Double(i)))
+            try book.add(r)
+        }
+        let names = book.recent(of: p.id.raw).map { ($0.path as NSString).lastPathComponent }
+        #expect(names == ["same.mp4"] + (0...8).reversed().map { "\($0).mp4" })
+        #expect(book.record(of: draft.path) != nil && book.record(of: sent.path) == nil)
+        #expect(book.all(of: p.id.raw).count < 115)
+    }
+
+    /// 40 files of 30 projects, each with a full list: what a long queue asks several times a second.
+    @Test func timedALongQueueIsLookedOverAtOnce() async throws {
+        let dir = tempDir(), book = ExportBook(directory: dir), fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        try fm.createDirectory(at: book.folder, withIntermediateDirectories: true)
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .millisecondsSince1970
+        var files = Set<String>()
+        for n in 0..<30 {
+            let p = film(EntityID("project_\(n)"))
+            var all: [ExportRecord] = []
+            for i in 0..<100 {
+                let u = dir.appendingPathComponent("\(n)-\(i % 10).mp4")
+                if i < 10 { try Data("film \(n) \(i)".utf8).write(to: u) }
+                if i == 0 || (i == 1 && n < 10) { files.insert(u.path) }
+                all.append(try record(p, u))
+            }
+            try e.encode(all).write(to: book.folder.appendingPathComponent(p.id.raw + ".json"))
+        }
+        var cut = film("project_0")
+        cut.tracks[0].clips[0].duration = Time(seconds: 1)
+        let sweep = CutSweep(book), clock = ContinuousClock()
+        var first = CutSweep.Answer(marks: [:], changed: [:])
+        let cold = await clock.measure { first = await sweep.look(at: files, open: cut, revision: 1) }
+        #expect(files.count == 40 && first.marks.count == 40 && first.changed.count == 2)
+        // A cut: nothing but that film is worked out again.
+        let warm = await clock.measure { _ = await sweep.look(at: files, open: cut, revision: 2) }
+        #expect(warm < .milliseconds(100) && cold < .seconds(1), "\(cold) then \(warm)")
+        print("sweep: \(cold) then \(warm)")
+    }
+
+    @Test func timedADiskThatDoesNotAnswerIsGivenUp() async throws {
+        let reads = PatientReads(patience: 0.3), clock = ContinuousClock()
+        let wakes = Date().addingTimeInterval(1.2)
+        let read: @Sendable (String) -> String? = { path in
+            if path.hasPrefix("/Volumes/Gone/") { Thread.sleep(until: wakes) }
+            return path
+        }
+        var got: [String: String] = [:]
+        let first = await clock.measure { got = await reads.each(["/Volumes/Gone/a.mp4", "/Volumes/Gone/b.mp4", "/Volumes/There/c.mp4", "/d.mp4"], read) }
+        #expect(Set(got.keys) == ["/Volumes/There/c.mp4", "/d.mp4"] && first < .milliseconds(900), "\(first)")
+        // Not asked again while it is silent, and back once it answered.
+        let second = await clock.measure { got = await reads.each(["/Volumes/Gone/a.mp4"], read) }
+        #expect(got.isEmpty && second < .milliseconds(150), "\(second)")
+        try await Task.sleep(for: .milliseconds(1400))
+        got = await reads.each(["/Volumes/Gone/a.mp4"], read)
+        #expect(got.count == 1)
+    }
+
+    @Test func anotherFileInItsPlaceIsNotTheOneThatWasShown() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let u = try file("film.mp4", "film", in: dir), shown = ShownFile(path: u.path, mark: try Editor.mark(u)), listed = ShownFile(path: u.path, mark: try Editor.fingerprint(u))
+        #expect(shown.isItself && listed.isItself)
+        // As large and as old, but another one: a post tells the two apart.
+        let time = try #require(FileManager.default.attributesOfItem(atPath: u.path)[.modificationDate]), other = try file("other.mp4", "mlif", in: dir)
+        try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: other.path)
+        _ = try FileManager.default.replaceItemAt(u, withItemAt: other, options: .usingNewMetadataOnly)
+        #expect(!shown.isItself)
+        _ = try file("film.mp4", "a longer one", in: dir)
+        #expect(!listed.isItself)
+        try FileManager.default.removeItem(at: u)
+        #expect(!shown.isItself && !listed.isItself)
     }
 }

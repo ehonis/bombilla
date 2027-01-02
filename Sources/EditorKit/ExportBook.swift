@@ -15,40 +15,61 @@ public struct ExportRecord: Codable, Equatable, Sendable, Identifiable {
     public var version: String?, versionName: String?
     /// `Project.renderDigest()` of the cut that was exported.
     public var digest: String
-    /// Size and time of the file, which also tell it after it was moved or renamed.
+    /// Size and time of the file.
     public var fingerprint: String
+    /// The same with its number on the disk, which tells it after it was moved or renamed there.
+    public var mark: String?
     /// The Mac that made it, when not this one.
     public var on: String?
 
-    public init(project: Project, package: URL?, path: String, date: Date = Date(), preset: String?, format: ExportPreset?, digest: String, fingerprint: String, on: String? = nil) {
+    public init(project: Project, package: URL?, path: String, date: Date = Date(), preset: String?, format: ExportPreset?, digest: String, fingerprint: String, mark: String? = nil, on: String? = nil) {
         id = "export_" + IDGenerator.newSeed()
         (self.project, self.package, self.path, self.date) = (project.id.raw, package?.path, path, date)
-        (self.preset, self.format, self.digest, self.fingerprint, self.on) = (preset, format, digest, fingerprint, on)
+        (self.preset, self.format, self.digest, self.fingerprint, self.mark, self.on) = (preset, format, digest, fingerprint, mark, on)
         version = project.version?.raw
         versionName = project.versions.first { $0.id == project.version }?.name
     }
 
-    /// Whether the cut this was made from is another one by now. Of its own
-    /// version: work on another one leaves this film as it was.
-    public func changed(at now: Project) -> Bool { (try? film(in: now).renderDigest()) != digest }
+    /// Whether the cut this was made from is another one by now. Of its own version: work on
+    /// another one leaves this film as it was, and where its version is gone nothing can be compared.
+    public func changed(at now: Project) -> Bool { film(in: now).map { (try? $0.renderDigest()) != digest } ?? false }
 
-    /// The project with the version this was made from in front.
-    public func film(in now: Project) -> Project { itsVersion(in: now).flatMap { now.showing($0) } ?? now }
+    /// The project with the version this was made from in front; nil where that one is gone.
+    public func film(in now: Project) -> Project? {
+        if now.versions.isEmpty { return version == nil ? now : nil }
+        return itsVersion(in: now).flatMap { now.showing($0) }
+    }
 
-    /// Whether `now` shows the version this was made from: only then does an export give this film again.
-    public func isShown(in now: Project) -> Bool { now.id.raw == project && itsVersion(in: now) == now.version }
+    /// Whether `now` shows the version this was made from: only then does an export give this film
+    /// again. A version that was removed is shown by no other, also when just one is left.
+    public func isShown(in now: Project) -> Bool {
+        now.id.raw == project && film(in: now).map { $0.version == now.version } ?? false
+    }
+
+    /// Whether the project this was made from is still at its place while `open` is another one
+    /// with its id: a copy, with a cut of its own.
+    public func isCopy(_ open: URL) -> Bool {
+        func number(_ p: String) -> [NSNumber]? {
+            guard let a = try? FileManager.default.attributesOfItem(atPath: p), let n = a[.systemFileNumber] as? NSNumber, let d = a[.systemNumber] as? NSNumber else { return nil }
+            return [d, n]
+        }
+        guard let package, FileManager.default.fileExists(atPath: package + "/project.json") else { return false }
+        if let there = ProjectStore.peek(at: URL(fileURLWithPath: package)), there.id.raw != project { return false }
+        return number(package) != number(open.path)
+    }
 
     private func itsVersion(in now: Project) -> EntityID? {
-        // A film without versions becomes the first of them. One whose version was removed is compared with what is there.
-        guard let version else { return now.versions.first?.id }
-        return now.versions.first { $0.id.raw == version }?.id ?? now.version
+        // A film without versions became the first of them (`AddVersion`).
+        guard let version else { return now.versions.first { $0.id.raw.hasSuffix("_before") }?.id }
+        return now.versions.first { $0.id.raw == version }?.id
     }
 }
 
 /// What was exported, kept in the settings folder: one file for each project.
 public final class ExportBook: Sendable {
-    /// A list shows this many. More are kept, for drafts that hold an older file.
+    /// A list shows this many different files.
     public static let listed = 10
+    /// Writes that are kept of one project, whatever became of the file.
     static let kept = 100
 
     let folder: URL
@@ -78,6 +99,21 @@ public final class ExportBook: Sendable {
 
     private static func read(_ url: URL) -> [ExportRecord] { (try? decoder.decode([ExportRecord].self, from: Data(contentsOf: url))) ?? [] }
 
+    /// Where the same film goes when it is made again: "Film 2.mp4" beside "Film.mp4", then "Film 3.mp4".
+    /// No name that stands for another export of it is used twice, even where that file is gone.
+    public func free(beside file: URL, of project: String) -> URL {
+        let folder = file.deletingLastPathComponent(), known = Set(all(of: project).map(\.path))
+        func at(_ name: String) -> URL { folder.appendingPathComponent(name).appendingPathExtension(file.pathExtension) }
+        func taken(_ u: URL) -> Bool { known.contains(u.path) || FileManager.default.fileExists(atPath: u.path) }
+        var name = file.deletingPathExtension().lastPathComponent, n = 2
+        // "Film 2" counts on only where there is a "Film": "Trip 2026" is a name.
+        if let space = name.lastIndex(of: " "), let last = Int(name[name.index(after: space)...]), last > 1, last < 10_000, taken(at(String(name[..<space])))  {
+            (name, n) = (String(name[..<space]), last + 1)
+        }
+        while taken(at("\(name) \(n)")) { n += 1 }
+        return at("\(name) \(n)")
+    }
+
     /// Everything kept of a project, newest first.
     public func all(of project: String) -> [ExportRecord] { url(project).map(Self.read) ?? [] }
 
@@ -90,33 +126,51 @@ public final class ExportBook: Sendable {
     public func add(_ record: ExportRecord) throws {
         guard let url = url(record.project) else { throw EditorError.invalid("this project's id cannot name a file") }
         try locked {
-            let all = [record] + Self.read(url)
-            try Self.encoder.encode(Array(all.prefix(Self.kept))).write(to: url, options: .atomic)
+            let all = [record] + Self.read(url), held = all.count > Self.kept ? held() : []
+            var paths = Set<String>()
+            let stay = all.enumerated().filter { i, r in
+                let newest = paths.insert(r.path).inserted
+                if i < Self.kept || (newest && paths.count <= Self.listed) { return true }
+                return held.contains { ($0.file == r.path && newest) || Editor.fits($0.fingerprint ?? "", r.fingerprint) }
+            }
+            try Self.encoder.encode(stay.map(\.element)).write(to: url, options: .atomic)
         }
+    }
+
+    private struct Held: Decodable { var file: String, fingerprint: String?, state: String }
+
+    /// The films in drafts and the queue: what is known of them stays, however much is exported
+    /// since. The posts lie beside this folder, each in a file (`PostBook` in Posting writes them).
+    private func held() -> [Held] {
+        struct Draft: Decodable { var parts: [Held] }
+        let posts = folder.deletingLastPathComponent().appendingPathComponent("posts")
+        let files = (try? FileManager.default.contentsOfDirectory(at: posts, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }
+            .compactMap { try? JSONDecoder().decode(Draft.self, from: Data(contentsOf: $0)) }
+            .flatMap(\.parts).filter { $0.state == "draft" && !$0.file.isEmpty }
     }
 
     /// Changes when an export was added, by whoever made it.
     public var stamp: Date? { (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date }
 
-    /// The export a file is, by its size and time, wherever it is now. nil: Bombilla did not make it,
-    /// or something else took its place.
-    public func record(of file: String) -> ExportRecord? {
-        guard let mark = try? Editor.fingerprint(URL(fileURLWithPath: file)) else { return nil }
-        return record(of: file, fingerprint: mark)
+    /// Everything that is kept, read once for many questions.
+    struct Index: Sendable {
+        fileprivate let all: [String: [ExportRecord]]
+
+        /// The export a file is. At the place it was written its size and time tell; anywhere else its
+        /// number has to fit too. nil: Bombilla did not make it, or it cannot be told for sure.
+        func record(of file: String, mark: String) -> ExportRecord? {
+            let same = all[String(mark[..<(mark.lastIndex(of: "-") ?? mark.endIndex)])] ?? []
+            return same.filter { $0.path == file }.max { $0.date < $1.date } ?? same.filter { $0.mark == mark }.max { $0.date < $1.date }
+        }
     }
 
-    func record(of file: String, fingerprint: String) -> ExportRecord? {
+    func index() -> Index {
         let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
-        let same = files.flatMap(Self.read).filter { $0.fingerprint == fingerprint }
-        return same.first { $0.path == file } ?? same.max { $0.date < $1.date }
+        return Index(all: Dictionary(grouping: files.flatMap(Self.read), by: \.fingerprint))
     }
 
-    /// The export a file is, when its film was cut differently since.
-    /// `open` is the project in the window; another one is read from its folder.
-    public func outdated(_ file: String, open: Project?) -> ExportRecord? {
-        guard let r = record(of: file) else { return nil }
-        if let open, open.id.raw == r.project { return r.changed(at: open) ? r : nil }
-        guard let package = r.package, let there = ProjectStore.peek(at: URL(fileURLWithPath: package)), there.id.raw == r.project else { return nil }
-        return r.changed(at: there) ? r : nil
+    public func record(of file: String) -> ExportRecord? {
+        (try? Editor.mark(URL(fileURLWithPath: file))).flatMap { index().record(of: file, mark: $0) }
     }
 }
