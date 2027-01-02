@@ -18,6 +18,7 @@ extension PictureOverlay: KeepsKeysAfterClick {}
 /// `undo:` before its controller does, so it has to be routed here.
 @MainActor
 final class EditorWindow: NSWindow {
+    fileprivate var buttonKey: UInt16?
     private var clicking = false
     private weak var focusedCurve: CurveEditor?
     private var editor: MainWindowController? { windowController as? MainWindowController }
@@ -141,6 +142,10 @@ extension MainWindowController {
             return down && picture.take(key, code: event.keyCode, held: held)
         }
         guard event.windowNumber == window.windowNumber else { return false }
+        // A button may hand focus to the palette, a field or the timeline.
+        // The rest of that same press still belongs to the button.
+        if held, event.keyCode == window.buttonKey { return true }
+        if down && !held { window.buttonKey = nil }
         if let palette { return down && palette.take(key, event: event) }
         if key == "cmd+k", binding(key) == nil {
             if !held { togglePalette() }
@@ -160,12 +165,19 @@ extension MainWindowController {
         if held, takesOnce(key) { return true }
         guard takesCommands(whileTyping: isPlaceKey(key)), key != "tab", key != "shift+tab" else { return false }
         let focused = window.firstResponder
+        if let grid = focused as? FootageGrid, key == "delete" || key == "forwarddelete" || binding(key)?.tool == "clip.remove" {
+            if !held { grid.delete(nil) }
+            return true
+        }
         if focused === rail, rail.take(key) { return true }
         if escape, here == .plan, planPlace.board.drag != nil { planPlace.board.cancel(); return true }
         if let view = focused as? TakesKeys, view.takes(key) {
             // Return presses a button as Space does; macOS leaves it out.
             guard let button = view as? NSButton else { return false }
-            if held && (key == "return" || key == "space") { return true }
+            if key == "return" || key == "space" {
+                if held { return true }
+                window.buttonKey = event.keyCode
+            }
             guard key == "return" else { return false }
             button.performClick(nil)
             return true

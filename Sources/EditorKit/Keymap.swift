@@ -191,6 +191,17 @@ extension Keymap {
             ?? (Self.reserved[k] == nil ? nil : Self.usual(k))
     }
 
+    /// A hand-edited file can spell the same key more than one way.
+    public func displaced(by binding: Binding, at key: String?) throws -> [Binding] {
+        guard bindings.contains(binding) else { throw EditorError.invalid("That shortcut has changed. Select it again.") }
+        if let no = refusal(binding.key, tool: nil, args: nil) { throw EditorError.invalid(no) }
+        guard let key else { return [] }
+        let target = Self.normalize(key)
+        if let item = Self.reserved[target] { throw EditorError.invalid("That key stays with \(item). Choose another key.") }
+        if let no = refusal(key, tool: binding.tool, args: binding.args) { throw EditorError.invalid(no) }
+        return bindings.filter { Self.normalize($0.key) == target }
+    }
+
     /// The key of a tool with these arguments.
     public func key(for tool: String, _ args: JSONValue? = nil) -> String? {
         func matches(_ b: Binding) -> Bool { b.tool == tool && (b.args ?? .object([:])) == (args ?? .object([:])) }
@@ -229,13 +240,6 @@ public final class KeymapStore: @unchecked Sendable {
         notify(current)
     }
 
-    /// True when a lent keymap took the change.
-    private func onTrial(_ k: Keymap) -> Bool {
-        let lent = lock.withLock { if trial == nil { return false }; trial = k; return true }
-        if lent { notify(k) }
-        return lent
-    }
-
     /// Yields the new keymap whenever `save` or `reset` changes it (by the
     /// person or by an agent over MCP).
     public func changes() -> AsyncStream<Keymap> {
@@ -261,33 +265,51 @@ public final class KeymapStore: @unchecked Sendable {
     }
 
     public func save(_ k: Keymap) throws {
-        if onTrial(k) { return }
-        var k = k
-        (k.knowsPlaces, k.knowsMarks, k.knowsCards, k.knowsPlayback) = (true, true, true, true)
-        lock.lock()
-        do {
-            try JSON.prettyEncoder.encode(k).write(to: url, options: .atomic)
-            cached = k
-            lock.unlock()
-        } catch {
-            lock.unlock()
-            throw error
-        }
-        notify(k)
+        try update { $0 = k }
     }
 
-    public func reset() throws {
-        if onTrial(.capcut) { return }
-        lock.lock()
-        do {
+    /// Recheck the row the person saw under the same lock that writes it.
+    /// An agent can change either key while the question is open.
+    public func replace(_ binding: Keymap.Binding, with key: String?, displacing shown: [Keymap.Binding] = []) throws {
+        try update { map in
+            guard try map.displaced(by: binding, at: key) == shown else {
+                throw EditorError.invalid("The other shortcut changed. Check its action and try again.")
+            }
+            let old = Keymap.normalize(binding.key), new = key.map(Keymap.normalize)
+            map.bindings.removeAll {
+                let k = Keymap.normalize($0.key)
+                return k == old || k == new
+            }
+            if let new { map.bindings.append(.init(new, binding.tool, binding.args)) }
+            map.name = "custom"
+        }
+    }
+
+    @discardableResult
+    private func update(_ edit: (inout Keymap) throws -> Void) throws -> Keymap {
+        let saved = try lock.withLock {
+            var k = trial ?? cached
+            try edit(&k)
+            if trial != nil { trial = k; return k }
+            (k.knowsPlaces, k.knowsMarks, k.knowsCards, k.knowsPlayback) = (true, true, true, true)
+            try JSON.prettyEncoder.encode(k).write(to: url, options: .atomic)
+            cached = k
+            return k
+        }
+        notify(saved)
+        return saved
+    }
+
+    public func reset(ifUnchanged expected: [Keymap.Binding]? = nil) throws {
+        try lock.withLock {
+            if let expected, (trial ?? cached).bindings != expected {
+                throw EditorError.invalid("The shortcuts changed. Review them before restoring defaults.")
+            }
+            if trial != nil { trial = .capcut; return }
             if FileManager.default.fileExists(atPath: url.path) {
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
             }
             cached = .capcut
-            lock.unlock()
-        } catch {
-            lock.unlock()
-            throw error
         }
         notify(.capcut)
     }
@@ -304,17 +326,18 @@ public final class KeymapStore: @unchecked Sendable {
                 Parameter("args", .object, "Fixed arguments; $playhead, $selection, $selectedTracks, $copied and $all are filled in"),
             ]) { [self] _, args in
                 let written = try args.requiredString("key"), key = Keymap.normalize(written)
-                var k = current
-                if let no = k.refusal(written, tool: try args.string("tool"), args: args.values["args"]) { throw EditorError.invalid(no, parameter: "key") }
-                k.bindings.removeAll { Keymap.normalize($0.key) == key }
-                if let tool = try args.string("tool") {
-                    let name = tool.contains(".") ? tool : tool.replacingOccurrences(of: "_", with: ".", options: [], range: tool.range(of: "_"))
-                    // ui.* tools belong to the app window (bombilla has no window to act on).
-                    guard validTools().contains(name) || name.hasPrefix("ui.") else { throw EditorError.invalid("no tool \(tool)", parameter: "tool") }
-                    k.bindings.append(.init(key, name, args.values["args"]))
+                let valid = validTools()
+                let k = try update { k in
+                    if let no = k.refusal(written, tool: try args.string("tool"), args: args.values["args"]) { throw EditorError.invalid(no, parameter: "key") }
+                    k.bindings.removeAll { Keymap.normalize($0.key) == key }
+                    if let tool = try args.string("tool") {
+                        let name = tool.contains(".") ? tool : tool.replacingOccurrences(of: "_", with: ".", options: [], range: tool.range(of: "_"))
+                        // ui.* tools belong to the app window (bombilla has no window to act on).
+                        guard valid.contains(name) || name.hasPrefix("ui.") else { throw EditorError.invalid("no tool \(tool)", parameter: "tool") }
+                        k.bindings.append(.init(key, name, args.values["args"]))
+                    }
+                    k.name = "custom"
                 }
-                k.name = "custom"
-                try save(k)
                 return try JSONValue(encoding: k)
             },
             Tool("keymap.reset", .manage, "Go back to CapCut's keys; a custom keymap.json is moved to the Trash.") { [self] _, _ in

@@ -207,6 +207,21 @@ extension MainWindowController {
 
         // Every button of the timeline's bar in the smallest window.
         let size = window?.frame ?? .zero
+        for width in [900, 946, 1000] {
+            resize(width: CGFloat(width), height: 760)
+            for side in ["Media", "Clip"] {
+                editPlace.tab = side
+                settle()
+                window?.recalculateKeyViewLoop()
+                let panes = editPlace.columns
+                let visible = stage.allSubviews.compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor && !($0 is NSPopUpButton) }
+                let beside = [panes.left, panes.right].allSatisfy { $0.isHidden || !$0.frame.intersects(panes.middle.frame) }
+                let reachable = visible.allSatisfy { $0.canBecomeKeyView && $0.previousValidKeyView?.nextValidKeyView === $0 }
+                check("\(side) at \(width) leaves the transport visible and reachable by Tab", window?.contentView?.bounds.width == CGFloat(width) && beside && stage.frame.width >= Stage.least
+                      && visible.count >= 5 && reachable && (side == "Clip" ? editPlace.showsInspector : editPlace.showsLibrary),
+                      "\(panes.middle.frame), \(visible.count) buttons, reachable \(reachable)")
+            }
+        }
         resize(width: Self.least.width, height: Self.least.height)
         settle()
         let bar = timelineBar.subviews.first?.subviews.filter { !$0.isHidden && $0.frame.width > 0 }.sorted { $0.frame.minX < $1.frame.minX } ?? []

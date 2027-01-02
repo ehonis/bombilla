@@ -5,6 +5,8 @@ import EditorKit
 /// Play: the one round amber thing in the window.
 @MainActor
 final class PlayButton: NSButton, Hovering {
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     var hovered = false { didSet { needsDisplay = true } }
     var playing = false { didSet { if playing != oldValue { needsDisplay = true; setAccessibilityLabel(playing ? "Pause" : "Play") } } }
     override var isHighlighted: Bool { didSet { needsDisplay = true } }
@@ -93,6 +95,8 @@ final class TimelineBar: NSView, HoldsControls {
     let zoom = CommitSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
+    private let row = NSStackView()
+    let insert = SoftButton()
     let follow = SoftButton()
     /// Snapping as the button shows it.
     private var caught: Bool?
@@ -143,20 +147,27 @@ final class TimelineBar: NSView, HoldsControls {
         follow.target = self
         follow.action = #selector(followPressed)
         tipButtons.append((follow, "Follow the playhead during playback. Scroll away to pause following.", "ui.followPlayhead", nil))
+        insert.title = "T⌄"
+        insert.side = 28
+        insert.look = .bare
+        insert.setAccessibilityLabel("Insert text or a shape")
+        insert.toolTip = "Insert text or a shape"
+        insert.target = self
+        insert.action = #selector(insertPressed)
         undoButton = b("arrow.uturn.backward", "Undo", "history.undo", ["whole": .bool(true)])
         redoButton = b("arrow.uturn.forward", "Redo", "history.redo", ["whole": .bool(true)])
-        let row = NSStackView(views: [
+        row.setViews([
             undoButton, redoButton, space(8),
             hands, space(8),
             b("square.and.line.vertical.and.square", "Split at the playhead", "ui.split"),
             b("arrow.left.to.line", "Cut away what is before the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
             b("arrow.right.to.line", "Cut away what is after the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
-            b("trash", "Delete the selected clips, or the marked range", "clip.remove", ["ids": picked]), space(10),
+            b("trash", "Delete the selected clips, or the marked range", "clip.remove", ["ids": picked]), insert,
             b("bookmark", "Marker at the playhead", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead", "ui.comment"),
             b("mic", "Record your voice at the playhead", "audio.record", ["action": .string("toggle")]),
             stretch, landing, space(4), magnet, space(4), follow, space(4),
             b("minus.magnifyingglass", "Zoom out", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in", "ui.zoom", ["to": .string("in")]),
-            b("arrow.left.and.right", "Show the whole film", "ui.zoom", ["to": .string("fit")])])
+            b("arrow.left.and.right", "Show the whole film", "ui.zoom", ["to": .string("fit")])], in: .leading)
         row.spacing = 2
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -186,6 +197,18 @@ final class TimelineBar: NSView, HoldsControls {
         }
     }
 
+    func insertMenu() -> NSMenu {
+        let menu = NSMenu()
+        for item in NSApp.mainMenu?.item(withTitle: "Insert")?.submenu?.items ?? [] where item.action == #selector(AppDelegate.insertLayer(_:)) {
+            if let copy = item.copy() as? NSMenuItem { menu.addItem(copy) }
+        }
+        return menu
+    }
+
+    @objc private func insertPressed() {
+        insertMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: insert.bounds.maxY), in: insert)
+    }
+
     @objc private func pressed(_ b: NSButton) {
         guard let (tool, args) = tools[ObjectIdentifier(b)] else { return }
         owner?.runBinding(tool: tool, args: args)
@@ -193,10 +216,17 @@ final class TimelineBar: NSView, HoldsControls {
 
     @objc private func followPressed() { owner?.runBinding(tool: "ui.followPlayhead", args: .object(["on": .bool(follow.state == .on)])) }
 
-    override func layout() {
-        let side: CGFloat? = bounds.width >= 1000 ? nil : 30
+    /// Measure the window itself. The bar's fitting width can hold the
+    /// content view wider than the frame until the gaps shrink.
+    func fit(windowWidth: CGFloat) {
+        let tight = windowWidth < 980
+        let spacing: CGFloat = tight ? 0 : 2
+        if row.spacing != spacing {
+            row.spacing = spacing
+            for item in tipButtons where item.button !== follow { item.button.side = tight ? 28 : 30 }
+        }
+        let side: CGFloat? = windowWidth >= 1080 ? nil : 30
         if follow.side != side { follow.side = side }
-        super.layout()
     }
 
     func showFollow(_ on: Bool) {

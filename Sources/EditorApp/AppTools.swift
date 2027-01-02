@@ -440,8 +440,12 @@ extension MainWindowController {
             try await testWelcome(path) { check($0, $1, $2) }
             _ = try await call("project.create", ["path": .string(dir.path), "name": .string("ui self-test"),
                                                   "width": .number(1080), "height": .number(1920), "frameRate": .number(30)])
-            _ = await until { self.project != nil }
+            _ = await until { self.project?.name == "ui self-test" }
             check("an empty cut cannot be exported or saved as a frame", !sharePlace.form.hasCut && !sharePlace.form.ready)
+            await historyList.reload()
+            historyList.layoutSubtreeIfNeeded()
+            check("Empty History fits its message without a Redo hint", historyList.rows.isEmpty && historyList.note.isHidden
+                  && historyList.fittingSize.height <= 120, "\(historyList.fittingSize)")
             let imported = try await call("media.import", ["paths": .array([.string(path)])])
             guard let asset = imported["added"]?.arrayValue?.first?["id"]?.stringValue else { throw EditorError.invalid("the video did not import") }
             guard let p0 = await currentProject(), let main = p0.tracks.first?.id else { throw EditorError.invalid("no project") }
@@ -923,6 +927,17 @@ extension MainWindowController {
                 app.showSettings(nil)
                 ok = await until(4) { (app.settingsWindow?.leaves.count ?? 0) > 10 && app.settingsWindow?.bindings.count == self.runtime.keymap.current.bindings.count }
                 check("Settings window lists settings and keys", ok, "\(app.settingsWindow?.leaves.count ?? 0) settings, \(app.settingsWindow?.bindings.count ?? 0) keys")
+                if let settings = app.settingsWindow {
+                    let table = settings.settingsTable
+                    for query in ["cutRules.silence.minPause", "minimum pause"] {
+                        settings.filter.stringValue = query
+                        settings.applyFilter()
+                        let value = table.numberOfRows == 2 ? table.view(atColumn: 1, row: 1, makeIfNecessary: true) as? NSTextField : nil
+                        check("Settings finds \(query) under a heading and shows seconds", value?.stringValue.hasSuffix(" s") == true, "\(table.numberOfRows)")
+                    }
+                    settings.filter.stringValue = ""
+                    settings.applyFilter()
+                }
                 app.settingsWindow?.close()
 
                 app.showHistory(nil)

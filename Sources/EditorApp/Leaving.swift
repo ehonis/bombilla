@@ -21,12 +21,24 @@ extension MainWindowController {
         }
     }
 
+    /// Finder, menu commands and palette recents all reach runTool. A new
+    /// film can also replace a package before calling the creation tool.
+    func maySwitchFilms() async -> Bool {
+        let leaving = await runtime.editor.session
+        for w in codeWindows.values {
+            if let window = w.window, window.attachedSheet != nil {
+                window.makeKeyAndOrderFront(nil)
+                return false
+            }
+            guard await w.mayGo() else { return false }
+        }
+        return await runtime.editor.session === leaving
+    }
+
     /// True when the project may go. Work that would be cut off has ended by
     /// then and taken its half-made files with it.
     func mayLeave(quitting: Bool = false) async -> Bool {
-        for w in codeWindows.values {
-            guard await w.mayGo() else { return false }
-        }
+        guard await maySwitchFilms() else { return false }
         if let app = NSApp.delegate as? AppDelegate, let model = app.posting, !model.leave() {
             app.showPost(nil)
             guard quitting, window?.attachedSheet == nil else { return false }

@@ -34,6 +34,7 @@ extension MainWindowController {
             return await until { self.palette?.field.stringValue == word && self.palette?.ready == true }
         }
         await testButtonKeys(topRow.search, "Search in Edit", check)
+        await testPaletteHandover(check)
         try await testPaletteHistory(check)
         timeline.select([])
         var keys = runtime.keymap.current
@@ -142,6 +143,15 @@ extension MainWindowController {
         _ = await front(window)
         welcome.show([])
         await testButtonKeys(welcome.new, "New film", check)
+        let original = here
+        go(to: .footage)
+        window?.makeFirstResponder(topRow.search)
+        let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window?.windowNumber ?? 0,
+                                   context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
+        if !pressed("tab", tab) { window?.selectNextKeyView(nil) }
+        check("Tab immediately after changing places on Welcome skips hidden views",
+              (window?.firstResponder as? NSView)?.isHiddenOrHasHiddenAncestor == false && window?.firstResponder !== topRow.search, "")
+        go(to: original)
         await testWelcomeRing(nil, check)
         let commands = paletteChoices()
         window?.makeFirstResponder(welcome.new)

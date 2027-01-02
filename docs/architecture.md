@@ -1208,7 +1208,10 @@ window, or when the person allowed it.
   supplies its action phrase and the small label beside the agent's playhead.
   Tooltips resolve
   shortcuts from the live keymap through one helper, and keymap changes over
-  MCP refresh menus and tooltips immediately.
+  MCP refresh menus, tooltips and both shortcut lists immediately. Change Key
+  asks before taking a shortcut from another action. Settings checks both
+  bindings as shown and writes the change under one lock. Restoring
+  defaults asks first, and applies only to the bindings the person confirmed.
 - Project questions and open/save panels attach as window-scoped sheets
   (`Sheets.swift`); track, marker and version renames happen in place, comments
   open in a small popover at the playhead, and Save Export Preset / Other Macs
@@ -1334,8 +1337,8 @@ out, and each of those has a place in the one window: Plan, Footage, Edit, Color
   without room are in the "…" menu, and the current one always has its tab.
 - **The picture pane is as wide as the film needs.** In Edit a tall film gets its own width and 96 points
   at each side, and the panes beside it get the rest, up to 420 each. The picture pane is the last to give way:
-  under 1180 the left pane starts hidden, under 1000 the right one lies over the picture. There it folds away
-  while crop or the mask is edited on the picture, and comes back after; that is not remembered as a choice.
+  under 1080 the left pane starts hidden. Under 1000 only one side opens at a time, always beside the picture.
+  The inspector stays beside the picture during crop and mask edits, so its fields and the handles work together.
 - What is in the panes never decides the size of the window: their constraints are weaker than
   the 500 that holds a window at its size. A tool never makes the window larger than the part of its screen that can be seen.
 - `WindowMemory` writes `window.json` in the settings folder: frame, place, tab in each, the sizes of
@@ -1438,7 +1441,10 @@ An AVComposition ends with its last real media, so a timeline whose end is
 still pictures, HyperFrames layers or nothing would stop the player and
 refuse seeks early. A one-second black video made once into the cache
 (`Filler`) is stretched over the whole timeline on its own track; the
-compositor never draws it. A seek made while an edit's rebuild is pending
+compositor never draws it. A film with sound alone or every picture track
+hidden gets the same track even when the sound fills the timeline. The
+compositor draws black at the film's frame rate, as it does in a gap.
+A seek made while an edit's rebuild is pending
 is kept and clamped to the new length, not the old one.
 
 ### Shuttling and pausing

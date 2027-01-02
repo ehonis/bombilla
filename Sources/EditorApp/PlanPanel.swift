@@ -188,11 +188,14 @@ final class PlanPanel: ControlPanel {
         let seconds = ScrubNumberField(range: 0...min(limit, max(120, length * 2)), limits: 0...limit, step: 0.5, width: 76)
         seconds.shy = false
         seconds.formatValue = { $0 == 0 ? "" : Self.number($0) + " s" }
-        seconds.parseValue = { [weak self] text in
+        seconds.parseValue = { [weak self, weak seconds] text in
             let value = text.lowercased().hasSuffix("s") ? String(text.dropLast()) : text
             guard let n = text.isEmpty ? 0 : Self.number(value), (0...PlanCard.maxLength.seconds).contains(n) else {
                 self?.owner?.show("Enter up to 86,400 seconds or clear the length.")
                 return nil
+            }
+            if let seconds, n + seconds.coarseStep > seconds.range.upperBound {
+                seconds.range = 0...min(limit, 2 * n)
             }
             return n
         }

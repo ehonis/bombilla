@@ -10,6 +10,19 @@ extension MainWindowController {
         guard let app = NSApp.delegate as? AppDelegate else { return }
         check("Source and look names trim spaces and reject blank answers",
               Sheets.name(" \t\n") == nil && Sheets.name("") == nil && Sheets.name("  Night sky  ") == "Night sky", "")
+        let menu = timelineBar.insertMenu()
+        check("The T button offers Text and all five shapes", menu.items.map(\.title) == ["Text", "Rectangle", "Ellipse", "Line", "Arrow", "Triangle"]
+              && menu.items.first?.keyEquivalent == "t" && timelineBar.insert.window === window, "")
+        let states = ["Snapping": timelineSettings.snapping, "Loop": runtime.player.loop != nil, "Pointer": timeline.tool == .select,
+                      "Blade": timeline.tool == .blade, "Library": here == .edit && editPlace.showsLibrary, "Inspector": here == .edit && editPlace.showsInspector]
+        let marked = states.allSatisfy { name, on in
+            guard let item = app.entries.first(where: { ($0.representedObject as? AppDelegate.Entry)?.title == name }),
+                  let menu = item.menu, menu.delegate === app else { return false }
+            item.state = on ? .off : .on
+            app.menuNeedsUpdate(menu)
+            return item.state == (on ? .on : .off)
+        }
+        check("Playback, Timeline and View check the current switches when opened", marked, "")
         // 1. Real key equivalents for ⌘/⌃/⌥ bindings; right-aligned hint for single keys.
         let splitItem = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.split" }
         check(
@@ -54,6 +67,9 @@ extension MainWindowController {
         _ = await until(2) {
             splitItem?.keyEquivalent == "b" && splitItem?.keyEquivalentModifierMask == .command && newItem?.keyEquivalent == "n"
         }
+
+        try await testSettings(app, check)
+        _ = await front(window)
 
         // 2. Undo by name: person edit and agent run.
         _ = try await call("marker.add", ["time": .number(1.5), "name": .string("NamedUndo")])

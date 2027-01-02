@@ -13,8 +13,6 @@ final class EditPlace: Place {
     let libraryButton = SoftButton(), inspectorButton = SoftButton()
     /// What was chosen while the window is too small to show it by itself.
     private var smallLibrary = false, drawerOpen = false
-    /// The open drawer is folded away: crop or the mask is edited on the picture it lies over.
-    private var aside = false
     private var width: CGFloat = 0
 
     init(_ owner: MainWindowController) {
@@ -61,7 +59,6 @@ final class EditPlace: Place {
         split.onMove = { [weak owner] in
             owner?.memory.timeline = Double(lower.frame.height)
         }
-        owner.playerView.overlay.onMode = { [weak self] in self?.makeRoom() }
         for (b, symbol, tip, action) in [(libraryButton, "sidebar.left", "Media, words and comments", #selector(MainWindowController.toggleLibrary(_:))),
                                          (inspectorButton, "sidebar.right", "The clip's controls", #selector(MainWindowController.toggleInspector(_:)))] {
             b.image = Theme.symbol(symbol, 15, .regular, tip)
@@ -102,7 +99,7 @@ final class EditPlace: Place {
         slot.cover(owner.stage)
         // The window can have another size since: a pane asked for now is for the one it has.
         measure()
-        makeRoom()
+        arrange()
     }
 
     func didHide() {
@@ -122,9 +119,10 @@ final class EditPlace: Place {
     }
 
     private func measure() {
-        let w = owner.window?.contentView?.bounds.width ?? 0
+        let w = owner.window?.frame.width ?? 0
+        owner.timelineBar.fit(windowWidth: w)
         // Back in a large window, a small one starts from the beginning again.
-        if w >= 1180 { smallLibrary = false }
+        if w >= 1080 { smallLibrary = false }
         if w >= 1000 { drawerOpen = false }
         width = w
     }
@@ -134,30 +132,24 @@ final class EditPlace: Place {
     private func place() {
         guard split.window?.isVisible == true, split.window?.inLiveResize == false || owner.memory.timeline == nil else { return }
         split.layoutSubtreeIfNeeded()
-        let all = split.bounds.height, want = owner.memory.timeline.map { CGFloat($0) } ?? min(408, max(270, all * 0.44))
+        let all = split.bounds.height, want = owner.memory.timeline.map { CGFloat($0) } ?? min(408, max(min(330, all - 280), all * 0.44))
         split.setPosition(max(260, all - Theme.gap - want), ofDividerAt: 0)
     }
 
-    private var small: Bool { width < 1180 }
+    private var small: Bool { width < 1080 }
     private var tiny: Bool { width < 1000 }
     var showsLibrary: Bool { small ? smallLibrary : !owner.memory.hidesLibrary }
-    var showsInspector: Bool { tiny ? drawerOpen && !aside : !owner.memory.hidesInspector }
+    var showsInspector: Bool { tiny ? drawerOpen : !owner.memory.hidesInspector }
 
     func show(library on: Bool) {
+        if tiny && on { drawerOpen = false }
         if small { smallLibrary = on } else { owner.memory.hidesLibrary = !on }
         arrange()
     }
 
     func show(inspector on: Bool) {
-        // Also by hand while the picture is worked on: then it stays as it is asked for.
-        aside = false
+        if tiny && on { smallLibrary = false }
         if tiny { drawerOpen = on } else { owner.memory.hidesInspector = !on }
-        arrange()
-    }
-
-    /// The drawer makes room for the handles on the picture, and comes back after.
-    private func makeRoom() {
-        aside = tiny && drawerOpen && owner.playerView.overlay.mode != .transform
         arrange()
     }
 

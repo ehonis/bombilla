@@ -74,7 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openAtLaunch: String?
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.last(where: \.isFileURL) else { return }
-        if runtime == nil { openAtLaunch = url.path } else { run("project.open", ["path": .string(url.path)]) }
+        if runtime == nil { openAtLaunch = url.path; return }
+        window.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        run("project.open", ["path": .string(url.path)])
     }
 
     func applicationDidResignActive(_ notification: Notification) { window?.fullPicture?.leave(); window?.look(without: false) }
@@ -423,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showSettings(keys: Bool) {
         showSettings(nil)
         if keys { settingsWindow?.showKeys() }
+        else { (settingsWindow?.window?.contentView as? NSTabView)?.selectTabViewItem(withIdentifier: "settings") }
     }
 
     @objc func openAgentGuide(_ sender: Any?) {
@@ -610,7 +614,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Normalize Main Track", "audio.normalize"),
             .separator(),
             tool("Record Voice-over", "audio.record", ["action": .string("toggle")]),
-        ])
+        ]).delegate = self
 
         menu("Playback", [
             tool("Play / Pause", "player.toggle"),
@@ -651,7 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             std("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]
-        menu("View", view)
+        menu("View", view).delegate = self
 
         let windowMenu = menu("Window", [
             std("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
@@ -678,8 +682,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     /// Open Recent lists the recent projects each time it opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        for item in menu.items where (item.representedObject as? Entry)?.tool == "ui.followPlayhead" {
-            item.state = runtime.editor.settings.current.timeline.followPlayhead ? .on : .off
+        for item in menu.items {
+            guard let entry = item.representedObject as? Entry else { continue }
+            let on: Bool
+            switch entry.tool {
+            case "ui.followPlayhead": on = window.timelineSettings.followPlayhead
+            case "ui.snap": on = window.timelineSettings.snapping
+            case "ui.tool": on = entry.args?["tool"]?.stringValue == window.timeline.tool.rawValue
+            case "ui.loop": on = runtime.player.loop != nil
+            case "ui.place" where entry.args?["library"] != nil: on = window.here == .edit && window.editPlace.showsLibrary
+            case "ui.place" where entry.args?["inspector"] != nil: on = window.here == .edit && window.editPlace.showsInspector
+            case "ui.place": on = entry.args?["place"]?.stringValue == window.here.rawValue && window.project != nil
+            default: continue
+            }
+            item.state = on ? .on : .off
         }
         guard menu === recentMenu else { return }
         menu.removeAllItems()

@@ -46,7 +46,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         return super.resignFirstResponder()
     }
 
-    override var canBecomeKeyView: Bool { true }
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
 
     init(compact: Bool) {
         self.compact = compact
@@ -272,7 +272,7 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
 
     func drag(_ event: NSEvent, tile: FootageTile) {
         guard tile.item.source == nil, !selection.isEmpty else { return }
-        let writers = selection.map(MediaPoolPanel.writer)
+        let writers = selection.map { MediaPoolPanel.writer($0, original: pool?.originals[$0.id]) }
         if let testBoard {
             testBoard.writeObjects(writers)
             revealDestination()
@@ -316,5 +316,32 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
         owner.go(to: .footage)
         scroll(returnPoint)
         window?.makeFirstResponder(self)
+    }
+}
+
+/// AppKit asks the first responder before the timeline. A card being
+/// imported has no project files to remove.
+extension FootageGrid: NSMenuItemValidation {
+    private var ready: Bool { pool?.owner?.takesCommands() == true && !isHiddenOrHasHiddenAncestor }
+
+    override func selectAll(_ sender: Any?) {
+        guard ready, items.first?.source == nil else { return }
+        pool?.select(items.map(\.id))
+    }
+
+    @objc func cut(_ sender: Any?) {}
+
+    @objc func delete(_ sender: Any?) {
+        guard ready, !selection.isEmpty else { return }
+        pool?.confirm(selection)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(NSText.cut(_:)): return false
+        case #selector(NSText.delete(_:)): return ready && pool?.canRemove(selection) == true
+        case #selector(NSText.selectAll(_:)): return ready && !items.isEmpty && items.first?.source == nil
+        default: return true
+        }
     }
 }

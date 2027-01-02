@@ -141,6 +141,7 @@ extension AppDelegate: NSMenuItemValidation {
         refreshPlanKeys()
         window?.refreshTooltips()
         shortcutsWindow?.reload()
+        settingsWindow?.reloadKeys()
         window?.historyList.refreshNote()
     }
 

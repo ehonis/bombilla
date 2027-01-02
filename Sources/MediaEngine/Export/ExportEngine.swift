@@ -289,10 +289,15 @@ public enum ExportEngine {
                               append: AppendFrame = { adaptor, buffer, time, _ in adaptor.append(buffer, withPresentationTime: time) }) async throws -> Int {
         let reader = try AVAssetReader(asset: built.composition)
         let tracks = try await built.composition.loadTracks(withMediaType: .video)
+        // Starting a composition reader without video raises an Objective-C exception.
+        guard !tracks.isEmpty, let video = built.videoComposition else {
+            throw EditorError(.io, "Cannot render segment \(s.number). Show a picture track and try again.")
+        }
         let out = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_64RGBAHalf])
-        out.videoComposition = built.videoComposition
+        out.videoComposition = video
         out.alwaysCopiesSampleData = false
+        guard reader.canAdd(out) else { throw EditorError(.io, "Cannot read the picture for segment \(s.number).") }
         reader.add(out)
         let readFrom = built.safeStart(earlier ?? (s.start + offset))
         reader.timeRange = CMTimeRange(start: cm(readFrom), end: cm(s.end + offset))

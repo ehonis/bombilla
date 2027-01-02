@@ -90,6 +90,8 @@ final class Welcome: NSView {
     func take(_ key: String) -> Bool {
         guard !isHidden, key == "tab" || key == "shift+tab", let window,
               let focus = window.firstResponder as? NSView, !(focus is NSText) else { return false }
+        // A place can have changed in this very event loop.
+        window.recalculateKeyViewLoop()
         let back = key == "shift+tab"
         let buttons: [NSButton] = covers + [new, plan, footage, open]
         var from = focus

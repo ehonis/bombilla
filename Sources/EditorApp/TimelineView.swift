@@ -322,7 +322,7 @@ final class TimelineView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        registerForDraggedTypes([.fileURL, MediaPoolPanel.layerType])
+        registerForDraggedTypes([.fileURL, MediaPoolPanel.fileType, MediaPoolPanel.layerType])
     }
 
     required init?(coder: NSCoder) { fatalError() }

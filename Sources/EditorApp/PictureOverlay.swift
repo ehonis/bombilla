@@ -13,8 +13,6 @@ final class PictureOverlay: NSView, TakesKeys {
     weak var owner: MainWindowController?
     /// Called when the mode changes, or whether one could be entered.
     var onModeChange: (() -> Void)?
-    /// Called only when the mode changes: a pane that lies over the picture makes room.
-    var onMode: (() -> Void)?
 
     enum Mode: Equatable { case transform, crop, mask }
     /// A mode the clip cannot be in is not entered.
@@ -36,7 +34,6 @@ final class PictureOverlay: NSView, TakesKeys {
             update()
             window?.invalidateCursorRects(for: self)
             onModeChange?()
-            onMode?()
         }
     }
     /// The clip crop or mask mode is about: another one leaves the mode.
@@ -326,9 +323,12 @@ final class PictureOverlay: NSView, TakesKeys {
         case .mask:
             guard let m = clip?.mask else { return nil }
             let g = maskGeometry(m)
-            if hypot(g.featherHandle.x - v.x, g.featherHandle.y - v.y) <= 11 { return (.maskFeather, nil) }
-            if m.shape == .rectangle, hypot(g.radiusHandle.x - v.x, g.radiusHandle.y - v.y) <= 10 { return (.maskRadius, nil) }
-            for (i, c) in g.corners.enumerated() where hypot(c.x - v.x, c.y - v.y) <= 11 {
+            // On a small picture a handle's hit area can cover the crosshair.
+            // Let the closer one take the drag.
+            let center = hypot(g.rect.midX - v.x, g.rect.midY - v.y)
+            if hypot(g.featherHandle.x - v.x, g.featherHandle.y - v.y) <= min(11, center) { return (.maskFeather, nil) }
+            if m.shape == .rectangle, hypot(g.radiusHandle.x - v.x, g.radiusHandle.y - v.y) <= min(10, center) { return (.maskRadius, nil) }
+            for (i, c) in g.corners.enumerated() where hypot(c.x - v.x, c.y - v.y) <= min(11, center) {
                 return (.maskCorner(i), i)
             }
             if g.rect.insetBy(dx: -6, dy: -6).contains(v) { return (.maskBody, nil) }

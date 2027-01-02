@@ -272,6 +272,15 @@ extension MainWindowController {
             let ok = await until { self.project?.planTarget == Time(seconds: seconds) && target.stringValue == shown }
             check("film target reads \(typed)", ok, target.stringValue)
         }
+        window?.makeFirstResponder(target)
+        if let editor = target.currentEditor() {
+            editor.selectAll(nil)
+            editor.insertText("12:00")
+            editor.keyDown(with: boardKey(126, "\u{F700}", [.numericPad, .function]))
+        }
+        let typedStep = await until { self.project?.planTarget == Time(seconds: 721) }
+        check("Up steps a typed target past ten minutes before Return", typedStep, target.stringValue)
+        window?.makeFirstResponder(nil)
         _ = try await call("plan.target", ["length": .number(720)])
         _ = await until { target.stringValue == "12:00" }
         window?.makeFirstResponder(target)

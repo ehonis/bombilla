@@ -49,6 +49,7 @@ final class Popup: NSObject, NSPopoverDelegate {
         popover.contentViewController?.view.window?.title = title
     }
 
+    func resize(to size: NSSize) { if popover.contentSize != size { popover.contentSize = size } }
     func close() { popover.close() }
     func popoverDidClose(_ n: Notification) { closed = Date() }
 }

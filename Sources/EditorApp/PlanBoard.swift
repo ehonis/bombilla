@@ -46,7 +46,7 @@ final class PlanBoard: NSView, TakesKeys {
     private var link: CADisplayLink?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
-    override var canBecomeKeyView: Bool { true }
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
     override func draw(_ dirty: NSRect) { paint(dirty) }
 
     override init(frame: NSRect) {

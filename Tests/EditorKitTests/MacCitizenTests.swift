@@ -82,6 +82,28 @@ import Testing
         #expect(second == .capcut)
     }
 
+    @Test func changingAKeyChecksBothBindingsBeforeWriting() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-keys-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = KeymapStore(settings: try UserSettingsStore(directory: dir))
+        let q = try #require(store.current.binding(key: "q"))
+        try store.replace(q, with: "ctrl+j")
+        let moved = try #require(store.current.binding(key: "ctrl+j"))
+        var map = store.current
+        map.bindings.append(.init("q", q.tool, .object(["side": .string("right")])))
+        try store.save(map)
+        let before = store.current
+        #expect(throws: EditorError.self) { try store.replace(q, with: nil) }
+        #expect(throws: EditorError.self) { try store.replace(q, with: "ctrl+r") }
+        #expect(throws: EditorError.self) { try store.replace(moved, with: "Q") }
+        #expect(throws: EditorError.self) { try store.replace(moved, with: "cmd+q") }
+        #expect(throws: EditorError.self) { try store.reset(ifUnchanged: Keymap.capcut.bindings) }
+        #expect(store.current == before)
+        try store.replace(moved, with: nil)
+        #expect(store.current.binding(key: "ctrl+j") == nil)
+        #expect(store.current.binding(key: "q") == before.binding(key: "q"))
+    }
+
     @Test func keymapRefusesKeysThatStayWithTheMacOrCannotWork() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-keymap-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

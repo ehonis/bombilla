@@ -8,19 +8,27 @@ import EditorKit
 @MainActor
 final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     weak var app: AppDelegate?
-    private let table = NSTableView()
-    private let filter = NSSearchField()
+    let table = NSTableView()
+    let filter = NSSearchField()
     private(set) var rows: [(group: String, key: String, action: String)] = []
-    private var shown: [(group: String, key: String, action: String)] = []
+    struct Action {
+        let group: String, title: String
+        var keys: [String]
+        var bindings: [Keymap.Binding]
+    }
+    private var actions: [Action] = []
+    private(set) var shown: [Action] = []
+    lazy var change = SoftButton(title: "Change Keys…", target: self, action: #selector(changeKeys))
 
     init(app: AppDelegate) {
         self.app = app
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 620), styleMask: [.titled, .closable, .resizable],
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 620), styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Keyboard Shortcuts"
+        w.contentMinSize = NSSize(width: 590, height: 380)
         Theme.dress(w)
         super.init(window: w)
-        for (id, title, width) in [("group", "", 110.0), ("key", "Key", 110.0), ("action", "Does", 300.0)] {
+        for (id, title, width) in [("group", "", 90.0), ("key", "Keys", 184.0), ("action", "Action", 286.0)] {
             let c = NSTableColumn(identifier: .init(id))
             c.title = title
             c.width = width
@@ -28,14 +36,15 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         }
         table.dataSource = self
         table.delegate = self
-        table.rowHeight = 24
+        table.rowHeight = 26
+        table.tableColumns.last?.resizingMask = .autoresizingMask
         let scroll = NSScrollView()
         scroll.documentView = table
         Theme.dress(table)
         scroll.hasVerticalScroller = true
         filter.placeholderString = "Find a key or an action"
         filter.delegate = self
-        let change = SoftButton(title: "Change Keys…", target: self, action: #selector(changeKeys))
+        change.isEnabled = false
         change.bezelStyle = .rounded
         let note = NSTextField(labelWithString: "Keys act on the film while the editor is in front and you are not typing.")
         note.textColor = Theme.quiet
@@ -71,6 +80,14 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         return b.tool
     }
 
+    static func keyName(_ key: String) -> String { spelled(AppDelegate.glyphs(key)) }
+
+    private static func spelled(_ key: String) -> String {
+        key.replacingOccurrences(of: "⇞", with: "Page Up").replacingOccurrences(of: "⇟", with: "Page Down")
+            .replacingOccurrences(of: "↩", with: "Return").replacingOccurrences(of: "⌦", with: "Forward Delete")
+            .replacingOccurrences(of: "⌫", with: "Delete")
+    }
+
     static func group(_ tool: String) -> String {
         if ["ui.landing", "ui.snap", "ui.tool", "ui.split", "ui.mark"].contains(tool) { return "Timeline" }
         if ["ui.copy", "ui.paste", "ui.duplicate", "ui.nudge"].contains(tool) { return "Clips" }
@@ -98,12 +115,13 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
     func reload() {
         guard let app else { return }
         let order = ["Places", "Playback", "Timeline", "Clips", "Selection", "Edit"]
-        var out = app.runtime.keymap.current.working.map { b in
-            (group: Self.group(b.tool), key: AppDelegate.glyphs(b.key), action: Self.describe(b, entries: app.entries))
+        let bindings = app.runtime.keymap.current.working
+        var out = bindings.map { b in
+            (row: (group: Self.group(b.tool), key: AppDelegate.glyphs(b.key), action: Self.describe(b, entries: app.entries)), binding: b)
         }
         // By name, and the places in the order of the rail, which is that of their keys.
         func rank(_ r: (group: String, key: String, action: String)) -> (Int, String) { (order.firstIndex(of: r.group) ?? 9, r.group == "Places" ? r.key : r.action) }
-        out.sort { rank($0) < rank($1) }
+        out.sort { rank($0.row) < rank($1.row) }
         let boundItems = Set(app.entries.map(ObjectIdentifier.init))
         var menuKeys: [(String, String, String)] = []
         func collectMenuKeys(_ menu: NSMenu, prefix: String) {
@@ -122,18 +140,35 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         for top in NSApp.mainMenu?.items ?? [] {
             if let sub = top.submenu { collectMenuKeys(sub, prefix: top.title) }
         }
-        rows = out + Self.mouse + menuKeys.map { (group: $0.0, key: $0.1, action: $0.2) }
+        rows = out.map(\.row) + Self.mouse + menuKeys.map { (group: $0.0, key: $0.1, action: $0.2) }
+        actions = []
+        for (i, row) in rows.enumerated() {
+            let b = i < out.count ? out[i].binding : nil
+            let key = Self.spelled(row.key)
+            if let b, let index = actions.firstIndex(where: { $0.bindings.first?.tool == b.tool && $0.bindings.first?.args == b.args }) {
+                actions[index].keys.append(key)
+                actions[index].bindings.append(b)
+            } else {
+                actions.append(Action(group: row.group, title: row.action, keys: [key], bindings: b.map { [$0] } ?? []))
+            }
+        }
         applyFilter()
     }
 
     func controlTextDidChange(_ obj: Notification) { applyFilter() }
 
-    private func applyFilter() {
+    func applyFilter() {
         let q = filter.stringValue.lowercased()
-        let list = q.isEmpty ? rows : rows.filter { $0.action.lowercased().contains(q) || $0.key.lowercased().contains(q) }
-        // The group name only on the first row of each group.
-        shown = list.enumerated().map { i, r in (i > 0 && list[i - 1].group == r.group) ? (group: "", key: r.key, action: r.action) : r }
+        table.deselectAll(nil)
+        shown = actions.filter { row in
+            q.isEmpty || ([row.title, row.group] + row.keys + row.bindings.map(\.key)).contains { $0.lowercased().contains(q) }
+        }
         table.reloadData()
+        change.isEnabled = false
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        change.isEnabled = shown.indices.contains(table.selectedRow) && !shown[table.selectedRow].bindings.isEmpty
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
@@ -143,17 +178,48 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         let f: NSTextField
         switch col?.identifier.rawValue {
         case "group":
-            f = NSTextField(labelWithString: r.group)
-            f.font = .systemFont(ofSize: 12, weight: .semibold)
+            f = NSTextField(labelWithString: row > 0 && shown[row - 1].group == r.group ? "" : r.group)
+            f.font = Theme.font(12, .semibold)
+            f.textColor = Theme.quiet
         case "key":
-            f = NSTextField(labelWithString: r.key)
-            f.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+            let stack = NSStackView()
+            stack.spacing = 5
+            stack.setViews(r.keys.map { key in
+                let cap = NSView()
+                cap.wantsLayer = true
+                cap.layer?.backgroundColor = Theme.controlHover.cgColor
+                cap.layer?.cornerRadius = 4
+                let label = NSTextField(labelWithString: key)
+                label.font = Theme.font(12, .medium)
+                label.textColor = Theme.text
+                label.alignment = .center
+                cap.cover(label, insets: .init(top: 1, left: 5, bottom: 1, right: 5))
+                cap.heightAnchor.constraint(equalToConstant: 18).isActive = true
+                return cap
+            }, in: .leading)
+            stack.toolTip = r.keys.joined(separator: " or ")
+            return stack
         default:
-            f = NSTextField(labelWithString: r.action)
+            f = NSTextField(labelWithString: r.title)
         }
         f.lineBreakMode = .byTruncatingTail
-        return f
+        f.toolTip = f.stringValue
+        let cell = NSView()
+        f.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(f)
+        NSLayoutConstraint.activate([
+            f.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            f.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            f.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+        ])
+        return cell
     }
 
-    @objc private func changeKeys() { app?.showSettings(keys: true) }
+    @objc private func changeKeys() {
+        guard shown.indices.contains(table.selectedRow) else { return }
+        let row = shown[table.selectedRow], q = filter.stringValue.lowercased()
+        guard let b = row.bindings.first(where: { $0.key.contains(q) || Self.keyName($0.key).lowercased().contains(q) }) ?? row.bindings.first else { return }
+        app?.showSettings(nil)
+        app?.settingsWindow?.showKeys(select: b.key)
+    }
 }

@@ -61,6 +61,13 @@ extension MainWindowController {
             let set = await until { (10...30).contains(self.project?.plan.first?.length?.seconds ?? 0) }
             check("A ten-point Shift-drag from Any adds seconds to Length", set && !shot.shy, shot.stringValue)
         } else { check("A shot length to drag", false, "") }
+        if let shot = await steady({ self.planPanel.controls["card.length"] as? ScrubNumberField }) {
+            await typeNumber("150", in: shot)
+            self.press(126, "\u{f700}", [.numericPad, .function])
+            let stepped = await until { self.project?.plan.first?.length == Time(seconds: 150.5) }
+            check("Up steps a typed shot length past two minutes before Return", stepped, shot.stringValue)
+            window?.makeFirstResponder(nil)
+        } else { check("A shot length to step", false, "") }
         _ = await steady { self.planPanel.controls["card.length"] as? ScrubNumberField }
         type("card.length", "1.5")
         let length = await until { await plan().first?.length == Time(seconds: 1.5) }

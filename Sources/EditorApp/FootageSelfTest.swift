@@ -42,6 +42,17 @@ extension MainWindowController {
         retry.lookAgain()
         let returned = await until(10) { retry.waveforms[movie.id] != nil }
         check("A disk change retries a waveform even when marks changed during the read", returned, "")
+
+        // A recording moved with the project. Its stored absolute path is stale.
+        let library = MediaPoolPanel()
+        library.owner = self
+        film.media[0].path = folder.appendingPathExtension("old.bombilla").appendingPathComponent("card.mov").path
+        library.update(project: film)
+        library.select([movie.id])
+        let found = await until { library.originals[movie.id] == link.path }
+        let writer = MediaPoolPanel.writer(film.media[0], original: library.originals[movie.id])
+        check("A moved recording reveals and drags from its current package", found && library.finderURLs.first?.path == link.path
+              && writer.string(forType: .fileURL) == link.absoluteString, "")
     }
 
     /// The self-test's part on footage: a card is read, its clip imported with a
@@ -109,9 +120,22 @@ extension MainWindowController {
         await runtime.player.reopen()
         ok = await until { self.mediaPanel.places[id] == .preview }
         check("with the card out, the film plays from the preview", ok && runtime.player.lastError == nil && runtime.player.built != nil, "\(runtime.player.lastError ?? "") \(String(describing: mediaPanel.places[id]))")
+        mediaPanel.select([id])
+        if let file = mediaPanel.selected.first {
+            let item = MediaPoolPanel.writer(file, original: mediaPanel.originals[id])
+            check("Preview-only footage drags by id without a broken Finder link", item.string(forType: .fileURL) == nil
+                  && [timeline, playerView, planStrip].allSatisfy { $0.registeredDraggedTypes.contains(MediaPoolPanel.fileType) }
+                  && item.string(forType: MediaPoolPanel.fileType) == id.raw && mediaPanel.finderURLs.isEmpty
+                  && mediaPanel.menuForSelection().item(withTitle: "Show in Finder") == nil, "")
+        }
         await findFootage(in: away)
         ok = await until { self.mediaPanel.places[id] == .here }
         let path = await currentProject()?.media.first { $0.id == id }?.path ?? ""
+        if let file = mediaPanel.selected.first {
+            let item = MediaPoolPanel.writer(file, original: mediaPanel.originals[id])
+            check("Finder and a drag share the resolved original", mediaPanel.finderURLs.first?.path == path
+                  && item.string(forType: .fileURL) == URL(fileURLWithPath: path).absoluteString, "")
+        }
         check("Find Missing Files points the clip at its original", ok && path.contains("/AWAY/"), path)
         _ = try await call("history.undo", [:])
     }
@@ -279,8 +303,55 @@ extension MainWindowController {
         let jumped = await until { self.timeline.playhead == .zero || self.project != old }
         check("Return over a library file still follows timeline focus", library.grid.hovered != nil && jumped && project == old && timeline.playhead == .zero, "\(timeline.playhead.seconds)")
         if project != old { _ = try await call("history.undo", [:]); _ = await until { self.project == old } }
+        if let selected = project?.tracks.flatMap(\.clips).first, let app = NSApp.delegate as? AppDelegate {
+            let oldSelection = timeline.selection, marks = timeline.markedRange, prior = revision
+            timeline.select([selected.id])
+            timeline.markedRange = (start: .zero, end: Time(seconds: 0.5))
+            _ = await front(window)
+            window?.makeFirstResponder(library.grid)
+            mediaPanel.select([])
+            await Hands.press("cmd+a")
+            let cut = app.menuItem(for: #selector(NSText.cut(_:)))
+            let delete = app.menuItem(for: #selector(NSText.delete(_:)))
+            check("Select All in Media takes only filtered files and disables Cut",
+                  library.grid.picked == [id] && timeline.selection == [selected.id] && cut.map(app.enabled) == false, "")
+            for route in ["Delete", "Forward Delete", "Edit menu"] {
+                // The sheet can be gone before its parent takes the keyboard again.
+                let active = await front(window)
+                let focused = window?.makeFirstResponder(library.grid) == true
+                let enabled = delete.map(app.enabled) == true
+                var sent = false
+                if route == "Edit menu", let delete, let action = delete.action, enabled {
+                    sent = NSApp.sendAction(action, to: delete.target, from: delete)
+                } else if route == "Forward Delete" { await Hands.press("forwarddelete", repeats: 3) }
+                else if route == "Delete" { await Hands.press("delete", repeats: 3) }
+                let asked = await until { self.window?.attachedSheet != nil }
+                if let sheet = window?.attachedSheet { window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+                _ = await until { self.window?.attachedSheet == nil }
+                check("Cancel \(route) in Media leaves the film and marks alone", asked && revision == prior && timeline.selection == [selected.id]
+                      && timeline.markedRange?.end == Time(seconds: 0.5),
+                      "active \(active), grid \(focused), enabled \(enabled), sent \(sent), asked \(asked), revision \(prior) → \(revision), selection \(timeline.selection), marks \(String(describing: timeline.markedRange))")
+            }
+            mediaPanel.select([])
+            check("Delete is unavailable without picked footage", delete.map(app.enabled) == false, "")
+            timeline.select(Array(oldSelection))
+            timeline.markedRange = marks
+            mediaPanel.select([id])
+        }
         try await testFootageKeys(id, check)
         library.showAll()
+        if let file = library.grid.items.first(where: { $0.used }), let app = NSApp.delegate as? AppDelegate {
+            mediaPanel.select([file.id])
+            _ = await front(window)
+            window?.makeFirstResponder(library.grid)
+            let disabled = app.menuItem(for: #selector(NSText.delete(_:))).map(app.enabled) == false
+            for key in ["delete", "forwarddelete"] {
+                let before = message?.1
+                await Hands.press(key, repeats: 3)
+                check("Held \(key) explains why a used file stays", disabled && message?.1 != before
+                      && message?.0 == "Every file is in use. Nothing to remove." && window?.attachedSheet == nil, message?.0 ?? "")
+            }
+        }
         testGroupDrag(mediaPanel.browser.grid, check)
         go(to: .footage)
         testGroupDrag(b.grid, check)

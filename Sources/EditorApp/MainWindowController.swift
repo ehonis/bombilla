@@ -563,6 +563,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Runs a tool exactly as an agent would; errors show in the status bar.
     func runTool(_ name: String, _ args: JSONValue) async {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return }
+        if name == "project.open" || name == "project.create" {
+            if name == "project.open", let path = args["path"]?.stringValue,
+               await runtime.editor.session?.url.standardizedFileURL == Editor.packageURL(path) { return }
+            guard await maySwitchFilms() else { return }
+        }
         let before = name == "history.undo" || name == "history.redo" ? await currentProject() : nil
         do {
             _ = try await tool.call(runtime.editor, arguments: args)
@@ -1119,7 +1124,7 @@ final class PlayerView: NSView {
         shade.lineWidth = 1
         shade.isHidden = true
         layer?.addSublayer(shade)
-        registerForDraggedTypes([.fileURL, MediaPoolPanel.layerType])
+        registerForDraggedTypes([.fileURL, MediaPoolPanel.fileType, MediaPoolPanel.layerType])
         overlay.frame = bounds
         overlay.autoresizingMask = [.width, .height]
         addSubview(overlay)
@@ -1131,7 +1136,7 @@ final class PlayerView: NSView {
     var onDrop: ((NSPasteboard) -> Bool)?
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.availableType(from: [.fileURL, MediaPoolPanel.layerType]) == nil ? [] : .copy
+        sender.draggingPasteboard.availableType(from: [.fileURL, MediaPoolPanel.fileType, MediaPoolPanel.layerType]) == nil ? [] : .copy
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { onDrop?(sender.draggingPasteboard) ?? false }

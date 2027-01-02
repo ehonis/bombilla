@@ -125,6 +125,53 @@ extension MainWindowController {
         editCode(wipe)
         if let w = codeWindows[wipe] {
             w.type(html.replacingOccurrences(of: "inset:0", with: "inset:20px"), into: "index.html")
+            if let app = NSApp.delegate as? AppDelegate, let session = openSession {
+                let cursor = NSRange(location: 8, length: 0)
+                w.text.setSelectedRange(cursor)
+                let other = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).bombilla")
+                try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: other) }
+                let recent = NSMenuItem()
+                recent.representedObject = other.path
+                var reopened = false
+                Task {
+                    await self.runTool("project.open", .object(["path": .string(session.url.path)]))
+                    reopened = true
+                }
+                _ = await until { reopened || w.window?.attachedSheet != nil }
+                check("Opening the current film leaves unsaved code alone", reopened && w.window?.attachedSheet == nil
+                      && w.window?.isDocumentEdited == true && self.openSession === session, "")
+                if let sheet = w.window?.attachedSheet { w.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+                _ = await until { reopened }
+                w.window?.performClose(nil)
+                if await until(3, { w.window?.attachedSheet != nil }), let sheet = w.window?.attachedSheet {
+                    _ = await front(window)
+                    await runTool("project.open", .object(["path": .string(other.path)]))
+                    let shown = await until { sheet.isKeyWindow }
+                    _ = await front(window)
+                    let quit = await mayLeave(quitting: true)
+                    let again = await until { sheet.isKeyWindow }
+                    check("Open and Quit bring the pending code question forward", shown && again && !quit && openSession === session,
+                          "open \(shown), quit \(again), allowed \(quit)")
+                    w.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+                    _ = await until { w.window?.attachedSheet == nil }
+                } else { check("Closing changed code asks first", false, "") }
+                // Scratch films are deliberately absent from the saved recent list.
+                let choice = paletteChoices(recentProjects: [other.path]).first { $0.group == "Recent film" }
+                let routes: [(String, () -> Void)] = [
+                    ("Finder", { app.application(NSApp, open: [other]) }),
+                    ("Open", { app.run("project.open", ["path": .string(other.path)]) }),
+                    ("Open Recent", { app.openRecent(recent) }),
+                    ("the palette", { choice?.run() }),
+                ]
+                for (route, open) in routes {
+                    open()
+                    let asked = await until { w.window?.attachedSheet != nil }
+                    if let sheet = w.window?.attachedSheet { w.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+                    _ = await until { w.window?.attachedSheet == nil }
+                    check("Cancel from \(route) keeps unsaved code and its caret", asked && openSession === session && w.text.selectedRange() == cursor, "asked \(asked), caret \(w.text.selectedRange())")
+                }
+            }
             let before = await layer(wipe)?.layer?.files["index.html"]
             w.save.performClick(nil)
             ok = await until { let f = await layer(wipe)?.layer?.files["index.html"]; return f != nil && f != before }

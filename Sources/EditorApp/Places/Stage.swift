@@ -48,6 +48,7 @@ final class Stage: Pane {
             tips.append((b, tip, tool, .object(args)))
             tools[ObjectIdentifier(b)] = (tool, args)
         }
+        for button in [start, back, forward, end, loop, full] { button.allowsTab = true }
         loop.look = .bare
         loop.side = 34
         loop.image = Theme.symbol("repeat", 14, .semibold, "Loop")

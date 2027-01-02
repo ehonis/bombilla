@@ -229,14 +229,31 @@ extension MainWindowController {
             window?.resetCursorRects()
             view.display()
             let opened = view.isEditingMask
-            // In a narrow window the panel has made room for the handles: it is opened by hand.
-            if !editPlace.showsInspector { editPlace.show(inspector: true) }
             window?.contentView?.layoutSubtreeIfNeeded()
             let n = [await enter("50", into: "mask.x", end: 36), await enter("50", into: "mask.y", end: 36)]
             let middle = NSPoint(x: playerView.pictureRect.midX, y: view.canvasTopY + playerView.pictureRect.height / 2)
             let back = await until { view.clip?.mask?.x == 0.5 && view.clip?.mask?.y == 0.5 && view.part(at: middle)?.0 == .maskBody }
             check("mask mode opens with the mask at \(Int(x * 100))% and the panel brings it back", opened && back && view.isEditingMask, "opened \(opened), back \(back), \(view.mode), steps \(n), \(String(describing: view.clip?.mask))")
             view.exitSpecialMode()
+        }
+        if let window, let mask = view.clip?.mask {
+            let frame = window.frame
+            resize(width: Self.least.width, height: Self.least.height)
+            view.mode = .mask
+            window.contentView?.layoutSubtreeIfNeeded()
+            let g = view.maskGeometry(mask)
+            func grab(_ point: CGPoint) -> PictureOverlay.Part? {
+                hand(.leftMouseDown, point, in: view)
+                let part = view.drag?.part
+                hand(.leftMouseUp, point, in: view)
+                return part
+            }
+            let center = grab(CGPoint(x: g.rect.midX, y: g.rect.midY))
+            let radius = grab(g.radiusHandle)
+            check("The smallest window keeps the mask crosshair and corner radius separate",
+                  center == .maskBody && radius == .maskRadius, "\(g.rect), \(String(describing: center)), \(String(describing: radius))")
+            view.exitSpecialMode()
+            window.setFrame(frame, display: true)
         }
         _ = try await call("clip.setMask", ["ids": ids, "remove": .bool(true)])
 

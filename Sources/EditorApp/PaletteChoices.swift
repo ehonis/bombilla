@@ -32,7 +32,7 @@ extension Palette {
 
 extension MainWindowController {
     /// The actual menu items, including submenus and responder actions.
-    func paletteChoices(keymap: Keymap? = nil) -> [Palette.Choice] {
+    func paletteChoices(keymap: Keymap? = nil, recentProjects: [String]? = nil) -> [Palette.Choice] {
         guard let app = NSApp.delegate as? AppDelegate else { return [] }
         var choices: [Palette.Choice] = []
         let bindings = (keymap ?? runtime.keymap.current).working
@@ -155,7 +155,7 @@ extension MainWindowController {
                 command(.init(tab, place.name.title, why: place.needsProject ? needProject : nil) { [weak self] in self?.go(to: place.name, tab: tab) })
             }
         }
-        for path in runtime.editor.settings.current.recentProjects where FileManager.default.fileExists(atPath: path) {
+        for path in recentProjects ?? runtime.editor.settings.current.recentProjects where FileManager.default.fileExists(atPath: path) {
             let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
             choices.append(.init(name, "Recent film") { [weak self] in self?.runBinding(tool: "project.open", args: .object(["path": .string(path)])) })
         }

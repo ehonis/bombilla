@@ -2,6 +2,19 @@ import AppKit
 
 final class PaletteRow: NSButton, Hovering {
     private var choice: Palette.Choice?
+    // AppKit tracks a press across refreshes that can reuse this row.
+    private var pressed: (Palette.Choice, String)?
+    var clickedChoice: Palette.Choice? {
+        guard let (original, title) = pressed else { return choice }
+        return original.title == title ? original : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = choice.map { ($0, $0.title) }
+        defer { pressed = nil }
+        super.mouseDown(with: event)
+    }
+
     private var selected = false
     var hovered = false { didSet { needsDisplay = true } }
     override var wantsUpdateLayer: Bool { false }

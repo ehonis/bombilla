@@ -12,6 +12,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     private unowned let owner: MainWindowController
     private let table = KeyTable()
+    private lazy var height = heightAnchor.constraint(equalToConstant: Self.size.height)
     private let empty = NSTextField(wrappingLabelWithString: "Everything you and your agent change shows here, and you can go back to any of it.")
     private(set) var rows: [Row] = []
 
@@ -53,16 +54,25 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
             note.leadingAnchor.constraint(equalTo: title.leadingAnchor), note.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
             empty.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), empty.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             empty.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-            widthAnchor.constraint(equalToConstant: Self.size.width), heightAnchor.constraint(equalToConstant: Self.size.height),
+            widthAnchor.constraint(equalToConstant: Self.size.width), height,
         ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private let note = NSTextField(labelWithString: "")
+    let note = NSTextField(labelWithString: "")
     func refreshNote() {
         let redo = (NSApp.delegate as? AppDelegate)?.tooltip("Redo", tool: "history.redo", args: .object(["whole": .bool(true)])) ?? "Redo"
+        note.isHidden = !owner.canRedo
         note.stringValue = redo + " brings back what was undone."
+    }
+
+    private func showRows() {
+        refreshNote()
+        empty.isHidden = !rows.isEmpty
+        height.constant = rows.isEmpty ? 108 : Self.size.height
+        if owner.historyPopup.isShown { owner.historyPopup.resize(to: NSSize(width: Self.size.width, height: height.constant)) }
+        table.reloadData()
     }
 
     private static let read = ISO8601DateFormatter()
@@ -89,8 +99,7 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func reload() async {
         guard owner.project != nil, let r = await owner.callTool("history.list", .object(["limit": .number(500)])) else {
             rows = []
-            empty.isHidden = false
-            return table.reloadData()
+            return showRows()
         }
         let new = (r["changes"]?.arrayValue ?? []).reversed().map { c in
             let op = c["op"]?.stringValue ?? "", commands = (c["commands"]?.arrayValue ?? []).compactMap(\.stringValue)
@@ -100,10 +109,8 @@ final class HistoryList: NSView, NSTableViewDataSource, NSTableViewDelegate {
                        agent: c["by"]?.stringValue == "agent" ? c["agent"]?.stringValue ?? "Agent" : nil,
                        what: op == "apply" ? what : op.capitalizedFirst + (what.isEmpty ? "" : ": \(what)"))
         }
-        empty.isHidden = !new.isEmpty
-        guard new != rows else { return }
         rows = new
-        table.reloadData()
+        showRows()
     }
 
     struct Words: Equatable { let short: String, full: String }

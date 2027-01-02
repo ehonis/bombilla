@@ -25,6 +25,10 @@ final class PlanBar: NSView {
                 self?.owner?.show("Enter seconds or a time like 1:30. Clear the target to leave it open.")
                 return nil
             }
+            // An arrow can step the typed value before the plan has it.
+            if let target = self?.target, n + target.coarseStep > target.range.upperBound {
+                target.range = 0...min(target.limits.upperBound, 2 * n)
+            }
             return n
         }
         target.onValueChange = { [weak self] n, final in
