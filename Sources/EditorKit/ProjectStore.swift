@@ -136,6 +136,14 @@ final class ProjectStore {
         return (s, snap, entries)
     }
 
+    /// The project in a closed package, read without opening it. nil when it has changes that only
+    /// an open would replay: it is open somewhere, or a crash left it.
+    static func peek(at url: URL) -> Project? {
+        guard let size = try? FileManager.default.attributesOfItem(atPath: url.appendingPathComponent("journal.jsonl").path)[.size] as? Int, size == 0,
+              let data = try? Data(contentsOf: url.appendingPathComponent("project.json")) else { return nil }
+        return try? lineDecoder.decode(Snapshot.self, from: data).project
+    }
+
     func append(_ entry: JournalEntry) throws {
         var line = try Self.lineEncoder.encode(entry)
         line.append(0x0A)

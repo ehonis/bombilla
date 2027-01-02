@@ -66,6 +66,8 @@ public enum ExportTools {
         let package = await media.editor.session?.url
         let small = project.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: package) == nil }
         if !small.isEmpty, !draft { throw notHere(small, "on this Mac") }
+        let awake = Awake("Exporting \(target.lastPathComponent)")
+        defer { awake.end() }
         var report = try await place(at: target, replace: replace) { tmp in
             try await ExportEngine.run(project: project, revision: revision, preset: preset, options: options, to: tmp, media: media) { done, total, message in
                 try await progress(0.95 * Double(done) / Double(max(1, total)), message)
@@ -85,6 +87,15 @@ public enum ExportTools {
         }
         if !warnings.isEmpty { report.warnings = warnings }
         return report
+    }
+
+    /// Remembers which cut the file shows. The film is made either way, so a settings folder that
+    /// cannot be written doesn't fail the export.
+    static func keep(_ file: URL, project: Project, package: URL?, preset: String, format: ExportPreset, digest: String, on: String? = nil, settings: UserSettingsStore) {
+        do {
+            try ExportBook(directory: settings.directory).add(ExportRecord(project: project, package: package, path: file.path, preset: preset, format: format,
+                                                                           digest: digest, fingerprint: Editor.fingerprint(file), on: on))
+        } catch { FileHandle.standardError.write(Data("[export] not remembered: \(error)\n".utf8)) }
     }
 
     /// Lets `make` write beside the target, then moves the file into place.
@@ -170,13 +181,16 @@ public enum ExportTools {
                 }
                 let (project, revision) = await (session.project, session.revision)
                 let digest = try project.renderDigest()
-                let options = editor.settings.current.export
+                let options = editor.settings.current.export, name = try args.requiredString("preset")
                 let target = url
                 let replace = try args.bool("overwrite") == true, draft = try args.bool("draft") ?? false
                 let link = try args.string("on").map { try MacLink($0, settings: editor.settings.current) }
                 let id = await jobs.start("export") { ctx in
                     let report: ExportEngine.Report
                     if let link {
+                        // This Mac sends, waits and fetches: asleep it would do neither.
+                        let awake = Awake("Exporting \(target.lastPathComponent) on \(link.name)")
+                        defer { awake.end() }
                         report = try await MacExporter.run(project, package: session.url, revision: revision, preset: p, to: target, replace: replace, draft: draft, on: link, media: media) {
                             try ctx.checkCancelled()
                             await ctx.progress($0, $1)
@@ -187,6 +201,7 @@ public enum ExportTools {
                             await ctx.progress($0, $1)
                         }
                     }
+                    keep(target, project: project, package: session.url, preset: name, format: p, digest: digest, on: link?.name, settings: editor.settings)
                     var result = try JSONValue(encoding: report).objectValue ?? [:]
                     result["projectId"] = .string(project.id.raw)
                     result["renderDigest"] = .string(digest)
