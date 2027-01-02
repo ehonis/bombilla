@@ -566,6 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             responderTool("Delete", #selector(NSText.delete(_:)), "clip.remove", ["ids": sel]),
             .separator(),
             responderTool("Select All", #selector(NSText.selectAll(_:)), "ui.select", ["ids": .string("$all")]),
+            tool("Select From the Playhead On", "ui.select", ["ids": .string("$later")]),
             tool("Deselect All", "ui.select", ["ids": .array([])]),
         ])
 
@@ -605,6 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Add Overlay Track", "track.add", ["kind": .string("overlay")]),
             tool("Add Audio Track", "track.add", ["kind": .string("audio")]),
             .separator(),
+            tool("Split All Tracks", "ui.split", ["all": .bool(true)]),
             tool("Switch Between Make Room and Overwrite", "ui.landing"),
             tool("Snapping", "ui.snap"),
             tool("Titles and Sounds Follow Their Shot", "ui.follow"),

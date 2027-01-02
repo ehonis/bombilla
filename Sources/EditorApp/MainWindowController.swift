@@ -634,6 +634,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             switch v {
             case .string("$copied"): .array(copiedClips.map { .string($0.raw) })
             case .string("$all"): .array((project?.tracks.flatMap(\.clips).map(\.id) ?? []).map { .string($0.raw) })
+            case .string("$later"): .array((project.map { Blade.later(playhead, in: $0) } ?? []).map { .string($0.raw) })
             case .object(let o): .object(o.mapValues(fill))
             default: v
             }

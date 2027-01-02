@@ -91,7 +91,7 @@ extension MainWindowController {
         guard let p = project else { return }
         let t = timeline.playhead
         switch tool {
-        case "ui.split", "timeline.split": timeline.bringCut(at: t, on: Blade.atPlayhead(t, selection: timeline.selection, in: p).tracks)
+        case "ui.split", "timeline.split": timeline.bringCut(at: t, on: Blade.atPlayhead(t, selection: timeline.selection, all: args?["all"] == .bool(true), in: p).tracks)
         case "timeline.deleteToEdge":
             guard let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) else { return }
             let track = args?["track"]?.stringValue.map { EntityID($0) }

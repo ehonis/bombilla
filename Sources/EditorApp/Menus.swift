@@ -364,7 +364,7 @@ extension MainWindowController: NSMenuItemValidation {
         case "ui.moveCard": return planPlace.board.canMove(Int(args?["by"]?.doubleValue ?? 0))
         case "ui.split":
             let at = (timeline.pendingSeek ?? runtime.player.currentTime).snapped(to: project.settings.frameRate)
-            return Blade.atPlayhead(at, selection: timeline.selection, in: project).why == nil
+            return Blade.atPlayhead(at, selection: timeline.selection, all: args?["all"] == .bool(true), in: project).why == nil
         case "timeline.deleteToEdge":
             guard let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) else { return false }
             let at = (timeline.pendingSeek ?? runtime.player.currentTime).snapped(to: project.settings.frameRate)

@@ -26,6 +26,7 @@ public struct Keymap: Codable, Equatable, Sendable {
     var knowsMarks: Bool?
     var knowsPlayback: Bool?
     var knowsCards: Bool?
+    var knowsAllTracks: Bool?
 
     public init(name: String, bindings: [Binding]) {
         self.name = name
@@ -73,7 +74,7 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("shift+z", "ui.zoom", .object(["to": .string("fit")])),
         Binding(",", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(-1)])),
         Binding(".", "clip.nudge", .object(["ids": .string("$selection"), "frames": .number(1)])),
-    ] + marks + places + playback + cards)
+    ] + marks + places + playback + cards + allTracks)
 
     static let playback = [
         Binding("j", "player.shuttle", .object(["action": .string("reverse")])),
@@ -86,6 +87,11 @@ public struct Keymap: Codable, Equatable, Sendable {
         Binding("cmd+n", "ui.addCard"),
         Binding("alt+cmd+left", "ui.moveCard", .object(["by": .number(-1)])),
         Binding("alt+cmd+right", "ui.moveCard", .object(["by": .number(1)])),
+    ]
+
+    static let allTracks = [
+        Binding("shift+cmd+b", "ui.split", .object(["all": .bool(true)])),
+        Binding("alt+cmd+a", "ui.select", .object(["ids": .string("$later")])),
     ]
 
     static let marks = [
@@ -103,9 +109,12 @@ public struct Keymap: Codable, Equatable, Sendable {
     /// Add each new group to older keymaps once, only where the keys are free.
     var broughtUpToDate: Keymap {
         var k = self
-        let groups = [(knowsPlaces, "ui.place", Self.places), (knowsMarks, "ui.mark", Self.marks),
-                      (knowsPlayback, "player.shuttle", Self.playback), (knowsCards, "ui.addCard", Self.cards)]
-        for (knows, tool, new) in groups where knows != true && !bindings.contains(where: { $0.tool == tool }) {
+        func has(_ tool: String) -> Bool { bindings.contains { $0.tool == tool } }
+        let groups = [(knowsPlaces, has("ui.place"), Self.places), (knowsMarks, has("ui.mark"), Self.marks),
+                      (knowsPlayback, has("player.shuttle"), Self.playback), (knowsCards, has("ui.addCard"), Self.cards),
+                      // Their tools had other keys before.
+                      (knowsAllTracks, Self.allTracks.contains(where: bindings.contains), Self.allTracks)]
+        for (knows, there, new) in groups where knows != true && !there {
             let taken = Set(k.bindings.map { Self.normalize($0.key) })
             k.bindings += new.filter { !taken.contains(Self.normalize($0.key)) }
         }
@@ -291,7 +300,7 @@ public final class KeymapStore: @unchecked Sendable {
             var k = trial ?? cached
             try edit(&k)
             if trial != nil { trial = k; return k }
-            (k.knowsPlaces, k.knowsMarks, k.knowsCards, k.knowsPlayback) = (true, true, true, true)
+            (k.knowsPlaces, k.knowsMarks, k.knowsCards, k.knowsPlayback, k.knowsAllTracks) = (true, true, true, true, true)
             try JSON.prettyEncoder.encode(k).write(to: url, options: .atomic)
             cached = k
             return k

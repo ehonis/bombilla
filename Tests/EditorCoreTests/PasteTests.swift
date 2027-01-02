@@ -294,6 +294,18 @@ import Testing
         #expect(Blade.atPlayhead(s(5), selection: [], in: p).why == "Main is locked, so nothing was cut")
     }
 
+    @Test func theKeyForAllTracksCutsEveryOpenOne() throws {
+        var p = try base.project()
+        #expect(Blade.atPlayhead(s(3), selection: ["x"], all: true, in: p).tracks == ["main", "over", "music"])
+        #expect(Blade.atPlayhead(s(30), selection: [], all: true, in: p).why == "No clip is under the playhead")
+        // What starts later is the rest of the film, and not the clip the playhead is in.
+        #expect(Set(Blade.later(s(4), in: p)) == ["b", "c", "y", "z"] && Set(Blade.later(s(4.5), in: p)) == ["c", "z"])
+        for i in p.tracks.indices where p.tracks[i].kind != .main { p.tracks[i].locked = true }
+        #expect(Blade.atPlayhead(s(3), selection: [], all: true, in: p).tracks == ["main"] && Blade.later(s(4), in: p) == ["b", "c"])
+        p.tracks[0].locked = true
+        #expect(Blade.atPlayhead(s(3), selection: [], all: true, in: p).why == "Every track there is locked, so nothing was cut")
+    }
+
     @Test func theKeysToAnEdgeShortenWhatIsSelected() throws {
         var p = try base.project()
         func cut(_ t: Double, _ side: DeleteToClipEdge.Side, _ selection: Set<EntityID>) throws -> Project {

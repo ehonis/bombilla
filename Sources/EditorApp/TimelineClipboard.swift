@@ -77,10 +77,11 @@ extension MainWindowController {
             ]) { _, args in
                 try await w.value.duplicate((try args.strings("ids")).map { Set($0.map { EntityID($0) }) })
             },
-            Tool("ui.split", .write, "Cut at the playhead (⌘B): the selected clips it runs through, else the clip under it on the main track. Says so when there is nothing to cut. For your own edits use timeline.split.", [
+            Tool("ui.split", .write, "Cut at the playhead (⌘B): the selected clips it runs through, else the clip under it on the main track. With all (⇧⌘B), every clip it runs through on tracks that are not locked. Says so when there is nothing to cut. For your own edits use timeline.split.", [
                 Parameter("time", .seconds, "Default the playhead"),
+                Parameter("all", .boolean, "On all tracks; default false"),
             ]) { _, args in
-                try await w.value.split(at: try args.time("time"))
+                try await w.value.split(at: try args.time("time"), all: try args.bool("all") ?? false)
             },
             Tool("ui.deleteToEdge", .write, "Delete the start of a clip up to the playhead (Q), or its end from there on (W): of the selected clips under the playhead, else of the one on the main track. The main track closes up; on the others nothing else moves. For your own edits use timeline.deleteToEdge.", [
                 Parameter("side", .oneOf(DeleteToClipEdge.Side.allCases.map(\.rawValue)), "left (the start) or right (the end)", required: true),
@@ -131,7 +132,8 @@ extension MainWindowController {
             // At once: ⌘V may be right behind it.
             do { try copyClips(nil) } catch { show((error as? EditorError)?.message ?? "\(error)") }
             return true
-        case "ui.split", "ui.paste", "ui.duplicate": own = tool
+        case "ui.split": (own, given) = (tool, args ?? given)
+        case "ui.paste", "ui.duplicate": own = tool
         default: return false
         }
         Task { [given] in
@@ -242,13 +244,13 @@ extension MainWindowController {
         }
     }
 
-    private func split(at t: Time?) async throws -> JSONValue {
+    private func split(at t: Time?, all: Bool) async throws -> JSONValue {
         guard let session = openSession else { throw EditorError.invalid("Open or create a project first") }
         return try await inTurn { [self] in
             var at = t ?? playhead, tracks: [EntityID] = []
             try await edit(in: session) { p in
                 at = at.snapped(to: p.settings.frameRate)
-                let cut = Blade.atPlayhead(at, selection: timeline.selection, in: p)
+                let cut = Blade.atPlayhead(at, selection: timeline.selection, all: all, in: p)
                 if let why = cut.why { throw EditorError.invalid(why) }
                 tracks = cut.tracks
                 return [SplitAt(time: at, tracks: tracks)]

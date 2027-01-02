@@ -69,7 +69,10 @@ extension MainWindowController {
             if tool == "ui.paste" { return paste }
             if ["timeline.deleteToEdge", "clip.freezeFrame", "timeline.closeGaps", "audio.applySilenceCuts", "audio.normalize"].contains(tool), !hasClips { return "Add a clip first" }
             if tool == "ui.split", let project {
-                return Blade.atPlayhead(runtime.player.currentTime.snapped(to: project.settings.frameRate), selection: timeline.selection, in: project).why
+                return Blade.atPlayhead(runtime.player.currentTime.snapped(to: project.settings.frameRate), selection: timeline.selection, all: args?["all"] == .bool(true), in: project).why
+            }
+            if tool == "ui.select", args?["ids"] == .string("$later"), let project {
+                return Blade.later(runtime.player.currentTime, in: project).isEmpty ? "No clip starts after the playhead" : nil
             }
             if tool == "timeline.deleteToEdge", let project, let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) {
                 return Blade.toEdge(runtime.player.currentTime.snapped(to: project.settings.frameRate), side, selection: timeline.selection, in: project).why

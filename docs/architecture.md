@@ -1093,7 +1093,9 @@ window, or when the person allowed it.
   crop mode's picture comes back after it. Escape first gives up what the mouse holds, then goes to what has the
   keyboard, and only then puts the blade away.
 - ⌘B cuts the selected clips under the playhead, else the clip under it on the
-  main track, and says why when it cuts nothing (`Blade.atPlayhead`).
+  main track, and says why when it cuts nothing (`Blade.atPlayhead`). ⇧⌘B cuts every
+  track that is not locked, whatever is selected. ⌥⌘A selects what starts at or
+  after the playhead (`$later`), not the clip it runs through.
 - Q and W choose the same way (`Blade.toEdge`, `ui.deleteToEdge`): they take the
   start or the end of the selected clips under the playhead, else of the one on the
   main track. Only the main track closes up. What stays of a selected clip stays
@@ -1363,8 +1365,9 @@ window, or when the person allowed it.
   the library adds footage exactly at the playhead. Make room splits Main there
   and moves the tail. Overwrite starts there too. Only drags use the midpoint.
 - The inspector for effects and looks is generated from parameter schemas.
-- The keymap maps key chords to tools with fixed arguments; `$playhead` and
-  `$selection` are filled in when the key is pressed. The default follows
+- The keymap maps key chords to tools with fixed arguments; `$playhead`,
+  `$selection` and `$later` (the clips from the playhead on) are filled in when the
+  key is pressed. The default follows
   CapCut; a user `keymap.json` next to the settings file replaces it, and
   the `keymap` tools change it. A bound key is taken from the menu item that
   had it, except the keys of the Mac and of typing (⌘Q, ⌘H, ⌘, and ⌘Z X C V A),
