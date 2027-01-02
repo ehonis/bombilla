@@ -801,6 +801,13 @@ window, or when the person allowed it.
   slices that show it (tested). HyperFrames writes ProRes 4444; the
   slice is kept as HEVC with alpha, which is small and plays in hardware.
 - Up to `hyperframes.parallelSlices` slices render at once.
+- A program is waited for by asking whether it still runs, never with
+  `waitUntilExit`: on a thread of Swift's pool that missed the end of a program
+  that had already ended, in about one of a hundred short runs, and waited for
+  ever (measured). One that does not stop at its limit or at a cancel is killed
+  after 3 s with its children, and an output that a child keeps open is
+  followed for 1 s after the program's end. ssh and rsync are waited for the
+  same way.
 - The timeline plays each slice's current render, or its last render while
   it is stale; a slice never rendered is empty. When renders finish, the
   player rebuilds.

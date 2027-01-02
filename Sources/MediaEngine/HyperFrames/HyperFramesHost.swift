@@ -362,24 +362,12 @@ public actor HyperFramesHost {
         env["PATH"] = (["/opt/homebrew/bin", "/usr/local/bin"] + path.split(separator: ":").map(String.init)).joined(separator: ":")
         for (k, v) in extra { env[k] = v }
         p.environment = env
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = pipe
-        let collected = Unchecked(NSMutableData())
-        pipe.fileHandleForReading.readabilityHandler = { h in
-            let d = h.availableData
-            if !d.isEmpty { collected.value.append(d) }
-        }
+        let output = ProcessOutput()
+        p.standardOutput = output.pipe
+        p.standardError = output.pipe
         try p.run()
-        let deadline = Date().addingTimeInterval(timeout)
-        while p.isRunning {
-            if Task.isCancelled || Date() > deadline { p.terminate(); break }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        p.waitUntilExit()
-        pipe.fileHandleForReading.readabilityHandler = nil
-        if let rest = try? pipe.fileHandleForReading.readToEnd() { collected.value.append(rest) }
+        let status = await p.finish(within: timeout, reading: output)
         try Task.checkCancellation()
-        return RunResult(status: p.terminationStatus, output: String(decoding: collected.value as Data, as: UTF8.self))
+        return RunResult(status: status, output: String(decoding: output.data, as: UTF8.self))
     }
 }

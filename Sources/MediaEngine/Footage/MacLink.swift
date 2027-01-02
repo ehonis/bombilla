@@ -69,6 +69,8 @@ struct MacAnswer: Codable, Sendable {
 public struct MacLink: Sendable {
     let name: String
     let mac: UserSettings.OtherMac
+    /// The ssh program of this link; tests in this process put another in its place.
+    var ssh = MacLink.ssh
 
     public init(_ name: String, settings: UserSettings) throws {
         guard let m = settings.macs[name] else {
@@ -87,7 +89,7 @@ public struct MacLink: Sendable {
         guard !m.tool.isEmpty else { throw EditorError.invalid("tool is the path of Bombilla's command line there", parameter: "tool") }
     }
 
-    /// The ssh program; tests put another in its place.
+    /// The ssh program; a test of the whole app puts another in its place.
     private static var ssh: String { ProcessInfo.processInfo.environment["BOMBILLA_SSH"] ?? "/usr/bin/ssh" }
     /// Never a question: there may be nobody to answer it.
     private static let options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
@@ -100,7 +102,7 @@ public struct MacLink: Sendable {
         let tool = mac.tool.hasPrefix("~/") ? "\"$HOME\"/" + Self.quoted(String(mac.tool.dropFirst(2))) : Self.quoted(mac.tool)
         let env = environment.sorted { $0.key < $1.key }.map { "\($0.key)=\(Self.quoted($0.value)) " }.joined()
         let p = Process(), into = Pipe(), out = Pipe(), problems = Pipe()
-        p.executableURL = URL(fileURLWithPath: Self.ssh)
+        p.executableURL = URL(fileURLWithPath: ssh)
         p.arguments = Self.options + [mac.ssh, env + tool + " remote"]
         (p.standardInput, p.standardOutput, p.standardError) = (into, out, problems)
         let said = Tail(problems.fileHandleForReading)
@@ -120,11 +122,13 @@ public struct MacLink: Sendable {
             try? into.fileHandleForWriting.close()
             try Task.checkCancellation()
             guard let result else {
-                p.waitUntilExit()
-                throw EditorError(.io, Self.explain(name, mac, status: p.terminationStatus, said: said.text))
+                // It has closed its output, so nothing more can come.
+                let status = await p.finish(within: 5)
+                try Task.checkCancellation()
+                throw EditorError(.io, Self.explain(name, mac, status: status, said: said.text))
             }
             do { return try result.decode(T.self) } catch { throw EditorError(.io, "\(name) runs another version of Bombilla; install the same on both") }
-        } onCancel: { running.value.terminate() }
+        } onCancel: { running.value.stop() }
     }
 
     private static func explain(_ name: String, _ mac: UserSettings.OtherMac, status: Int32, said: String) -> String {
@@ -154,16 +158,13 @@ public struct MacLink: Sendable {
     private func sync(_ from: String, _ to: String, _ more: [String], what: String) async throws {
         let p = Process(), problems = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
-        p.arguments = ["-rtL"] + more + ["-e", ([Self.ssh] + Self.options).joined(separator: " "), from, to]
+        p.arguments = ["-rtL"] + more + ["-e", ([ssh] + Self.options).joined(separator: " "), from, to]
         (p.standardInput, p.standardOutput, p.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice, problems)
         let said = Tail(problems.fileHandleForReading)
         do { try p.run() } catch { throw EditorError(.io, "rsync could not be started: \(error.localizedDescription)") }
-        while p.isRunning {
-            if Task.isCancelled { p.terminate() }
-            await withCheckedContinuation { c in DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { c.resume() } }
-        }
+        let status = await p.finish()
         try Task.checkCancellation()
-        guard p.terminationStatus == 0 else { throw EditorError(.io, "\(what) \(name) failed: \(said.text.split(separator: "\n").suffix(3).joined(separator: " "))") }
+        guard status == 0 else { throw EditorError(.io, "\(what) \(name) failed: \(said.text.split(separator: "\n").suffix(3).joined(separator: " "))") }
     }
 
     /// The end of what a program writes, read as it comes so it never waits for us.
