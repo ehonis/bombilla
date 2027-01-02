@@ -5,7 +5,7 @@ import EditorKit
 final class PlanStart: NSView {
     weak var owner: MainWindowController?
     var shape: CGFloat = 1 { didSet { needsDisplay = true } }
-    private(set) lazy var new = SoftButton(title: "Add card", target: self, action: #selector(add))
+    private(set) lazy var new = SoftButton(title: "Add shot", target: self, action: #selector(add))
     private let choices = NSStackView()
     let presets = SoftPopUp(frame: .zero, pullsDown: true)
 

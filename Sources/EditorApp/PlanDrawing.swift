@@ -60,6 +60,10 @@ extension PlanBoard {
                 words(dropLabel, band.insetBy(dx: 9, dy: 7), Theme.font(12, .semibold), Theme.you)
             }
         }
+        if let dropLine {
+            Theme.you.setFill()
+            NSBezierPath(roundedRect: dropLine, xRadius: 1.5, yRadius: 1.5).fill()
+        }
         if let held {
             let p = convert(held.mouse, from: nil)
             let rect = frames[held.source].offsetBy(dx: p.x - held.down.x, dy: p.y - held.down.y)
@@ -107,16 +111,17 @@ extension PlanBoard {
         words(c.what.isEmpty ? "Untitled shot" : c.what, NSRect(x: x + indent, y: y, width: right - x - indent, height: 34), Theme.font(13, .semibold), wrap: true)
         if c.mustHave { icon("star.fill", r.maxX - 17, y + 8, 11, Theme.text) }
         let comments = c.comments.filter { !$0.resolved }.count
-        let how = [c.shot, c.camera].filter { !$0.isEmpty }.joined(separator: " · ")
-        words(how, NSRect(x: x, y: y + 38, width: w - (comments > 0 ? 38 : 0), height: 17), Theme.body, Theme.quiet)
-        if comments > 0 {
-            icon("bubble.left", r.maxX - 36, y + 46, 11, Theme.quiet)
-            words("\(comments)", NSRect(x: r.maxX - 25, y: y + 39, width: 22, height: 16), Theme.digits(11), Theme.quiet)
-        }
         let length = Self.length(row), font = Theme.digits(11.5)
         let room = ceil((length as NSString).size(withAttributes: [.font: font]).width)
-        words(length, NSRect(x: x + w - room, y: y + 65, width: room + 1, height: 16), font, c.length == nil ? Theme.quiet : Theme.text)
-        words(Self.state(row), NSRect(x: x, y: y + 65, width: w - room - 4, height: 16), Theme.font(11.5, .medium), c.suggested != nil ? Theme.agent : Theme.quiet)
+        let how = [c.shot, c.camera].filter { !$0.isEmpty }.joined(separator: " · ")
+        words(how, NSRect(x: x, y: y + 38, width: w - room - 6, height: 17), Theme.body, Theme.quiet)
+        words(length, NSRect(x: x + w - room, y: y + 38, width: room + 1, height: 16), font, c.length == nil ? Theme.quiet : Theme.text)
+        if comments > 0 {
+            icon("bubble.left", r.maxX - 32, y + 72, 11, Theme.quiet)
+            words("\(comments)", NSRect(x: r.maxX - 22, y: y + 65, width: 20, height: 16), Theme.digits(11), Theme.quiet)
+        }
+        // The state has the row to itself: "Filmed, no file yet" is as wide as the narrowest shot.
+        words(Self.state(row), NSRect(x: x, y: y + 65, width: w + 2 - (comments > 0 ? 30 : 0), height: 16), Theme.font(11, .medium), c.suggested != nil ? Theme.agent : Theme.quiet)
         NSGraphicsContext.restoreGraphicsState()
         if on || c.suggested != nil {
             color.setStroke()
@@ -128,7 +133,7 @@ extension PlanBoard {
     static func state(_ r: PlanComparison.Row) -> String {
         switch r.state {
         case .missing: "To shoot"
-        case .filmed: "Filmed"
+        case .filmed: "Filmed, no file yet"
         case .footage: "Has footage"
         case .suggested: "Suggested"
         case .inCut: "In the cut"
@@ -143,12 +148,12 @@ extension PlanBoard {
     }
 
     private func dayRow(_ i: Int, _ r: NSRect) {
-        let row = rows[i], c = row.card, done = c.shotOnDay
+        let row = rows[i], c = row.card, done = c.shotOnDay || row.covered
         if c.id == selected || drop == i {
             Theme.raised.setFill()
             NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
         }
-        icon(done ? "checkmark.circle.fill" : "circle", r.minX + 27, r.midY, 27, done ? Theme.you : Theme.quiet)
+        icon(done ? "checkmark.circle.fill" : "circle", r.minX + 27, r.midY, 27, c.shotOnDay && !row.covered ? Theme.you : done ? Theme.faint : Theme.quiet)
         let x = r.minX + 60, w = r.width - 85
         let about = [Self.state(row), c.mustHave ? "Must have" : "", c.shot, Self.length(row), c.notes].filter { !$0.isEmpty }.joined(separator: " · ")
         words((row.number.map { "\($0)   " } ?? "") + (c.what.isEmpty ? "Untitled shot" : c.what), NSRect(x: x, y: r.minY + 14, width: w, height: 24), Theme.font(17, .medium), done ? Theme.quiet : Theme.text)

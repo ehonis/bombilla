@@ -1,0 +1,96 @@
+import AppKit
+import EditorCore
+import EditorKit
+import UniformTypeIdentifiers
+
+/// Files dropped on a shot are its footage or its reference. Beside the shots every file makes a
+/// shot of its own, named after it, so a folder of takes becomes a plan in one drop.
+extension PlanBoard {
+    /// The mark and the drop use the same reading of the pasteboard.
+    enum Drop {
+        case reference(URL)
+        case takes(MediaPoolPanel.Drop)
+
+        var label: String {
+            switch self {
+            case .reference: "Set reference"
+            case .takes: "Attach footage"
+            }
+        }
+    }
+
+    private func read(_ board: NSPasteboard) -> Drop? {
+        guard let p = owner?.project, let files = MediaPoolPanel.drop(board, in: p) else { return nil }
+        if case .files(let urls, let layers) = files, layers.isEmpty, urls.count == 1, let url = urls.first,
+           UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true { return .reference(url) }
+        return .takes(files)
+    }
+
+    /// Where new shots go for a drop at `p`, and the line that shows it. On the day they go last,
+    /// as that list follows the cameras and not the plan.
+    func gap(at p: NSPoint) -> (index: Int, line: NSRect) {
+        let end = order.last.map { frames[$0] } ?? NSRect(x: 16, y: 12, width: bounds.width - 32, height: 0)
+        if day { return (rows.count, NSRect(x: end.minX, y: end.maxY + 3, width: end.width, height: 3)) }
+        func line(_ x: CGFloat, _ r: NSRect) -> NSRect { NSRect(x: x - 1.5, y: r.minY, width: 3, height: r.height) }
+        let near = frames.indices.filter { abs(frames[$0].midY - p.y) <= tile.height / 2 + 7 }
+        if let i = near.first(where: { frames[$0].midX > p.x }) { return (i, line(frames[i].minX - 7, frames[i])) }
+        if let i = near.last { return (i + 1, line(frames[i].maxX + 7, frames[i])) }
+        guard let i = frames.indices.last else { return (0, .zero) }
+        return (rows.count, line(frames[i].maxX + 7, frames[i]))
+    }
+
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
+        let p = convert(s.draggingLocation, from: nil)
+        dropLabel = read(s.draggingPasteboard)?.label ?? ""
+        drop = dropLabel.isEmpty ? nil : index(at: p)
+        dropLine = dropLabel.isEmpty || drop != nil ? nil : gap(at: p).line
+        return dropLabel.isEmpty ? [] : .copy
+    }
+
+    override func draggingExited(_ s: NSDraggingInfo?) { (drop, dropLine) = (nil, nil) }
+
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        defer { (drop, dropLine) = (nil, nil) }
+        guard let owner, let action = read(s.draggingPasteboard) else { return false }
+        let p = convert(s.draggingLocation, from: nil)
+        guard let i = index(at: p) else {
+            guard let project = owner.project, let files = MediaPoolPanel.drop(s.draggingPasteboard, in: project) else { return false }
+            let at = gap(at: p).index
+            Task { await owner.addShots(files, at: at) }
+            return true
+        }
+        let id = rows[i].card.id
+        owner.planPanel.show(card: id)
+        switch action {
+        case .reference(let url):
+            owner.planPanel.run("plan.update", ["id": .string(id.raw), "reference": .string(url.path)])
+        case .takes(let files):
+            owner.attach(files, to: id)
+        }
+        return true
+    }
+}
+
+extension MainWindowController {
+    /// A shot per file, with the file as its take. New files come into the project in the same
+    /// undo step.
+    func addShots(_ drop: MediaPoolPanel.Drop, at index: Int) async {
+        guard let session = openSession, let p = project else { return }
+        let files = Incoming(drop, in: p, prober: runtime.editor.prober) {}
+        await files.reading?.value
+        let cards = files.items.map { _ in EntityID.random("card") }
+        if let first = cards.first { planPanel.opens(first) }
+        let done = await perform(in: session) { p in
+            let (items, added) = files.ready(in: p)
+            var commands: [any EditorCommand] = added.isEmpty ? [] : [AddMedia(assets: added)]
+            for (k, item) in items.enumerated() {
+                let name = item.asset.layer == nil ? (item.asset.name as NSString).deletingPathExtension : item.asset.name
+                commands.append(AddCard(what: name, index: min(index, p.plan.count) + k, id: cards[k]))
+                commands.append(AttachToCard(card: cards[k], media: item.asset.id, from: item.range?.start, to: item.range?.end))
+            }
+            return commands
+        }
+        if done, let p = project, let trouble = files.trouble(in: p) { show(trouble) }
+    }
+}

@@ -517,9 +517,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recentMenu = recentSub
         menu("File", [
             item("New Project…", #selector(newProject(_:)), "n"),
-            tool("New Card", "ui.addCard"),
-            tool("Move Card Left", "ui.moveCard", ["by": .number(-1)]),
-            tool("Move Card Right", "ui.moveCard", ["by": .number(1)]),
+            tool("New Shot", "ui.addCard"),
+            tool("Move Shot Left", "ui.moveCard", ["by": .number(-1)]),
+            tool("Move Shot Right", "ui.moveCard", ["by": .number(1)]),
             item("Open Project…", #selector(openProject(_:)), "o"),
             recent,
             .separator(),

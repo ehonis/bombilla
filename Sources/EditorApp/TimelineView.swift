@@ -1276,7 +1276,7 @@ final class TimelineView: NSView {
             m.addItem(.separator())
             item("Comment…", #selector(menuComment(_:)), c.id.raw)
             if let cards = project?.plan.filter({ $0.suggested == nil }), !cards.isEmpty {
-                let sub = NSMenu(), top = NSMenuItem(title: "Attach to Card", action: nil, keyEquivalent: "")
+                let sub = NSMenu(), top = NSMenuItem(title: "Attach to Shot", action: nil, keyEquivalent: "")
                 let mine = project?.cardsByClip()[c.id]
                 for (i, card) in cards.enumerated() {
                     let e = NSMenuItem(title: "\(i + 1)  \(card.what)", action: #selector(menuAttach(_:)), keyEquivalent: "")

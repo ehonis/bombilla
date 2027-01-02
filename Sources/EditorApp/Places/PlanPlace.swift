@@ -184,7 +184,8 @@ final class PlanPlace: Place {
     @objc private func pick() { tab = tabs[mode.selectedSegment] }
     @objc func addCard() {
         view.window?.makeFirstResponder(board)
-        tab = "Board"
+        // On the day a shot is added to the list that is being worked through.
+        if tab != "On the day" { tab = "Board" }
         owner.planPanel.addCard()
     }
     @objc private func checklist() { owner.planPanel.saveChecklist() }

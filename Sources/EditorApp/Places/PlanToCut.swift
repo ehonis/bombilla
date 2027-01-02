@@ -35,9 +35,10 @@ final class PlanToCut: NSObject {
     func update() {
         let p = owner.project, waiting = p?.shotsToAdd() ?? []
         let here = waiting.filter { owner.mediaPanel.places[$0.asset.id] != .missing }
+        let inCut = p?.comparePlan().rows.contains { $0.state == .inCut } == true
         if !here.isEmpty { state = .add(here.count) }
+        else if inCut { state = .edit }
         else if !waiting.isEmpty { state = .off("\(Self.names(waiting.map(\.asset.name))) missing. Locate \(waiting.count == 1 ? "it" : "them") in Footage first.") }
-        else if p?.comparePlan().rows.contains(where: { $0.state == .inCut }) == true { state = .edit }
         else { state = .off("Attach footage to a shot first") }
         button.isHidden = p?.plan.contains { $0.suggested == nil } != true
         button.image = nil
@@ -50,7 +51,8 @@ final class PlanToCut: NSObject {
         case .edit:
             button.title = "Go to Edit"
             button.image = Theme.symbol("arrow.right", 12)
-            button.toolTip = "Every shot with footage is in the cut"
+            button.toolTip = waiting.isEmpty ? "Every shot with footage is in the cut"
+                : "\(Self.names(waiting.map(\.asset.name))) missing. The other shots with footage are in the cut"
         case .off(let why):
             button.title = "Add shots to the cut"
             button.toolTip = why

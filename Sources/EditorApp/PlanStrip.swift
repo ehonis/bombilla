@@ -125,7 +125,7 @@ final class PlanStrip: NSView, TakesKeys {
         NSGraphicsContext.restoreGraphicsState()
         let missing = plan.missing.count
         NSAttributedString(string: "Plan", attributes: [.foregroundColor: Theme.text, .font: Theme.font(12, .medium)]).draw(at: NSPoint(x: 14, y: 8))
-        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "All filmed", attributes: [
+        NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "Nothing to shoot", attributes: [
             .foregroundColor: missing > 0 ? Theme.you : Theme.faint, .font: Theme.font(11, .medium)]).draw(at: NSPoint(x: 14, y: 25))
         if let target = plan.target {
             let s = "\(Int(plan.estimatedLength.seconds.rounded())) / \(Int(target.seconds.rounded())) s"
@@ -171,8 +171,7 @@ final class PlanStrip: NSView, TakesKeys {
         guard room > 40 else { return }
         let below: String = switch r.state {
         case .missing: "To shoot" + (r.card.takes.isEmpty ? (r.card.shot.isEmpty ? "" : " · " + r.card.shot) : " · ✦ suggestion")
-        case .filmed: "Filmed"
-        case .footage: "Has footage"
+        case .filmed, .footage: PlanBoard.state(r)
         default: r.difference.map { Self.difference($0) } ?? r.card.shot
         }
         NSAttributedString(string: below, attributes: [.foregroundColor: r.state == .missing ? Theme.you : Theme.quiet, .font: Theme.font(10.5)])
