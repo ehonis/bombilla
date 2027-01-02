@@ -315,13 +315,13 @@ private extension MainWindowController {
         let was = posting.draft?.parts.first?.fingerprint, id = posting.draft?.id ?? ""
         try? fm.removeItem(at: u)
         try fm.copyItem(at: film, to: u)
-        let player = films().first { $0.window === window }
+        let player = films().first { $0.window === window }, mark = "Play \(u.lastPathComponent)", offered = self.says(mark)
         player?.toggle()
         try? await Task.sleep(for: .milliseconds(500))
         let still = player?.player?.timeControlStatus != .playing
         let line = "This file was moved, replaced or deleted since it was opened here."
-        let told = await until(5) { self.says(line) }
-        check("B3 the draft's player does not play the old film for a new file, and the draft says so", player != nil && still && told, "\(still) \(told)")
+        let told = await until(5) { self.says(line) && !self.says(mark) }
+        check("B3 the draft's player does not play the old film for a new file, and the draft says so", player != nil && offered && still && told, "\(offered) \(still) \(told)")
         await press("Check again") { !self.says(line) }
         let now = try? Editor.mark(u)
         check("B3 the person takes the file as it is, and looks at it anew", await until(5) { posting.draft?.parts.first?.fingerprint == now } && now != was && (try? posting.poster.book.post(id)).map(posting.onlooker.has) == false, "\(now ?? "none")")

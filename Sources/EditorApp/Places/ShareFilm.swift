@@ -111,6 +111,8 @@ struct FilmView: NSViewRepresentable {
 /// The open draft's film, beside what is written about it.
 struct SharePicture: View {
     let file: VideoFile
+    /// Another file is at its path now: nothing to play.
+    var isOther = false
     @State private var holder = FilmHolder()
     /// The file that was started. AVKit shows its controls only under the mouse, so until then a mark says it plays.
     @State private var started = ""
@@ -120,7 +122,7 @@ struct SharePicture: View {
             .background(Color(Theme.stage))
             .accessibilityLabel("The finished film, \(file.name)")
             .overlay {
-                if started != file.path + file.fingerprint {
+                if !isOther, started != file.path + file.fingerprint {
                     Button { holder.player?.toggle() } label: {
                         Image(systemName: "play.fill").font(.system(size: 20)).foregroundStyle(.white)
                             .frame(width: 52, height: 52).background(.black.opacity(0.55), in: .circle).contentShape(.circle)

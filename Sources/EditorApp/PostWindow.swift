@@ -886,7 +886,7 @@ private struct DraftView: View {
             HStack(spacing: Theme.gap) {
                 editor(large: large)
                 if let f = large {
-                    SharePicture(file: f).id(f.fingerprint + f.path)
+                    SharePicture(file: f, isOther: model.isOther(f)).id(f.fingerprint + f.path)
                         .frame(width: min(360, g.size.width * 0.32))
                         .clipShape(.rect(cornerRadius: Theme.paneRadius))
                         .padding([.vertical, .trailing], Theme.gap)
@@ -963,7 +963,9 @@ private struct DraftView: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(model.files, id: \.path) { f in
                     HStack(spacing: 10) {
-                        if f != large { FilmButton(file: f, image: model.pictures[f.fingerprint + f.path]) }
+                        if f != large {
+                            if model.isOther(f) { Thumbnail(image: nil, tall: f.isTall) } else { FilmButton(file: f, image: model.pictures[f.fingerprint + f.path]) }
+                        }
                         VStack(alignment: .leading, spacing: 3) {
                             Text(f.name).fixedSize(horizontal: false, vertical: true).help(f.path)
                             Text(f.facts).quiet(11).fixedSize(horizontal: false, vertical: true)
