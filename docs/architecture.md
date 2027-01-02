@@ -673,6 +673,8 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
     there what followed a clip drifted, 1,446 samples after a minute at
     1.22 and up to 1,985 at 1.1. `.timeDomain` was 548 early to 897 late outside
     the clip, and above 32× or below 1/32× the reader gave no sound at all.
+    macOS 26.7 never was 4,095 late in 600 reads, but its reads differ too, and
+    at 2× at least 29 in 150 had lost a click.
   - The stretcher is the system's NewTimePitch unit, driven by hand offline
     (`PitchStretcher`). The same source gives the same bytes. It rounds its speed
     (1,250 samples off after a minute at 1.22), so the speed is corrected by at
