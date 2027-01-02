@@ -18,6 +18,14 @@ public final class PlayerController {
     public var onRebuild: (() -> Void)?
     /// An explicit step or jump, separate from scrubbing and playback.
     public var onNavigate: ((Time) -> Void)?
+    #if DEBUG
+    // A test can hold the old and new items on either side of a rebuild.
+    var beforeRebuild: (@MainActor () async -> Void)?
+    var afterLeadIn: (@MainActor () async -> Void)?
+    var afterRebuild: (@MainActor () async -> Void)?
+    var beforeSeek: (@MainActor () async -> Void)?
+    var readyToSeek: (@MainActor () -> Void)?
+    #endif
     /// A new run of playback, even if no window tick saw the pause.
     public var onStart: (() -> Void)?
 
@@ -45,6 +53,7 @@ public final class PlayerController {
             watcher?.cancel()
             watcher = nil
             observedSession = nil
+            moves.changedSession(to: nil)
             forgetSeek()
             late = nil
             loopRate = 0
@@ -65,6 +74,7 @@ public final class PlayerController {
             return
         }
         observedSession = id
+        moves.changedSession(to: id)
         playbackError = nil
         forgetSeek()
         late = nil
@@ -135,9 +145,15 @@ public final class PlayerController {
         }
         rebuildChain = task
         await task.value
+        #if DEBUG
+        await afterRebuild?()
+        #endif
     }
 
     private func rebuildNow() async {
+        #if DEBUG
+        await beforeRebuild?()
+        #endif
         // Before it is built: an edit in the meantime is not in it, and a seek
         // past the old end has to wait for the next one.
         let from = await media.editor.session?.revision ?? -1
@@ -195,8 +211,11 @@ public final class PlayerController {
         late = nil
         built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
         watchLoop()
-        let target = Time.min(kept, duration)
-        if await exactSeek(target), target == kept, wanted == kept { wanted = nil }
+        let target = Time.min(kept, duration), ask = asks
+        if await exactSeek(target), ask == asks, target == kept, wanted == kept {
+            wanted = nil
+            await revealNavigation(at: target)
+        }
         redrawLate()
         if wasPlaying { player.play() }
     }
@@ -205,9 +224,11 @@ public final class PlayerController {
     /// During reopen there is no item yet, so keep the playhead for the retry.
     private func settleEnd(from revision: Int) async {
         guard let kept = wanted, kept > duration else { return }
+        let ask = asks
         if let latest = await media.editor.session?.revision, latest > revision { return }
-        guard built != nil, wanted == kept else { return }
-        wanted = chase == nil ? nil : duration
+        guard built != nil, ask == asks, wanted == kept else { return }
+        wanted = moves.decoding ? duration : nil
+        await revealNavigation(at: duration)
         redrawLate()
     }
 
@@ -349,6 +370,7 @@ public final class PlayerController {
 
     public func play(rate: Float = 1) {
         guard rate.isFinite, rate != 0 else { return pause() }
+        moves.navigation = nil
         let range = loop ?? TimeRange(start: .zero, duration: duration)
         let t = currentTime, end = Time.min(range.end, duration)
         if rate < 0 ? t <= range.start || t > end : t < range.start || t >= end {
@@ -389,6 +411,7 @@ public final class PlayerController {
 
     /// A new session or a playback jump supersedes even a seek still stepping.
     private func forgetSeek() {
+        moves.navigation = nil
         wanted = nil
         restartTime = nil
         asks += 1
@@ -406,40 +429,109 @@ public final class PlayerController {
     /// every time the decoder finishes one instead of none until the
     /// mouse stops.
     private var asks = 0
-    private var chase: Task<Void, Never>?
     // Reopening the files briefly leaves no composition to ask.
     private var frameRate: FrameRate = .fps60
 
-    /// Moves the playhead to an exact frame. Returns once the playhead has
-    /// landed on the newest time asked for.
+    private let moves = PlayerMoves()
+
+    /// The decoder or a rebuild can land the same request. Reveal it once,
+    /// and only if it still belongs to the open project.
+    private func revealNavigation(at time: Time) async {
+        guard let request = moves.navigation else { return }
+        let session = await media.editor.session
+        guard moves.navigation === request else { return }
+        moves.navigation = nil
+        if !isPlaying, session?.instanceID == request.session { onNavigate?(time) }
+    }
+
+    fileprivate enum Move {
+        case seek(Time)
+        case step(Int)
+        case jump(Jump, [EntityID]?, Project?)
+    }
+
+    /// Register on the main actor before follow() can wait on a rebuild.
+    /// Resolve relative moves only when all earlier targets are known.
+    @discardableResult
+    fileprivate func move(_ move: Move, following: Bool = false, reveal: Bool = false) async -> Bool {
+        await moves.run { [self] request in
+            if case .step = move {
+                request.pause = { [self] in if isPlaying { pause() } }
+            }
+            guard let session = await media.editor.session else {
+                if following { await follow() }
+                return nil
+            }
+            request.session = session.instanceID
+            if following { await follow() }
+            let target: () -> Time?
+            switch move {
+            case .seek(let t):
+                request.absolute = true
+                target = { t }
+            case .step(let frames):
+                target = { [self] in currentTime + Time(ticks: frameRate.frameDuration.ticks * Int64(frames)) }
+            case .jump(let j, let tracks, let supplied):
+                let project: Project
+                if let supplied { project = supplied } else { project = await session.project }
+                target = { self.destination(j, in: project, tracks: tracks) }
+            }
+            let from = await session.revision
+            #if DEBUG
+            await beforeSeek?()
+            #endif
+            let current = await media.editor.session
+            guard current === session else {
+                // Other moves for that project may already be ready behind this one.
+                moves.changedSession(to: current?.instanceID)
+                return nil
+            }
+            #if DEBUG
+            readyToSeek?()
+            #endif
+            return {
+                guard let t = target() else {
+                    // At the first or last cut the person still asked to see the playhead.
+                    if reveal, !self.isPlaying { self.onNavigate?(self.currentTime) }
+                    return
+                }
+                // A newer build may already have landed while this move waited.
+                self.moves.navigation = reveal && !self.isPlaying ? request : nil
+                self.aim(t, behind: from > self.revision || self.built == nil)
+            }
+        }
+    }
+
+    /// Returns once the playhead has landed on the newest time asked for.
     public func seek(_ t: Time) async {
+        await move(.seek(t))
+    }
+
+    private func aim(_ t: Time, behind: Bool) {
         let asked = Time.max(.zero, t.snapped(to: frameRate))
-        // An edit not picked up yet may change the length (a seek right
-        // after adding a long clip): the rebuild clamps to the new end.
-        let behind = await media.editor.session?.revision != revision || built == nil
-        // A scrub that has moved on waited for a rebuild here; the newer time may be in already.
-        if Task.isCancelled { return }
+        // After an edit the old end may be too short. Let the rebuild clamp it.
         restartTime = nil
         wanted = behind ? asked : Time.min(asked, duration)
         asks += 1
-        if let chase { return await chase.value }
-        let task = Task { @MainActor [weak self] in
+        guard !moves.decoding else { return }
+        moves.decoding = true
+        Task { @MainActor [weak self] in
             while let self {
                 let ask = self.asks
                 // With no item, replaceItem will land the seek on the new one.
                 guard self.built != nil, let goal = self.wanted.map({ Time.min($0, self.duration) }) else { break }
                 let landed = await self.exactSeek(goal)
                 if landed { self.seeksLanded += 1 }
-                guard ask != self.asks else {
-                    if landed, self.wanted == goal { self.wanted = nil }
-                    break
+                if landed, ask == self.asks, self.wanted == goal {
+                    self.wanted = nil
+                    await self.revealNavigation(at: goal)
                 }
+                if ask == self.asks { break }
             }
-            self?.chase = nil
             self?.redrawLate()
+            self?.moves.decoding = false
+            self?.moves.drain()
         }
-        chase = task
-        await task.value
     }
 
     /// Counts seeks, so one still stepping gives way to a newer one.
@@ -479,6 +571,9 @@ public final class PlayerController {
             guard this == seeks, asks == askAtStart else { return false }
             if rawTime == before { break }
         }
+        #if DEBUG
+        await afterLeadIn?()
+        #endif
         guard this == seeks else { return false }
         // A step can pass a cut that starts on such a frame, or not move in
         // an item still loading (measured: one frame late, or at 0). The
@@ -491,9 +586,7 @@ public final class PlayerController {
     }
 
     public func step(frames: Int, reveal: Bool = true) async {
-        if isPlaying { pause() }
-        defer { if reveal { onNavigate?(currentTime) } }
-        await seek(currentTime + Time(ticks: frameRate.frameDuration.ticks * Int64(frames)))
+        await move(.step(frames), reveal: reveal)
     }
 
     public enum Jump: String, CaseIterable, Sendable { case start, end, previousEdge, nextEdge }
@@ -501,10 +594,13 @@ public final class PlayerController {
     /// Start or end of the timeline, or the nearest clip edge before or after
     /// the playhead.
     public func jump(_ j: Jump, in project: Project, tracks: [EntityID]? = nil, reveal: Bool = true) async {
-        defer { if reveal, !isPlaying { onNavigate?(currentTime) } }
+        await move(.jump(j, tracks, project), reveal: reveal)
+    }
+
+    private func destination(_ j: Jump, in project: Project, tracks: [EntityID]?) -> Time? {
         switch j {
-        case .start: await seek(.zero)
-        case .end: await seek(duration)
+        case .start: return .zero
+        case .end: return duration
         case .previousEdge, .nextEdge:
             let chosen = project.tracks.filter { t in
                 if let tracks { return tracks.contains(t.id) }
@@ -512,9 +608,9 @@ public final class PlayerController {
             }
             var edges = Set<Int64>([0, project.duration.ticks])
             for t in chosen { for c in t.clips { edges.insert(c.start.ticks); edges.insert(c.end.ticks) } }
-            let now = currentTime.ticks
+            let now = (wanted ?? currentTime).ticks
             let target = j == .nextEdge ? edges.filter { $0 > now }.min() : edges.filter { $0 < now }.max()
-            if let target { await seek(Time(ticks: target)) }
+            return target.map { Time(ticks: $0) }
         }
     }
 }
@@ -597,28 +693,26 @@ extension MediaTools {
             Tool("player.step", .read, "Move the playhead by whole frames; negative goes back.", [
                 Parameter("frames", .integer, "Frames to move, for example 1 or -10", required: true),
             ]) { _, args in
-                await player.follow()
-                await player.step(frames: try args.int("frames")!, reveal: EditContext.current.author.kind == .person)
+                await player.move(.step(try args.int("frames")!), following: true, reveal: EditContext.current.author.kind == .person)
                 return await state()
             },
             Tool("player.seek", .read, "Move the playhead to a time (snapped to a frame).", [
                 Parameter("time", .seconds, "Timeline time", required: true),
             ]) { _, args in
-                await player.follow()
-                await player.seek(try args.time("time")!)
+                await player.move(.seek(try args.time("time")!), following: true)
                 return await state()
             },
             Tool("player.jump", .read, "Move the playhead to the start, the end, or the previous or next clip edge.", [
                 Parameter("to", .oneOf(PlayerController.Jump.allCases.map(\.rawValue)), "start, end, previousEdge or nextEdge", required: true),
                 Parameter("tracks", .array(.id), "Tracks whose clip edges count; default the main track"),
             ]) { editor, args in
-                await player.follow()
                 guard let j = PlayerController.Jump(rawValue: try args.requiredString("to")) else {
                     throw EditorError.invalid("to must be start, end, previousEdge or nextEdge", parameter: "to")
                 }
-                let p = await (try await editor.requireSession()).project
                 let tracks = try args.strings("tracks")?.map { EntityID($0) }
-                await player.jump(j, in: p, tracks: tracks, reveal: EditContext.current.author.kind == .person)
+                if !(await player.move(.jump(j, tracks, nil), following: true, reveal: EditContext.current.author.kind == .person)) {
+                    _ = try await editor.requireSession()
+                }
                 return await state()
             },
         ]

@@ -1449,8 +1449,11 @@ The two edges of a loop are watched, each in its own direction. The full-screen
 picture uses another layer of the same player on the editor display. The
 timeline pages in either direction, leaving a manual scroll alone until
 the playhead catches up or playback starts over (`timeline.followPlayhead`).
-A person's paused step or jump reveals the destination once, with 40 points
-to spare. An agent's navigation leaves the view where the person put it.
+A person's paused step or jump reveals its own destination once when it
+lands, with 40 points to spare, even when a rebuild lands it or shortens
+the film. With no further cut, the jump reveals the current playhead.
+A cancelled or replaced move and an agent's navigation leave the view
+where the person put it.
 Zoom keeps the head still if visible, otherwise the middle of the visible time
 range. Pinch and vertical ⌘-scroll hold the time under the pointer.
 
@@ -1466,6 +1469,14 @@ ahead in 23 of 32 pauses. Recomputing the picture at the paused clock
 showed the correct frame in all 32 pauses each at −1× and −2×.
 
 ### Scrubbing
+
+The player takes seeks, frame steps and jumps to cuts in the order they
+arrive, before waiting for an edit to rebuild. Steps and jumps to cuts
+count from the preceding target, even if the decoder has yet to show it.
+A seek to a time can go ahead as soon as it is ready. It replaces all
+earlier targets, but an earlier step still pauses playback. The callers
+return when the latest target lands. A cancelled
+scrub leaves the queue immediately. A project change drops its old requests.
 
 When the player reopens its files, the old item is gone before the new
 one exists. Keep the frame rate and the latest requested time through
