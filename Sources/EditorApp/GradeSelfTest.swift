@@ -14,9 +14,9 @@ extension MainWindowController {
         }
         _ = try await call("look.assign", ["look": id, "clips": .array(track.clips.map { .string($0.id.raw) })])
         let title = "Changes affect \(track.clips.count) clips"
-        let shown = await until { button(title)?.isHiddenOrHasHiddenAncestor == false }
+        let shown = await until { self.inspector.sharing.isHiddenOrHasHiddenAncestor == false && self.inspector.sharing.itemTitle(at: 0) == title }
         section("source")?.isOpen = false
-        button(title)?.performClick(nil)
+        inspector.sharing.menu?.performActionForItem(at: 2)
         await pause(0.25)
         check("The Looks header counts all users and opens Source", shown && section("source")?.isOpen == true, title)
         section("source")?.isOpen = false

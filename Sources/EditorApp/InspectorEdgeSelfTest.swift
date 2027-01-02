@@ -96,16 +96,14 @@ extension MainWindowController {
         let whole = await until { self.inspector.shownLook?.contrast == s.doubleValue.rounded() }
         check("A longer drag after Option resumes whole steps", whole && s.doubleValue > 1, "\(s.doubleValue)")
 
-        guard let button = inspector.allSubviews.compactMap({ $0 as? SoftButton }).first(where: { $0.title == "Changes affect 2 clips" }) else {
-            return check("Shared look button", false, "")
-        }
-        var plain = true
+        let menu = inspector.sharing
+        var plain = menu.itemTitle(at: 0) == "Changes affect 2 clips"
         for _ in 1...3 {
-            await Hands.click(button)
-            plain = plain && button.color != Theme.you
+            menu.menu?.performActionForItem(at: 2)
+            plain = plain && menu.contentTintColor == Theme.quiet
         }
         let source = inspector.allSubviews.compactMap { $0 as? FoldingSection }.first { $0.storageKey == "color.source" }
-        check("Three clicks open Source without latching the shared look button", plain && source?.isOpen == true, "")
+        check("Show in Source three times opens it and leaves the sharing menu as it was", plain && source?.isOpen == true, "")
         source?.isOpen = false
         _ = try await call("look.remove", ["id": .string(id)])
     }
