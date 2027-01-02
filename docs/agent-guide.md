@@ -210,6 +210,7 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
 - When one clip of a shared look is to change alone, `look_duplicate` with its `clips`
   first, then update the copy. `ui_copyGrade` and `ui_pasteGrade` are the person's
   Copy Grade and Paste Grade (⌥⌘C, ⌥⌘V): the clips share the look from then on.
+  Look commands refuse clips on a locked track (`locked`), all of them or none.
 - To match a reference (a film still, another clip): `color_compare` gives the
   frame's and the reference's statistics and their difference; change the
   look, check again, repeat. `frame_capture` shows the result.
@@ -416,7 +417,7 @@ card across cuts. Reply, resolve and remove them with the same tools.
 - Name the color control of a layer `accent` when it is the film's accent.
   `project_setAccent` with `recolor: true` (the button *Use in film*) gives the
   new color to every control of that name, and to those that hold a color of the accent
-  saved before, in one undo step.
+  saved before, in one undo step. White, black and gray follow by name only.
 - `accent_writeCSS` puts it into a composition as `accent.css`; link it from
   `index.html`. `accent_export` writes the skill's `accent_pick.json`.
 
