@@ -109,11 +109,11 @@ struct ShareExportRow: View {
             }
             if !export.gone {
                 HStack(spacing: 6) {
-                    Button("Play") { if model.available(export.file) { playing = true } }.soft()
+                    Button("Play") { model.use(export.file) { playing = true } }.soft()
                         .popover(isPresented: $playing, arrowEdge: .leading) {
                             FilmPopover(path: export.path, mark: export.record.fingerprint, shape: model.pictures[export.id]?.size ?? CGSize(width: 9, height: 16))
                         }
-                    AnchorButton(title: "Share…") { v in if model.available(export.file) { FinishedFile.share(export.file.url, from: v) } }
+                    AnchorButton(title: "Share…") { v in model.use(export.file) { FinishedFile.share(export.file.url, from: v) } }
                     AnchorButton(title: "More for this file", symbol: "ellipsis", look: .bare) { v in
                         holder.grip?.makeMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: v.isFlipped ? v.bounds.maxY + 4 : -4), in: v)
                     }

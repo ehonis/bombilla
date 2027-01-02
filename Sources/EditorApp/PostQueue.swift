@@ -128,9 +128,9 @@ private struct QueueRow: View {
                     .font(.system(size: 11))
                 }
                 if !model.waits(post.id) {
-                    let old = Array(Set(post.parts.map(\.file))).sorted().filter { model.cuts.changed[$0] != nil }
-                    ForEach(old, id: \.self) {
-                        StaleLine(model: model, export: export, post: post.id, file: $0, title: old.count > 1 ? ($0 as NSString).lastPathComponent : nil)
+                    let files = Set(post.parts.map(\.file))
+                    ForEach(files.sorted().filter { model.cuts.changed[$0] != nil }, id: \.self) {
+                        StaleLine(model: model, export: export, post: post.id, file: $0, title: files.count > 1 ? ($0 as NSString).lastPathComponent : nil)
                     }
                 }
             }

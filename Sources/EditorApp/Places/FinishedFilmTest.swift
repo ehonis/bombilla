@@ -70,14 +70,17 @@ extension MainWindowController {
             hand(.leftMouseDown, mid, in: g); hand(.leftMouseUp, mid, in: g)
             let single = did
             hand(.leftMouseDown, mid, in: g, clicks: 2); hand(.leftMouseUp, mid, in: g, clicks: 2)
+            _ = await until { !did.isEmpty }
             check("a double-click opens the finished file, a single one does not", single.isEmpty && did == ["open Ridge.mp4"], "\(single) \(did)")
             g.testBoard = board
             board.clearContents()
             hand(.leftMouseDown, mid, in: g)
             hand(.leftMouseDragged, NSPoint(x: mid.x + 2, y: mid.y), in: g)
+            try? await Task.sleep(for: .milliseconds(200))
             let still = board.pasteboardItems?.isEmpty != false
             hand(.leftMouseDragged, NSPoint(x: mid.x + 30, y: mid.y), in: g)
             hand(.leftMouseUp, NSPoint(x: mid.x + 30, y: mid.y), in: g)
+            _ = await until { board.pasteboardItems?.isEmpty == false }
             let dragged = (board.readObjects(forClasses: [NSURL.self]) as? [URL])?.map(\.path)
             check("the finished file drags out as a file, and a click that shakes does not", still && dragged == [file.path], "\(still) \(dragged ?? [])")
             g.testBoard = nil
@@ -85,6 +88,7 @@ extension MainWindowController {
             let menu = g.menu(for: mouse(.rightMouseDown, mid, in: g)), titles = menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
             board.clearContents()
             for i in 0..<(menu?.items.count ?? 0) where i < 5 { menu?.performActionForItem(at: i) }
+            _ = await until { board.pasteboardItems?.isEmpty == false }
             check("the menu of a finished file opens, looks, shows, shares and copies it", titles == ["Open", "Quick Look", "Show in Finder", "Share…", "Copy", "Verify File"]
                   && did == ["open", "look", "reveal", "share"].map { "\($0) Ridge.mp4" } && (board.readObjects(forClasses: [NSURL.self]) as? [URL])?.map(\.path) == [file.path], "\(titles) \(did)")
             did = []
@@ -93,6 +97,7 @@ extension MainWindowController {
             await Hands.press("return")
             board.clearContents()
             NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+            _ = await until { board.pasteboardItems?.isEmpty == false }
             check("Space looks at the chosen file, Return opens it and Copy copies it, and the film stays still", did == ["look Ridge.mp4", "open Ridge.mp4"] && !runtime.player.isPlaying
                   && board.pasteboardItems?.count == 1, "\(did) playing \(runtime.player.isPlaying)")
         } else { check("the finished file has a row to take it by", false, "") }
@@ -176,9 +181,10 @@ extension MainWindowController {
         ExportNews.away = { true }
         let said = Notices.said.count
         let about = JSONValue.object(["path": .string(file.path), "projectId": .string(project?.id.raw ?? ""), "project": .string("Ridge")])
+        let mark = (try? Editor.mark(file)) ?? ""
         let broken = await runtime.jobs.start("export", about: about) { _ in throw EditorError(.io, "No space left on device") }
         _ = try? await runtime.jobs.wait(broken, timeout: 5)
-        let done = await runtime.jobs.start("export", about: about) { _ in .object(["path": .string(file.path)]) }
+        let done = await runtime.jobs.start("export", about: about) { _ in .object(["path": .string(file.path), "mark": .string(mark)]) }
         _ = try? await runtime.jobs.wait(done, timeout: 5)
         _ = await until(5) { Notices.said.count >= said + 2 }
         try? await Task.sleep(for: .milliseconds(1200))
@@ -186,7 +192,7 @@ extension MainWindowController {
         let wanted: Set<String> = ["Ridge.mp4 is exported", "The export failed"], why = notes.contains { $0.content.body.contains("space") }
         check("the Mac says once that an export is done or failed while the person is elsewhere", notes.count == 2 && titles == wanted && why, "\(titles.sorted())")
         ExportNews.away = { false }
-        let third = await runtime.jobs.start("export", about: about) { _ in .object(["path": .string(file.path)]) }
+        let third = await runtime.jobs.start("export", about: about) { _ in .object(["path": .string(file.path), "mark": .string(mark)]) }
         _ = try? await runtime.jobs.wait(third, timeout: 5)
         try? await Task.sleep(for: .milliseconds(1500))
         check("nothing of the kind while Bombilla is in front", Notices.said.count == said + 2, "\(Notices.said.count - said)")
@@ -240,7 +246,7 @@ extension MainWindowController {
             go(to: .share, tab: "Accounts")
             app.accounts.connect(.youtube)
             let start = await until(8) { self.says("Start a draft") }, wrong = says("Back to draft")
-            if let a = app.accounts.connected { app.accounts.signOut(a) }
+            if let a = app.accounts.connected[.youtube] { app.accounts.signOut(a) }
             let cleared = await until(5) { !self.says("Start a draft") }
             check("S7 from elsewhere it offers a new draft, and signing out takes the offer back", start && !wrong && cleared, "\(start) \(wrong) \(cleared)")
             app.accounts.connect(.youtube)

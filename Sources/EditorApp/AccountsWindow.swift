@@ -18,11 +18,13 @@ final class AccountsModel {
     private(set) var said: [Platform: ShareProblem] = [:]
     private(set) var trouble: ShareProblem?
     private(set) var waitingSince = Date()
-    /// Signed in to on this visit, for the way back to what it was for.
-    private(set) var connected: Account?
+    /// Signed in to on this visit, one of each platform, for the way back to what they were for.
+    private(set) var connected: [Platform: Account] = [:]
     /// The draft this page was opened from.
     private(set) var visitor: String?
-    func visit(from draft: String?) { (connected, visitor) = (nil, draft) }
+    /// A sign-in that is answered after the page was left is for none of the next ones.
+    @ObservationIgnored private var visits = 0
+    func visit(from draft: String?) { (connected, visitor, visits) = ([:], draft, visits + 1) }
     private var task: Task<Void, Never>?
 
     init(_ accounts: Accounts, browse: @escaping @Sendable (URL) async -> Bool) {
@@ -49,9 +51,11 @@ final class AccountsModel {
     func connect(_ p: Platform) {
         task?.cancel()
         (signingIn, said[p], waitingSince) = (p, nil, Date())
+        let visit = visits
         task = Task {
             do {
-                connected = try await accounts.connect(p, open: browse).first
+                let new = try await accounts.connect(p, open: browse).first
+                if visit == visits { connected[p] = new }
                 NSApp.activate()
             } catch is CancellationError {
             } catch let problem as PostProblem where problem.kind == .cancelled && problem.message == "You did not allow it on \(p.name)'s page, so nothing changed" {
@@ -102,7 +106,7 @@ final class AccountsModel {
 
     func signOut(_ a: Account) {
         if signingIn == a.platform { cancel() }
-        if connected?.id == a.id { connected = nil }
+        if connected[a.platform]?.id == a.id { connected[a.platform] = nil }
         list.removeAll { $0.id == a.id }
         Task {
             do {
@@ -129,10 +133,10 @@ struct AccountsView: View {
     /// The draft to go back to, while it is one.
     private var draft: String? { model.visitor.flatMap { id in posting.posts.contains { $0.id == id && $0.isDraft } ? id : nil } }
 
-    private func goOn(with a: Account) {
+    private func goOn(with new: [Account]) {
         if let draft {
             posting.open(draft)
-            if posting.draft?.id == draft { posting.take(a) }
+            if posting.draft?.id == draft { new.forEach(posting.take) }
         } else { posting.new() }
         showPost()
     }
@@ -143,10 +147,11 @@ struct AccountsView: View {
                 Text("Set up a free developer app once for each platform, then connect your account. By default, agents can prepare drafts. Only you can send them.")
                     .quiet().fixedSize(horizontal: false, vertical: true)
                 if let t = model.trouble { ShareFailure(problem: t) }
-                if let a = model.connected {
+                let new = Platform.allCases.compactMap { model.connected[$0] }
+                if !new.isEmpty {
                     HStack(spacing: 10) {
-                        Text("\(a.name) is connected.")
-                        Button(draft == nil ? "Start a draft" : "Back to draft") { goOn(with: a) }.soft(.main)
+                        Text("\(new.map(\.name).formatted(.list(type: .and))) \(new.count == 1 ? "is" : "are") connected.")
+                        Button(draft == nil ? "Start a draft" : "Back to draft") { goOn(with: new) }.soft(.main)
                     }
                 }
                 VStack(spacing: 0) {

@@ -36,12 +36,6 @@ enum Sheets {
         return await show()
     }
 
-    /// Waits until the sheet that is on its way out is gone, so that the next one can come.
-    static func closed(_ window: NSWindow) async -> Bool {
-        for _ in 0..<40 where window.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(50)) }
-        return window.attachedSheet == nil
-    }
-
     static func run(_ panel: NSSavePanel, on window: NSWindow? = nil, about editor: MainWindowController? = nil) async -> NSApplication.ModalResponse {
         guard let w = host(window) else { return .cancel }
         if !w.isVisible { w.makeKeyAndOrderFront(nil) }

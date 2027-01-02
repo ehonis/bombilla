@@ -1,0 +1,323 @@
+import AppKit
+import EditorCore
+import EditorKit
+import Posting
+
+#if DEBUG
+/// The self-test's part on what holds in Share whatever happens around it: others write the same
+/// draft, a disk is silent, a question is open, a sign-in comes late.
+extension MainWindowController {
+    private var drafts: PostModel? { (NSApp.delegate as? AppDelegate)?.posting }
+
+    /// A file of its own, as a job would have placed it.
+    private func another(_ film: URL, _ name: String, in folder: URL) throws -> ShownFile {
+        let u = folder.appendingPathComponent("\(name) \(UUID().uuidString.prefix(6)).mp4")
+        try FileManager.default.copyItem(at: film, to: u)
+        return ShownFile(path: u.path, mark: try Editor.mark(u))
+    }
+
+    private func draft(_ name: String, with film: ShownFile, queue: Int? = nil) throws -> Post {
+        guard let app = NSApp.delegate as? AppDelegate else { throw EditorError(.invalid, "no app") }
+        func part(_ f: Platform) -> Part {
+            var p = Part(platform: f, account: app.accounts.list.first { $0.platform == f }?.id, file: film.path)
+            p.fingerprint = film.mark
+            return p
+        }
+        var p = Post(title: name, parts: [part(.youtube), part(.instagram)])
+        p.queue = queue
+        try app.posting.poster.book.save(draft: p)
+        return p
+    }
+
+    /// B5: others write the draft that the person is writing in.
+    func others(_ check: (String, Bool, String) -> Void, _ film: URL, _ folder: URL) async throws {
+        guard let posting = drafts else { return }
+        let book = posting.poster.book, fm = FileManager.default
+        func now(_ p: Post) -> Post? { try? book.post(p.id) }
+        /// A draft that is open, typed in and changed by somebody else, in the same moment. Then a film comes for it, or not.
+        func meet(_ name: String, queue: Int? = nil, film comes: Bool, type: (inout Post) -> Void = { $0.caption = "typed" }, _ they: (Post) throws -> Void) async throws -> (was: Post, new: ShownFile) {
+            let old = try another(film, name, in: folder), new = try another(film, name + " new", in: folder), p = try draft(name, with: old, queue: queue)
+            go(to: .share, tab: queue == nil ? "Post" : "Queue")
+            posting.open(p.id)
+            _ = await until(5) { !posting.files.isEmpty && posting.draft == now(p) }
+            var wait: PostModel.Wait?
+            if comes, posting.waitToReplace(old.path, in: p.id) { wait = posting.exportStarts() }
+            if var d = posting.draft { type(&d); posting.draft = d }
+            try they(p)
+            if let wait { _ = await posting.exported(new, for: wait); posting.ended(wait) }
+            posting.flush()
+            return (p, new)
+        }
+        for comes in [false, true] {
+            let how = comes ? "while its film is made" : "by itself"
+            func has(_ p: Post?, _ new: ShownFile) -> Bool { !comes || p?.parts.first?.file == new.path }
+            var (p, new) = try await meet("Title", film: comes) { try book.edit(draft: $0.id) { $0.title = "theirs" } }
+            var s = now(p)
+            check("B5b a title that an agent changed stays, with what is typed, \(how)", s?.title == "theirs" && s?.caption == "typed" && posting.draft == s && has(s, new) && posting.notice != nil, "\(s?.title ?? "none") \(s?.caption ?? "none") \(posting.notice ?? "no word")")
+            (p, new) = try await meet("Part", film: comes) { try book.edit(draft: $0.id) { $0.parts.removeLast() } }
+            s = now(p)
+            check("B5b a destination that was removed stays out, \(how)", s?.parts.count == 1 && s?.caption == "typed" && posting.draft == s && has(s, new), "\(s?.parts.count ?? -1) \(s?.caption ?? "none")")
+            (p, new) = try await meet("Queue", queue: 1, film: comes) { try book.edit(draft: $0.id) { $0.queue = nil } }
+            s = now(p)
+            check("B5b a draft that was taken out of the queue stays out, \(how)", s?.isQueued == false && s?.caption == "typed" && posting.draft == s && has(s, new), "\(s?.queue ?? -1) \(s?.caption ?? "none")")
+            (p, new) = try await meet("Both", film: comes) { try book.edit(draft: $0.id) { $0.caption = "theirs" } }
+            s = now(p)
+            check("B5b what both wrote is the person's, and the page says so, \(how)", s?.caption == "typed" && posting.draft == s && posting.notice?.contains("Yours was kept") == true && has(s, new), "\(s?.caption ?? "none") \(posting.notice ?? "no word")")
+            (p, new) = try await meet("Gone", film: comes) { try book.discard($0.id) }
+            try? await Task.sleep(for: .milliseconds(900))
+            let back = now(p) != nil, text = posting.draft?.caption, tab = posting.leave(), offers = await until(5) { self.says("Keep as a new draft") }
+            check("B5b a discarded draft stays discarded, and what is typed stays on its page, \(how)", !back && text == "typed" && !tab && offers && posting.hurdle != nil && !posting.ready, "back \(back) \(text ?? "no text") leaves \(tab) offers \(offers) \(posting.hurdle ?? "ready")")
+            await press("Keep as a new draft") { posting.draft?.id != p.id }
+            _ = await until(5) { posting.leave() && posting.draft.flatMap(now) != nil }
+            let kept = posting.draft.flatMap(now)
+            check("B5b its text goes on as a new draft, \(how)", kept?.caption == "typed" && kept?.id != p.id && kept?.parts.count == 2 && now(p) == nil, "\(kept?.caption ?? "none") \(kept?.id == p.id)")
+            posting.discard()
+        }
+
+        // The book cannot be written for a while.
+        let old = try another(film, "Locked", in: folder), new = try another(film, "Locked new", in: folder), p = try draft("Locked", with: old)
+        let posts = runtime.editor.settings.directory.appendingPathComponent("posts").path
+        go(to: .share, tab: "Post")
+        posting.open(p.id)
+        _ = await until(5) { !posting.files.isEmpty && posting.draft == now(p) }
+        if posting.waitToReplace(old.path, in: p.id) {
+            let wait = posting.exportStarts()
+            posting.draft?.caption = "typed"
+            try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: posts)
+            let took = await posting.exported(new, for: wait)
+            posting.ended(wait)
+            let right = posting.draft?.caption == "typed" && posting.draft?.parts.first?.file == old.path, told = posting.draftProblem?.remedy.contains(new.name) == true
+            posting.open(p.id)
+            try? await Task.sleep(for: .milliseconds(1000))
+            let still = posting.draft?.caption == "typed" && posting.draftProblem != nil
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: posts)
+            let later = await until(6) { now(p)?.caption == "typed" }
+            check("B5a what is typed stays while the drafts cannot be written, and is stored once they can", !took && right && told && still && later && posting.draft?.caption == "typed", "took \(took) right \(right) told \(told) still \(still) later \(later) \(posting.draftProblem?.remedy ?? "no word")")
+        } else { check("B5a a film is on its way", false, "") }
+        posting.discard()
+
+        // Away from the page, only what is stored changes.
+        let first = try another(film, "Away", in: folder), second = try another(film, "Away new", in: folder), q = try draft("Away", with: first, queue: 1)
+        go(to: .share, tab: "Queue")
+        posting.open(q.id)
+        _ = await until(5) { !posting.files.isEmpty && posting.draft == now(q) }
+        if posting.waitToReplace(first.path, in: q.id) {
+            let wait = posting.exportStarts()
+            go(to: .edit)
+            try book.edit(draft: q.id) { $0.caption = "theirs" }
+            let took = await posting.exported(second, for: wait)
+            posting.ended(wait)
+            try? await Task.sleep(for: .milliseconds(1200))
+            let s = now(q)
+            check("B5c a queued post that is out of sight gets its film and keeps the old mark, whatever else changed in it", took && s?.caption == "theirs" && s?.parts.allSatisfy { $0.file == second.path && $0.fingerprint == first.mark } == true && posting.draft == s, "\(took) \(s?.caption ?? "none") \(s?.parts.map { $0.fingerprint == first.mark } ?? [])")
+            go(to: .share, tab: "Queue")
+            posting.open(q.id)
+            let looked = await until(5) { now(q)?.parts.allSatisfy { $0.fingerprint == second.mark } == true }
+            check("B5c looked at, it has the new one", looked, "")
+        } else { check("B5c a film is on its way", false, "") }
+        posting.discard()
+
+        // What was seen of the old film says nothing of the new one.
+        let seen = try another(film, "Seen", in: folder), d = try draft("Seen", with: seen)
+        try book.edit(draft: d.id) { $0.parts.removeLast() }
+        go(to: .share, tab: "Post")
+        posting.open(d.id)
+        posting.onlooker.pretendedInput = .distantPast
+        try? await Task.sleep(for: .milliseconds(1500))
+        posting.onlooker.pretendedInput = Date()
+        let known = await until(5) { now(d).map(posting.onlooker.has) == true }
+        let waits = posting.waitToReplace(seen.path, in: d.id), forgot = now(d).map(posting.onlooker.has) == false
+        check("13 a look at a post is over the moment its film is made again", known && waits && forgot, "\(known) \(waits) \(forgot)")
+        posting.stopWaiting()
+        posting.discard()
+    }
+
+    /// How long the window stood still at most while `work` was done.
+    private func stillness(_ work: () async -> Void) async -> Double {
+        var last = Date(), most = 0.0
+        let beat = Task { while !Task.isCancelled { most = max(most, Date().timeIntervalSince(last)); last = Date(); try? await Task.sleep(for: .milliseconds(20)) } }
+        await work()
+        most = max(most, Date().timeIntervalSince(last))
+        beat.cancel()
+        return most
+    }
+
+    /// B8: a disk that doesn't answer holds up nobody, and nothing is done without its answer.
+    func silent(_ check: (String, Bool, String) -> Void, _ film: URL, _ folder: URL) async throws {
+        guard let posting = drafts, let home = project else { return }
+        let form = sharePlace.form, disk = folder.appendingPathComponent("Silent"), stands = FinishedFile.instead
+        try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: true)
+        let file = try another(film, "Far", in: disk)
+        var did: [String] = []
+        FinishedFile.instead = { what, _ in did.append(what) }
+        defer { SlowDisk.set(nil); FinishedFile.instead = stands }
+        go(to: .share, tab: "Export")
+        // The disk of the system is the one of the test's files too: it answers the others only after this.
+        func quiet(_ seconds: Double) { SlowDisk.set(disk.path, until: Date().addingTimeInterval(seconds)) }
+        func awake() async { SlowDisk.set(nil); try? await Task.sleep(for: .milliseconds(200)); _ = await until(6) { await file.isThere() == true } }
+        func runs(_ f: FilmPlayer) -> Bool { f.player.map { $0.timeControlStatus != .paused } ?? false }
+        func told() -> Bool { message?.0.contains("doesn’t answer") == true }
+
+        show("")
+        let player = FilmPlayer(frame: NSRect(x: 0, y: 0, width: 90, height: 160))
+        quiet(3)
+        var stood = await stillness {
+            player.show(file.path, mark: file.mark, play: true)
+            _ = await until(4) { told() }
+        }
+        let silentThen = !runs(player) && told()
+        await awake()
+        player.toggle()
+        let plays = await until(5) { runs(player) }
+        check("B8 a film on a silent disk does not hold up the window, says so, and plays once the disk is back", stood < 0.5 && silentThen && plays, "stood \(stood) s, \(silentThen) \(message?.0 ?? "no word") \(plays)")
+        // Started in AVKit's own way, it waits for the answer as well.
+        player.toggle()
+        _ = await until(2) { !runs(player) }
+        show("")
+        quiet(3)
+        stood = await stillness {
+            player.player?.play()
+            _ = await until(4) { told() }
+        }
+        check("B8 the same for the player's own button", stood < 0.5 && told() && !runs(player), "stood \(stood) s \(message?.0 ?? "no word") \(runs(player))")
+        player.close()
+        await awake()
+
+        show("")
+        let grip = FileGrip(frame: .zero)
+        (grip.file, grip.isThere) = (file, { await form.available($0) })
+        quiet(3)
+        stood = await stillness { await grip.run(.reveal).value }
+        check("B8 nothing is done with a file whose disk is silent", stood < 0.5 && told() && did.isEmpty, "stood \(stood) s \(message?.0 ?? "no word") \(did)")
+        await awake()
+
+        let u = URL(fileURLWithPath: file.path), digest = try home.renderDigest()
+        let r = ExportRecord(project: home, package: openSession?.url, path: file.path, preset: form.recent.first?.record.preset ?? "reel", format: nil, digest: digest, fingerprint: try Editor.fingerprint(u), mark: file.mark)
+        let p = try draft("Far", with: file)
+        _ = await until(5) { form.canExportAgain }
+        quiet(4)
+        var took = 0.0
+        stood = await stillness {
+            let begun = Date()
+            form.again(r, into: p.id, over: file.path)
+            _ = await until(6) { !form.checking }
+            took = Date().timeIntervalSince(begun)
+        }
+        check("B8 a film is not made again while its disk is silent, and the button is free after two seconds", stood < 0.5 && took < 3 && form.refused[r.id]?.contains("doesn’t answer") == true && !form.isBusy && posting.wait == nil, "stood \(stood) s, took \(took) s, \(form.refused[r.id] ?? "no word")")
+        await awake()
+        _ = await until(6) { await PatientReads.shared.ask("for \(r.id)") { true } == true }
+        try? posting.poster.book.discard(p.id)
+
+        // An older look that comes back last does not take the newer one's place.
+        let near = try another(film, "Near", in: folder), watch = CutWatch(ExportBook(directory: runtime.editor.settings.directory))
+        quiet(1)
+        let late = Task { await watch.look(at: [file.path]) }
+        try? await Task.sleep(for: .milliseconds(150))
+        await watch.look(at: [near.path])
+        let newer = watch.marks[near.path] == near.mark
+        await late.value
+        check("13 the answer that comes last is not the newest one's", newer && watch.marks[near.path] == near.mark && watch.marks[file.path] == nil, "\(newer) \(watch.marks.count)")
+        await awake()
+
+        // The notice knows the file by the job, not by what lies there when it is made.
+        let job = await runtime.jobs.start("export", about: .object(["path": .string(near.path), "projectId": .string("project_other"), "project": .string("Other film")])) { _ in
+            .object(["path": .string(near.path), "mark": .string(near.mark)])
+        }
+        _ = try? await runtime.jobs.wait(job, timeout: 5)
+        try FileManager.default.removeItem(atPath: near.path)
+        try FileManager.default.copyItem(atPath: film.path, toPath: near.path)
+        let mark = (try? await runtime.jobs.info(job)).map(ExportNews.about)?["mark"]
+        check("B7b the notice of an export is about the file the job placed", mark == near.mark, mark ?? "none")
+    }
+
+    /// S5 and U1: what a click on a notice does while a question is open, and how the last question names its films.
+    func sheets(_ check: (String, Bool, String) -> Void, _ film: URL) async {
+        guard let window, let posting = drafts, let id = project?.id.raw else { return }
+        func open() -> NSAlert {
+            let a = NSAlert()
+            a.messageText = "An open question"
+            a.addButton(withTitle: "Close")
+            a.beginSheetModal(for: window) { _ in }
+            return a
+        }
+        func buttons() -> [NSButton] { window.attachedSheet?.contentView?.allSubviews.compactMap { $0 as? NSButton } ?? [] }
+        for other in [false, true] {
+            go(to: .edit)
+            let question = open()
+            _ = await until(2) { window.attachedSheet != nil }
+            showExported(["path": film.path, "projectId": other ? "project_other" : id, "project": "Other film", "mark": (try? Editor.mark(film)) ?? ""])
+            // Longer than any sheet needs to go.
+            try? await Task.sleep(for: .milliseconds(2600))
+            let waited = here == .edit && window.attachedSheet === question.window
+            window.endSheet(question.window)
+            let there = await until(4) { other ? buttons().contains { $0.title == "Show in Finder" } : self.here == .share && self.sharePlace.tab == "Export" }
+            check("S5 a click on a notice counts once the open question is answered\(other ? ", for another project too" : "")", waited && there, "\(waited) \(there) \(here)")
+            buttons().first { $0.title == "Close" }?.performClick(nil)
+            _ = await until(3) { window.attachedSheet == nil }
+        }
+        showExported(["path": film.path, "projectId": "project_other", "project": "Other film", "mark": ""])
+        _ = await until(3) { window.attachedSheet != nil }
+        let names = buttons().map(\.title)
+        check("S5 a file that nobody knows is not offered", names == ["Close"], "\(names)")
+        buttons().first { $0.title == "Close" }?.performClick(nil)
+        _ = await until(3) { window.attachedSheet == nil }
+        posting.stopWaiting()
+    }
+
+    /// S7 and U1.
+    func connecting(_ check: (String, Bool, String) -> Void, _ film: URL, _ folder: URL) async throws {
+        guard let window, let app = NSApp.delegate as? AppDelegate, let posting = drafts, let home = project else { return }
+        let book = posting.poster.book, accounts = app.accounts!, exports = ExportBook(directory: runtime.editor.settings.directory)
+        let file = try another(film, "Connect", in: folder)
+        var one = try draft("First", with: file), two = try draft("Second", with: file)
+        for p in [one, two] { try book.edit(draft: p.id) { for i in $0.parts.indices { $0.parts[i].account = nil } } }
+        (one, two) = (try book.post(one.id), try book.post(two.id))
+        // Two platforms on one visit, and both for the draft.
+        go(to: .share, tab: "Post")
+        _ = await until(5) { posting.posts.contains { $0.id == one.id } }
+        posting.open(one.id)
+        sharePlace.tab = "Accounts"
+        for f in [Platform.youtube, .instagram] {
+            accounts.connect(f)
+            _ = await until(8) { accounts.signingIn == nil }
+        }
+        await press("Back to draft") { self.sharePlace.tab == "Post" }
+        posting.flush()
+        let got = try book.post(one.id).parts.map(\.account)
+        check("S7 each account that was connected on a visit goes to the draft", got.allSatisfy { $0 != nil }, "\(got) \(sharePlace.tab) for \(accounts.visitor ?? "none")")
+        // Answered only after the page was left and opened again for another draft.
+        sharePlace.tab = "Accounts"
+        accounts.connect(.youtube)
+        sharePlace.tab = "Post"
+        posting.open(two.id)
+        sharePlace.tab = "Accounts"
+        let quick = accounts.signingIn == nil
+        _ = await until(8) { accounts.signingIn == nil }
+        try? await Task.sleep(for: .milliseconds(300))
+        let offered = says("Back to draft"), same = try book.post(two.id) == two
+        check("S7 a sign-in of an earlier visit is for no later draft", !quick && !offered && same, "quick \(quick) offered \(offered) same \(same)")
+
+        // One of two films of a post was cut since.
+        let wide = try another(film, "Wide", in: folder)
+        for (f, digest) in [(file, try home.renderDigest()), (wide, "of another cut")] {
+            try exports.add(ExportRecord(project: home, package: openSession?.url, path: f.path, preset: "reel", format: nil, digest: digest, fingerprint: Editor.fingerprint(of: f.mark), mark: f.mark))
+        }
+        try book.edit(draft: two.id) { ($0.parts[1].file, $0.parts[1].fingerprint) = (wide.path, wide.mark) }
+        two = try book.post(two.id)
+        go(to: .share, tab: "Post")
+        posting.open(two.id)
+        _ = await until(5) { posting.files.count == 2 }
+        var rows: [LastSight.Row] = []
+        for p in two.parts { rows.append(.init(post: two, part: p, account: "Somebody", file: try await VideoFile.read(p.file), picture: nil)) }
+        posting.confirming = LastSight(posts: [two], rows: rows)
+        _ = await until(5) { window.attachedSheet != nil }
+        let sheet = window.attachedSheet, line = "“\(wide.name)”: the film changed after this export."
+        let named = await until(6) { sheet.map { self.says(line, in: $0) } == true }
+        check("U1 of two films in one post the one that changed is named", named, "\(posting.cuts.changed.count)")
+        posting.confirming = nil
+        _ = await until(3) { window.attachedSheet == nil }
+        posting.discard()
+        for p in [one, two] { try? book.discard(p.id) }
+    }
+}
+#endif

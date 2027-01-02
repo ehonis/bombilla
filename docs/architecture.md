@@ -420,11 +420,19 @@ settings folder, a draft first and the history afterwards.
   It is always made from the originals, by this Mac if it has them, else by the one that made the film before. If neither can,
   the reason is said before anything changes. A removed version, or a copy of a project that is still in its place, is refused.
 - **A wait belongs to its export.** One value (`PostModel.Wait`) names the draft and the old file. Only the end of that job
-  ends it, also when another project was opened meanwhile. The film then goes into the draft as it is on disk, under the
-  lock of the posts, and only where the old file still is. A draft that was discarded, sent or given another video stays
-  that way, and the person is told where the film is.
+  ends it, also when another project was opened meanwhile, and an export that was not given one fills no draft. The job tells
+  which file it placed (its mark, taken before the move, which keeps it) and of which cut; another file at that path by then is not
+  used for it. The film goes only where the old file still is. A draft that was sent or given another video stays
+  that way, and the person is told where the film is. Project, version and preset are checked where `export.start`
+  takes the cut (`EditContext.check`), so nothing can change between the click and the film.
+- **What is stored wins.** The window, its exports and its accounts write a draft in one place (`PostModel.write`): under the lock of the
+  posts it takes the draft as it is on disk, puts on it what this window changed since it last saw it (`Post.take`), and shows as
+  stored only what was written. Where two changed the same words the person's stay, and the page says so. A draft that was
+  discarded is never written again: what was typed stays on its page and can be kept as a new draft. While the posts cannot be written
+  the text stays too, and is tried again every two seconds. With the page out of sight only what is stored changes.
 - **What is shown is what is used.** A finished file is kept as a `ShownFile`, its path and its mark. Opening, sharing,
-  dragging, playing and posting it check that mark first. A draft's own player does too.
+  dragging, playing and posting it check that mark first. A draft's own player does too. The check is made off the main
+  thread at the moment of the action, which waits for it for two seconds at most; without an answer nothing is done and that is said.
   Sharing, opening and dragging
   a finished file are the person's, by their own click, so there is no tool for them.
 - **What the app cannot know** is whether the person really said it. `asked` holds their words as the

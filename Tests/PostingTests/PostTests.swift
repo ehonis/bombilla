@@ -734,11 +734,61 @@ private actor Films {
         (post.note, post.by, post.parts[0].caption) = ("Look at the end", "an agent", "Its own")
         try d.posts.save(draft: post)
         #expect(try d.posts.post(post.id) == post)
-        // Someone else's change in between is noticed.
-        var other = post
-        other.title = "Another"
-        #expect(try d.posts.save(draft: other, over: post) == nil)
-        #expect(try d.posts.save(draft: post, over: post) == other)
+    }
+
+    /// B5: what one writes goes onto what the others wrote, and never the other way round.
+    @Test func whatOneWritesLeavesWhatTheOthersWrote() async throws {
+        let d = try Desk()
+        let known = Post(title: "A", caption: "a", parts: [Part(platform: .youtube, account: "y", file: "/a"), Part(platform: .instagram, account: "i", file: "/a"), Part(platform: .tiktok, account: "t", file: "/a")])
+        /// What is stored after `they` and then `I` changed the same draft, each from `known`.
+        func both(_ they: (inout Post) -> Void, _ I: (inout Post) -> Void) throws -> (now: Post, met: Post.Met) {
+            var mine = known, met = Post.Met.nothing
+            try d.posts.save(draft: known)
+            try d.posts.edit(draft: known.id, they)
+            I(&mine)
+            let now = try d.posts.edit(draft: known.id) { met = $0.take(mine, since: known) }
+            #expect(try d.posts.post(known.id) == now)
+            return (now, met)
+        }
+        // Each keeps the other's words.
+        var r = try both({ $0.title = "theirs"; $0.queue = 3 }, { $0.caption = "mine" })
+        #expect(r.now.title == "theirs" && r.now.caption == "mine" && r.now.queue == 3 && r.met == .nothing)
+        // What both wrote is the one's who types.
+        r = try both({ $0.caption = "theirs" }, { $0.caption = "mine" })
+        #expect(r.now.caption == "mine" && r.met == .another)
+        r = try both({ $0.caption = "same" }, { $0.caption = "same" })
+        #expect(r.met == .nothing)
+        // A part that was removed stays out, also one that was written in, and that is told.
+        r = try both({ $0.parts.remove(at: 1) }, { $0.caption = "mine" })
+        #expect(r.now.parts.map(\.id) == [known.parts[0].id, known.parts[2].id] && r.met == .nothing)
+        r = try both({ $0.parts.remove(at: 1) }, { $0.parts[1].caption = "mine" })
+        #expect(r.now.parts.count == 2 && r.met == .gone)
+        r = try both({ $0.title = "theirs" }, { $0.parts.remove(at: 0) })
+        #expect(r.now.parts.map(\.platform) == [.instagram, .tiktok] && r.now.title == "theirs")
+        // An agent prepared it again, with parts of its own.
+        r = try both({ $0.parts = [Part(platform: .youtube, account: "y", file: "/b")] }, { $0.parts[0].title = "mine"; $0.parts.append(Part(platform: .youtube, account: "y2", file: "/a")) })
+        #expect(r.now.parts.count == 2 && r.now.parts[0].title == "mine" && r.now.parts[0].file == "/b" && r.now.parts[1].account == "y2" && r.met == .nothing)
+        // Both added the same account: it gets the film once.
+        r = try both({ $0.parts.append(Part(platform: .instagram, account: "i2", file: "/a")) }, { $0.parts.append(Part(platform: .instagram, account: "i2", file: "/a")) })
+        #expect(r.now.parts.count == 4)
+        // The mark of a video is not put on another one.
+        r = try both({ ($0.parts[0].file, $0.parts[0].fingerprint) = ("/b", "b") }, { $0.parts[0].fingerprint = "a" })
+        #expect(r.now.parts[0].file == "/b" && r.now.parts[0].fingerprint == "b" && r.met == .nothing)
+        r = try both({ ($0.parts[0].file, $0.parts[0].fingerprint) = ("/b", "b") }, { ($0.parts[0].file, $0.parts[0].fingerprint) = ("/c", "c") })
+        #expect(r.now.parts[0].file == "/c" && r.now.parts[0].fingerprint == "c" && r.met == .another)
+        // Who sees it and from when are one choice.
+        let day = Date(timeIntervalSince1970: 2_000_000_000)
+        r = try both({ $0.show(known.parts[0].id, to: .public, from: day) }, { $0.show(known.parts[0].id, to: .unlisted, from: nil) })
+        #expect(r.now.parts[0].privacy == .unlisted && r.now.parts[0].publishAt == nil && r.met == .another)
+    }
+
+    /// B5b: nothing that changes a draft brings back one that was discarded.
+    @Test func aDiscardedDraftStaysDiscarded() async throws {
+        let d = try Desk(), post = Post(title: "A", parts: [Part(platform: .youtube, file: "/a")])
+        try d.posts.save(draft: post)
+        try d.posts.discard(post.id)
+        #expect { try d.posts.edit(draft: post.id) { $0.title = "B" } } throws: { ($0 as? EditorError)?.code == .notFound }
+        #expect(d.posts.all().isEmpty)
     }
 
     /// The window and the tools have a `PostBook` each. Nobody's write is lost, and one of two clicks wins.

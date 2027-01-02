@@ -38,7 +38,8 @@ import MediaEngine
     static func about(_ job: JobCenter.Info) -> [String: String] {
         var o: [String: String] = [:]
         for key in ["path", "projectId", "project"] { o[key] = job.about?[key]?.stringValue }
-        if job.state == .done, let path = o["path"] { o["mark"] = (try? Editor.mark(URL(fileURLWithPath: path))) ?? "" }
+        // As the job put it there. "" where that could not be read: then nothing says which file it is.
+        if job.state == .done { o["mark"] = job.result?["mark"]?.stringValue ?? "" }
         return o
     }
 

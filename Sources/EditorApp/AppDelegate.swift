@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startServer(settings)
         accounts.check()
         posting.sight = { [weak self] in self?.window.sharePlace.sight() ?? Sight() }
+        posting.isUp = { [weak self] in self?.window.sharePlace.showsPosts ?? false }
         Notices.start { [weak self] id, about in
             guard let self else { return }
             if id.hasPrefix(Notices.exportMark) { window.showExported(about) } else { posting.open(id); showPost(nil) }

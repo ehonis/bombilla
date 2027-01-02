@@ -12,35 +12,62 @@ final class FilmPlayer: AVPlayerView, KeepsKeysAfterClick, TakesKeys {
     private var watch: NSKeyValueObservation?
     /// It plays, started by whichever control.
     var onStart: () -> Void = {}
+    /// Somebody wants to see it, and it is being asked whether the file is still this film.
+    private var wanted = false
+    /// It was asked, and what plays now is that film.
+    private var sure = false
 
     /// Something else plays now, or the place was left.
-    static func pauseAll(but one: FilmPlayer? = nil) { for p in all.allObjects where p !== one { p.player?.pause() } }
+    static func pauseAll(but one: FilmPlayer? = nil) { for p in all.allObjects where p !== one { p.wanted = false; p.player?.pause() } }
     /// A disk leaves: nothing may keep it from going.
-    static func letGo() { for p in all.allObjects { p.player?.replaceCurrentItem(with: nil); p.path = "" } }
+    static func letGo() { for p in all.allObjects { p.close() } }
 
     /// `mark` tells one file from the next at the same path.
     func show(_ path: String, mark: String, play: Bool = false) {
         guard self.path != path + mark else { return }
+        close()
         file = ShownFile(path: path, mark: mark)
-        // Another film under this name is not shown for it.
-        guard file.isItself else { return close() }
         self.path = path + mark
         Self.all.add(self)
         (controlsStyle, allowsPictureInPicturePlayback, showsFullScreenToggleButton, videoGravity) = (.inline, false, false, .resizeAspect)
         let player = player ?? AVPlayer()
-        player.replaceCurrentItem(with: AVPlayerItem(url: URL(fileURLWithPath: path)))
         self.player = player
-        watch = player.observe(\.timeControlStatus) { [weak self] p, _ in
-            let plays = p.timeControlStatus != .paused
-            Task { @MainActor in if plays { self?.started() } }
-        }
-        if play { player.play() }
+        watch = player.observe(\.timeControlStatus) { [weak self] _, _ in Task { @MainActor in self?.turned() } }
+        wanted = play
+        ask()
     }
 
-    private func started() {
-        // Something else may have started since.
-        guard player?.timeControlStatus != .paused, player?.currentItem != nil else { return }
-        guard file.isItself else { return close() }
+    /// Goes on once it is known that the file is this film: another one under its name is not shown
+    /// for it. A disk that doesn't answer holds up nobody, and then nothing plays.
+    private func ask() {
+        let asked = file
+        Task { [weak self] in
+            let there = await asked.isThere()
+            guard let self, file == asked, !path.isEmpty, let player else { return }
+            guard there == true else {
+                if there == nil, wanted { (NSApp.delegate as? AppDelegate)?.window?.show(asked.noAnswer) }
+                return close()
+            }
+            if player.currentItem == nil { player.replaceCurrentItem(with: AVPlayerItem(url: asked.url)) }
+            if wanted { start(player) }
+        }
+    }
+
+    private func start(_ player: AVPlayer) {
+        (wanted, sure) = (false, true)
+        if let item = player.currentItem, item.duration.isNumeric, player.currentTime() >= item.duration { player.seek(to: .zero) }
+        player.play()
+    }
+
+    /// It started or stopped, by whichever control.
+    private func turned() {
+        guard let player, player.currentItem != nil, player.timeControlStatus != .paused else { return sure = false }
+        // AVKit's own button starts it right away: it waits here for the answer.
+        guard sure else {
+            player.pause()
+            wanted = true
+            return ask()
+        }
         onStart()
         Self.pauseAll(but: self)
         guard let owner = (NSApp.delegate as? AppDelegate)?.window else { return }
@@ -51,12 +78,12 @@ final class FilmPlayer: AVPlayerView, KeepsKeysAfterClick, TakesKeys {
     func close() {
         player?.pause()
         player?.replaceCurrentItem(with: nil)
-        (watch, path) = (nil, "")
+        (watch, path, wanted, sure) = (nil, "", false, false)
     }
 
     override func viewWillMove(toWindow w: NSWindow?) {
         super.viewWillMove(toWindow: w)
-        if w == nil { player?.pause() }
+        if w == nil { wanted = false; player?.pause() }
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -77,12 +104,17 @@ final class FilmPlayer: AVPlayerView, KeepsKeysAfterClick, TakesKeys {
     }
 
     func toggle() {
-        guard let player, player.currentItem != nil else { return }
-        if player.timeControlStatus == .paused {
-            guard file.isItself else { return close() }
-            if let item = player.currentItem, item.duration.isNumeric, player.currentTime() >= item.duration { player.seek(to: .zero) }
-            player.play()
-        } else { player.pause() }
+        guard !file.path.isEmpty else { return }
+        if wanted || (player.map { $0.timeControlStatus != .paused } ?? false) {
+            wanted = false
+            player?.pause()
+        } else if path.isEmpty {
+            // It was not there, or its disk was silent. That can be over.
+            show(file.path, mark: file.mark, play: true)
+        } else {
+            wanted = true
+            ask()
+        }
     }
 }
 

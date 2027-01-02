@@ -70,6 +70,14 @@ struct StaleLines: View {
     var model: PostModel
     let sight: LastSight, export: ExportModel
 
+    /// Its post, where there are several, and the file, where that post has more than one film.
+    private func title(_ r: LastSight.Row) -> String? {
+        let files = Set(sight.rows.filter { $0.post.id == r.post.id }.map(\.file.path)), name = r.post.title
+        let words = [sight.posts.count > 1 && !name.isEmpty ? name : nil, files.count > 1 || (sight.posts.count > 1 && name.isEmpty) ? r.file.name : nil]
+        let said = words.compactMap { $0 }.joined(separator: ", ")
+        return said.isEmpty ? nil : said
+    }
+
     var body: some View {
         // One for each post and file, in the order of the sheet.
         let rows = sight.rows.enumerated().filter { i, r in
@@ -82,9 +90,7 @@ struct StaleLines: View {
                         Text("\(rows.count) of these films changed after their export. Go back to update them.").fixedSize(horizontal: false, vertical: true)
                     } else {
                         ForEach(rows, id: \.part.id) { r in
-                            let post = r.post.title.isEmpty ? r.file.name : r.post.title
-                            StaleLine(model: model, export: export, post: r.post.id, file: r.file.path,
-                                      title: sight.posts.count > 1 ? post : rows.count > 1 ? r.file.name : nil)
+                            StaleLine(model: model, export: export, post: r.post.id, file: r.file.path, title: title(r))
                         }
                     }
                 }

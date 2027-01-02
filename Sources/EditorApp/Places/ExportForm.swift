@@ -108,7 +108,7 @@ final class ExportModel {
             throw EditorError(.conflict, "Choose an export of the open project.")
         }
         let facts = try await owner.call("export.verify", ["path": .string(file.path)])
-        guard file.isItself else { throw EditorError(.conflict, "The file was replaced.") }
+        guard await file.isThere() == true else { throw EditorError(.conflict, "The file was replaced.") }
         guard project == given else { throw EditorError(.conflict, "The open project changed. Verify again.") }
         return try ShareExport.answer(facts)
     }
@@ -238,7 +238,8 @@ final class ExportModel {
     }
 
     private func run(_ to: URL, over: Bool, newDraft: Bool) {
-        guard let of = given else { return }
+        guard let session = owner.openSession, let film = owner.project, film.id.raw == given else { return }
+        let version = film.version ?? film.lastVersion
         // The notice comes when they are elsewhere. They are asked once, by the Mac, and only for an export of their own.
         Notices.ask()
         if newDraft {
@@ -248,29 +249,39 @@ final class ExportModel {
             guard posting.leave() else { return }
             posting.waitForExport()
         }
-        follow(to, over: over, preset: preset, on: mac, draft: draft, of: of)
+        follow(to, over: over, preset: preset, on: mac, draft: draft, in: session, for: posting?.exportStarts()) { now, _ in
+            guard (now.version ?? now.lastVersion) == version else { throw Self.another }
+        }
     }
 
-    private func follow(_ to: URL, over: Bool, preset: String, on mac: String?, draft: Bool, format: [String: JSONValue] = [:], of: String) {
-        let wait = posting?.exportStarts(), version = owner.project?.version?.raw, book = book
+    private nonisolated static let another = EditorError(.conflict, "Another version came up meanwhile, so nothing was exported. Try again")
+
+    /// Exports and says what came of it. `wait`: the draft that gets the film; nil: none does.
+    /// `check` is asked about the cut and the preset at the moment the export takes them.
+    private func follow(_ to: URL, over: Bool, preset: String, on mac: String?, draft: Bool, format: [String: JSONValue] = [:], in session: EditorSession, for wait: PostModel.Wait?,
+                        check: @escaping @Sendable (Project, ExportPreset?) throws -> Void) {
+        guard let of = given else { return }
+        let book = book
         if case .failed(let why) = end, owner.message?.0 == ShareProblem.export(why).remedy {
             owner.show("")
         }
         ends[of] = nil
         (progress, says) = (0, "Starting")
         Task {
-            let r = await owner.startExport(path: to.path, preset: preset, overwrite: over, reveal: false, on: mac, draft: draft, format: format)
+            let r = await owner.holding(session) {
+                await owner.startExport(path: to.path, preset: preset, overwrite: over, reveal: false, on: mac, draft: draft, format: format, check: check)
+            }
             progress = nil
             switch r {
-            case .done(let path):
+            case .done(let made):
+                let path = made.file.path
                 if let wait {
-                    // Another film or version can have come up before the export read the cut.
-                    let made = await Task.detached { book.record(of: path) }.value
-                    let isIt = made.map { $0.project == of && $0.version == version } ?? true
-                    let added = isIt ? await posting?.exported(path, for: wait) ?? false : false
+                    // The job says which file it made, of which cut. Another one at its place is not
+                    // used for it, and neither is one that the list knows as another cut.
+                    let isIt = await PatientReads.shared.ask(file: path) { made.file.isItself && book.record(of: path).map { $0.digest == made.digest } ?? true }
+                    let added = isIt == true ? await posting?.exported(made.file, for: wait) ?? false : false
                     posting?.ended(wait)
-                    let file = URL(fileURLWithPath: path)
-                    if !added { owner.show("\(file.lastPathComponent) is in \(file.deletingLastPathComponent().lastPathComponent). The draft it was for did not take it") }
+                    if !added { owner.show("\(made.file.name) is in \(made.file.url.deletingLastPathComponent().lastPathComponent). The draft it was for did not take it") }
                 }
                 ends[of] = .done(path)
                 await loadRecent()
@@ -301,18 +312,25 @@ final class ExportModel {
         Task { await owner.perform(p.tracks.filter(\.solo).map { SetTrack(id: $0.id, solo: false) }, in: owner.openSession) }
     }
     func find() { (NSApp.delegate as? AppDelegate)?.findFootage(nil) }
-    /// Whether the file is still the one that is shown, right before something is done with it.
-    func available(_ file: ShownFile) -> Bool {
-        if file.isItself { return true }
-        owner.show("\(file.name) was moved, replaced or deleted. Reconnect its drive or export it again.")
-        Task { await loadRecent() }
+    /// Whether the file is still the one that is shown, asked right before something is done with it.
+    /// Says so when not, and when its disk doesn't answer. The window goes on meanwhile.
+    func available(_ file: ShownFile) async -> Bool {
+        switch await file.isThere() {
+        case true?: return true
+        case false?:
+            owner.show("\(file.name) was moved, replaced or deleted. Reconnect its drive or export it again.")
+            Task { await loadRecent() }
+        case nil: owner.show(file.noAnswer)
+        }
         return false
     }
+    func use(_ file: ShownFile, _ act: @escaping () -> Void) { Task { if await available(file) { act() } } }
     /// A draft with the film in it. Nothing goes out before the person looks it over.
     func post(_ file: ShownFile) {
-        guard available(file), let app = NSApp.delegate as? AppDelegate else { return }
-        app.posting.new([file.path], mark: file.mark)
-        owner.go(to: .share, tab: "Post")
+        use(file) { [owner, posting] in
+            posting?.new([file.path], mark: file.mark)
+            owner.go(to: .share, tab: "Post")
+        }
     }
     func toDraft(_ id: String) {
         posting?.open(id)
@@ -358,44 +376,53 @@ final class ExportModel {
     func again(_ e: ShareExport) { again(e.record, into: draft(holding: e), over: e.path) }
 
     func again(_ r: ExportRecord, into post: String?, over old: String) {
-        guard canExportAgain, whyNotAgain(r) == nil, let preset = r.preset, let of = given, let session = owner.openSession, let project = owner.project else { return }
-        let settings = owner.runtime.editor.settings, now = settings.current.exportPresets[preset], book = book
+        guard canExportAgain, whyNotAgain(r) == nil, let preset = r.preset, let session = owner.openSession, let project = owner.project else { return }
+        let now = owner.runtime.editor.settings.current.exportPresets[preset]
         (checking, refused[r.id]) = (true, nil)
         Task {
             defer { checking = false }
             do {
-                let mac = try await maker(of: r, project, in: session.url)
-                #if DEBUG
-                await hold?()
-                #endif
-                let to = await Task.detached { book.free(beside: URL(fileURLWithPath: old), of: of) }.value
-                // Another film, version or preset can be there by now.
-                guard owner.openSession === session, owner.project?.version == project.version, whyNotAgain(r) == nil,
-                      settings.current.exportPresets[preset] == now, hasCut, !isBusy, gone == 0 else { return }
-                if let post, posting?.waitToReplace(old, in: post) != true { throw EditorError(.conflict, "The post has another video by now.") }
-                // The question about the post closes: what it was about is not what will go out.
-                posting?.confirming = nil
-                var format: [String: JSONValue] = [:]
-                if let was = r.format, let now, was != now { format = Self.fields(was.filled(where: now, for: project.settings)) }
-                Notices.ask()
-                follow(to, over: false, preset: preset, on: mac, draft: false, format: format, of: of)
+                try await owner.holding(session) {
+                    let (to, mac) = try await way(to: r, project, in: session.url, over: old)
+                    #if DEBUG
+                    await hold?()
+                    #endif
+                    guard !isBusy else { throw EditorError(.conflict, "Another export is running. Try again when it is done.") }
+                    guard owner.openSession === session, hasCut, gone == 0 else { throw EditorError(.conflict, "The project changed meanwhile, so nothing was exported.") }
+                    if let post, posting?.waitToReplace(old, in: post) != true { throw EditorError(.conflict, "The post has another video by now.") }
+                    // The question about the post closes: what it was about is not what will go out.
+                    posting?.confirming = nil
+                    var format: [String: JSONValue] = [:]
+                    if let was = r.format, let now, was != now { format = Self.fields(was.filled(where: now, for: project.settings)) }
+                    Notices.ask()
+                    follow(to, over: false, preset: preset, on: mac, draft: false, format: format, in: session, for: post == nil ? nil : posting?.exportStarts()) { cut, named in
+                        guard r.isShown(in: cut) else { throw Self.another }
+                        guard named == now, cut.settings == project.settings else { throw EditorError(.conflict, "The preset or the film’s format changed meanwhile, so nothing was exported. Try again") }
+                    }
+                }
             } catch { refused[r.id] = (error as? EditorError)?.message ?? error.localizedDescription }
         }
     }
 
-    /// The Mac that has the originals: nil for this one, else the one that made the film before.
-    private func maker(of r: ExportRecord, _ p: Project, in package: URL) async throws -> String? {
-        let (isCopy, away) = await Task.detached {
-            (r.isCopy(package), p.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: package) == nil }.map(\.name))
-        }.value
+    /// Where the film goes, and the Mac that has the originals: nil for this one, else the one that
+    /// made it before. A disk that is silent holds up nobody: after two seconds it is said.
+    private func way(to r: ExportRecord, _ p: Project, in package: URL, over old: String) async throws -> (URL, String?) {
+        let book = book
+        let found = await PatientReads.shared.ask("for \(r.id)") {
+            (isCopy: r.isCopy(package), away: p.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: package) == nil }.map(\.name),
+             to: book.free(beside: URL(fileURLWithPath: old), of: r.project))
+        }
+        guard let (isCopy, away, to) = found else { throw EditorError(.io, "The disk with the film or its footage doesn’t answer, so nothing was started. Reconnect it and try again.") }
         if isCopy { throw EditorError(.conflict, "This is a copy of the project it was made from. Open \((r.package! as NSString).lastPathComponent) in its own folder to export it again.") }
-        if away.isEmpty { return nil }
+        if away.isEmpty { return (to, nil) }
         let names = away[0] + (away.count > 1 ? " and \(away.count - 1) more" : "")
         guard let mac = r.on else { throw EditorError(.notFound, "The original\(away.count > 1 ? "s" : "") of \(names) can’t be found. Connect the disk and try again.") }
-        do {
-            _ = try await owner.call("mac.check", ["name": .string(mac)])
-            return mac
-        } catch { throw EditorError(.notFound, "The original\(away.count > 1 ? "s" : "") of \(names) can’t be found here, and \(mac) doesn’t answer. Connect the disk or that Mac and try again.") }
+        let asks = Task { _ = try await owner.call("mac.check", ["name": .string(mac)]) }
+        // Connecting alone may take it 15 seconds. After that it is as good as off.
+        let limit = Task { try await Task.sleep(for: .seconds(20)); asks.cancel() }
+        defer { limit.cancel() }
+        do { try await asks.value } catch { throw EditorError(.notFound, "The original\(away.count > 1 ? "s" : "") of \(names) can’t be found here, and \(mac) doesn’t answer. Connect the disk or that Mac and try again.") }
+        return (to, mac)
     }
 
     /// The format as `export.start` takes it, for a preset that was changed since.
@@ -405,6 +432,10 @@ final class ExportModel {
         if let r = p.frameRate { o["frameRate"] = .number(Double(r.fps)) }
         return o.filter { $0.value != .null }
     }
+}
+
+extension ShownFile {
+    var noAnswer: String { "The disk with \(name) doesn’t answer. Reconnect it and try again." }
 }
 
 struct ExportForm: View {

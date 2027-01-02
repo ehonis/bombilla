@@ -43,7 +43,7 @@ final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
     var file = ShownFile(path: "/", mark: "") { didSet { if file != oldValue { setAccessibilityLabel(file.name); toolTip = file.path } } }
     var picture: NSImage?
     /// Whether the file is still the one of this row; says so when not.
-    var isThere: (ShownFile) -> Bool = \.isItself
+    var isThere: (ShownFile) async -> Bool = { await $0.isThere() == true }
     var verify: () -> Void = {}
     #if DEBUG
     /// What was dragged, in the self-test: a drag of its own would follow the real mouse.
@@ -62,11 +62,22 @@ final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
 
     enum Act: String, CaseIterable { case open = "Open", look = "Quick Look", reveal = "Show in Finder", share = "Share…", copy = "Copy", verify = "Verify File" }
 
-    func run(_ act: Act) {
-        guard isThere(file) else { return }
+    /// One after the other, each once it is sure that the file is the one of this row.
+    private var acting: Task<Void, Never>?
+    @discardableResult func run(_ act: Act) -> Task<Void, Never> {
+        let file = file, before = acting
+        let now = Task {
+            await before?.value
+            if await isThere(file) { perform(act, file) }
+        }
+        acting = now
+        return now
+    }
+
+    private func perform(_ act: Act, _ file: ShownFile) {
         switch act {
         case .open: FinishedFile.open(file.url)
-        case .look: look()
+        case .look: look(file)
         case .reveal: FinishedFile.reveal(file.url)
         case .share: FinishedFile.share(file.url, from: self)
         case .copy: FinishedFile.copy(file.url)
@@ -103,10 +114,16 @@ final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
         let p = convert(e.locationInWindow, from: nil)
         guard let from, hypot(p.x - from.x, p.y - from.y) > 4 else { return }
         self.from = nil
-        guard isThere(file) else { return }
+        let file = file
+        Task { if await isThere(file) { drag(file, from: p, with: e) } }
+    }
+
+    private func drag(_ file: ShownFile, from p: NSPoint, with e: NSEvent) {
         #if DEBUG
         if let testBoard { testBoard.clearContents(); testBoard.writeObjects([file.url as NSURL]); return }
         #endif
+        // Let go of meanwhile, there is nothing to drag.
+        guard NSEvent.pressedMouseButtons & 1 == 1, window != nil else { return }
         let item = NSDraggingItem(pasteboardWriter: file.url as NSURL)
         let image = picture ?? NSWorkspace.shared.icon(forFile: file.path)
         let k = 64 / max(1, image.size.width, image.size.height), size = NSSize(width: image.size.width * k, height: image.size.height * k)
@@ -133,7 +150,7 @@ final class FileGrip: NSView, NSDraggingSource, KeepsKeysAfterClick, TakesKeys {
 
     // MARK: Quick Look
 
-    private func look() {
+    private func look(_ file: ShownFile) {
         window?.makeFirstResponder(self)
         looks.file = file.url
         #if DEBUG
@@ -165,7 +182,7 @@ struct FileGripView: NSViewRepresentable {
     let file: ShownFile
     let holder: GripHolder
     var picture: NSImage?
-    let isThere: (ShownFile) -> Bool
+    let isThere: (ShownFile) async -> Bool
     let verify: () -> Void
 
     func makeNSView(context: Context) -> FileGrip { let g = FileGrip(); fill(g); return g }

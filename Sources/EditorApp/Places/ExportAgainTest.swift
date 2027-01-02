@@ -14,7 +14,11 @@ extension MainWindowController {
         let form = sharePlace.form, books = posting.poster.book, exports = ExportBook(directory: runtime.editor.settings.directory), fm = FileManager.default
         let desk = ExportDesk(), jobs = runtime.jobs
         exportStandIn = { [weak self] args in
-            guard let now = self?.project else { throw EditorError(.conflict, "no project is open") }
+            // Right before the cut is taken.
+            await desk.before?()
+            guard let self else { throw EditorError(.conflict, "no window") }
+            let now = await (try runtime.editor.requireSession()).project
+            try EditContext.current.check?(now, runtime.editor.settings.current.exportPresets[args["preset"]?.stringValue ?? ""])
             let to = URL(fileURLWithPath: args["path"]?.stringValue ?? "")
             desk.started.append(args)
             desk.end = nil
@@ -22,10 +26,11 @@ extension MainWindowController {
                 while await desk.end == nil { try ctx.checkCancelled(); try await Task.sleep(for: .milliseconds(20)) }
                 if await desk.end == "failed" { throw EditorError(.io, "No space left on device") }
                 try FileManager.default.copyItem(at: film, to: to)
-                var r = ExportRecord(project: now, package: session.url, path: to.path, preset: "reel", format: nil, digest: try now.renderDigest(), fingerprint: try Editor.fingerprint(to), mark: try Editor.mark(to))
-                if let other = await desk.version { r.version = other }
-                try exports.add(r)
-                return .object(["path": .string(to.path)])
+                let mark = try Editor.mark(to), digest = try now.renderDigest()
+                let r = ExportRecord(project: now, package: session.url, path: to.path, preset: "reel", format: nil, digest: await desk.digest ?? digest, fingerprint: try Editor.fingerprint(to), mark: mark)
+                if await desk.remembers { try exports.add(r) }
+                try await desk.after?(to)
+                return .object(["path": .string(to.path), "mark": .string(mark), "renderDigest": .string(digest)])
             }
             return .object(["jobId": .string(id)])
         }
@@ -119,7 +124,8 @@ extension MainWindowController {
                 let right = part?.file == (how == "done" ? next(d.old) : d.old.path) && (how == "done") == (part?.fingerprint != d.mark)
                 let says = (posting.draftProblem != nil) == (how == "failed")
                 await goHome()
-                let back = project?.id == home.id && posting.wait == nil && posting.ready && stored(d.id) == part
+                // The page reads its video once it is there again.
+                let back = await until(5) { self.project?.id == home.id && posting.wait == nil && posting.ready && stored(d.id) == part }
                 check("B4 \(route) while a film is made again, then \(how): the draft waits, and has the right film", ran && left && holds && ended && right && says && back, "ran \(ran) left \(left) holds \(holds) ended \(ended) right \(right) says \(says) back \(back) \(posting.hurdle ?? "")")
             }
         }
@@ -203,10 +209,10 @@ extension MainWindowController {
         d = try draft("Version")
         posting.open(d.id)
         ran = await again(d)
-        desk.version = "version_other"
+        desk.digest = "of another cut"
         ended = await end("done")
-        desk.version = nil
-        check("B7 a film of another version does not get into the post", ran && ended && stored(d.id)?.file == d.old.path, "\(stored(d.id)?.file ?? "none")")
+        desk.digest = nil
+        check("B7 a film of another cut does not get into the post", ran && ended && stored(d.id)?.file == d.old.path, "\(stored(d.id)?.file ?? "none")")
         var gone = d.record
         gone.version = "version_removed"
         let n = desk.started.count
@@ -228,6 +234,68 @@ extension MainWindowController {
         _ = try await call("history.undo", [:])
         _ = await until(5) { self.project?.versions.isEmpty == true }
 
+        // Nothing but the film the job made, of the cut it was asked for, and only for the draft that waits for it.
+        d = try draft("Swapped late")
+        posting.open(d.id)
+        ran = await again(d)
+        desk.after = { u in try FileManager.default.removeItem(at: u); try FileManager.default.copyItem(at: film, to: u) }
+        ended = await end("done")
+        desk.after = nil
+        check("B7b a file that takes the film's place right after the export does not get into the post", ran && ended && stored(d.id)?.file == d.old.path, "\(stored(d.id)?.file ?? "none")")
+        desk.after = { u in try FileManager.default.removeItem(at: u); try FileManager.default.copyItem(at: film, to: u) }
+        desk.remembers = false
+        d = try draft("Swapped and not listed")
+        posting.open(d.id)
+        ran = await again(d)
+        ended = await end("done")
+        desk.after = nil
+        check("B7b neither when the list does not know the film", ran && ended && stored(d.id)?.file == d.old.path, "\(stored(d.id)?.file ?? "none")")
+        d = try draft("Not listed")
+        posting.open(d.id)
+        ran = await again(d)
+        ended = await end("done")
+        desk.remembers = true
+        check("B7b a film that could not be listed gets into its post", ran && ended && stored(d.id)?.file == next(d.old), "\(stored(d.id)?.file ?? "none")")
+        posting.new()
+        posting.draft?.title = "Waits"
+        posting.flush()
+        let waiting = posting.draft?.id ?? ""
+        made.append(waiting)
+        posting.waitForExport()
+        d = try draft("Another row")
+        let rows = desk.started.count
+        form.again(d.record, into: nil, over: d.old.path)
+        _ = await until(5) { desk.started.count > rows }
+        desk.end = "done"
+        _ = await until(8) { !form.isBusy && form.end == .done(next(d.old)) }
+        check("S11 a row's film that is made again does not fill a draft that waits for another", (try? books.post(waiting))?.parts.allSatisfy(\.file.isEmpty) == true && posting.waits(waiting) && form.end == .done(next(d.old)), "\((try? books.post(waiting))?.parts.map(\.file) ?? []) \(String(describing: form.end))")
+        posting.stopWaiting()
+        let settings = runtime.editor.settings, kept = settings.current.exportPresets[d.record.preset ?? "reel"]
+        for (what, change, back) in [
+            ("version", { await self.perform([AddVersion(name: "Late")], in: self.openSession) }, { _ = try? await self.call("history.undo", [:]) }),
+            ("preset", { try? settings.update { $0.exportPresets[d.record.preset ?? "reel"]?.videoBitrateMbps = 3 } }, { try? settings.update { $0.exportPresets[d.record.preset ?? "reel"] = kept } }),
+            ("project", { _ = try? await self.call("project.open", ["path": .string(other)]) }, { await goHome() }),
+        ] as [(String, () async -> Void, () async -> Void)] {
+            d = try draft("Late")
+            posting.open(d.id)
+            _ = await until(5) { form.canExportAgain }
+            let n = desk.started.count
+            desk.before = change
+            form.again(d.record, into: d.id, over: d.old.path)
+            _ = await until(8) { !form.checking && !form.isBusy && posting.wait == nil }
+            desk.before = nil
+            let same = desk.started.count == n && stored(d.id)?.file == d.old.path && !fm.fileExists(atPath: next(d.old)), told = posting.draftProblem != nil
+            // One that ran all the same is nothing for the checks after this.
+            if form.isBusy { _ = await end("stopped") }
+            await back()
+            _ = await until(8) { self.project?.id == home.id && self.project?.versions.isEmpty == true }
+            check("S10 another \(what) by the time the export takes the cut stops it, and that is said", same && told, "\(desk.started.count - n) \(stored(d.id)?.file ?? "none") \(told)")
+        }
+        try await others(check, film, folder)
+        try await silent(check, film, folder)
+        await sheets(check, film)
+        try await connecting(check, film, folder)
+
         try await swapped(check, film, folder)
         try await playing(check)
         await playingTakes(check)
@@ -244,7 +312,12 @@ extension MainWindowController {
 @MainActor private final class ExportDesk {
     var started: [[String: JSONValue]] = []
     var end: String?
-    var version: String?
+    /// What the list says of the film, when not what the job does, and whether it is listed at all.
+    var digest: String?
+    var remembers = true
+    /// Right before the export takes the cut, and right after its file is there.
+    var before: (() async -> Void)?
+    var after: (@Sendable (URL) throws -> Void)?
 }
 
 private extension MainWindowController {
@@ -272,7 +345,7 @@ private extension MainWindowController {
             guard await until(5, { grip() != nil }), let g = grip() else { acts.append("no row for \(act.rawValue)"); continue }
             FinishedFile.board.clearContents()
             try swap()
-            g.run(act)
+            await g.run(act).value
             if !did.isEmpty || FinishedFile.board.pasteboardItems?.isEmpty == false { acts.append(act.rawValue) }
             did = []
         }
@@ -287,16 +360,19 @@ private extension MainWindowController {
             hand(.leftMouseDown, mid, in: g)
             hand(.leftMouseDragged, NSPoint(x: mid.x + 30, y: mid.y), in: g)
             hand(.leftMouseUp, NSPoint(x: mid.x + 30, y: mid.y), in: g)
+            try? await Task.sleep(for: .milliseconds(300))
             if FinishedFile.board.pasteboardItems?.isEmpty == false { acts.append("drag") }
             hand(.leftMouseDown, mid, in: g, clicks: 2)
             hand(.leftMouseUp, mid, in: g, clicks: 2)
+            try? await Task.sleep(for: .milliseconds(300))
             if !did.isEmpty { acts.append("double-click") }
             g.testBoard = nil
         }
         let shown = form.recent.first { $0.path == u.path }?.file ?? ShownFile(path: u.path, mark: "")
         form.post(shown)
+        try? await Task.sleep(for: .milliseconds(300))
         if (try? await form.verify(shown)) != nil { acts.append("verify") }
-        if form.current?.path == u.path, form.available(shown) { acts.append("phone") }
+        if form.current?.path == u.path, await form.available(shown) { acts.append("phone") }
         check("B3 a file that was swapped gives no action before the list is read again", acts.isEmpty && posting.posts.count == drafts, "\(acts) \(posting.posts.count - drafts)")
         let says = await until(5) { self.says("The file is gone. It was moved, replaced or deleted.") && grip() == nil }
         check("B3 then its row says so and has nothing to take it by", says && form.current?.path != u.path, "\(grip() == nil)")

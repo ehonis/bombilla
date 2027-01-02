@@ -93,7 +93,7 @@ struct SendFilm: View {
 
     var body: some View {
         if let film = export.current {
-            AnchorButton(title: "Send the film to your phone…") { v in if export.available(film.file) { FinishedFile.share(film.file.url, from: v) } }
+            AnchorButton(title: "Send the film to your phone…") { v in export.use(film.file) { FinishedFile.share(film.file.url, from: v) } }
                 .help("Shares \((film.path as NSString).lastPathComponent)")
         } else if export.hasCut {
             Button("Send the film to your phone…") { export.toSend() }.soft()
