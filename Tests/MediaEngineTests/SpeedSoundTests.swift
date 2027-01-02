@@ -379,6 +379,115 @@ struct SpeedSoundTests {
         }
     }
 
+    private func mixed(_ film: ClickFilm, _ p: Project) async throws -> [Float] {
+        let b = try await film.media.composition(for: p)
+        return try await ClickFilm.read(b.composition, b.audioMix)
+    }
+
+    /// The highest sample between two times.
+    private func peak(_ s: [Float], _ from: Double, _ to: Double) -> Float {
+        var most: Float = 0
+        for i in Int((from * ClickFilm.rate).rounded())..<min(s.count, Int((to * ClickFilm.rate).rounded())) { most = max(most, abs(s[i])) }
+        return most
+    }
+
+    enum Before: CaseIterable { case gap, shortClip, shortFade, shortClipFaded }
+
+    /// The mixer needs 25 ms to get to nothing. What comes before a muted clip
+    /// may leave it less: a frame without sound, a clip of a frame, a short fade.
+    @Test(arguments: Before.allCases, [24, 30, 60])
+    func aMutedClipIsSilentFromItsFirstSample(_ before: Before, _ fps: Int) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let rate = FrameRate(fps: fps)!, frame = rate.frameDuration
+        var p = film.project(try await film.tone(hz: 1000), [(0, 1, 1), (2, 1, 1), (4.01, 1, 1)])
+        p.settings.frameRate = rate
+        p.tracks[1].clips[0].gainDB = 6
+        p.tracks[1].clips[1].gainDB = before == .shortClipFaded ? 6 : -6
+        (p.tracks[1].clips[1].duration, p.tracks[1].clips[1].sourceDuration) = (frame, frame)
+        p.tracks[1].clips[2].start = Time(seconds: 1) + frame
+        if before == .shortClipFaded { p.tracks[1].clips[1].fadeOut = Time(seconds: 1) }
+        if before == .gap || before == .shortFade { p.tracks[1].clips.remove(at: 1) }
+        if before == .shortFade {
+            p.tracks[1].clips[0].fadeOut = Time(seconds: 0.005)
+            p.tracks[1].clips[1].start = Time(seconds: 1)
+        }
+        let last = p.tracks[1].clips.count - 1
+        for quiet in [true, false] {
+            p.tracks[1].clips[last].muted = quiet
+            p.tracks[1].clips[last].gainDB = -12
+            let s = try await mixed(film, p), c = p.tracks[1].clips[last]
+            let high = peak(s, c.start.seconds, c.end.seconds), want: Float = quiet ? 0 : 0.10048
+            #expect(abs(high - want) < 0.0001, "\(quiet ? "muted" : "at -12 dB"): \(high)")
+        }
+    }
+
+    /// At almost its own speed a clip has a made sound, which no split joins to the clip before it.
+    @Test func aQuietClipAtAlmostItsOwnSpeedStartsQuiet() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        var p = film.project(try await film.tone(hz: 1000), [(0, 1, 1), (1, 2, 1)])
+        p.tracks[1].clips[1].sourceDuration = Time(ticks: p.tracks[1].clips[1].duration.ticks + 400)
+        p.tracks[1].clips[1].gainDB = -60
+        let high = peak(try await mixed(film, p), 1, 1.01)
+        #expect(high < 0.0005)
+    }
+
+    /// Half a split of one frame has no time to go from one level to another, and is at its own.
+    @Test(arguments: [48_000.0, 44_100])
+    func aFrameOfASplitIsAtItsOwnLevel(_ rate: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        var p = film.project(try await film.tone(hz: 1000, rate: rate), [(0.50213, 3, 1)]), ids = IDGenerator(seed: "cut")
+        p.settings.frameRate = .fps60
+        let frame = p.settings.frameRate.frameDuration
+        for at in [Time(seconds: 1), Time(seconds: 1) + frame] { _ = p.tracks[1].split(at: at, ids: &ids) }
+        p.tracks[1].clips[1].gainDB = -60
+        // Another sample rate has the last samples of the clip before it in there.
+        let s = try await mixed(film, p), edge = rate == ClickFilm.rate ? 0 : 0.001
+        let high = peak(s, 1 + edge, 1 + frame.seconds - edge), after = peak(s, 1.045, 1.1)
+        #expect(abs(high - 0.0004) < 0.00005)
+        #expect(abs(after - 0.4) < 0.001)
+    }
+
+    /// Where one half of a split fades, the other goes to or from nothing as well, or the cut clicks.
+    @Test(arguments: [48_000.0, 44_100], [1, 1.5])
+    func aFadeOnOneSideOfASplitDoesNotClick(_ rate: Double, _ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        var p = film.project(try await film.tone(hz: 120, rate: rate), [(0.50213, 2 * speed, speed)]), ids = IDGenerator(seed: "cut")
+        _ = p.tracks[1].split(at: Time(seconds: 1), ids: &ids)
+        for fade in [0.005, 0.08] {
+            for right in [true, false] {
+                var q = p
+                if right { q.tracks[1].clips[1].fadeIn = Time(seconds: fade) } else { q.tracks[1].clips[0].fadeOut = Time(seconds: fade) }
+                let s = try await mixed(film, q), step = Self.step(s, at: 1)
+                // The tone itself has 0.0063.
+                #expect(step < 0.0075, "\(fade) s on the \(right ? "right" : "left")")
+            }
+        }
+    }
+
+    /// Clips of different levels lie on different lanes, and AVFoundation would
+    /// play the sample after the end of one that starts between two samples.
+    @Test func atACutOnlyOneClipIsHeard() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let a = try await film.tone(hz: 120)
+        let wave: Double = sin(2 * Double.pi * 120 * 0.002)
+        let want = Float(0.4 * pow(10, -0.6) * wave)
+        for ticks in 1...4 {
+            var p = film.project(a, [(0, 1, 1), (3.002, 1, 1)])
+            p.tracks[1].clips[0].sourceStart = Time(ticks: 120_500 + Int64(ticks))
+            p.tracks[1].clips[1].gainDB = -12
+            let quiet = try await mixed(film, p)[48_000]
+            #expect(abs(quiet - want) < 0.0001, "\(ticks) ticks on")
+            p.tracks[1].clips[1].muted = true
+            let muted = try await mixed(film, p)[48_000]
+            #expect(muted == 0, "\(ticks) ticks on")
+        }
+    }
+
     /// The export itself asks for the sound and waits for it: nothing is made
     /// before, and the finished film has every click.
     @Test func anExportWithNothingMadeYetIsInStep() async throws {

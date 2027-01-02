@@ -664,15 +664,20 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
   all of the next clip. So a clip between two faded ones was silent, a muted
   clip was heard, and -9/+4/-12 dB came out as 0.279 and 0.265 where the last two
   should be 0.448 and 0.071 (measured, on macOS 27). Moving the points apart does not help, not even by 30 ms.
-  - Where touching clips differ in level at their cut, the next one goes on
-    the track's other *lane*: composition tracks of its own (also for its made sounds, below), with
-    only its own volumes. A film without such a cut has one lane.
+  - One rule: the mixer is never asked to change a level faster than it can, which is from nothing to full in 25 ms.
+    Only a fade the person made may be shorter, and keeps its length.
+  - A track has *lanes*: each has composition tracks (also for its made sounds, below) and volumes of its
+    own. A clip goes on the lane of the one before if that ended at the level it starts at,
+    or has been free for 50 ms, else on the first lane where that is so, else on a
+    new one. Most films have one lane, cuts between levels make two, and clips of a frame or two more (four at most at 60 fps).
+  - A last level counts only if the mixer had 25 ms to get there. After a fade of 5 ms a muted clip was heard for 20 ms (measured).
   - Ramps cover each clip from start to end, also where nothing changes. After
-    a gap a lane stands at its next clip's level from halfway through it,
-    because the mixer needs 25 ms to get there.
-  - A split whose halves have different gains stays on its lane and goes from one to the
-    other in 25 ms, or the cut clicks. Any other cut is hard.
-  - With two lanes 48 kHz clips start on a whole sample: the one sample too
+    a gap a lane stands at its next clip's level from halfway through it, so that 50 ms give the mixer its 25.
+  - At a split the same sound goes on, and a hard change of level would click. So halves with
+    different gains stay on one lane, and the second goes from one to the other in 25 ms. Where only one side fades, the other goes
+    to or from nothing in 25 ms. Whichever does that is 50 ms long or more. A shorter one goes on another lane with a
+    hard cut, and so does any other sound, also a made one at almost the same speed.
+  - With more than one lane 48 kHz clips start on a whole sample: the one sample too
     many (see below) would sound together with the next clip.
   - A muted clip at its own speed is laid all the same, at zero: without it what follows moves, at 44.1 kHz.
 - The audio mix can only lower a level. For gains above 0 dB a track's

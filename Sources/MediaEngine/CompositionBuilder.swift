@@ -225,14 +225,15 @@ public actor CompositionBuilder {
                 visual.append(v)
             }
             if p.hears(track), track.clips.contains(where: { sources[$0.asset]?.audio != nil }) {
-                let voices = voices(track)
-                // One sample too many would sound together with the other lane (see `SpeedRun.onSample`).
-                let onSample = voices.contains { $0.lane == 1 }
+                let voices = Self.voices(track, places) { sources[$0.asset]?.audio != nil }
+                let lanes = (voices.map(\.lane).max() ?? 0) + 1
+                // One sample too many would sound together with another lane (see `SpeedRun.onSample`).
+                let onSample = lanes > 1
                 var heard = false
-                for lane in [0, 1] {
+                for lane in 0..<lanes {
                     let own = voices.filter { $0.lane == lane }
                     for ct in try insertSound(own.map(\.clip), onSample: onSample, in: comp, places, lease) {
-                        mixInputs.append(mixParameters(own, trackID: ct.trackID))
+                        mixInputs.append(Self.mixParameters(own, trackID: ct.trackID))
                         heard = true
                     }
                 }
@@ -711,26 +712,39 @@ public actor CompositionBuilder {
     }
 
     /// A clip with sound, and how loud it is from its start to its end.
-    private struct Voice {
+    struct Voice {
         var clip: Clip
         /// What it starts at, and what it stands at once it has risen.
         var from: Float, gain: Float
         var rises: Time, falls: Time
         var lane = 0
+
+        var last: Float { falls > .zero ? 0 : gain }
+        /// Whether the mixer has got to that by its end.
+        var settled: Bool {
+            if gain == 0 { return true }
+            if falls > .zero { return falls >= CompositionBuilder.ease }
+            return rises == .zero || clip.duration >= CompositionBuilder.ease
+        }
+        /// Whether it can go to or from another level, in its own half.
+        var canEase: Bool { clip.duration.ticks >= 2 * CompositionBuilder.ease.ticks }
     }
 
-    /// A split whose halves are not as loud as each other goes from one to the other in this time, or the cut clicks.
-    private static let ease = Time(seconds: 0.025)
+    /// What the mixer needs from nothing to full, and a split whose halves are not as loud as each other to go from one to the other.
+    static let ease = Time(seconds: 0.025)
 
-    /// The clips of a track that have sound. At a cut between two levels the
-    /// mixer has two volumes for one time. It keeps one, and glides from there
-    /// through all of the next clip: beside a fade a clip was half as loud, and
-    /// a muted one was heard (measured; points further apart do not help). So
-    /// where the levels differ, the next clip goes on the other lane, which has
-    /// composition tracks and volumes of its own.
-    private func voices(_ track: Track) -> [Voice] {
+    /// The clips of a track that have sound. The mixer is never asked to change
+    /// a level faster than it can, but by a fade the person made. At a cut
+    /// between two levels it has two volumes for one time. It keeps one, and
+    /// glides from there through all of the next clip: beside a fade a clip was
+    /// half as loud, and a muted one was heard (measured; points further apart do
+    /// not help). So a clip goes on a lane, which has composition tracks and volumes of
+    /// its own, only where its first level already stands or has the time to.
+    static func voices(_ track: Track, _ places: [EntityID: [SpeedRun.Place]], hasSound: (Clip) -> Bool) -> [Voice] {
         var out: [Voice] = []
-        for (i, c) in track.clips.enumerated() where sources[c.asset]?.audio != nil {
+        // The last clip on each lane, by its place in `out`.
+        var lanes: [Int] = []
+        for (i, c) in track.clips.enumerated() where hasSound(c) {
             let touchesPrev = i > 0 && track.clips[i - 1].end == c.start
             let touchesNext = i + 1 < track.clips.count && track.clips[i + 1].start == c.end
             let half = Time(ticks: c.duration.ticks / 2)
@@ -738,19 +752,52 @@ public actor CompositionBuilder {
             let fadeOut = Time.min(half, Time.max(c.fadeOut, touchesNext ? track.joinFade : .zero))
             let gain = c.muted ? 0 : Float(pow(10, c.gainDB / 20))
             var v = Voice(clip: c, from: fadeIn > .zero ? 0 : gain, gain: gain, rises: fadeIn, falls: fadeOut)
-            if let last = out.last {
-                let before = last.falls > .zero ? 0 : last.gain
-                if before != v.from, before > 0, v.from > 0, c.carriesOn(from: last.clip) { (v.from, v.rises) = (before, Time.min(Self.ease, half)) }
-                v.lane = last.clip.end == c.start && before != v.from ? 1 - last.lane : last.lane
+            var stays = false
+            if let last = out.last, last.gain > 0, gain > 0, c.carriesOn(from: last.clip, places) {
+                // The same sound goes on: on one lane it is never cut, however late the mixer is.
+                if last.last == v.from {
+                    stays = true
+                } else if fadeIn == .zero, v.canEase {
+                    (v.from, v.rises, stays) = (last.last, ease, true)
+                } else if fadeIn > .zero, last.canEase {
+                    out[out.count - 1].falls = ease
+                    stays = true
+                }
             }
+            func fits(_ lane: Int) -> Bool {
+                let l = out[lanes[lane]]
+                // It stands ready from halfway through the gap.
+                return l.settled && l.last == v.from || (c.start - l.clip.end).ticks >= 2 * ease.ticks
+            }
+            let before = out.last?.lane ?? 0
+            if stays || lanes.isEmpty || fits(before) { v.lane = before } else { v.lane = lanes.indices.first(where: fits) ?? lanes.count }
+            if v.lane == lanes.count { lanes.append(out.count) } else { lanes[v.lane] = out.count }
             out.append(v)
         }
         return out
     }
 
+    struct Ramp { var from: Float, to: Float, start: Time, end: Time }
+
     /// The volume of one lane, in ramps all the way, also where nothing changes:
     /// between two points the mixer glides.
-    private func mixParameters(_ voices: [Voice], trackID: CMPersistentTrackID) -> AVMutableAudioMixInputParameters {
+    static func ramps(_ voices: [Voice]) -> [Ramp] {
+        var out: [Ramp] = [], past = Time.zero
+        for v in voices {
+            let c = v.clip, full = c.start + v.rises, falls = c.end - v.falls
+            // Ready before it starts, since the mixer needs 25 ms to get there.
+            // Not from the end of the clip before, whose last 8 ms it changed.
+            let ready = past == .zero ? .zero : Time(ticks: (past.ticks + c.start.ticks) / 2)
+            out.append(Ramp(from: v.from, to: v.from, start: ready, end: c.start))
+            out.append(Ramp(from: v.from, to: v.gain, start: c.start, end: full))
+            out.append(Ramp(from: v.gain, to: v.gain, start: full, end: falls))
+            out.append(Ramp(from: v.gain, to: 0, start: falls, end: c.end))
+            past = c.end
+        }
+        return out.filter { $0.end > $0.start }
+    }
+
+    private static func mixParameters(_ voices: [Voice], trackID: CMPersistentTrackID) -> AVMutableAudioMixInputParameters {
         let mp = AVMutableAudioMixInputParameters()
         mp.trackID = trackID
         mp.audioTimePitchAlgorithm = .spectral
@@ -758,20 +805,8 @@ public actor CompositionBuilder {
         // multiplies the track back up (see GainTap).
         let boost = max(1, voices.flatMap { [$0.from, $0.gain] }.max() ?? 1)
         if boost > 1.0001 { mp.audioTapProcessor = GainTap.make(gain: boost) }
-        func ramp(_ from: Float, _ to: Float, _ start: Time, _ end: Time) {
-            guard end > start else { return }
-            mp.setVolumeRamp(fromStartVolume: from / boost, toEndVolume: to / boost, timeRange: CMTimeRange(start: cm(start), end: cm(end)))
-        }
-        var past = Time.zero
-        for v in voices {
-            let c = v.clip, full = c.start + v.rises, falls = c.end - v.falls
-            // Ready before it starts, since the mixer needs 25 ms to get there.
-            // Not from the end of the clip before, whose last 8 ms it changed.
-            ramp(v.from, v.from, past == .zero ? .zero : Time(ticks: (past.ticks + c.start.ticks) / 2), c.start)
-            ramp(v.from, v.gain, c.start, full)
-            ramp(v.gain, v.gain, full, falls)
-            ramp(v.gain, 0, falls, c.end)
-            past = c.end
+        for r in ramps(voices) {
+            mp.setVolumeRamp(fromStartVolume: r.from / boost, toEndVolume: r.to / boost, timeRange: CMTimeRange(start: cm(r.start), end: cm(r.end)))
         }
         return mp
     }
@@ -781,8 +816,12 @@ func cm(_ t: Time) -> CMTime { CMTime(value: t.ticks, timescale: CMTimeScale(Tim
 func time(_ t: CMTime) -> Time { t.isNumeric ? Time(seconds: t.seconds) : .zero }
 
 private extension Clip {
-    /// The same sound goes on, as after a split.
-    func carriesOn(from last: Clip) -> Bool {
-        asset == last.asset && last.end == start && last.sourceEnd == sourceStart && abs(speed - last.speed) < 0.001
+    /// The same sound goes on, as after a split: of the source itself, or of one made file.
+    /// At almost the same speed it is another sound, which starts for itself.
+    func carriesOn(from last: Clip, _ places: [EntityID: [SpeedRun.Place]]) -> Bool {
+        guard asset == last.asset, last.end == start, last.sourceEnd == sourceStart else { return false }
+        if sourceDuration == duration, last.sourceDuration == last.duration { return true }
+        guard let run = places[id]?.first?.run, run.part == .run else { return false }
+        return run == places[last.id]?.first?.run
     }
 }
