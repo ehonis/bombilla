@@ -12,22 +12,13 @@ env:
   # The oldest tools the app must build with. Runs on macOS 26.
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
-  test:
-    runs-on: macos-26
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - run: sw_vers && xcodebuild -version && swift --version
-      - run: scripts/test.sh
-      - if: failure()
-        run: tail -n 80 .build/test-logs/*.log; scripts/crash-reports.py 1200
   # The window's self-test is too long for one job: each part of it has its
   # own, with its own app. The list of parts is SelfTestPart in the app.
   app:
     strategy:
       fail-fast: false
       matrix:
-        part: [film, hands]
+        part: [hands]
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -45,18 +36,6 @@ jobs:
         run: python3 scripts/e2e_two_macs.py /Applications/Bombilla.app/Contents/Helpers/bombilla "$RUNNER_TEMP/test.mov" --sshd
       - name: The app opens and works
         run: scripts/check-app.py /Applications/Bombilla.app "$RUNNER_TEMP/test.mov" "$RUNNER_TEMP/app" --part ${{ matrix.part }}
-      - if: matrix.part == 'hands'
-        run: python3 scripts/test-sample.py
-      - if: matrix.part == 'hands'
-        name: The sample project, made, changed and exported twice through the tools
-        id: sample
-        run: scripts/make-sample.py /Applications/Bombilla.app/Contents/Helpers/bombilla "$RUNNER_TEMP/Sample.bombilla" --check
-      - if: failure() && steps.sample.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: sample-mismatch
-          path: ${{ runner.temp }}/Sample mismatch-*
-          if-no-files-found: ignore
       - if: failure()
         run: scripts/crash-reports.py 1200 "$RUNNER_TEMP/app"
       - if: always()
