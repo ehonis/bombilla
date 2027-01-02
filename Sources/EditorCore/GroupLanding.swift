@@ -5,6 +5,17 @@ extension Landing {
         var start, end: Time
     }
 
+    /// Held clips of two tracks that come down on one, each over the other, go
+    /// side by side there in their order. On Main they do in any case.
+    static func lined(_ moving: [(clip: Clip, to: Int)], main: Int?) -> [(clip: Clip, to: Int)] {
+        var out = moving, ends: [Int: Time] = [:]
+        for i in moving.indices.sorted(by: { (moving[$0].clip.start, $0) < (moving[$1].clip.start, $1) }) where moving[i].to != main {
+            if let end = ends[moving[i].to], out[i].clip.start < end { out[i].clip.start = end }
+            ends[moving[i].to] = out[i].clip.end
+        }
+        return out
+    }
+
     /// How far a group held `wanted` away from where it was goes, so that none
     /// of it starts inside another clip. Without a `pull` it takes the nearest
     /// place where it fits; with one only as far as that, and further away it
@@ -77,21 +88,26 @@ extension MoveClip {
         let held = Set([id] + along)
         var others = p.tracks
         for i in others.indices { others[i].remove(held, ripple: ripple == true && others[i].kind == .main) }
-        var moving = try held.sorted().map { key -> (clip: Clip, to: Int) in
-            let (i, k) = try p.locate(clip: key)
-            return (p.tracks[i].clips[k], i == own ? goal : i)
-        }
+        for key in held { _ = try p.locate(clip: key) }
+        // In the order of the tracks, as in a drag: it decides between two that start together.
+        var moving = p.tracks.indices.flatMap { i in p.tracks[i].clips.filter { held.contains($0.id) }.map { (clip: $0, to: i == own ? goal : i) } }
         let main = others.firstIndex { $0.kind == .main }
         // As in a drag, separated clips on Main land side by side.
-        let block = moving.indices.filter { moving[$0].to == main }.sorted { moving[$0].clip.start < moving[$1].clip.start }
+        let block = moving.indices.filter { moving[$0].to == main }.sorted { (moving[$0].clip.start, $0) < (moving[$1].clip.start, $1) }
         for (a, b) in zip(block, block.dropFirst()) { moving[b].clip.start = moving[a].clip.end }
         // Pack around the requested clip so the other tracks keep their distance to it.
         if let lead = block.first(where: { moving[$0].clip.id == id }) {
             let shift = p.tracks[own].clips[index].start - moving[lead].clip.start
             for i in block { moving[i].clip.start = moving[i].clip.start + shift }
         }
+        moving = Landing.lined(moving, main: main)
         let positions = Dictionary(uniqueKeysWithValues: moving.map { ($0.clip.id, $0.clip.start) })
         let by = Landing.nearest(start - positions[id]!, moving: moving, among: others, main: main)
+        // The hole they leave on Main is the nearest place again. Without a word the agent would take it for done.
+        let same = ripple != true && !block.isEmpty && goal == own && held.allSatisfy { key in (try? p.locate(clip: key)).map { p.tracks[$0.track].clips[$0.clip].start == positions[key]! + by } == true }
+        if same, start != p.tracks[own].clips[index].start {
+            throw EditorError.invalid("nothing would move: the nearest place where they fit together is where they are. Pass ripple: true to let the main track close up behind them, or another start", parameter: "start")
+        }
         start = positions[id]! + by
         starts = along.map { positions[$0]! + by }
     }

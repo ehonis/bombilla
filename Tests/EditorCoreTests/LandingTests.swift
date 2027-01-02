@@ -215,6 +215,30 @@ import Testing
         #expect(try apply(put.commands, to: p).tracks[1].clips.map(\.start) == [s(11.8), s(12.8), s(20)])
     }
 
+    /// A shot and the title over it, both put on the title's track.
+    @Test func heldClipsThatMeetGoSideBySide() throws {
+        let p = try project()
+        let hand = try moved(p, "a", ["a", "x"], to: 20, "over").project
+        #expect(map(hand, "over") == ["y 4.0-6.0", "z 10.0-12.0", "a 20.0-24.0", "x 24.0-26.0"])
+        var agent = p
+        try run(&agent, MoveClip(id: "a", start: s(20), track: "over", mode: .push, along: ["x"], ripple: true))
+        #expect(agent.tracks.map(\.clips) == hand.tracks.map(\.clips))
+        // A title that starts first goes first, and the shot stays in the hand.
+        var q = p
+        try run(&q, MoveClip(id: "y", start: s(30)))
+        try run(&q, MoveClip(id: "x", start: s(3)))
+        #expect(map(try moved(q, "b", ["b", "x"], to: 20, "over").project, "over") == ["z 10.0-12.0", "x 18.0-20.0", "b 20.0-24.0", "y 30.0-32.0"])
+    }
+
+    @Test func anAgentHearsThatNothingWouldMove() throws {
+        let p = try project()
+        #expect(throws: EditorError.self) { var q = p; try run(&q, MoveClip(id: "a", start: s(3), mode: .push, along: ["x"])) }
+        // Putting them where they are is no mistake.
+        var q = p
+        try run(&q, MoveClip(id: "a", start: s(0), mode: .push, along: ["x"]))
+        #expect(q.tracks == p.tracks)
+    }
+
     @Test func aSelectionStaysTogether() throws {
         var p = try gapped()
         try run(&p, AddClip(track: "main", asset: "cam", start: s(9), sourceDuration: s(3), id: "c"))

@@ -219,11 +219,15 @@ public enum Landing {
             by = room(c.start + by, c.duration, mouse: mouse, among: others[a.to].clips, closed: false, pull: pull).start - c.start
         }
         // Treat a packed Main block as one arrival, even if it used to have gaps.
-        let group = arrivals.map { a in (clip: a.clip.at(places[a.clip.id].map { $0 - by } ?? a.clip.start), to: a.to) }
+        let main = p.tracks.firstIndex { $0.kind == .main }
+        let group = lined(arrivals.map { a in (clip: a.clip.at(places[a.clip.id].map { $0 - by } ?? a.clip.start), to: a.to) }, main: main)
         if group.count > 1 {
-            by = nearest(by, moving: group, among: others, main: p.tracks.firstIndex { $0.kind == .main }, pull: pull)
+            // The one in the hand stays there when another one came before it.
+            if places.isEmpty, let lead = group.first(where: { $0.clip.id == id })?.clip, let was = arrivals.first(where: { $0.clip.id == id })?.clip { by = by - (lead.start - was.start) }
+            by = nearest(by, moving: group, among: others, main: main, pull: pull)
         }
         for a in group { places[a.clip.id] = a.clip.start + by }
+        if let early = group.first(where: { $0.clip.start + by < .zero }) { return Move(why: "\(name(early.clip, in: p)) would start before 0 s") }
 
         if copies != nil {
             let put = arrivals.map { a in
