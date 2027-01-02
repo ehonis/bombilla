@@ -9,7 +9,7 @@ extension MainWindowController {
     func selfTestPartTools() -> [Tool] {
         let w = AppBox(value: self)
         return [Tool("ui.selfTestPart", .manage, "Debug-only: run one part of ui.selfTest on the open project. It edits that project.", [
-            Parameter("part", .string, "keysComeBack, settings, refusedKey, escape or palette", required: true),
+            Parameter("part", .string, "keysComeBack, settings, refusedKey, messages, escape or palette", required: true),
         ]) { _, args in
             let part = try args.requiredString("part")
             return try await EditContext.$current.withValue(EditContext(author: .person)) { try await w.value.selfTest(part: part) }
@@ -28,6 +28,7 @@ extension MainWindowController {
         case "keysComeBack": try await testKeysComeBack(check)
         case "settings": try await testSettings(app, check)
         case "refusedKey": try await testRefusedKey(check)
+        case "messages": try await testMessages(app, check)
         case "escape": try await testEscape(check)
         case "palette": try await testPalette(check)
         case _ where part.hasPrefix("settingsPicture:"): await showSettings(app, as: String(part.dropFirst("settingsPicture:".count)))

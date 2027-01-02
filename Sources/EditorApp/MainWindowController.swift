@@ -368,7 +368,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             sayStayed(done.stayed)
             return true
         } catch {
-            show(EditorError.words(of: error))
+            show(PlainWords.sentence(error))
             NSSound.beep()
             return false
         }
@@ -382,7 +382,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             try await edit(in: session, make)
             return true
         } catch {
-            show(EditorError.words(of: error))
+            show(PlainWords.sentence(error))
             NSSound.beep()
             return false
         }
@@ -564,7 +564,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func cancelExport() {
-        guard let id = exportJob else { show("no export is running"); return }
+        guard let id = exportJob else { show("No export is running"); return }
         Task { try? await runtime.jobs.cancel(id) }
     }
 
@@ -572,7 +572,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a tool exactly as an agent would; errors show in the status bar.
     func runTool(_ name: String, _ args: JSONValue, byHand hand: Bool = true) async {
-        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return }
+        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { return sayFailure(name, "no tool \(name)") }
         if name == "project.open" || name == "project.create" {
             if name == "project.open", let path = args["path"]?.stringValue,
                await runtime.editor.session?.url.standardizedFileURL == Editor.packageURL(path) { return }
@@ -585,8 +585,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if let before, let now = await currentProject() { sayWhere(name, from: before, to: now) }
         } catch {
             // A post that holds the window says why itself, where it stands.
-            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { show(EditorError.words(of: error)) }
-            NSSound.beep()
+            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { sayFailure(name, PlainWords.message(error)) } else { NSSound.beep() }
         }
     }
 
@@ -603,15 +602,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a tool and returns its result; errors show in the status bar and give nil.
     func callTool(_ name: String, _ args: JSONValue) async -> JSONValue? {
-        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return nil }
+        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { sayFailure(name, "no tool \(name)"); return nil }
         await beforeTool?()
         do {
             let done = try await byHand { try await tool.call(runtime.editor, arguments: args) }
             sayStayed(done)
             return done
         } catch {
-            show(EditorError.words(of: error))
-            NSSound.beep()
+            sayFailure(name, PlainWords.message(error))
             return nil
         }
     }
@@ -629,7 +627,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if tool == "clip.remove", plain, filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
         // Nothing to act on: a key that needs clips does nothing without them.
         if ["clip.remove", "clip.duplicate", "clip.nudge", "clip.copyTo", "clip.detachAudio"].contains(tool), filled["ids"]?.arrayValue?.isEmpty ?? true {
-            show("select clips first")
+            show("Click a clip in the timeline first")
             return
         }
         if tool == "clip.remove" { return removeClips(filled, Set((filled["ids"]?.arrayValue ?? []).compactMap { $0.stringValue.map { EntityID($0) } })) }
