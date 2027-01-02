@@ -310,9 +310,10 @@ public enum HyperFramesTools {
                 Parameter("id", .id, "Composition id", required: true),
             ]) { editor, args in
                 let c = try await runnable(editor, args)
+                try HyperFramesHost.ensureCommand(editor.settings.current.hyperframes)
                 let r = try await HyperFramesHost.run(editor.settings.current.hyperframes.command + ["lint", c.composition.folder.path],
                                                       env: ["HYPERFRAMES_SKIP_SKILLS": "1", "HYPERFRAMES_NO_TELEMETRY": "1", "DO_NOT_TRACK": "1"], timeout: 600)
-                return .object(["ok": .bool(r.status == 0), "output": .string(Self.plain(r.output))])
+                return .object(["ok": .bool(r.status == 0), "status": .number(Double(r.status)), "output": .string(Self.plain(r.output))])
             })
         tools.append(Tool("hf.snapshot", .read, "A frame of a composition at a time, as an image, rendered by HyperFrames (with transparency).", [
                 Parameter("id", .id, "Composition id", required: true),
@@ -321,6 +322,7 @@ public enum HyperFramesTools {
             ]) { editor, args in
                 let c = try await runnable(editor, args)
                 let t = try args.double("time")!
+                try HyperFramesHost.ensureCommand(editor.settings.current.hyperframes)
                 let out = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-hfsnap-\(UUID().uuidString)")
                 defer { try? FileManager.default.removeItem(at: out) }   // the snapshot's own temporary folder
                 let r = try await HyperFramesHost.run(editor.settings.current.hyperframes.command

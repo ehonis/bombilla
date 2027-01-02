@@ -372,6 +372,21 @@ public actor MatteStore {
         }
     }
 
+    /// Refuses a mask of another shape than the picture as it is shown.
+    static func ensureFits(_ mask: URL, _ img: CGImage, _ width: Int, _ height: Int) throws {
+        let aspect = Double(img.width) / Double(img.height), want = Double(width) / Double(height)
+        guard abs(aspect / want - 1) < 0.02 else {
+            throw EditorError.invalid("mask \(mask.lastPathComponent) is \(img.width)x\(img.height) but the picture is \(width)x\(height) as shown; masks must be upright and of the same shape")
+        }
+    }
+
+    /// The same for the first imported mask of a file, before anything is made from them.
+    static func ensureImportedFit(_ a: MediaAsset, package: URL) throws {
+        guard a.matte == .imported, let v = a.info.video, let first = importedMasks(importFolder(package: package, asset: a.id)).first,
+              let src = CGImageSourceCreateWithURL(first.url as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return }
+        try ensureFits(first.url, img, v.width, v.height)
+    }
+
     /// Imported masks at the given frame times: the two nearest masks
     /// blended by time and cut at half.
     static func importedMasks(_ list: [(ms: Double, url: URL)], at times: [CMTime], _ geo: Geometry) throws -> [BitMask] {
@@ -383,10 +398,7 @@ public actor MatteStore {
                   let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
                 throw EditorError(.io, "cannot read mask \(list[i].url.path)")
             }
-            let aspect = Double(img.width) / Double(img.height), want = Double(geo.displayWidth) / Double(geo.displayHeight)
-            guard abs(aspect / want - 1) < 0.02 else {
-                throw EditorError.invalid("mask \(list[i].url.lastPathComponent) is \(img.width)x\(img.height) but the picture is \(geo.displayWidth)x\(geo.displayHeight) as shown; masks must be upright and of the same shape")
-            }
+            try ensureFits(list[i].url, img, geo.displayWidth, geo.displayHeight)
             var px = [UInt8](repeating: 0, count: geo.matteWidth * geo.matteHeight)
             px.withUnsafeMutableBytes { b in
                 let ctx = CGContext(data: b.baseAddress, width: geo.matteWidth, height: geo.matteHeight, bitsPerComponent: 8,

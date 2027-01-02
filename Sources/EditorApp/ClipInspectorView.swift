@@ -304,10 +304,19 @@ final class ClipInspectorView: ControlPanel {
 
     @objc private func matteStatus(_ b: NSButton) {
         guard let asset else { return }
-        ask("matte.status", ["id": .string(asset.id.raw)], from: Self.key(b), "Looking how far it is") { r in
-            let files = r["mattes"]?.arrayValue ?? []
-            if files.contains(where: { $0["problem"] != nil }) { return Self.noMasks }
-            return Self.progress(files.flatMap { $0["chunks"]?.arrayValue ?? [] }, what: "The cut-out", button: "Make")
+        ask("matte.status", ["id": .string(asset.id.raw)], from: Self.key(b), "Looking how far it is", Self.matteWords)
+    }
+
+    /// What `matte.status` found, in words.
+    static func matteWords(_ r: JSONValue) -> String {
+        let files = r["mattes"]?.arrayValue ?? []
+        guard let odd = files.first(where: { $0["problem"] != nil }) else {
+            return progress(files.flatMap { $0["chunks"]?.arrayValue ?? [] }, what: "The cut-out", button: "Make")
+        }
+        switch odd["problemCode"]?.stringValue {
+        case EditorError.Code.notFound.rawValue: return noMasks
+        case EditorError.Code.invalid.rawValue: return otherMasks
+        default: return unreadMatte
         }
     }
 
@@ -333,9 +342,11 @@ final class ClipInspectorView: ControlPanel {
 
     @objc private func hfCheck(_ b: NSButton) {
         guard let asset else { return }
-        ask("hf.check", ["id": .string(asset.id.raw)], from: Self.key(b), "Checking the page") { r in
-            // What the checker wrote is for the agent: it runs the same check.
-            r["ok"]?.boolValue == true ? "No problems found." : "The page has problems. Ask your agent to check it and fix them."
+        ask("hf.check", ["id": .string(asset.id.raw)], from: Self.key(b), "Checking the page",
+            details: { ($0["output"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }) { r in
+            // 127: the system knows no program of that name.
+            if r["status"]?.doubleValue == 127 { return Self.noHyperFrames }
+            return r["ok"]?.boolValue == true ? "No problems found." : "The page has problems. Ask your agent to check it and fix them."
         }
     }
 

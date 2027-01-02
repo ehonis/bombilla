@@ -56,6 +56,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         /// editor always shows the skill's current picker; empty shows the
         /// built-in panel instead.
         public var pickerPage = ""
+        public var hasCommand: Bool { command.first?.isEmpty == false }
 
         public init() {}
 

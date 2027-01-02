@@ -64,6 +64,69 @@ extension MainWindowController {
         check("With a grade of the title's own it has", await until { !note().isEmpty }, "")
     }
 
+    // MARK: causes
+
+    func testKnownCauses(_ ids: [EntityID], _ session: EditorSession, _ check: Check) async throws {
+        go(to: .edit, tab: "Clip")
+        await pick([ids[0]])
+        guard let film = project, let c = clip(film, ids[0]), let at = film.media.firstIndex(where: { $0.id == c.asset }), let main = film.tracks.firstIndex(where: { $0.kind == .main }) else { return }
+        let panel = clipPanel, io = EditorError(.io, "disk full"), invalid = EditorError.invalid("minPause is above 0"), none = EditorError(.notFound, "none")
+        /// What the panel would say with the film changed like this.
+        func says(_ tool: String, _ e: EditorError, _ scope: ClipInspectorView.Scope, _ change: (inout Project) -> Void = { _ in }) -> String {
+            var p = film
+            change(&p)
+            panel.update(project: p, selection: scope == .track ? [] : ids.prefix(1) + [])
+            defer { panel.update(project: project, selection: lastPanelTarget) }
+            return panel.trouble(tool, e, about: scope)
+        }
+        func lose(_ p: inout Project) { p.media[at].path = "/gone/\(UUID().uuidString).mov"; p.media[at].fingerprint = "gone" }
+        // The film may have no sound of its own.
+        func hear(_ p: inout Project) { p.media[at].info.audio = AudioInfo(sampleRate: 48000, channels: 2, codec: "aac") }
+        let quiet = says("audio.findSilence", invalid, .track) { $0.tracks[main].clips = [] }, odd = says("audio.findSilence", invalid, .track, hear)
+        check("No sound is named only when there is none", quiet.hasPrefix("There is no sound") && !odd.contains("no sound") && odd.hasSuffix("."), "\(quiet) | \(odd)")
+        let full = says("matte.generate", io, .clip) { $0.media[at].matte = .vision }, lost = says("matte.generate", io, .clip) { $0.media[at].matte = .vision; lose(&$0) }
+        check("A file is named as the cause only when it is missing", !full.contains("file") && lost == ClipInspectorView.lostFile
+              && !says("audio.loudness", io, .film, hear).contains("file") && says("audio.loudness", io, .film, { hear(&$0); lose(&$0) }).contains("missing")
+              && !says("face.track", io, .clip).contains("file") && says("face.track", io, .clip, lose) == ClipInspectorView.lostFile, "\(full) | \(lost)")
+        let masks = [none, invalid, io].map { e in says("matte.generate", e, .clip) { $0.media[at].matte = .imported } }
+        func status(_ code: String) -> String { ClipInspectorView.matteWords(.object(["mattes": .array([.object(["problem": .string("x"), "problemCode": .string(code)])])])) }
+        check("Masks that are missing, that do not fit and anything else are three answers", masks[0] == ClipInspectorView.noMasks && masks[1] == ClipInspectorView.otherMasks && masks[2] == full
+              && [status("not_found"), status("invalid"), status("io")] == [ClipInspectorView.noMasks, ClipInspectorView.otherMasks, ClipInspectorView.unreadMatte], masks.joined(separator: " | "))
+        try await testPageCheck(c, session, check)
+    }
+
+    /// The page's checker: not there, not found, and with something to read.
+    private func testPageCheck(_ c: Clip, _ session: EditorSession, _ check: Check) async throws {
+        let settings = runtime.editor.settings, was = settings.current.hyperframes.command, page: EntityID = "travel_page"
+        defer { try? settings.update { $0.hyperframes.command = was } }
+        let made = try await own("hf.create", ["name": .string("Travel page"), "duration": .number(1), "id": .string(page.raw)])
+        // The page's own folder, which an undo leaves.
+        defer { if let folder = made["folder"]?.stringValue, folder.hasPrefix(session.url.path) { try? FileManager.default.removeItem(atPath: folder) } }
+        await perform([AddTrack(kind: .overlay, id: "travel_pages"), AddClip(track: "travel_pages", asset: page, start: c.start, sourceDuration: Time(seconds: 1), id: "travel_page_clip")], in: session)
+        _ = await until { self.clip(self.project, "travel_page_clip") != nil }
+        await pick(["travel_page_clip"])
+        func press(_ title: String, with command: [String]) async throws -> String {
+            try settings.update { $0.hyperframes.command = command }
+            guard let b = await steady({ self.clipPanel.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == title } }), openSession === session else { throw EditorError(.notFound, "No button \(title)") }
+            b.performClick(nil)
+            _ = await until(20) { self.clipPanel.answer?.isBusy == false }
+            return clipPanel.answer?.text ?? "none"
+        }
+        let more = clipPanel.answerLine.more, popup = clipPanel.answerLine.popup
+        let unset = [try await press("Check", with: []), try await press("Render", with: [])], unknown = try await press("Check", with: ["bombilla-no-such-program"])
+        check("Without HyperFrames on this Mac the panel says so, and where to set it up", unset + [unknown] == Array(repeating: ClipInspectorView.noHyperFrames, count: 3), (unset + [unknown]).joined(separator: " | "))
+        let words = try await press("Check", with: ["/bin/sh", "-c", "echo 'index.html: 2 errors'; exit 1", "sh"])
+        clipPanel.window?.contentView?.layoutSubtreeIfNeeded()
+        let there = more.window != nil && !more.isHiddenOrHasHiddenAncestor && clipPanel.content.arrangedSubviews.contains(clipPanel.answerLine), whole = more.bounds.width >= more.intrinsicContentSize.width - 0.5
+        more.performClick(nil)
+        let text = popup.window?.contentView?.allSubviews.compactMap { $0 as? NSTextView }.first?.string
+        check("The answer about a page stands under its buttons", there, "")
+        check("The page's problems can be read under Details", words.hasPrefix("The page has problems.") && there && whole && popup.isShown && text == "index.html: 2 errors", "“\(words)”, “\(text ?? "nothing")”")
+        popup.close()
+        _ = try await press("How far is it?", with: ["/bin/sh", "-c", "echo 1", "sh"])
+        check("An answer with nothing more to read has no Details", more.isHidden, "")
+    }
+
     // MARK: another project meanwhile
 
     /// Two copies of the film, which have the same ids: what is chosen in the first never goes into the second.

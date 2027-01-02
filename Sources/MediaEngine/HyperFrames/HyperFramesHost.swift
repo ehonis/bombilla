@@ -152,6 +152,7 @@ public actor HyperFramesHost {
         rendering.insert(key)
         defer { rendering.remove(key) }
         let hf = settings.current.hyperframes
+        if !todo.isEmpty { try Self.ensureCommand(hf) }
         let cache = Self.cacheFolder(project: project, asset: c.asset)
         try FileManager.default.createDirectory(at: cache.appendingPathComponent("work"), withIntermediateDirectories: true)
         let parallel = max(1, hf.parallelSlices)
@@ -345,6 +346,11 @@ public actor HyperFramesHost {
     // MARK: running the command line
 
     struct RunResult: Sendable { var status: Int32; var output: String }
+
+    /// Without a command, `run` would take the first argument for one.
+    static func ensureCommand(_ hf: UserSettings.HyperFramesSettings) throws {
+        guard hf.hasCommand else { throw EditorError.invalid("settings.hyperframes.command is empty; set the program and its arguments with settings.set, for example [\"npx\", \"--yes\", \"hyperframes\"]") }
+    }
 
     /// Runs a program with a login shell's PATH (npx lives under Homebrew).
     static func run(_ argv: [String], env extra: [String: String] = [:], timeout: Double) async throws -> RunResult {
