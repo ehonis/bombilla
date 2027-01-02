@@ -131,10 +131,10 @@ extension MainWindowController {
 
         window?.makeFirstResponder(timeline)
         await Hands.press("cmd+z")
-        let undoneProject = await until(2) { (await self.runtime.editor.session?.revision ?? -1) > revBeforeTextUndo }
+        let undoneProject = await until(2) { (await self.runtime.editor.session?.revision ?? -1) > revBeforeTextUndo && self.undoMenuTitle == "Undo add marker" }
         check(
             "⌘Z outside a text field undoes the project edit",
-            undoneProject && self.undoMenuTitle == "Undo add marker",
+            undoneProject,
             "undone=\(undoneProject), nextUndo='\(undoMenuTitle)', active \(NSApp.isActive), key window \(window?.isKeyWindow == true), \(window?.firstResponder.map { "\(type(of: $0))" } ?? "nothing") has the keyboard, \(message?.0 ?? "no message")"
         )
         // Undo the marker we added so scratch state stays clean.

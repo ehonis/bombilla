@@ -63,6 +63,8 @@ extension MainWindowController {
         _ = await until(3) { self.fullPicture == nil }
         show("")
         check("a key in a hand-written keymap runs no more than one that was added", ran.isEmpty, ran.joined(separator: ", "))
+        let listed = AddKeySheet.actions(app, advanced: true), barred = listed.filter { keyTool($0.tool) == nil }.map(\.tool)
+        check("and Add's list leaves it out", !listed.isEmpty && barred.isEmpty && stands(), "\(listed.count) actions, \(barred)")
         let stuck = Keymap.capcut.bindings.filter { keyTool($0.tool) == nil }.map { "\($0.key) \($0.tool)" }
         check("every key of CapCut's is one that may run", stuck.isEmpty, stuck.joined(separator: ", "))
 
@@ -158,12 +160,19 @@ extension MainWindowController {
         try runtime.editor.settings.update { $0.timeline.landing = .overwrite }
         let took = pressed(), turned = await until { self.timelineSettings.landing == .makeRoom }
         _ = await until { ready() != nil }
-        // The key was given up, and the menu still shows it.
+        // The key was given up, and the menu still shows it. Another menu has the same key: it isn't what was pressed.
+        var other = 0
+        let spare = NSMenuItem(title: "Spare", action: nil, keyEquivalent: ""), same = ShotAction("Same key") { other += 1 }
+        (same.keyEquivalent, same.keyEquivalentModifierMask) = ("j", [.command, .shift])
+        spare.submenu = NSMenu(title: "Spare")
+        spare.submenu?.addItem(same)
+        NSApp.mainMenu?.addItem(spare)
         runtime.keymap.lend(.capcut)
-        let shown = ready() != nil, none = !pressed()
+        let shown = ready() != nil, none = !pressed() && other == 0
+        NSApp.mainMenu?.removeItem(spare)
         await pause(0.3)
         check("a key pressed before the menu is up to date does what it means by then", set && took && turned && shown && none && timelineSettings.landing == .makeRoom,
-              "set \(set), took \(took), turned \(turned), shown \(shown), nothing \(none), \(timelineSettings.landing.rawValue)")
+              "set \(set), took \(took), turned \(turned), shown \(shown), nothing \(none), another menu \(other), \(timelineSettings.landing.rawValue)")
         _ = try await call("ui.landing", ["mode": .string(landing.rawValue)])
 
         runtime.keymap.lend(.capcut)
