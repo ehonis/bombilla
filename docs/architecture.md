@@ -1045,7 +1045,8 @@ window, or when the person allowed it.
   a message. A known length or a Make room drop needs no confirmation.
 - Over the timeline a plan card previews its first accepted take with that
   take’s source marks, using the same landing and undo path as a library
-  drop. The label identifies the take when several are accepted. Returning
+  drop. The label identifies the take when several are accepted, and Tab takes the
+  next one. A card whose shot is removed meanwhile says so and lands nothing. Returning
   to the strip resumes reordering. While the insertion line is visible,
   releasing the card moves it there, even above the strip. Escape cancels
   either gesture. Suggestions stay in the plan.

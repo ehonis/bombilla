@@ -30,12 +30,17 @@ final class Incoming {
         }
     }
 
-    private(set) var takes = 0
+    /// How many takes its card has, and which of them this is.
+    private(set) var takes = 0, take = 1
     private var attachment: AttachToCard?
 
-    init(take: Landing.Item, card: EntityID, count: Int) {
+    /// Someone removed the shot while its card was held.
+    func isGone(from p: Project) -> Bool { attachment.map { a in !p.plan.contains { $0.id == a.card } } ?? false }
+    static let gone = "This shot was removed"
+
+    init(take: Landing.Item, card: EntityID, number: Int, count: Int) {
         items = [take]
-        takes = count
+        (self.take, takes) = (number, count)
         attachment = AttachToCard(card: card, clips: [take.clip])
     }
 
@@ -258,6 +263,11 @@ extension TimelineView {
 
     func dropPlan(_ p: Project, _ drop: Incoming, _ at: DropPoint) -> Plan? {
         let (items, added) = drop.ready(in: p), clips = Set(items.map(\.clip))
+        if drop.isGone(from: p) {
+            var out = Plan(project: p, clips: [])
+            (out.limited, out.label) = (true, Incoming.gone)
+            return out
+        }
         guard let lead = at.lead(items) else {
             var out = Plan(project: p, clips: [])
             out.limited = true
@@ -293,7 +303,7 @@ extension TimelineView {
         let same = items.filter { $0.sound == lead.sound }
         var words = [same.count > 1 ? "\(same.count) clips" : String(format: "%.2f s", landed.duration.seconds)]
         if !drop.unread.isEmpty { words[0] = "Reading length…" }
-        if drop.takes > 1 { words.append("Take 1 of \(drop.takes)") }
+        if drop.takes > 1 { words.append("Take \(drop.take) of \(drop.takes), Tab for the next") }
         // Pictures and sounds land on tracks of their own: say where the others go.
         if let other = items.first(where: { $0.sound != lead.sound }), let (a, b) = try? done.project.locate(clip: other.clip) {
             let to = done.project.tracks[a]

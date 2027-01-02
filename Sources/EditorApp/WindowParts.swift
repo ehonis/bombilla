@@ -171,7 +171,7 @@ final class TimelineBar: NSView, HoldsControls {
             b("rectangle.righthalf.inset.filled.arrow.right", "Delete the clip's start, up to the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
             b("rectangle.lefthalf.inset.filled.arrow.left", "Delete the clip's end, from the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
             b("trash", "Delete the selected clips, or the marked range", "clip.remove", ["ids": picked]), insert,
-            b("bookmark", "Marker at the playhead", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead", "ui.comment"),
+            b("flag", "Marker at the playhead", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead", "ui.comment"),
             b("mic", "Record your voice at the playhead", "audio.record", ["action": .string("toggle")]),
             stretch, landing, space(4), magnet, along, space(4), follow, space(4),
             b("minus.magnifyingglass", "Zoom out", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in", "ui.zoom", ["to": .string("in")]),

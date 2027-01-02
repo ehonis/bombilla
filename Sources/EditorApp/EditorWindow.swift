@@ -152,6 +152,10 @@ extension MainWindowController {
             return true
         }
         if escape, planStrip.cancelCard() { return true }
+        if key == "tab", planStrip.drag?.placing == true {
+            if !held { planStrip.nextTake() }
+            return true
+        }
         if down, here == .edit, !window.typing, timeline.takeOverwriteKey(key) { return true }
         if welcome.take(key) { return true }
         if mediaPanel.takeFootageKey(key, code: down ? event.keyCode : nil, held: held) { return true }

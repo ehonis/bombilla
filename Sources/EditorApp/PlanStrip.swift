@@ -6,7 +6,7 @@ import EditorKit
 /// time it was planned for, and under it, joined by a line, where its clips
 /// are in the cut. A card without footage is an empty dashed box.
 ///
-/// Click a card to choose it, double-click to go to its clips, click the
+/// Click a card to choose it, double-click to go to its clips or, without any, to the card itself, click the
 /// word Plan to go to the cards themselves, drag it to another place in the plan, drop footage on it.
 @MainActor
 final class PlanStrip: NSView, TakesKeys {
@@ -16,7 +16,8 @@ final class PlanStrip: NSView, TakesKeys {
     private var spans: [EntityID: [(start: Time, end: Time)]] = [:]
     /// The card open in Plan.
     var selected: EntityID? { didSet { if selected != oldValue { needsDisplay = true } } }
-    var drag: (card: EntityID, from: CGFloat, x: CGFloat, placing: Bool)?
+    /// `take`: which of its takes is held over the timeline. `at`: the mouse in the window.
+    var drag: (card: EntityID, from: CGFloat, x: CGFloat, placing: Bool, take: Int, at: NSPoint)?
     private var target: EntityID?
 
     static let height: CGFloat = 70
@@ -209,7 +210,8 @@ final class PlanStrip: NSView, TakesKeys {
         let others = plan.rows.filter { $0.card.id != id }
         let i = others.firstIndex { $0.state != .suggested && rect(of: $0).midX > px } ?? others.count
         let line = i < others.count ? rect(of: others[i]).minX - 1 : (others.last.map { rect(of: $0).maxX } ?? header) + 1
-        return (i, line)
+        // Scrolled sideways, its place may be out of view: the line stays at that end.
+        return (i, min(max(line, header + 2), bounds.width - 2))
     }
 
     override func mouseDown(with e: NSEvent) {
@@ -220,7 +222,7 @@ final class PlanStrip: NSView, TakesKeys {
         }
         // It is open in Plan, for when the person goes there.
         owner?.planPanel.show(card: r.card.id)
-        if e.clickCount == 2 { goTo(r) } else { drag = (r.card.id, p.x, p.x, false) }
+        if e.clickCount == 2 { goTo(r) } else { drag = (r.card.id, p.x, p.x, false, 0, e.locationInWindow) }
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -242,9 +244,34 @@ final class PlanStrip: NSView, TakesKeys {
         Task { _ = await owner.callTool("plan.move", in: session, .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
     }
 
-    /// Shows the card's clips.
+    /// What a right-click on a card offers.
+    override func menu(for e: NSEvent) -> NSMenu? {
+        guard let r = row(at: convert(e.locationInWindow, from: nil)) else { return nil }
+        owner?.planPanel.show(card: r.card.id)
+        let m = NSMenu()
+        func item(_ title: String, _ action: Selector) {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            (i.target, i.representedObject) = (self, r.card.id.raw)
+            m.addItem(i)
+        }
+        item("Open in Plan", #selector(menuOpen(_:)))
+        if r.start != nil { item("Go to Its Clips", #selector(menuGo(_:))) }
+        if r.card.takes.contains(where: { $0.suggested == nil }) { item("Add Its Take at Playhead", #selector(menuAdd(_:))) }
+        return m
+    }
+
+    private func row(of i: NSMenuItem) -> PlanComparison.Row? { plan.rows.first { $0.card.id.raw == i.representedObject as? String } }
+    @objc private func menuOpen(_ i: NSMenuItem) { if let r = row(of: i) { owner?.showPlan(card: r.card.id) } }
+    @objc private func menuGo(_ i: NSMenuItem) { if let r = row(of: i) { goTo(r) } }
+    @objc private func menuAdd(_ i: NSMenuItem) {
+        guard let r = row(of: i), let take = r.card.takes.first(where: { $0.suggested == nil }) else { return }
+        Task { await owner?.addTake(take.id, of: r.card.id) }
+    }
+
+    /// Shows the card's clips, or the card itself where it has none yet.
     func goTo(_ r: PlanComparison.Row) {
-        guard let owner, let start = r.start else { return }
+        guard let owner else { return }
+        guard let start = r.start else { return owner.showPlan(card: r.card.id) }
         owner.timeline.select(r.clips)
         owner.timeline.reveal(Set(r.clips))
         Task { await owner.runTool("player.seek", .object(["time": .number(start.seconds)])) }

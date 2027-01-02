@@ -14,6 +14,7 @@ extension TimelineView {
 
     func releaseDrop() -> Bool {
         guard let files = drop, let session = owner?.openSession, let plan, !plan.commands.isEmpty else {
+            if let project, drop?.isGone(from: project) == true { owner?.show(Incoming.gone) }
             cancelDrop()
             return false
         }
@@ -101,6 +102,7 @@ extension TimelineView {
             defer { if dragCount == count { endDrag() } }
             guard let owner else { return }
             let done = await owner.perform(in: session) { p in
+                if files.isGone(from: p) { throw EditorError.invalid(Incoming.gone) }
                 let commands = files.commands(in: p) { at.commands($0, unread: files.unread, in: p) }
                 if at.way.mode == .overwrite {
                     guard let result = applied(commands, to: p), matches(preview, before: p, after: result.project) else {
