@@ -141,6 +141,52 @@ struct StretchedSoundTests {
         #expect(files(film) == made)
     }
 
+    /// A camera's compressed sound, raised above 0 dB, beside fast clips of it
+    /// and of a file in one channel. On one track with the made files, which
+    /// are not compressed, the gain stopped the reader and the player for good.
+    @Test func aGainAboveZeroBesideAFastClip() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let mono = try Self.mono(film)
+        var p = film.project(try await film.source(8, aac: true), [(1, 1, 1), (2, 2, 2), (4, 1, 1), (0, 1.5, 1.5), (5, 1, 1)])
+        p.media.append(MediaAsset(id: "mono", path: mono.path, name: "mono", fingerprint: "m", info: try await AVMediaProber().probe(mono)))
+        p.tracks[1].clips[3].asset = "mono"
+        let plain = try await film.media.composition(for: p), a = try await ClickFilm.read(plain.composition, plain.audioMix)
+        for i in p.tracks[1].clips.indices { p.tracks[1].clips[i].gainDB = 6 }
+        let loud = try await film.media.composition(for: p), b = try await ClickFilm.read(loud.composition, loud.audioMix)
+        #expect(a.count == b.count && a.count >= 5 * 48_000)
+        for (i, c) in p.tracks[1].clips.enumerated() {
+            let (from, to) = (c.start.seconds + 0.02, c.end.seconds - 0.02)
+            #expect(abs(20 * log10(Self.level(b, from, to) / Self.level(a, from, to)) - 6) < 0.1, "clip \(i)")
+            if i != 3 { #expect(ClickFilm.lags(c, b).allSatisfy { abs($0 ?? 9999) <= (c.speed == 1 ? 1 : 480) }, "clip \(i)") }
+        }
+        #expect(abs(20 * log10(Self.level(a, 3.2, 3.8) / AudioRenderTests.full)) < 0.5, "one channel is as loud in both")
+        try await Self.plays(loud)
+    }
+
+    /// The player gets going and through to the end, without a sound in the room.
+    @MainActor static func plays(_ b: BuiltComposition) async throws {
+        let item = AVPlayerItem(asset: b.composition)
+        item.audioMix = b.audioMix
+        let player = AVPlayer(playerItem: item)
+        player.volume = 0
+        player.rate = 2
+        let until = Date().addingTimeInterval(30)
+        while player.currentTime().seconds < b.duration.seconds - 0.1, Date() < until { try await Task.sleep(nanoseconds: 50_000_000) }
+        #expect(player.currentTime().seconds >= b.duration.seconds - 0.1, "stuck at \(player.currentTime().seconds) s")
+        player.pause()
+    }
+
+    /// Two seconds of 440 Hz in one channel, at another sample rate.
+    static func mono(_ film: ClickFilm) throws -> URL {
+        let u = film.folder.appendingPathComponent("mono.wav"), fmt = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+        let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 88_200)!
+        b.frameLength = 88_200
+        for i in 0..<88_200 { b.floatChannelData![0][i] = Float(0.5 * sin(2 * .pi * 440 * Double(i) / 44_100)) }
+        try AVAudioFile(forWriting: u, settings: fmt.settings).write(from: b)
+        return u
+    }
+
     /// A held frame, or 100 times: too slow or too fast to hear, and the
     /// clips around it sound as they should. The reader gave no sound at all.
     @Test(arguments: [0.01, 60])
@@ -173,11 +219,7 @@ struct StretchedSoundTests {
     @Test func sourcesThatAreShortOrMono() async throws {
         let film = try ClickFilm()
         defer { film.done() }
-        let u = film.folder.appendingPathComponent("mono.wav"), fmt = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
-        let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 88_200)!
-        b.frameLength = 88_200
-        for i in 0..<88_200 { b.floatChannelData![0][i] = Float(0.5 * sin(2 * .pi * 440 * Double(i) / 44_100)) }
-        try { try AVAudioFile(forWriting: u, settings: fmt.settings).write(from: b) }()
+        let u = try Self.mono(film)
         let a = MediaAsset(id: "mono", path: u.path, name: "mono", fingerprint: "m", info: try await AVMediaProber().probe(u))
         let p = film.project(a, [(0, 3, 1.5)])
         let c = try await film.media.composition(for: p), s = try await ClickFilm.read(c.composition, c.audioMix)

@@ -62,8 +62,9 @@ struct SpeedRun: Hashable, Sendable {
 
     // MARK: making its file
 
-    /// Writes the run's sound: 48 kHz float, as many channels as the source up
-    /// to two, and a little more at the end that no clip reaches.
+    /// Writes the run's sound: 48 kHz float stereo whatever the source is, as
+    /// these files share a composition track, and a little more at the end
+    /// that no clip reaches.
     func write(to url: URL) async throws {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw EditorError(.io, "\(path) has no sound") }
@@ -87,7 +88,7 @@ struct SpeedRun: Hashable, Sendable {
 
     private func stretch(_ source: ClipSound?, lead: Int, to url: URL) throws {
         defer { source?.close() }
-        let format = AVAudioFormat(standardFormatWithSampleRate: PitchStretcher.rate, channels: AVAudioChannelCount(source?.channels ?? 1))!
+        let format = AVAudioFormat(standardFormatWithSampleRate: PitchStretcher.rate, channels: 2)!
         let stretcher = try PitchStretcher(speed: speed, format: format) { into, frames in try source?.next(into, frames) }
         let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384)!
@@ -150,8 +151,8 @@ private final class ClipSound {
                 continue
             }
             let n = min(have - at, frames - done), first = (at - start) * channels
-            for (c, b) in into.enumerated() where c < channels {
-                let p = b.mData!.assumingMemoryBound(to: Float.self) + done
+            for (c, b) in into.enumerated() {
+                let p = b.mData!.assumingMemoryBound(to: Float.self) + done, c = min(c, channels - 1)
                 for i in 0..<n { p[i] = samples[first + i * channels + c] }
             }
             at += n

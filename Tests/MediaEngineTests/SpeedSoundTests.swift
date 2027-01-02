@@ -26,8 +26,8 @@ struct ClickFilm {
     }
 
     /// Clicks over faint noise, as the sound of a movie file like a camera's.
-    func source(_ seconds: Double) async throws -> MediaAsset {
-        let wav = folder.appendingPathComponent("clicks-\(seconds).wav"), movie = folder.appendingPathComponent("clicks-\(seconds).mov")
+    func source(_ seconds: Double, aac: Bool = false) async throws -> MediaAsset {
+        let wav = folder.appendingPathComponent("clicks-\(seconds).\(aac ? "m4a" : "wav")"), movie = folder.appendingPathComponent("clicks-\(seconds).mov")
         let fmt = AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 2)!
         let n = Int(Self.rate * seconds), b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
         b.frameLength = AVAudioFrameCount(n)
@@ -39,9 +39,9 @@ struct ClickFilm {
         for at in stride(from: 12_000, to: n - 40, by: 24_000) {
             for j in -32...32 { for c in 0...1 { b.floatChannelData![c][at + j] = Float(0.9 * exp(-Double(j * j) / 40) * cos(Double(j) * 0.54)) } }
         }
-        try { try AVAudioFile(forWriting: wav, settings: fmt.settings).write(from: b) }()
+        try { try AVAudioFile(forWriting: wav, settings: aac ? [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Self.rate, AVNumberOfChannelsKey: 2] : fmt.settings).write(from: b) }()
         try await ExportEngine.join([OpenGOPTests.fixture], audio: wav, duration: Time(seconds: seconds), container: .mov, to: movie)
-        return MediaAsset(id: "src", path: movie.path, name: "src", fingerprint: "clicks-\(seconds)", info: try await AVMediaProber().probe(movie))
+        return MediaAsset(id: "src", path: movie.path, name: "src", fingerprint: "clicks-\(seconds)-\(aac)", info: try await AVMediaProber().probe(movie))
     }
 
     /// Clips one after another on a sound track: from, length in the file, speed.

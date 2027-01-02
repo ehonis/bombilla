@@ -216,9 +216,9 @@ public actor CompositionBuilder {
                 visual.append(v)
             }
             if p.hears(track), track.clips.contains(where: { sources[$0.asset]?.audio != nil }) {
-                let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-                let heard = try insertSound(track.clips, into: ct, places, lease)
-                mixInputs.append(mixParameters(track, heard: heard, trackID: ct.trackID))
+                for (ct, heard) in try insertSound(track.clips, in: comp, places, lease) {
+                    mixInputs.append(mixParameters(track, heard: heard, trackID: ct.trackID))
+                }
             }
         }
 
@@ -440,32 +440,38 @@ public actor CompositionBuilder {
         return (places, lease)
     }
 
-    /// Lays the sound of clips onto one composition track, never scaled: a
-    /// clip at another speed plays its own file, made at that speed, and is a
-    /// gap while there is none. False when that leaves nothing to hear: a
-    /// track of gaps alone cannot be read, so the files as they are hold it,
-    /// turned down to nothing.
-    private func insertSound(_ clips: [Clip], into ct: AVMutableCompositionTrack, _ places: [EntityID: SpeedRun.Place],
-                             _ lease: StretchedSounds.Lease) throws -> Bool {
-        func plays(_ c: Clip) -> Bool { c.sourceDuration == c.duration || places[c.id].map { lease.files[$0.run] != nil } == true }
-        let heard = clips.contains { sources[$0.asset]?.audio != nil && plays($0) }
-        var cursor = Time.zero
-        for c in clips {
-            if c.start > cursor { ct.insertEmptyTimeRange(CMTimeRange(start: cm(cursor), duration: cm(c.start - cursor))) }
-            cursor = c.end
-            if let src = sources[c.asset]?.audio, c.sourceDuration == c.duration {
-                try ct.insertTimeRange(CMTimeRange(start: cm(c.sourceStart), duration: cm(c.sourceDuration)), of: src, at: cm(c.start))
-            } else if let place = places[c.id], let url = lease.files[place.run], let made = soundTracks[url.path] {
-                try ct.insertTimeRange(CMTimeRange(start: cm(place.offset), duration: cm(c.duration)), of: made.track, at: cm(c.start))
-            } else if !heard, let src = sources[c.asset]?.audio {
-                let held = Time.min(c.sourceDuration, c.duration)
-                try ct.insertTimeRange(CMTimeRange(start: cm(c.sourceStart), duration: cm(held)), of: src, at: cm(c.start))
-                if held < c.duration { ct.insertEmptyTimeRange(CMTimeRange(start: cm(c.start + held), duration: cm(c.duration - held))) }
-            } else {
-                ct.insertEmptyTimeRange(CMTimeRange(start: cm(c.start), duration: cm(c.duration)))
+    /// Lays the sound of a track's clips, never scaled: a clip at another
+    /// speed plays its own file, made at that speed, and is silent while there
+    /// is none. Those files get a composition track of their own, because a
+    /// gain above 0 dB (a tap) on a track of two kinds of sound stops the
+    /// player and the reader for good (measured). A track of gaps alone cannot
+    /// be read, so when nothing is heard the files as they are hold it, and
+    /// it is turned down to nothing.
+    private func insertSound(_ clips: [Clip], in comp: AVMutableComposition, _ places: [EntityID: SpeedRun.Place],
+                             _ lease: StretchedSounds.Lease) throws -> [(track: AVMutableCompositionTrack, heard: Bool)] {
+        func lay(_ piece: (Clip) -> (of: AVAssetTrack, from: Time, length: Time)?) throws -> AVMutableCompositionTrack? {
+            guard clips.contains(where: { piece($0) != nil }) else { return nil }
+            let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
+            var cursor = Time.zero
+            for c in clips {
+                guard let p = piece(c) else { continue }
+                if c.start > cursor { ct.insertEmptyTimeRange(CMTimeRange(start: cm(cursor), duration: cm(c.start - cursor))) }
+                try ct.insertTimeRange(CMTimeRange(start: cm(p.from), duration: cm(p.length)), of: p.of, at: cm(c.start))
+                cursor = c.start + p.length
             }
+            return ct
         }
-        return heard
+        let asIs = try lay { c in
+            guard c.sourceDuration == c.duration, let src = sources[c.asset]?.audio else { return nil }
+            return (src, c.sourceStart, c.duration)
+        }
+        let made = try lay { c in
+            guard let place = places[c.id], let url = lease.files[place.run], let file = soundTracks[url.path] else { return nil }
+            return (file.track, place.offset, c.duration)
+        }
+        if asIs != nil || made != nil { return [asIs, made].compactMap { $0.map { ($0, true) } } }
+        let held = try lay { c in sources[c.asset]?.audio.map { ($0, c.sourceStart, Time.min(c.sourceDuration, c.duration)) } }
+        return held.map { [($0, false)] } ?? []
     }
 
     /// A track's person mattes: each clip's source range from the chunks of
