@@ -62,4 +62,22 @@ import Testing
         p.markers[0].time = Time(seconds: 1)
         #expect(try p.renderDigest() != digest)
     }
+
+    @Test func theSameFileElsewhereAndAnEmptyTrackLeaveTheFilmAsItWas() throws {
+        var p = film()
+        let digest = try p.renderDigest()
+        p.media[0].path = "/Volumes/Card/shot.mov"
+        #expect(try p.renderDigest() == digest)
+        p.tracks.append(Track(id: "empty", kind: .audio, name: "Music"))
+        #expect(try p.renderDigest() == digest)
+        // Its solo silences the others, so that one is heard.
+        p.tracks[2].solo = true
+        #expect(try p.renderDigest() != digest)
+        p.tracks[2].solo = false
+        // Without a fingerprint only the path tells one file from another.
+        p.media[0].fingerprint = ""
+        let bare = try p.renderDigest()
+        p.media[0].path = "/elsewhere.mov"
+        #expect(try p.renderDigest() != bare)
+    }
 }
