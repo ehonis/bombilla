@@ -45,8 +45,20 @@ extension MainWindowController {
 
         if let snap = row("timeline.snapping") {
             let was = now().timeline.snapping
+            let arm = ProcessInfo.processInfo.environment["BOMBILLA_PROBE"] ?? "", t0 = ProcessInfo.processInfo.systemUptime
+            func say(_ x: String) { FileHandle.standardError.write(Data("PROBE \(arm) \(Int((ProcessInfo.processInfo.systemUptime - t0) * 1000)) ms: \(x)\n".utf8)) }
+            func state() -> String { "key \(w.isKeyWindow) active \(NSApp.isActive) seen \(w.occlusionState.contains(.visible)) number \(w.windowNumber) frame \(w.frame) control \(snap.control.convert(snap.control.bounds, to: nil)) in window \(snap.control.window === w)" }
+            say(state())
+            if arm == "wait" { _ = await until { w.occlusionState.contains(.visible) }; say("waited: " + state()) }
+            let eye = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { e in
+                let hit = e.window?.contentView?.superview?.hitTest(e.locationInWindow)
+                say("\(e.type == .leftMouseDown ? "down" : "up") at \(e.locationInWindow) window \(e.windowNumber) hit \(hit.map { "\(type(of: $0))" } ?? "nothing") same \(hit === snap.control); " + state())
+                return e
+            }
+            defer { if let eye { NSEvent.removeMonitor(eye) } }
             await Hands.click(snap.control)
             let flipped = await until { now().timeline.snapping == !was }
+            say("flipped \(flipped); " + state())
             check("a click on a switch in Settings sets it, without a question", flipped && w.attachedSheet == nil, "\(now().timeline.snapping)")
         } else { check("Snapping is in Settings", false, "") }
         if let land = row("timeline.landing"), let menu = land.control as? SoftPopUp {
