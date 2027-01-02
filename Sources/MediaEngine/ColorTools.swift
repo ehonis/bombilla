@@ -86,7 +86,7 @@ public enum ColorTools {
         }
         var p = await (try await media.editor.requireSession()).project
         for i in p.looks.indices { p.looks[i].enabled = false }
-        let built = try await media.composition(for: p)
+        let built = try await media.composition(for: p, sound: .pictures)
         return try await FrameCapture.timelineFrame(built, at: t.snapped(to: built.frameRate), maxWidth: 960)
     }
 

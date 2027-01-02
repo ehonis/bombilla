@@ -98,6 +98,18 @@ public struct UserSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// The sound made for clips at another speed.
+    public struct SoundSettings: Codable, Equatable, Sendable {
+        /// Kept up to this size for all projects together; what the open film plays always stays.
+        public var cacheGB: Double = 4
+
+        public init() {}
+
+        public init(from decoder: Decoder) throws {
+            cacheGB = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Double.self, forKey: .cacheGB) ?? SoundSettings().cacheGB
+        }
+    }
+
     /// How person mattes are made and drawn (architecture section 11).
     public struct MatteSettings: Codable, Equatable, Sendable {
         /// Vision person segmentation quality: fast, balanced or accurate.
@@ -383,6 +395,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
     public var hyperframes: HyperFramesSettings
     public var matte: MatteSettings
     public var layers = LayerSettings()
+    public var sound = SoundSettings()
     public var voice = VoiceSettings()
     public var preview = PreviewSettings()
     public var footage = FootageSettings()
@@ -424,6 +437,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         hyperframes = try c.decodeIfPresent(HyperFramesSettings.self, forKey: .hyperframes) ?? d.hyperframes
         matte = try c.decodeIfPresent(MatteSettings.self, forKey: .matte) ?? d.matte
         layers = try c.decodeIfPresent(LayerSettings.self, forKey: .layers) ?? d.layers
+        sound = try c.decodeIfPresent(SoundSettings.self, forKey: .sound) ?? d.sound
         voice = try c.decodeIfPresent(VoiceSettings.self, forKey: .voice) ?? d.voice
         preview = try c.decodeIfPresent(PreviewSettings.self, forKey: .preview) ?? d.preview
         footage = try c.decodeIfPresent(FootageSettings.self, forKey: .footage) ?? d.footage

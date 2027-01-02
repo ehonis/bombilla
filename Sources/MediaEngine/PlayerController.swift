@@ -172,7 +172,7 @@ public final class PlayerController {
             }
             await install(built, from: from)
             revision = from
-            playbackError = missing
+            playbackError = missing ?? built.sounds.problem
         } catch is CancellationError {
             return
         } catch {

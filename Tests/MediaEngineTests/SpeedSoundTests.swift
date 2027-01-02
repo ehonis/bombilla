@@ -1,0 +1,162 @@
+import AVFoundation
+import EditorCore
+import EditorKit
+import Foundation
+@testable import MediaEngine
+import Testing
+
+/// A film whose source has a click every half second, and where its clicks
+/// come out: sound in step has every click on its sample.
+struct ClickFilm {
+    static let rate = 48_000.0
+    let folder: URL
+    let media: MediaContext
+    /// A project id of its own, so its made sounds can be thrown away.
+    let id = EntityID("speed-\(UUID().uuidString)")
+
+    init() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-speed-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        media = MediaContext(editor: Editor(settings: try UserSettingsStore(directory: folder.appendingPathComponent("home")), prober: AVMediaProber()))
+    }
+
+    func done() {
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.removeItem(at: Caches.folder("sound/\(id.raw)"))
+    }
+
+    /// Clicks over faint noise, as the sound of a movie file like a camera's.
+    func source(_ seconds: Double) async throws -> MediaAsset {
+        let wav = folder.appendingPathComponent("clicks-\(seconds).wav"), movie = folder.appendingPathComponent("clicks-\(seconds).mov")
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 2)!
+        let n = Int(Self.rate * seconds), b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
+        b.frameLength = AVAudioFrameCount(n)
+        var seed: UInt32 = 1234
+        for i in 0..<n {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            for c in 0...1 { b.floatChannelData![c][i] = (Float(seed) / Float(UInt32.max) - 0.5) * 0.01 }
+        }
+        for at in stride(from: 12_000, to: n - 40, by: 24_000) {
+            for j in -32...32 { for c in 0...1 { b.floatChannelData![c][at + j] = Float(0.9 * exp(-Double(j * j) / 40) * cos(Double(j) * 0.54)) } }
+        }
+        try { try AVAudioFile(forWriting: wav, settings: fmt.settings).write(from: b) }()
+        try await ExportEngine.join([OpenGOPTests.fixture], audio: wav, duration: Time(seconds: seconds), container: .mov, to: movie)
+        return MediaAsset(id: "src", path: movie.path, name: "src", fingerprint: "clicks-\(seconds)", info: try await AVMediaProber().probe(movie))
+    }
+
+    /// Clips one after another on a sound track: from, length in the file, speed.
+    func project(_ a: MediaAsset, _ pieces: [(from: Double, length: Double, speed: Double)]) -> Project {
+        var p = Project(id: id, name: "speed", settings: ProjectSettings(width: 320, height: 240, frameRate: .fps30, dynamicRange: .sdr))
+        p.media = [a]
+        var t = Track(id: "sound", kind: .audio, name: "Sound"), at = Time.zero
+        for (i, q) in pieces.enumerated() {
+            let d = Time(seconds: q.length / q.speed).snapped(to: .fps30)
+            t.clips.append(Clip(id: EntityID("c\(i)"), asset: a.id, start: at, duration: d, sourceStart: Time(seconds: q.from), sourceDuration: q.speed == 1 ? d : Time(seconds: q.length)))
+            at = at + d
+        }
+        p.tracks = [Track(id: "main", kind: .main, name: "Main"), t]
+        return p
+    }
+
+    /// The left channel of a timeline, read as the export reads it.
+    static func read(_ asset: AVAsset, _ mix: AVAudioMix? = nil) async throws -> [Float] {
+        var a = [Float]()
+        try await AudioReader.stream(asset, audioMix: mix) { s, ch in for i in stride(from: 0, to: s.count, by: ch) { a.append(s[i]) } }
+        return a
+    }
+
+    /// How many samples late each click of a clip is; nil where there is none.
+    static func lags(_ c: Clip, _ a: [Float]) -> [Int?] {
+        var out = [Int?]()
+        for s in stride(from: 0.25, to: c.sourceEnd.seconds - 0.05, by: 0.5) where s > c.sourceStart.seconds + 0.05 {
+            let want = Int(((c.start.seconds + (s - c.sourceStart.seconds) / c.speed) * rate).rounded()), w = Int(min(6000, 11_000 / c.speed))
+            let near = max(0, want - w)..<min(a.count, want + w)
+            guard let best = near.max(by: { abs(a[$0]) < abs(a[$1]) }), abs(a[best]) > 0.02 else { out.append(nil); continue }
+            out.append(best - want)
+        }
+        return out
+    }
+
+    /// Every click of the track that is not where it belongs.
+    static func outOfStep(_ t: Track, _ a: [Float], outside: Int = 1, inside: Int = 480) -> [String] {
+        t.clips.flatMap { c in
+            let most = c.speed == 1 ? outside : inside
+            return lags(c, a).filter { $0.map { abs($0) > most } ?? true }.map { "\(c.id) at \(c.speed)x: \($0.map { "\($0) samples late" } ?? "no click")" }
+        }
+    }
+}
+
+/// Sound of clips at another speed: on its frame, the same at every read, and
+/// never pushing what comes before or after it.
+@Suite("Sound at another speed", .serialized)
+struct SpeedSoundTests {
+    /// The film of issue #73: half-second clips of a movie file, one of them fast.
+    /// AVFoundation's own stretching put all of its sound 4,095 samples late in
+    /// most reads, so one film is read many times.
+    @Test(arguments: [2, 1.22, 1.1, 0.5])
+    func everyReadIsInStep(_ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = film.project(try await film.source(8), [(2.5, 0.5, 1), (1, 0.5, 1), (3.1, 0.5, speed), (2.0, 0.5, 1)])
+        let built = try await film.media.composition(for: p)
+        let first = try await ClickFilm.read(built.composition, built.audioMix)
+        #expect(ClickFilm.outOfStep(p.tracks[1], first) == [])
+        for i in 1..<15 {
+            let again = try await ClickFilm.read(built.composition, built.audioMix)
+            guard again == first else { Issue.record("read \(i) differs: \(ClickFilm.outOfStep(p.tracks[1], again))"); break }
+        }
+    }
+
+    /// A long clip must not run ahead or behind: after a minute at 1.1 the
+    /// sound that followed was 35 ms late.
+    @Test(arguments: [1.1, 1.22])
+    func aLongClipDoesNotDrift(_ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = film.project(try await film.source(64), [(1, 1, 1), (2, 60, speed), (62, 1, 1)])
+        let built = try await film.media.composition(for: p)
+        #expect(ClickFilm.outOfStep(p.tracks[1], try await ClickFilm.read(built.composition, built.audioMix), inside: 160) == [])
+    }
+
+    @Test(arguments: [0.5, 0.8, 0.95, 1.1, 1.22, 1.5, 2])
+    func clicksStayOnTheirFrame(_ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let src = try await film.source(12)
+        // First, in the middle and last, and the whole film at one speed.
+        for pieces in [[(0, 3, speed), (4, 1, 1), (5, 3, speed), (9, 1, 1), (1, 2, speed)], [(1, 8, speed)]] as [[(Double, Double, Double)]] {
+            let p = film.project(src, pieces)
+            let built = try await film.media.composition(for: p), a = try await ClickFilm.read(built.composition, built.audioMix)
+            #expect(ClickFilm.outOfStep(p.tracks[1], a) == [])
+            #expect(a.count >= Int(p.duration.seconds * ClickFilm.rate), "the end of the sound is there")
+        }
+    }
+
+    /// Speeding up one track leaves the others alone.
+    @Test func anotherTrackStaysWhereItIs() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        var p = film.project(try await film.source(12), [(0, 4, 1)])
+        let alone = try await film.media.composition(for: p), want = try await ClickFilm.read(alone.composition, alone.audioMix)
+        var t = film.project(p.media[0], [(0, 6, 1.5)]).tracks[1]
+        t.id = "fast"
+        t.clips[0].id = "fast-clip"
+        t.clips[0].gainDB = -60
+        p.tracks.append(t)
+        let built = try await film.media.composition(for: p), a = try await ClickFilm.read(built.composition, built.audioMix)
+        #expect(ClickFilm.outOfStep(p.tracks[1], a) == [])
+        #expect(zip(a, want).allSatisfy { abs($0 - $1) < 0.002 }, "only the other track is added, at a thousandth")
+    }
+
+    @Test(arguments: [ExportPreset.AudioCodec.aac, .pcm])
+    func theExportIsInStep(_ codec: ExportPreset.AudioCodec) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = film.project(try await film.source(8), [(2, 1, 1), (3, 1, 2), (5, 1, 1)])
+        let built = try await film.media.composition(for: p)
+        let url = film.folder.appendingPathComponent(codec == .aac ? "a.m4a" : "a.caf")
+        _ = try await ExportEngine.renderAudio(built, ExportPreset(videoCodec: .h264, audioCodec: codec), to: url)
+        let a = try await ClickFilm.read(AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
+        #expect(ClickFilm.outOfStep(p.tracks[1], a) == [])
+    }
+}

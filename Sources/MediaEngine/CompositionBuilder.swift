@@ -33,6 +33,8 @@ public struct BuiltComposition: @unchecked Sendable {
     /// has no room for its lead-in: the same timeline built `shift` later,
     /// where it has. Frames in `stretches` are read from there.
     public var preroll: Preroll?
+    /// The sound files of its clips at another speed.
+    var sounds = StretchedSounds.Lease()
 
     public final class Preroll: @unchecked Sendable {
         public let shift: Time
@@ -129,6 +131,8 @@ public actor CompositionBuilder {
     private var sliceTracks: [String: (asset: AVURLAsset, track: AVAssetTrack, segments: [AVAssetTrackSegment])] = [:]
     /// The ones the build going on asked for; the others are let go.
     private var slicesUsed: Set<String> = []
+    /// Sound of clips at another speed, by path, opened once.
+    private var soundTracks: [String: (asset: AVURLAsset, track: AVAssetTrack)] = [:]
     /// Depth compositions in use and when their outline is lit.
     private var hfDepth: [EntityID: [ClosedRange<Double>]] = [:]
     /// Still pictures in use, decoded once: the frame the compositor draws.
@@ -145,23 +149,25 @@ public actor CompositionBuilder {
     /// Closes every file it holds; the next build opens what it needs.
     public func letGo() async {
         await last?.value
-        (sources, stills, decodeStarts) = ([:], [:], [:])
+        (sources, stills, decodeStarts, soundTracks) = ([:], [:], [:], [:])
     }
 
     /// `package`, `hyperframes` and `layers` are needed only for projects
     /// with HyperFrames compositions or code layers. `sdrPreview` makes an HLG project come out
     /// in SDR for a display without HDR; it has no effect on an SDR project.
     /// Footage whose original is not on this Mac is read from its preview;
-    /// with `small`, all footage that has one.
+    /// with `small`, all footage that has one. `sound` says whether to wait
+    /// for the sound of clips at another speed.
     public func build(_ p: Project, package: URL? = nil, hyperframes: HyperFramesHost? = nil,
-                      layers: LayerHost? = nil, mattes: MatteStore? = nil, matteSettings: UserSettings.MatteSettings = .init(),
+                      layers: LayerHost? = nil, mattes: MatteStore? = nil, sounds: StretchedSounds? = nil, sound: StretchedSounds.Need = .exact,
+                      matteSettings: UserSettings.MatteSettings = .init(),
                       sdrPreview: Bool = false, small: Bool = false) async throws -> BuiltComposition {
         // One after another: a build keeps what it loads in this actor, and
         // an export and a tool may ask at the same time.
-        let before = last
+        let before = last, sounds = sounds ?? StretchedSounds()
         let mine = Task {
             await before?.value
-            return Unchecked(try await self.make(p.here(package: package, small: small), package: package, hyperframes: hyperframes, layers: layers, mattes: mattes,
+            return Unchecked(try await self.make(p.here(package: package, small: small), package: package, hyperframes: hyperframes, layers: layers, mattes: mattes, sounds: sounds, sound: sound,
                                                  matteSettings: matteSettings, sdrPreview: sdrPreview))
         }
         last = Task { _ = try? await mine.value }
@@ -169,7 +175,7 @@ public actor CompositionBuilder {
     }
 
     private func make(_ p: Project, package: URL?, hyperframes: HyperFramesHost?, layers: LayerHost?, mattes: MatteStore?,
-                      matteSettings: UserSettings.MatteSettings, sdrPreview: Bool) async throws -> BuiltComposition {
+                      sounds: StretchedSounds, sound: StretchedSounds.Need, matteSettings: UserSettings.MatteSettings, sdrPreview: Bool) async throws -> BuiltComposition {
         let t0 = Date()
         let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) })
         hfSlices = [:]
@@ -187,6 +193,7 @@ public actor CompositionBuilder {
         sources = sources.filter { used.contains($0.key) }
         stills = stills.filter { used.contains($0.key) }
         sliceTracks = sliceTracks.filter { slicesUsed.contains($0.key) }
+        let (places, lease) = try await loadSounds(p, from: sounds, need: sound)
 
         let comp = AVMutableComposition()
         let fps = p.settings.frameRate
@@ -210,8 +217,8 @@ public actor CompositionBuilder {
             }
             if p.hears(track), track.clips.contains(where: { sources[$0.asset]?.audio != nil }) {
                 let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-                try insert(track.clips, into: ct) { sources[$0]?.audio }
-                mixInputs.append(mixParameters(track, trackID: ct.trackID))
+                let heard = try insertSound(track.clips, into: ct, places, lease)
+                mixInputs.append(mixParameters(track, heard: heard, trackID: ct.trackID))
             }
         }
 
@@ -251,6 +258,7 @@ public actor CompositionBuilder {
         var built = BuiltComposition(composition: comp.copy() as! AVComposition, videoComposition: videoComposition,
                                      audioMix: audioMix, duration: duration, frameRate: fps, hdr: hdr, sdrPreview: sdrPreview,
                                      buildSeconds: Date().timeIntervalSince(t0), live: table, late: late)
+        built.sounds = lease
         built.inOrderOnly = visual.flatMap(\.inOrderOnly).sorted { $0.start < $1.start }
         for v in visual { if let m = v.matte { built.matteTracks[v.track.id] = m } }
         let unreachable = visual.flatMap(\.unreachable)
@@ -262,7 +270,7 @@ public actor CompositionBuilder {
                 for c in later.tracks[t].clips.indices { later.tracks[t].clips[c].start = later.tracks[t].clips[c].start + shift }
             }
             let other = try await make(later, package: package, hyperframes: hyperframes, layers: layers, mattes: mattes,
-                                       matteSettings: matteSettings, sdrPreview: sdrPreview)
+                                       sounds: sounds, sound: sound, matteSettings: matteSettings, sdrPreview: sdrPreview)
             built.preroll = .init(shift: shift, stretches: unreachable, built: other)
         }
         return built
@@ -405,6 +413,59 @@ public actor CompositionBuilder {
             }
             cursor = c.end
         }
+    }
+
+    /// Asks for the sound of every clip heard at another speed and opens what there is.
+    private func loadSounds(_ p: Project, from store: StretchedSounds, need: StretchedSounds.Need) async throws -> ([EntityID: SpeedRun.Place], StretchedSounds.Lease) {
+        var places: [EntityID: SpeedRun.Place] = [:], runs: [SpeedRun] = []
+        for t in p.tracks where p.hears(t) {
+            let of = SpeedRun.places(t.clips) { id in sources[id].flatMap { s in s.audio == nil ? nil : (s.asset.url.path, s.fingerprint) } }
+            places.merge(of) { a, _ in a }
+            runs += t.clips.compactMap { of[$0.id]?.run }
+        }
+        let lease = try await store.files(runs, project: p.id, need: need)
+        let paths = Set(lease.files.values.map(\.path))
+        soundTracks = soundTracks.filter { paths.contains($0.key) && FileManager.default.fileExists(atPath: $0.key) }
+        let new = lease.files.values.filter { soundTracks[$0.path] == nil }
+        let opened = try await withThrowingTaskGroup(of: Unchecked<(AVURLAsset, AVAssetTrack)>?.self) { group in
+            for url in new {
+                group.addTask {
+                    let a = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+                    return try await a.loadTracks(withMediaType: .audio).first.map { Unchecked((a, $0)) }
+                }
+            }
+            return try await group.reduce(into: [Unchecked<(AVURLAsset, AVAssetTrack)>]()) { if let o = $1 { $0.append(o) } }
+        }
+        for o in opened { soundTracks[o.value.0.url.path] = (o.value.0, o.value.1) }
+        return (places, lease)
+    }
+
+    /// Lays the sound of clips onto one composition track, never scaled: a
+    /// clip at another speed plays its own file, made at that speed, and is a
+    /// gap while there is none. False when that leaves nothing to hear: a
+    /// track of gaps alone cannot be read, so the files as they are hold it,
+    /// turned down to nothing.
+    private func insertSound(_ clips: [Clip], into ct: AVMutableCompositionTrack, _ places: [EntityID: SpeedRun.Place],
+                             _ lease: StretchedSounds.Lease) throws -> Bool {
+        func plays(_ c: Clip) -> Bool { c.sourceDuration == c.duration || places[c.id].map { lease.files[$0.run] != nil } == true }
+        let heard = clips.contains { sources[$0.asset]?.audio != nil && plays($0) }
+        var cursor = Time.zero
+        for c in clips {
+            if c.start > cursor { ct.insertEmptyTimeRange(CMTimeRange(start: cm(cursor), duration: cm(c.start - cursor))) }
+            cursor = c.end
+            if let src = sources[c.asset]?.audio, c.sourceDuration == c.duration {
+                try ct.insertTimeRange(CMTimeRange(start: cm(c.sourceStart), duration: cm(c.sourceDuration)), of: src, at: cm(c.start))
+            } else if let place = places[c.id], let url = lease.files[place.run], let made = soundTracks[url.path] {
+                try ct.insertTimeRange(CMTimeRange(start: cm(place.offset), duration: cm(c.duration)), of: made.track, at: cm(c.start))
+            } else if !heard, let src = sources[c.asset]?.audio {
+                let held = Time.min(c.sourceDuration, c.duration)
+                try ct.insertTimeRange(CMTimeRange(start: cm(c.sourceStart), duration: cm(held)), of: src, at: cm(c.start))
+                if held < c.duration { ct.insertEmptyTimeRange(CMTimeRange(start: cm(c.start + held), duration: cm(c.duration - held))) }
+            } else {
+                ct.insertEmptyTimeRange(CMTimeRange(start: cm(c.start), duration: cm(c.duration)))
+            }
+        }
+        return heard
     }
 
     /// A track's person mattes: each clip's source range from the chunks of
@@ -567,10 +628,11 @@ public actor CompositionBuilder {
     }
 
     /// Gains, fades and the short fades at joins, as volume ramps.
-    private func mixParameters(_ track: Track, trackID: CMPersistentTrackID) -> AVMutableAudioMixInputParameters {
+    private func mixParameters(_ track: Track, heard: Bool, trackID: CMPersistentTrackID) -> AVMutableAudioMixInputParameters {
         let mp = AVMutableAudioMixInputParameters()
         mp.trackID = trackID
         mp.audioTimePitchAlgorithm = .spectral
+        guard heard else { mp.setVolume(0, at: .zero); return mp }
         // Gains above 0 dB: ramps are scaled by the largest gain and a tap
         // multiplies the track back up (see GainTap).
         let boost = Float(max(1, track.clips.filter { !$0.muted }.map { pow(10, $0.gainDB / 20) }.max() ?? 1))

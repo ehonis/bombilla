@@ -1,0 +1,187 @@
+import AVFoundation
+import EditorCore
+import EditorKit
+import Foundation
+@testable import MediaEngine
+import Testing
+
+/// The files that hold the sound of clips at another speed: when they are
+/// made, shared, missed and thrown away, and how they sound.
+@Suite("Stretched sounds", .serialized)
+struct StretchedSoundTests {
+    static func scaled(_ b: BuiltComposition) -> Int {
+        b.composition.tracks(withMediaType: .audio).flatMap(\.segments).filter { !$0.isEmpty && $0.timeMapping.source.duration != $0.timeMapping.target.duration }.count
+    }
+
+    func files(_ film: ClickFilm) -> [String] { StretchedSounds.cached(film.id.raw).map(\.lastPathComponent).sorted() }
+
+    static func tone(_ film: ClickFilm, _ edit: (inout Clip) -> Void = { _ in }, speed: Double) async throws -> Project {
+        let u = AudioRenderTests.tone
+        let a = MediaAsset(id: "tone", path: u.path, name: "tone", fingerprint: "t", info: try await AVMediaProber().probe(u))
+        var p = film.project(a, [(1, 4 * speed, speed)])
+        edit(&p.tracks[1].clips[0])
+        return p
+    }
+
+    static func level(_ a: [Float], _ from: Double, _ to: Double) -> Double {
+        let s = a[Int(from * 48_000)..<min(a.count, Int(to * 48_000))]
+        return (s.reduce(0) { $0 + Double($1 * $1) } / Double(s.count)).squareRoot()
+    }
+
+    /// A cut in a fast clip is no change of sound: the halves play one file.
+    @Test func splittingChangesNoSample() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        var p = film.project(try await film.source(8), [(1, 5, 1.22), (6, 1, 1)])
+        let whole = try await film.media.composition(for: p), before = try await ClickFilm.read(whole.composition, whole.audioMix)
+        let made = files(film)
+        var ids = IDGenerator(seed: "cut")
+        for s in [1.0, 2.5, 1.7] { _ = p.tracks[1].split(at: Time(seconds: s).snapped(to: .fps30), ids: &ids) }
+        #expect(p.tracks[1].clips.count == 5)
+        let cut = try await film.media.composition(for: p), after = try await ClickFilm.read(cut.composition, cut.audioMix)
+        #expect(files(film) == made && made.count == 1, "no new file")
+        #expect(before == after)
+        #expect(Self.scaled(cut) == 0, "nothing is left for AVFoundation to stretch")
+    }
+
+    /// Until its sound is made a fast clip is silent and everything else is in
+    /// step; then the player is told and plays it.
+    @Test func thePlayerNeverStretches() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = film.project(try await film.source(8), [(1, 1, 1), (2, 3, 1.5), (5, 1, 1)]), sounds = film.media.sounds
+        let (told, tell) = AsyncStream<Void>.makeStream()
+        await sounds.setOnChange { tell.yield() }
+        let early = try await film.media.composition(for: p, sound: .ready)
+        #expect(early.sounds.pending && Self.scaled(early) == 0)
+        let a = try await ClickFilm.read(early.composition, early.audioMix)
+        #expect(Self.level(a, 1.05, 2.95) == 0, "silent, not out of step")
+        for i in [0, 2] { #expect(ClickFilm.lags(p.tracks[1].clips[i], a).allSatisfy { abs($0 ?? 9999) <= 1 }) }
+        for await _ in told { break }
+        let late = try await film.media.composition(for: p, sound: .ready)
+        #expect(!late.sounds.pending && Self.scaled(late) == 0)
+        #expect(ClickFilm.outOfStep(p.tracks[1], try await ClickFilm.read(late.composition, late.audioMix)) == [])
+        let pictures = try await film.media.composition(for: p, preview: .init())
+        #expect(pictures.sounds.files.isEmpty && Self.scaled(pictures) == 0)
+    }
+
+    @Test func missingAndClearedFilesAreMadeAgain() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = film.project(try await film.source(8), [(1, 3, 1.22)])
+        let one = try await film.media.composition(for: p), first = try await ClickFilm.read(one.composition, one.audioMix)
+        #expect(one.sounds.isWhole)
+        for clear in [false, true] {
+            if clear { #expect(try await film.media.sounds.clear(project: film.id.raw)) }
+            else { for u in StretchedSounds.cached(film.id.raw) { try FileManager.default.removeItem(at: u) } }
+            #expect(!one.sounds.isWhole && files(film).isEmpty)
+            let again = try await film.media.composition(for: p)
+            #expect(try await ClickFilm.read(again.composition, again.audioMix) == first, "the same samples as before")
+        }
+    }
+
+    /// The name of a file says everything its samples depend on.
+    @Test func anythingThatChangesTheSoundChangesTheKey() {
+        let r = SpeedRun(path: "/a.mov", fingerprint: "1", sourceStart: Time(seconds: 1), sourceDuration: Time(seconds: 2), duration: Time(seconds: 1))
+        var all = [r]
+        for change in [{ $0.path = "/b.mov" }, { $0.fingerprint = "2" }, { $0.sourceStart = .zero }, { $0.sourceDuration = Time(seconds: 3) }, { $0.duration = Time(seconds: 2) }] as [(inout SpeedRun) -> Void] {
+            var other = r
+            change(&other)
+            all.append(other)
+        }
+        #expect(Set(all.map(\.key)).count == all.count)
+    }
+
+    /// A file that cannot be read: an export says so, the player goes on
+    /// without that sound, and nothing half-made stays.
+    @Test func whatCannotBeMadeIsSaid() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let bad = film.folder.appendingPathComponent("bad.mov")
+        try Data("no sound".utf8).write(to: bad)
+        let run = SpeedRun(path: bad.path, fingerprint: "x", sourceStart: .zero, sourceDuration: Time(seconds: 2), duration: Time(seconds: 1))
+        let sounds = film.media.sounds
+        await #expect(throws: EditorError.self) { _ = try await sounds.files([run], project: film.id, need: .exact) }
+        let (told, tell) = AsyncStream<Void>.makeStream()
+        await sounds.setOnChange { tell.yield() }
+        #expect(try await sounds.files([run], project: film.id, need: .ready).pending)
+        for await _ in told { break }
+        let after = try await sounds.files([run], project: film.id, need: .ready)
+        #expect(after.pending && after.problem?.message.contains("bad.mov") == true)
+        #expect(files(film).isEmpty)
+    }
+
+    @Test(arguments: [0.5, 1.22, 2])
+    func pitchAndLevelStay(_ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = try await Self.tone(film, speed: speed)
+        let b = try await film.media.composition(for: p), a = try await ClickFilm.read(b.composition, b.audioMix), mid = a[48_000..<144_000]
+        let turns = zip(mid, mid.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count
+        #expect(abs(Double(turns) / 2 - 440) < 3, "\(Double(turns) / 2) Hz")
+        #expect(abs(20 * log10(Self.level(a, 1, 3) / AudioRenderTests.full)) < 0.5)
+    }
+
+    @Test func gainsFadesAndMuteWorkOnAFastClip() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        func read(_ edit: (inout Clip) -> Void) async throws -> [Float] {
+            let b = try await film.media.composition(for: try await Self.tone(film, edit, speed: 1.22))
+            return try await ClickFilm.read(b.composition, b.audioMix)
+        }
+        let plain = try await read { _ in }, loud = try await read { $0.gainDB = 6 }
+        #expect(abs(20 * log10(Self.level(loud, 1, 3) / Self.level(plain, 1, 3)) - 6) < 0.1, "above 0 dB")
+        let faded = try await read { $0.fadeIn = Time(seconds: 1); $0.fadeOut = Time(seconds: 1) }
+        #expect(Self.level(faded, 0, 0.05) < 0.03 && Self.level(faded, 3.95, 4) < 0.03)
+        #expect(abs(Self.level(faded, 0.45, 0.55) - AudioRenderTests.full / 2) < 0.03)
+        #expect(abs(Self.level(faded, 1.5, 2.5) - Self.level(plain, 1.5, 2.5)) < 0.001)
+        let made = files(film)
+        #expect(made.count == 1, "gains and fades are not in the file")
+        #expect(try await read { $0.muted = true }.allSatisfy { $0 == 0 })
+        #expect(files(film) == made)
+    }
+
+    /// A held frame, or 100 times: too slow or too fast to hear, and the
+    /// clips around it sound as they should. The reader gave no sound at all.
+    @Test(arguments: [0.01, 60])
+    func aSpeedBeyondHearingIsSilentAlone(_ speed: Double) async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let p = film.project(try await film.source(64), [(1, 1, 1), (2, speed, speed), (3, 1, 1)])
+        let b = try await film.media.composition(for: p), a = try await ClickFilm.read(b.composition, b.audioMix)
+        #expect(Self.level(a, 1.01, 1.99) == 0)
+        for i in [0, 2] { #expect(ClickFilm.lags(p.tracks[1].clips[i], a).allSatisfy { abs($0 ?? 9999) <= 1 }) }
+    }
+
+    /// Nothing but fast clips that are muted, or not made yet: silence, as long
+    /// as the film, and not an error.
+    @Test func aTrackWithNothingToHearStillReads() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        var p = film.project(try await film.source(8), [(1, 2, 2), (3, 1, 0.5)])
+        let pending = try await film.media.composition(for: p, sound: .ready)
+        for i in 0...1 { p.tracks[1].clips[i].muted = true }
+        let muted = try await film.media.composition(for: p)
+        for b in [pending, muted] {
+            let u = film.folder.appendingPathComponent("\(UUID().uuidString).m4a")
+            #expect(try await ExportEngine.renderAudio(b, ExportPreset(videoCodec: .h264), to: u) != nil)
+            #expect(try await ClickFilm.read(b.composition, b.audioMix).allSatisfy { $0 == 0 })
+        }
+    }
+
+    /// Source sound that ends before its clip does, in one channel.
+    @Test func sourcesThatAreShortOrMono() async throws {
+        let film = try ClickFilm()
+        defer { film.done() }
+        let u = film.folder.appendingPathComponent("mono.wav"), fmt = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+        let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 88_200)!
+        b.frameLength = 88_200
+        for i in 0..<88_200 { b.floatChannelData![0][i] = Float(0.5 * sin(2 * .pi * 440 * Double(i) / 44_100)) }
+        try { try AVAudioFile(forWriting: u, settings: fmt.settings).write(from: b) }()
+        let a = MediaAsset(id: "mono", path: u.path, name: "mono", fingerprint: "m", info: try await AVMediaProber().probe(u))
+        let p = film.project(a, [(0, 3, 1.5)])
+        let c = try await film.media.composition(for: p), s = try await ClickFilm.read(c.composition, c.audioMix)
+        #expect(abs(20 * log10(Self.level(s, 0.2, 1.2) / AudioRenderTests.full)) < 0.5)
+        #expect(Self.level(s, 1.45, 1.95) < 0.001, "silence after its end")
+    }
+}

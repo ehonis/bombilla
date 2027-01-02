@@ -216,22 +216,25 @@ public enum ExportTools {
                 }
                 return .object(facts)
             },
-            Tool("export.cacheInfo", .read, "Size of the export segment cache, per project.") { _, _ in
+            Tool("export.cacheInfo", .read, "Size of the export cache, per project: rendered segments, and the sound made for clips at another speed.") { _, _ in
                 let root = ExportEngine.cacheRoot
-                let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+                let dirs = [root, StretchedSounds.cacheRoot].flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
                 var out: [String: JSONValue] = [:]
                 for d in dirs where d.hasDirectoryPath {
                     let files = (FileManager.default.enumerator(at: d, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL]) ?? []
                     let bytes = files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-                    out[d.lastPathComponent] = .object(["files": .number(Double(files.count)), "megabytes": .number((Double(bytes) / 1e6).rounded())])
+                    let before = out[d.lastPathComponent]
+                    out[d.lastPathComponent] = .object(["files": .number(Double(files.count) + (before?["files"]?.doubleValue ?? 0)),
+                                                        "megabytes": .number((Double(bytes) / 1e6).rounded() + (before?["megabytes"]?.doubleValue ?? 0))])
                 }
                 return .object(["folder": .string(root.path), "projects": .object(out)])
             },
-            Tool("export.clearCache", .manage, "Move cached export segments to the Trash, for one project or all. The next export renders everything again.", [
+            Tool("export.clearCache", .manage, "Move cached export segments and the sound made for clips at another speed to the Trash, for one project or all. The next export renders everything again.", [
                 Parameter("project", .string, "Project id; default all projects"),
             ]) { _, args in
                 let target = try args.string("project").map { ExportEngine.cacheRoot.appendingPathComponent($0) } ?? ExportEngine.cacheRoot
-                guard FileManager.default.fileExists(atPath: target.path) else { return .object(["cleared": .bool(false)]) }
+                let sound = try await media.sounds.clear(project: try args.string("project"))
+                guard FileManager.default.fileExists(atPath: target.path) else { return .object(["cleared": .bool(sound)]) }
                 try FileManager.default.trashItem(at: target, resultingItemURL: nil)
                 return .object(["cleared": .bool(true), "folder": .string(target.path)])
             },

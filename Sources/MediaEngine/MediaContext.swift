@@ -32,43 +32,47 @@ public actor MediaContext {
     public let hyperframes: HyperFramesHost
     public let mattes: MatteStore
     public let layers: LayerHost
+    public nonisolated let sounds: StretchedSounds
     public let faces = FaceFinder()
     private let builder = CompositionBuilder()
     /// Previews that differ build apart: a builder keeps state while it builds, and
     /// the player and a tool may ask for their compositions at once.
     private let previewBuilder = CompositionBuilder()
-    private var cached: [PreviewMode: (session: UUID, revision: Int, project: Project, files: [String], renders: Int, built: BuiltComposition)] = [:]
+    private var cached: [PreviewMode: (session: UUID, revision: Int, project: Project, files: [String], renders: Int, sounds: Int, built: BuiltComposition)] = [:]
 
     public init(editor: Editor) {
         self.editor = editor
         hyperframes = HyperFramesHost(settings: editor.settings)
         mattes = MatteStore(settings: editor.settings)
         layers = LayerHost(settings: editor.settings, trust: editor.trust)
+        sounds = StretchedSounds(settings: editor.settings)
     }
 
     /// The open project's composition as tools and export see it, or with
-    /// `preview` as the player shows it.
-    public func composition(preview: PreviewMode = PreviewMode()) async throws -> BuiltComposition {
+    /// `preview` as the player shows it. Clips at another speed are silent
+    /// until their sound is made; `sound: .exact` waits for it.
+    public func composition(preview: PreviewMode = PreviewMode(), sound: StretchedSounds.Need = .ready) async throws -> BuiltComposition {
         let session = try await editor.requireSession()
         let (project, revision) = await (session.project, session.revision)
         let mode = preview.effective(in: project.settings.dynamicRange)
-        let renders = await layers.renders
+        let renders = await layers.renders, changes = await sounds.changes
         // Which files are read: a card may have been pulled out, a preview made.
         let files = project.here(package: session.url, small: mode.small).media.map(\.path)
-        if let c = cached[mode], c.session == session.instanceID, c.renders == renders, c.files == files {
+        if let c = cached[mode], c.session == session.instanceID, c.renders == renders, c.files == files,
+           !c.built.sounds.pending || sound != .exact && c.sounds == changes, c.sounds == changes || c.built.sounds.isWhole {
             if c.revision == revision { return c.built }
             // Only colors or covers changed: same composition, new
             // values in its table. The picture changes without a rebuild or a flash.
             if c.project.differsOnlyLive(from: project) {
                 c.built.setLive(project)
-                cached[mode] = (c.session, revision, project, files, renders, c.built)
+                cached[mode] = (c.session, revision, project, files, renders, changes, c.built)
                 return c.built
             }
         }
         let built = try await (mode == PreviewMode() ? builder : previewBuilder).build(
             mode.partial ? project.withoutMissing(package: session.url) : project, package: session.url, hyperframes: hyperframes,
-            layers: layers, mattes: mattes, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
-        cached[mode] = (session.instanceID, revision, project, files, renders, built)
+            layers: layers, mattes: mattes, sounds: sounds, sound: sound, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
+        cached[mode] = (session.instanceID, revision, project, files, renders, changes, built)
         return built
     }
 
@@ -116,12 +120,16 @@ public actor MediaContext {
         cached = [:]
         await builder.letGo()
         await previewBuilder.letGo()
+        await sounds.letGo()
     }
 
-    public func composition(for project: Project, preview: PreviewMode = PreviewMode()) async throws -> BuiltComposition {
-        let mode = preview.effective(in: project.settings.dynamicRange)
+    /// The composition of a project that need not be the open one. With
+    /// `preview` only its pictures are wanted, so no sound is made for it.
+    public func composition(for project: Project, preview: PreviewMode? = nil, sound: StretchedSounds.Need? = nil) async throws -> BuiltComposition {
+        let mode = (preview ?? PreviewMode()).effective(in: project.settings.dynamicRange)
         return try await (mode == PreviewMode() ? builder : previewBuilder).build(
             project, package: await editor.session?.url, hyperframes: hyperframes,
-            layers: layers, mattes: mattes, matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
+            layers: layers, mattes: mattes, sounds: sounds, sound: sound ?? (preview == nil ? .exact : .pictures),
+            matteSettings: editor.settings.current.matte, sdrPreview: mode.sdr, small: mode.small)
     }
 }

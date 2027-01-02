@@ -6,9 +6,12 @@ public actor MediaReads {
     public static let sound = MediaReads(2)
     public static let pictures = MediaReads(3)
     public static let files = MediaReads(3)
+    /// Sound made for clips at another speed. Somebody waits to hear it.
+    public static let stretching = MediaReads(3, qos: .userInitiated)
 
     private final class Reader: TaskExecutor {
-        private let queue = DispatchQueue(label: "media.read", qos: .utility)
+        private let queue: DispatchQueue
+        init(_ qos: DispatchQoS) { queue = DispatchQueue(label: "media.read", qos: qos) }
 
         func enqueue(_ job: consuming ExecutorJob) {
             let job = UnownedJob(job)
@@ -19,7 +22,7 @@ public actor MediaReads {
     private var free: [Reader]
     private var waiting: [CheckedContinuation<Reader, Never>] = []
 
-    private init(_ count: Int) { free = (0..<count).map { _ in Reader() } }
+    private init(_ count: Int, qos: DispatchQoS = .utility) { free = (0..<count).map { _ in Reader(qos) } }
 
     public func run<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
         let reader: Reader
