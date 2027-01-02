@@ -46,6 +46,43 @@ import Testing
         #expect(try g.hand(p, m.commands).tracks[0].end == s(16))
     }
 
+    /// An exact copy, held by each of its clips in turn and brought as far: the same film, as long as before plus the copies.
+    @Test(arguments: [true, false])
+    func whicheverClipTheMouseHoldsACopyIsTheSame(_ follows: Bool) throws {
+        let p = try f.project(), names = ["a", "b", "c"]
+        func copy(_ id: EntityID, _ held: Set<EntityID>, by: Double, _ lane: Landing.Lane) throws -> Project {
+            var ids = Landing.IDs()
+            ids.seed = "copy"
+            let clips = Landing.copies(of: held, ids: ids, in: p), at = s(start(p, id) + by)
+            let lead = try #require(zip(p.copied(held), clips).first { $0.0.clip.id == id }?.1.clip.id)
+            let m = Landing.put(clips, lead: lead, to: at, mouse: at, lane: lane, .init(exact: true, follows: follows), ids: ids, in: p)
+            #expect(m.why == nil && !m.commands.isEmpty && m.closesUp == (held.count { names.contains($0.raw) } > 1))
+            guard !follows else { return try g.hand(p, m.commands) }
+            var q = p
+            for var c in m.commands { try c.prepare(in: q); try c.apply(to: &q) }
+            return q
+        }
+        func film(_ q: Project) -> [Clip] { q.tracks.first { $0.kind == .main }!.clips }
+        // One shot with its title and its cue: by each of the three. Then shots that lie
+        // apart, by a title and by the shot it is on, which is the one a move goes by too.
+        for (shot, others, held, by) in [("b", ["t2", "hit"], ["b", "t2", "hit"], 5.5), ("c", ["t3"], ["a", "c", "t3"], 2.5), ("a", ["t1"], ["a", "c", "t1"], 2.5), ("a", ["t1"], ["a", "c", "t1", "t3"], 9)] as [(EntityID, [EntityID], Set<EntityID>, Double)] {
+            let right = try copy(shot, held, by: by, .track("main")), long = held.reduce(12.0) { $0 + (names.contains($1.raw) ? 4 : 0) }
+            #expect(film(right).last?.end == s(long))
+            for id in others {
+                let own = p.tracks[try p.locate(clip: id).track], kind = own.kind
+                for lane in [Landing.Lane.track(own.id), .new(kind)] {
+                    let q = try copy(id, held, by: by, lane), what = "\(held.sorted()) by \(id), \(lane)"
+                    #expect(film(q).map(\.range) == film(right).map(\.range), "\(what)")
+                    #expect(film(q)[0].start == .zero && zip(film(q), film(q).dropFirst()).allSatisfy { $0.end == $1.start }, "\(what): black")
+                    if lane == .track(own.id) { #expect(q.tracks.map { $0.clips.map(\.range) } == right.tracks.map { $0.clips.map(\.range) }, "\(what)") }
+                    // Only the film is cut: every title and cue there was is whole.
+                    for c in p.tracks.filter({ $0.kind != .main }).flatMap(\.clips) { #expect(q.tracks.flatMap(\.clips).first { $0.id == c.id }?.duration == c.duration, "\(what): \(c.id)") }
+                    #expect(q.tracks.filter { $0.kind != .main }.flatMap(\.clips).count == p.tracks.filter { $0.kind != .main }.flatMap(\.clips).count + held.count { !names.contains($0.raw) }, "\(what)")
+                }
+            }
+        }
+    }
+
     // MARK: ⌥ with a sound alone
 
     /// Cues at 2.25 and 5.5, music from 6.5 to 9.5 on their lane.
@@ -145,6 +182,26 @@ import Testing
         #expect(e?.message.contains(why) == true && e?.message.contains("Move clip swell first, or leave out follow") == true)
         c.follow = nil
         try c.prepare(in: p)
+    }
+
+    /// h is put where the voice of b was, which pushes that voice on to where the one of c would go.
+    @Test func aVoiceThatGoesBackNamesWhatWasInItsWay() throws {
+        var p = try f.project()
+        p.media[0].info.duration = s(200)
+        try run(&p, AddTrack(kind: .audio, id: "voice"))
+        for (id, asset, at, from, length) in [("h", "song", 0, 0, 1), ("v1", "cam", 3.5, 14.5, 2), ("v2", "cam", 9.5, 26.5, 2)] as [(EntityID, EntityID, Double, Double, Double)] {
+            try run(&p, AddClip(track: "voice", asset: asset, start: s(at), sourceStart: s(from), sourceDuration: s(length), id: id))
+        }
+        let all = [MoveClip(id: "a", start: s(8), mode: .push, along: ["h"], starts: [s(3.5)], ripple: true)].following(in: p).follows
+        #expect(all.apart.map { $0.past?.id } == ["h", "v1"] && all.apart.allSatisfy { $0.why == "\($0.past!.name) is in the way" })
+    }
+
+    @Test func aLongNameIsCutAndTheReasonStays() throws {
+        var p = try interview()
+        for i in p.media.indices { p.media[i].name = "A very long name of a recording \(i).mov" }
+        let f = [TrimClip(id: "a", edge: .end, by: s(2), mode: .ripple)].following(in: p).follows
+        #expect(f.stayed?.contains("A very long name of a recording 1 is in the way") == true)
+        #expect(f.stayed(names: 8) == "A very … stayed where it was, out of step with its shot: A very … is in the way")
     }
 
     @Test func anotherEditGoesAheadAndSaysThatTheVoiceStayed() throws {

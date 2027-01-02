@@ -136,6 +136,23 @@ import Testing
         #expect(key.2 == key.0 && key.1 != key.0)
     }
 
+    /// An agent needs the place in the batch and the command's name. The window leaves them out.
+    @Test func aRefusalOfSeveralCommandsNamesOneForAgentsOnly() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let session = try await open(dir.appendingPathComponent("p.bombilla")), why = "cam keeps step with its shot, and cam is in the way"
+        // b's own sound from half a second before it, and music behind it.
+        try await session.apply([AddTrack(kind: .audio, id: "voice"), AddClip(track: "voice", asset: "cam", start: s(3.5), sourceStart: s(19.5), sourceDuration: s(4), id: "talk"),
+                                 AddClip(track: "voice", asset: "cam", start: s(8), sourceStart: s(50), sourceDuration: s(9), id: "bed")])
+        let before = await session.project, add = AddClip(track: "main", asset: "cam", start: s(4), sourceDuration: s(1), mode: .insert, id: "new")
+        for who in [person, EditContext(author: Author(kind: .agent, id: "x"), follows: true)] {
+            let e = await #expect(throws: EditorError.self) { try await EditContext.$current.withValue(who) { _ = try await session.apply([AddTrack(kind: .overlay, id: "more"), add]) } }
+            #expect(e?.message == "command 1 (clip.add): " + why && e.map { EditorError.words(of: $0) } == "Cam" + why.dropFirst(3))
+        }
+        #expect(await session.project == before)
+        try await session.close()
+    }
+
     @Test func theAnswerSaysWhichSoundStayed() async throws {
         let dir = tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

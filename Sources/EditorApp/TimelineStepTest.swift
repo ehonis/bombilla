@@ -212,6 +212,7 @@ extension MainWindowController {
         await back(to: first)
 
         try await testOtherFilm(main, check)
+        try await testReasons(asset: asset, check)
     }
 
     /// The same with another project: a copy, with the same names in it. And two

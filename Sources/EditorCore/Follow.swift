@@ -44,9 +44,15 @@ public struct Follow: Codable, Equatable, Sendable {
     /// Why the edit can't be done: it would put a sound out of step with its shot.
     public var refusal: String? { lands ? apart.first.map { "\($0.sound) keeps step with its shot, and \($0.why)" } : nil }
 
-    /// The sounds it left out of step, and why. Empty when they all go along.
-    public var stayed: String? {
-        guard !lands, let a = apart.first else { return nil }
+    /// The sounds it left out of step, and why. Nil when they all go along.
+    public var stayed: String? { stayed(names: .max) }
+
+    /// The same with names of so many letters at most, for where there is little room: the reason stays whole.
+    public func stayed(names most: Int) -> String? {
+        guard !lands, var a = apart.first else { return nil }
+        func short(_ s: String) -> String { s.count > most ? s.prefix(max(1, most - 1)) + "…" : s }
+        a.sound = short(a.sound)
+        if let past = a.past { a.past = (short(past.name), past.id) }
         let n = apart.count - 1, (they, its) = n > 0 ? ("they were", "their shots") : ("it was", "its shot")
         return "\(a.sound)\(n > 0 ? " and \(n) more" : "") \(a.moved ? "moved on" : "stayed where \(they)"), out of step with \(its): \(a.why)"
     }

@@ -365,7 +365,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             sayStayed(done.stayed)
             return true
         } catch {
-            show("\(error)")
+            show(EditorError.words(of: error))
             NSSound.beep()
             return false
         }
@@ -379,7 +379,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             try await edit(in: session, make)
             return true
         } catch {
-            show("\(error)")
+            show(EditorError.words(of: error))
             NSSound.beep()
             return false
         }
@@ -580,7 +580,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if let before, let now = await currentProject() { sayWhere(name, from: before, to: now) }
         } catch {
             // A post that holds the window says why itself, where it stands.
-            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { show("\(name): \(error)") }
+            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { show(EditorError.words(of: error)) }
             NSSound.beep()
         }
     }
@@ -605,7 +605,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             sayStayed(done)
             return done
         } catch {
-            show("\(name): \(error)")
+            show(EditorError.words(of: error))
             NSSound.beep()
             return nil
         }

@@ -58,7 +58,7 @@ extension MainWindowController {
         }
         start { [self] in
             do { _ = try await deleteRange(m.start, m.end) } catch {
-                show((error as? EditorError)?.message ?? "\(error)")
+                show(EditorError.words(of: error))
                 NSSound.beep()
             }
         }

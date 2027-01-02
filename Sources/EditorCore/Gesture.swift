@@ -129,7 +129,9 @@ struct Gesture {
         } while !next.isEmpty
         let going = Set(goes.map { $0.clips[0].clip.id })
         for var g in (stays + goes).sorted(by: { ($0.step == nil ? 1 : 0) < ($1.step == nil ? 1 : 0) }) {
-            var by = going.contains(g.clips[0].clip.id) && !(clash(g, g.by, in: lanes) != nil && clash(g, .zero, in: lanes) == nil) ? g.by : .zero
+            var by = going.contains(g.clips[0].clip.id) ? g.by : .zero
+            // Something was pushed there since: back to where it was, if that is free.
+            if by != .zero, let hit = clash(g, by, in: lanes), clash(g, .zero, in: lanes) == nil { (g.past, by) = (hit.past, .zero) }
             // What is held came down on it: on by as little as lets all of it fit.
             while let hit = clash(g, by, in: lanes) { (g.past, by) = (hit.past, hit.by) }
             for (t, c, at) in g.at(by) { put(c, at: at, on: t) }

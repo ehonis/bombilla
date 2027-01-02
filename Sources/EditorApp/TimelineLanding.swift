@@ -305,14 +305,21 @@ extension TimelineView {
         if plan.lifted { drawWay(plan) }
     }
 
-    /// What the drag does, in words. One that waits for an answer says it itself.
-    func drawLabel() {
-        guard let plan, isCarrying || pendingOverwrite != nil, waiting == nil, !plan.label.isEmpty else { return }
+    private func words(of plan: Plan) -> NSAttributedString {
         let bad = plan.limited || plan.refused != nil
         let text = NSMutableAttributedString(string: plan.label, attributes: [.foregroundColor: bad ? Theme.wrong : Theme.text, .font: Theme.digits(12, .semibold)])
         if !plan.note.isEmpty { text.append(NSAttributedString(string: "  " + plan.note, attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(12)])) }
         if !plan.cost.isEmpty { text.append(NSAttributedString(string: "  " + plan.cost, attributes: [.foregroundColor: Theme.text, .font: Theme.digits(12, .medium)])) }
-        let size = text.size(), icon = plan.refused == nil ? nil : Theme.symbol("lock.fill", 11, Theme.wrong), lead = icon.map { $0.size.width + 6 } ?? 0
+        return text
+    }
+
+    /// Whether the label of `plan` is whole in view (`labelBox`).
+    func fits(_ plan: Plan) -> Bool { ceil(words(of: plan).size().width) + 20 <= visibleRect.width - header - 8 }
+
+    /// What the drag does, in words. One that waits for an answer says it itself.
+    func drawLabel() {
+        guard let plan, isCarrying || pendingOverwrite != nil, waiting == nil, !plan.label.isEmpty else { return }
+        let text = words(of: plan), size = text.size(), icon = plan.refused == nil ? nil : Theme.symbol("lock.fill", 11, Theme.wrong), lead = icon.map { $0.size.width + 6 } ?? 0
         let box = labelBox(NSSize(width: ceil(size.width) + lead + 20, height: ceil(size.height) + 10), plan)
         let shape = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)
         Theme.ground.withAlphaComponent(0.96).setFill()

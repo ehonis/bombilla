@@ -304,13 +304,13 @@ extension TimelineView {
             return out
         }
         let commands: [any EditorCommand]
+        let here: EntityID? = if case .track(let t) = at.lane(sound: lead.sound, items, in: p) { t } else { p.tracks.first { $0.kind == (lead.sound ? .audio : .main) }?.id }
         do { commands = try drop.commands(in: p) { try at.commands($0, unread: drop.unread, in: p) } } catch {
-            let here: EntityID? = if case .track(let t) = at.lane(sound: lead.sound, items, in: p) { t } else { p.tracks.first { $0.kind == (lead.sound ? .audio : .main) }?.id }
             return refused((error as? EditorError)?.message ?? "\(error)", on: here ?? "")
         }
         guard let done = applied(commands, to: p), let (t, k) = try? done.project.locate(clip: lead.clip) else {
-            guard let why = refusal(commands, in: p), case .track(let t) = at.lane(sound: lead.sound, items, in: p) else { return Plan(project: p, clips: []) }
-            return refused(why, on: t)
+            guard let why = refusal(commands, in: p) else { return Plan(project: p, clips: []) }
+            return refused(why, on: here ?? "")
         }
         var out = Plan(project: done.project, clips: clips, lifted: true)
         out.commands = done.commands

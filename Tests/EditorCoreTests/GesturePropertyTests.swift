@@ -84,7 +84,14 @@ import Testing
             let over = held.subtracting(main.clips.map(\.id)).sorted()
             guard let id = over.randomElement(using: &g), let (k, _) = try? p.locate(clip: id) else { return [] }
             let way = Landing.Way(exact: Bool.random(using: &g), pull: s(0.3), follows: true)
-            return Landing.move(id, held: held, to: t, mouse: t, lane: .track(p.tracks[k].id), way, ids: .init(), in: p).commands
+            // Often with a shot from elsewhere, and as a copy too.
+            let held = Bool.random(using: &g) ? held.union([main.clips.randomElement(using: &g)!.id]) : held
+            let lane = Int.random(in: 0..<4, using: &g) == 0 ? Landing.Lane.new(p.tracks[k].kind) : .track(p.tracks[k].id)
+            if Bool.random(using: &g) {
+                let ids = Landing.IDs(), lead = p.copied(held).firstIndex { $0.clip.id == id }!, copies = Landing.copies(of: held, ids: ids, in: p)
+                return Landing.put(copies, lead: copies[lead].clip.id, to: t, mouse: t, lane: lane, way, ids: ids, in: p).commands
+            }
+            return Landing.move(id, held: held, to: t, mouse: t, lane: lane, way, ids: .init(), in: p).commands
         default:
             let way = Landing.Way(Int.random(in: 0..<5, using: &g) == 0 ? .overwrite : .makeRoom, exact: Int.random(in: 0..<4, using: &g) == 0, pull: s(0.3), follows: true)
             return Landing.move(shot.id, held: held, to: t, mouse: t + Time(ticks: shot.duration.ticks / 2), lane: .track("main"), way, ids: .init(), in: p).commands
@@ -123,6 +130,33 @@ import Testing
             p = q
         }
         #expect(done > 0)
+    }
+
+    /// Put in exactly, moved or copied, by whichever clip the mouse has: the same as by the shot that one lies on.
+    @Test(arguments: 0..<300)
+    func theHandHasNoSayInTheFilm(_ seed: Int) throws {
+        var g = Random(state: UInt64(seed) &* 104_729 &+ 11)
+        let p = try Self.film(&g), main = p.tracks[0], open = p.tracks.filter { !$0.locked && $0.kind != .main }
+        for _ in 0..<6 {
+            let shots = main.clips.shuffled(using: &g).prefix(Int.random(in: 1...3, using: &g)).sorted { $0.start < $1.start }
+            let over = open.flatMap(\.clips).shuffled(using: &g).prefix(3), held = Set(shots.map(\.id) + over.map(\.id))
+            let by = Time(seconds: Double.random(in: -6...6, using: &g)).snapped(to: .fps60), follows = Bool.random(using: &g), copied = Bool.random(using: &g)
+            func put(_ c: Clip) throws -> [TimeRange]? {
+                var q = p
+                let track = p.tracks[try p.locate(clip: c.id).track], ids = Landing.IDs(), way = Landing.Way(exact: true, follows: follows), to = c.start + by, m: Landing.Move
+                if copied {
+                    let copies = Landing.copies(of: held, ids: ids, in: p), lead = p.copied(held).firstIndex { $0.clip.id == c.id }!
+                    m = Landing.put(copies, lead: copies[lead].clip.id, to: to, mouse: to, lane: .track(track.id), way, ids: ids, in: p)
+                } else { m = Landing.move(c.id, held: held, to: to, mouse: to, lane: .track(track.id), way, ids: ids, in: p) }
+                if m.why != nil { return nil }
+                do { for var c in follows ? m.commands.following(in: p) : m.commands { try c.prepare(in: q); try c.apply(to: &q) } } catch is EditorError { return nil }
+                return q.tracks[0].clips.map(\.range)
+            }
+            for c in over {
+                let shot = shots.first { $0.range.contains(c.start) } ?? shots[0], (mine, right) = (try put(c), try put(shot))
+                #expect(mine == right, "seed \(seed), \(copied ? "copied" : "moved") by \(c.id), not by \(shot.id)")
+            }
+        }
     }
 
     static func wrong(_ p: Project, _ q: Project, _ bare: Project, _ held: Set<EntityID>, said: String?, _ commands: [any EditorCommand]) -> [String] {

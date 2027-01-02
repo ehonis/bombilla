@@ -49,22 +49,26 @@ extension Landing {
         guard way.exact else {
             return finished(shift(lead, [], by: by, mouse: mouse, from: c.track, to: target, new, copies: copies, pull: way.pull, follows: way.follows, in: q))
         }
-        // Cutting in: on the main track with the others right behind it, then the rest around them.
-        let main = q.tracks.first { $0.id == target }?.kind == .main
-        let block = main ? copies.filter { $0.track == c.track }.sorted { $0.clip.start < $1.clip.start } : [c]
-        var at = start, put: [CopiedClip] = []
-        for b in block { put.append(CopiedClip(track: target, clip: b.clip.at(at))); at = at + b.clip.duration }
-        let shift = (put.first { $0.clip.id == lead }?.clip.start ?? start) - c.clip.start
-        for k in copies where !block.contains(where: { $0.clip.id == k.clip.id }) {
-            put.append(CopiedClip(track: k.track == c.track ? target : k.track, clip: k.clip.at(k.clip.start + shift)))
-        }
+        // Cutting in, as when clips are moved (`move`), but a copy leaves no hole to close. All that
+        // lands on the main track goes in there side by side, whichever of them the mouse has.
         let film = q.tracks.first { $0.kind == .main }?.id
-        if way.follows, put.contains(where: { $0.track == film }) {
-            // As when clips are moved (`move`): only where the hand is a clip is cut in two.
-            if let why = blocked(put.map { ($0.track, $0.clip) }, by: q.staying(besides: []).clips, in: q) { return Move(why: why) }
-            let cuts = put.filter { $0.track == film || $0.track == target }, beside = put.filter { $0.track != film && $0.track != target }
-            return finished(Move(commands: [pasted(cuts, .insert, new)] + (beside.isEmpty ? [] : [pasted(beside, .push, new.next)]), closesUp: apart(block.map(\.clip))))
+        func goal(_ k: CopiedClip) -> EntityID { k.track == c.track ? target : k.track }
+        let block = copies.enumerated().filter { goal($0.element) == film }.sorted { ($0.element.clip.start, $0.offset) < ($1.element.clip.start, $1.offset) }.map(\.element.clip)
+        var shift = by, put: [CopiedClip] = []
+        // A title is picked up as the shot it lies on would be.
+        if let film, let shot = block.first(where: { $0.id == lead }) ?? block.first(where: { $0.range.contains(c.clip.start) }) ?? block.first {
+            var at = shot.start + by
+            for b in block { put.append(CopiedClip(track: film, clip: b.at(at))); at = at + b.duration }
+            shift = put.first { $0.clip.id == shot.id }!.clip.start - shot.start
         }
+        // The rest keeps its distance, the one in the hand first.
+        let rest = (copies.filter { $0.clip.id == lead } + copies.filter { $0.clip.id != lead }).filter { goal($0) != film }.map { CopiedClip(track: goal($0), clip: $0.clip.at($0.clip.start + shift)) }
+        if !block.isEmpty {
+            if way.follows, let why = blocked((put + rest).map { ($0.track, $0.clip) }, by: q.staying(besides: []).clips, in: q) { return Move(why: why) }
+            // Only the film is cut in two. On the other tracks they make room whole.
+            return finished(Move(commands: [pasted(put, .insert, new)] + (rest.isEmpty ? [] : [pasted(rest, .push, new.next)]), closesUp: apart(block)))
+        }
+        put = rest
         if way.follows {
             switch fit(put.map { ($0.track, $0.clip) }, besides: [], at: start, on: target, ids: new, in: q) {
             case .no(let why): return Move(why: why)
@@ -72,7 +76,7 @@ extension Landing {
             case .beside(let split): return finished(Move(commands: split + [pasted(put, .push, new)]))
             }
         }
-        return finished(Move(commands: [pasted(put, .insert, new)], closesUp: apart(block.map(\.clip))))
+        return finished(Move(commands: [pasted(put, .insert, new)]))
     }
 
     /// Paste: the earliest clip at `t`, each on the track it was on, all as

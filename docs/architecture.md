@@ -1003,7 +1003,8 @@ window, or when the person allowed it.
   A paste or a copy that is sent on like this says where it went and what was in
   the way. ⌥ goes in exactly at the mouse, splits the clip there and moves everything
   after it. With a shot in the hand that is the film, whichever of the held clips
-  the mouse has, and the shots that were lifted leave no hole. A sound put in alone moves
+  the mouse has: a title goes by the shot it lies on, and the shots go in side by side without a
+  hole. A copy does the same, and only the film is cut in two. A sound put in alone moves
   only what has to make room when something that stays lies behind it, and is refused
   when that is where it would go. *Overwrite* cuts away what is covered and moves nothing; until the
   mouse lets go that part looks out over the clip, hatched and struck out, and
@@ -1023,7 +1024,9 @@ window, or when the person allowed it.
   voice beside the lips is worse than one that stayed. When something is in its way, a
   landing (a drag, a paste, a reorder, a nudge) is refused and names it. A delete,
   a trim or a change of speed goes ahead, the sound stays where it was, and the
-  edit says so (`ApplyResult.stayed`).
+  edit says so (`ApplyResult.stayed`). The label says it while the mouse still holds
+  it. Where there is little room names are cut, never the reason. An agent's error names
+  the command of the batch, and what a person reads leaves that out (`EditorError.words`).
 - **Each of them is placed once per gesture** (`Gesture`), however many commands
   the gesture is: from where it was before the first one, to where the whole
   leaves the moment under it. Working it out command by command moved a title
