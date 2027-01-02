@@ -1,4 +1,6 @@
 """Exercise the sample check's failure path without a flaky render."""
+import contextlib
+import io
 import os
 from pathlib import Path
 import runpy
@@ -9,13 +11,13 @@ from unittest.mock import patch
 
 
 class SampleCheck(unittest.TestCase):
-    def compare(self, change):
+    def compare(self, change, kinds=("layers", "export")):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         cache = root / "cache"
         project = root / "Sample.bombilla"
-        for kind in ("layers", "export"):
+        for kind in kinds:
             (cache / kind / "project_sample").mkdir(parents=True)
         with patch.object(sys, "argv", ["make-sample.py", "unused", str(project)]):
             check = runpy.run_path(str(Path(__file__).with_name("make-sample.py")))["check"]
@@ -47,7 +49,8 @@ class SampleCheck(unittest.TestCase):
             def close(self):
                 pass
 
-        with patch.dict(check.__globals__, Editor=Editor), patch.dict(os.environ, BOMBILLA_CACHES=str(cache)):
+        # What the check prints here is about made-up films, and would read as a real mismatch in a log.
+        with patch.dict(check.__globals__, Editor=Editor), patch.dict(os.environ, BOMBILLA_CACHES=str(cache)), contextlib.redirect_stdout(io.StringIO()):
             if change:
                 with self.assertRaisesRegex(SystemExit, "export changed"):
                     check()
@@ -64,6 +67,10 @@ class SampleCheck(unittest.TestCase):
             "first.mp4": b"new", "second.mp4": b"old",
             "first-1.4s.png": b"new", "second-1.4s.png": b"old",
         })
+
+    def test_a_missing_cache_folder_stops_the_check(self):
+        with self.assertRaises(FileNotFoundError):
+            self.compare(False, kinds=("layers",))
 
     def test_match_leaves_only_the_export(self):
         root = self.compare(False)

@@ -100,10 +100,8 @@ def check():
         os.rename(out, saved)
         cache = os.environ.get("BOMBILLA_CACHES") or os.path.expanduser("~/Library/Caches/Bombilla")
         for kind in ("layers", "export"):
-            try:
-                shutil.rmtree(os.path.join(cache, kind, project))
-            except FileNotFoundError:
-                pass
+            # Not there: the caches moved, and the check would compare an export with itself.
+            shutil.rmtree(os.path.join(cache, kind, project))
         edit = Editor()
         edit("project_open", path=PROJECT)
         edit.export(out, "youtube")
