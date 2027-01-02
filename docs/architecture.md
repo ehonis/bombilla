@@ -1058,7 +1058,7 @@ window, or when the person allowed it.
   a trim or a change of speed goes ahead, the sound stays where it was, and the
   edit says so (`ApplyResult.stayed`). The label says it while the mouse still holds
   it. Where there is little room names are cut, never the reason. An agent's error names
-  the command of the batch, and what a person reads leaves that out (`EditorError.words`).
+  the command of the batch, and what a person reads leaves that out (`PlainWords.swift`).
 - **Each of them is placed once per gesture** (`Gesture`), however many commands
   the gesture is: from where it was before the first one, to where the whole
   leaves the moment under it. Working it out command by command moved a title

@@ -99,6 +99,8 @@ enum PlainWords {
          "clip.duplicate": "duplicate the clips", "clip.remove": "delete the clips", "clip.add": "add the clip", "clip.move": "move the clips", "clip.setAnchor": "attach the clips",
          "clip.trim": "trim the clip", "clip.paste": "paste the clips", "clip.setTransform": "move the picture",
          "timeline.split": "split the clip", "timeline.deleteToEdge": "delete to the edge of the clip", "timeline.closeGaps": "close the gaps",
+         "ui.split": "split the clips", "ui.paste": "paste the clips", "ui.duplicate": "duplicate the clips", "ui.nudge": "move the clips",
+         "ui.deleteToEdge": "delete to the edge of the clip", "ui.deleteRange": "cut the marked range",
          "marker.add": "add the marker", "marker.set": "rename the marker", "marker.remove": "remove the marker", "comment.add": "add the comment", "comment.reply": "add the reply",
          "track.add": "add the track", "track.set": "change the track", "track.remove": "remove the track", "track.reorder": "move the track",
          "version.add": "add the version", "version.compare": "compare the versions", "audio.applySilenceCuts": "remove the pauses", "audio.normalize": "normalize the sound",
@@ -112,6 +114,7 @@ enum PlainWords {
          "plan.attach": "attach the clips", "plan.move": "move the card", "plan.target": "change the length", "plan.update": "change the card", "layer.create": "add the layer", "cover.remove": "remove the cover",
          "history.undo": "undo", "history.redo": "redo", "history.revertTo": "go back to there", "mac.set": "save the Mac", "mac.remove": "remove the Mac",
          "settings.set": "change the setting", "keymap.set": "change the key",
+         "ui.copyGrade": "copy the grade", "ui.pasteGrade": "paste the grade", "look.duplicate": "copy the look",
          "look.assign": "change the look", "look.update": "change the look", "look.setLUT": "use that LUT", "look.saveProfile": "save the look", "look.loadProfile": "use that look"]
 
     /// The most that the line holds.

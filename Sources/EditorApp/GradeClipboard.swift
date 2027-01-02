@@ -113,8 +113,7 @@ extension MainWindowController {
     /// picked then, or the ones the key names. Copied at once: the paste may be right behind it.
     func gradeBinding(_ tool: String, _ args: JSONValue, for seen: EditContext.Film? = nil) -> Bool {
         func say(_ error: Error) {
-            show(EditorError.words(of: error))
-            NSSound.beep()
+            sayFailure(tool, error, args)
         }
         let ids = args["ids"]?.arrayValue?.compactMap { $0.stringValue.map { EntityID($0) } } ?? inspectorTarget()
         if tool == "ui.copyGrade" {

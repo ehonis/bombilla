@@ -239,9 +239,4 @@ extension SessionTests {
         let end = await jobs.list().first { $0.id == mine }
         #expect(end?.state == .failed && end?.code == .notFound)
     }
-
-    @Test func aFailureLosesItsToolName() {
-        #expect(EditorError.words(of: EditorError(.locked, "command 2 (look.assign): track “B-roll” is locked")) == "Track “B-roll” is locked")
-        #expect(EditorError.words(of: EditorError(.locked, "track “B-roll” is locked")) == "Track “B-roll” is locked")
-    }
 }
