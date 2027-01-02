@@ -52,7 +52,7 @@ extension MainWindowController {
             if arm == "wait" { _ = await until { w.occlusionState.contains(.visible) }; say("waited: " + state()) }
             let eye = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { e in
                 let hit = e.window?.contentView?.superview?.hitTest(e.locationInWindow)
-                say("\(e.type == .leftMouseDown ? "down" : "up") at \(e.locationInWindow) window \(e.windowNumber) hit \(hit.map { "\(type(of: $0))" } ?? "nothing") same \(hit === snap.control); " + state())
+                say("\(e.type == .leftMouseDown ? "down" : "up") at \(e.locationInWindow) window \(e.windowNumber) hit \(hit.map { "\(Swift.type(of: $0))" } ?? "nothing") same \(hit === snap.control); " + state())
                 return e
             }
             defer { if let eye { NSEvent.removeMonitor(eye) } }
