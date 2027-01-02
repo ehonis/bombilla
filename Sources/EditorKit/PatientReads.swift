@@ -6,7 +6,8 @@ import Foundation
 public final class PatientReads: @unchecked Sendable {
     public static let shared = PatientReads()
     private let patience: Double, lock = NSLock()
-    private var late: Set<String> = []
+    /// The questions of each disk that got no answer in time and wait for it still.
+    private var late: [String: Set<UUID>] = [:]
 
     public init(patience: Double = 2) { self.patience = patience }
 
@@ -15,35 +16,44 @@ public final class PatientReads: @unchecked Sendable {
         path.hasPrefix("/Volumes/") ? path.split(separator: "/").prefix(2).joined(separator: "/") : ""
     }
 
-    private final class Answer<T: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
+    /// Whoever waits for an answer. Used under the lock, so that it is given once.
+    private final class Question<T: Sendable>: @unchecked Sendable {
+        let id = UUID()
         private var waiting: CheckedContinuation<T?, Never>?
         init(_ c: CheckedContinuation<T?, Never>) { waiting = c }
-        /// Whether this was the first.
-        @discardableResult func say(_ v: T?) -> Bool {
-            let c = lock.withLock { () -> CheckedContinuation<T?, Never>? in defer { waiting = nil }; return waiting }
-            c?.resume(returning: v)
-            return c != nil
-        }
+        func take() -> CheckedContinuation<T?, Never>? { defer { waiting = nil }; return waiting }
     }
 
     /// nil when the disk did not answer in time.
     public func ask<T: Sendable>(_ disk: String, _ read: @escaping @Sendable () -> T) async -> T? {
-        guard !lock.withLock({ late.contains(disk) }) else { return nil }
+        guard lock.withLock({ late[disk] == nil }) else { return nil }
         return await withCheckedContinuation { c in
-            let answer = Answer<T>(c)
+            let question = Question<T>(c)
             // Threads of their own: Swift's few are for work that does not stand still.
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 let v = read()
-                if !answer.say(v) { lock.withLock { _ = late.remove(disk) } }
+                let asker = lock.withLock { () -> CheckedContinuation<T?, Never>? in
+                    if let c = question.take() { return c }
+                    // Too late for it, but the disk is back, as far as this question goes.
+                    late[disk]?.remove(question.id)
+                    if late[disk]?.isEmpty == true { late[disk] = nil }
+                    return nil
+                }
+                asker?.resume(returning: v)
             }
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + patience) { [self] in
-                // Late first, so the answer that comes right after takes it back.
-                lock.withLock { _ = late.insert(disk) }
-                if !answer.say(nil) { lock.withLock { _ = late.remove(disk) } }
+                let asker = lock.withLock { () -> CheckedContinuation<T?, Never>? in
+                    guard let c = question.take() else { return nil }
+                    late[disk, default: []].insert(question.id)
+                    return c
+                }
+                asker?.resume(returning: nil)
             }
         }
     }
+
+    /// The same for a file, by the disk it is on.
+    public func ask<T: Sendable>(file path: String, _ read: @escaping @Sendable () -> T) async -> T? { await ask(Self.disk(path), read) }
 
     /// Asks each of these, all those of one disk together, and leaves out what got no answer.
     public func each<T: Sendable>(_ paths: Set<String>, _ read: @escaping @Sendable (String) -> T?) async -> [String: T] {

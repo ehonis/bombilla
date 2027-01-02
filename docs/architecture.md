@@ -787,7 +787,10 @@ trimmed, split, masked, faded and given effects by hand.
   Retina display instead made type sized in `vw` half as large (measured).
 - **Versions** (`Project.versions`) each hold their own tracks, markers, looks
   and layer settings. Files and renders are shared, so a version costs a few
-  kilobytes and switching is one undoable command.
+  kilobytes and switching is one undoable command. A single edit needs no list. Where
+  the others were removed, `Project.lastVersion` keeps the id of the one that was left: a film
+  exported from one of them is not taken for a film of this one, and the next `version.add`
+  gives the edit its id back. Older projects, already down to one, have no such id and count as never divided.
 
 ### Whose code runs
 

@@ -140,9 +140,37 @@ import Testing
         try run(AddVersion(), &p)
         try run(RemoveVersion(id: b), &p)
         #expect(!second.isShown(in: p) && second.film(in: p) == nil && !second.changed(at: p))
-        // With one left nothing says which it was: no line, and nothing is made from it.
+        // With one left it is known which.
         try run(RemoveVersion(id: a), &p)
         #expect(p.versions.isEmpty && !second.isShown(in: p) && !second.changed(at: p))
+    }
+
+    /// B7a: of two versions one is removed. The film of the one that is left goes on, the other's does not, also
+    /// once there are versions again and after the project was stored.
+    @Test(arguments: [false, true]) func theVersionThatIsLeftKeepsItsFilms(firstStays: Bool) throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var p = film()
+        let u = try file("film.mp4", "film", in: dir), early = try record(p, u)
+        try run(AddVersion(), &p)
+        let a = p.versions[0].id, b = p.versions[1].id, ofB = try record(p, u)
+        if firstStays { try run(SwitchVersion(id: a), &p) }
+        try run(RemoveVersion(id: firstStays ? b : a), &p)
+        #expect(p.versions.isEmpty && p.version == nil && p.lastVersion == (firstStays ? a : b))
+        // No edit: the digest is as it was.
+        #expect(try p.renderDigest() == early.digest)
+        func right(_ p: Project) throws -> Bool {
+            let now = try record(p, u)
+            return early.isShown(in: p) == firstStays && ofB.isShown(in: p) != firstStays && now.isShown(in: p) && !now.changed(at: p)
+        }
+        #expect(try right(p))
+        p = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        #expect(try right(p))
+        let alone = try record(p, u)
+        try run(AddVersion(), &p)
+        #expect(p.lastVersion == nil && p.versions[0].id == (firstStays ? a : b) && !early.isShown(in: p) && !ofB.isShown(in: p) && !alone.isShown(in: p))
+        try run(SwitchVersion(id: p.versions[0].id), &p)
+        #expect(try right(p) && alone.isShown(in: p))
     }
 
     @Test func aCopyOfTheProjectIsNotTheProject() throws {
@@ -243,6 +271,29 @@ import Testing
         try await Task.sleep(for: .milliseconds(1400))
         got = await reads.each(["/Volumes/Gone/a.mp4"], read)
         #expect(got.count == 1)
+    }
+
+    /// S8: each late question takes back only its own mark, and one that was answered leaves none.
+    @Test func timedAnAnswerThatCameLeavesNoDiskLate() async throws {
+        let reads = PatientReads(patience: 0.4), slow = Date().addingTimeInterval(1.5)
+        let first = Task { await reads.ask("d") { Thread.sleep(until: slow); return 1 } }
+        try await Task.sleep(for: .milliseconds(150))
+        // Asked before the first was late, and answered at once.
+        #expect(await reads.ask("d") { 2 } == 2)
+        #expect(await first.value == nil)
+        // The disk is silent for the first. The second one's time is over too by now, and changes nothing.
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(await reads.ask("d") { 3 } == nil)
+        try await Task.sleep(until: .now + .seconds(max(0, slow.timeIntervalSinceNow) + 0.2))
+        #expect(await reads.ask("d") { 4 } == 4)
+        // Two are late, and one of them is answered: the disk still is.
+        let now = Date()
+        let long = Task { await reads.ask("e") { Thread.sleep(until: now.addingTimeInterval(1.6)); return 5 } }
+        let short = Task { await reads.ask("e") { Thread.sleep(until: now.addingTimeInterval(0.8)); return 6 } }
+        #expect(await long.value == nil)
+        #expect(await short.value == nil)
+        try await Task.sleep(until: .now + .seconds(max(0, now.addingTimeInterval(1.1).timeIntervalSinceNow)))
+        #expect(await reads.ask("e") { 7 } == nil)
     }
 
     @Test func anotherFileInItsPlaceIsNotTheOneThatWasShown() throws {

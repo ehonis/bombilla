@@ -26,7 +26,7 @@ public struct ExportRecord: Codable, Equatable, Sendable, Identifiable {
         id = "export_" + IDGenerator.newSeed()
         (self.project, self.package, self.path, self.date) = (project.id.raw, package?.path, path, date)
         (self.preset, self.format, self.digest, self.fingerprint, self.mark, self.on) = (preset, format, digest, fingerprint, mark, on)
-        version = project.version?.raw
+        version = (project.version ?? project.lastVersion)?.raw
         versionName = project.versions.first { $0.id == project.version }?.name
     }
 
@@ -36,8 +36,8 @@ public struct ExportRecord: Codable, Equatable, Sendable, Identifiable {
 
     /// The project with the version this was made from in front; nil where that one is gone.
     public func film(in now: Project) -> Project? {
-        if now.versions.isEmpty { return version == nil ? now : nil }
-        return itsVersion(in: now).flatMap { now.showing($0) }
+        guard now.versions.isEmpty else { return now.versions.first { isOf($0.id) }.flatMap { now.showing($0.id) } }
+        return now.lastVersion.map(isOf) ?? (version == nil) ? now : nil
     }
 
     /// Whether `now` shows the version this was made from: only then does an export give this film
@@ -58,11 +58,8 @@ public struct ExportRecord: Codable, Equatable, Sendable, Identifiable {
         return number(package) != number(open.path)
     }
 
-    private func itsVersion(in now: Project) -> EntityID? {
-        // A film without versions became the first of them (`AddVersion`).
-        guard let version else { return now.versions.first { $0.id.raw.hasSuffix("_before") }?.id }
-        return now.versions.first { $0.id.raw == version }?.id
-    }
+    /// A film without versions became the first of them (`AddVersion`).
+    private func isOf(_ id: EntityID) -> Bool { version.map { $0 == id.raw } ?? id.raw.hasSuffix("_before") }
 }
 
 /// What was exported, kept in the settings folder: one file for each project.

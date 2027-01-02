@@ -264,7 +264,7 @@ public struct AddVersion: EditorCommand {
 
     public var name: String?
     public var id: EntityID?
-    /// Id of the version the edit so far becomes, the first time.
+    /// Id of the version the edit so far becomes, the first time. One that was left of others keeps its own.
     private func firstID(_ id: EntityID) -> EntityID { EntityID(id.raw + "_before") }
 
     public init(name: String? = nil, id: EntityID? = nil) {
@@ -274,13 +274,13 @@ public struct AddVersion: EditorCommand {
 
     public mutating func prepare(in p: Project) throws {
         if let id { try requireUnusedID(id, in: p) } else { id = .random("version") }
-        if p.versions.isEmpty { try requireUnusedID(firstID(id!), in: p) }
+        if p.versions.isEmpty, p.lastVersion == nil { try requireUnusedID(firstID(id!), in: p) }
     }
 
     public func apply(to p: inout Project) throws {
         if p.versions.isEmpty {
-            p.versions = [Version(id: firstID(id!), name: "A", state: p.versionState)]
-            p.version = p.versions[0].id
+            p.versions = [Version(id: p.lastVersion ?? firstID(id!), name: "A", state: p.versionState)]
+            (p.version, p.lastVersion) = (p.versions[0].id, nil)
         }
         guard p.versions.count < 26 else { throw EditorError.invalid("a project holds up to 26 versions; remove one first") }
         let used = Set(p.versions.map(\.name))
@@ -346,7 +346,7 @@ public struct RemoveVersion: EditorCommand {
         guard let i = p.versions.firstIndex(where: { $0.id == id }) else { throw EditorError.notFound("version", id) }
         guard id != p.version else { throw EditorError.invalid("this version is being edited; go to another one first", parameter: "id") }
         p.versions.remove(at: i)
-        if p.versions.count == 1 { (p.versions, p.version) = ([], nil) }
+        if p.versions.count == 1 { (p.versions, p.version, p.lastVersion) = ([], nil, p.version) }
     }
 }
 

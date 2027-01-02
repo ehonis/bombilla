@@ -66,6 +66,7 @@ struct FullPropertyTests {
             for prm in a.layer?.params ?? [] { if let m = prm.marker, !p.markers.contains(where: { $0.id == m }) { out.append("layer \(a.id) follows missing marker \(m)") } }
         }
         if p.versions.count == 1 || (p.version == nil) != p.versions.isEmpty { out.append("\(p.versions.count) versions, \(p.version?.raw ?? "none") being edited") }
+        if p.lastVersion != nil, !p.versions.isEmpty { out.append("versions, and one that was left of others") }
         for v in p.versions {
             unique(v.id, "version")
             // Every other version must be as sound as this one the moment it is opened.
