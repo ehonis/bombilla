@@ -17,7 +17,7 @@ extension TimelineView {
 
     /// The middle of the diamond at `t`, whole in the clip also at its ends.
     private func diamondPoint(_ t: Time, _ rect: NSRect) -> NSPoint {
-        NSPoint(x: min(max(x(t), rect.minX + 6), rect.maxX - 6), y: rect.maxY - 7)
+        NSPoint(x: min(max(x(t), rect.minX + 6), rect.maxX - 6), y: rect.maxY - 9)
     }
 
     func drawKeyframes(_ c: Clip, in rect: NSRect) {
