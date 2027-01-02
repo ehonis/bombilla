@@ -316,8 +316,10 @@ extension MainWindowController {
         defer { planPanel.askForPicture = asks }
         await answered("Attach to Shot on the timeline") {
             let item = attachItem()
-            let other = await opened(copy.path)
-            return other && choose(item)
+            let clips = timeline.selection, other = await opened(copy.path)
+            // The same clip is selected there, so nothing but the project tells them apart.
+            timeline.select(Array(clips))
+            return other && !timeline.selection.isEmpty && choose(item)
         }
         await answered("the reference picture of a shot") {
             var other = false
