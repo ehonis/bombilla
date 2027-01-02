@@ -413,6 +413,9 @@ final class PlanPanel: ControlPanel {
         }
         let who = label(c.by ?? "You")
         who.textColor = color
+        who.toolTip = who.stringValue
+        who.lineBreakMode = .byTruncatingTail
+        who.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         let resolve = action("comment.resolve.\(c.id)", c.resolved ? "Reopen" : "Resolve") { [weak self] _ in self?.run("comment.update", ["id": id, "resolved": .bool(!c.resolved)]) }
         let remove = action("comment.remove.\(c.id)", "Delete") { [weak self] _ in self?.run("comment.remove", ["ids": .array([id])]) }
         func says(_ s: String) -> NSTextField {
@@ -422,12 +425,13 @@ final class PlanPanel: ControlPanel {
             l.isSelectable = true
             return l
         }
-        let top = NSStackView(views: side == .cards ? [who, NSView(), resolve, remove] : [when, who, NSView(), resolve, remove])
+        // In the narrowest library a marked range leaves no room beside it for the buttons: they stand under what they are about.
+        let top = NSStackView(views: side == .cards ? [who, NSView()] : [when, who, NSView()]), foot = NSStackView(views: [resolve, remove, NSView()])
         var rows: [NSView] = [top, says(c.text)]
         for r in c.replies { rows.append(says("\(r.by ?? "You"): \(r.text)")) }
         let answer = draftField("comment.reply.\(c.id)", adds: "reply", about: c.id, answers: true) { ("comment.reply", ["id": id, "text": .string($0)]) }
         answer.placeholderString = "Reply"
-        rows.append(answer)
+        rows += [answer, foot]
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -499,7 +503,7 @@ private final class PlanText: ParamField {
 }
 
 /// A card: filled when there is footage, dashed while there is none.
-private final class CardBox: NSView {
+final class CardBox: NSView {
     let color: NSColor, dashed: Bool, open: Bool
 
     init(color: NSColor, dashed: Bool, open: Bool) {

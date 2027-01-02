@@ -7,6 +7,7 @@ import EditorKit
 extension MainWindowController {
     func testLooks(_ app: AppDelegate, _ check: (String, Bool, String) -> Void) async throws {
         try await testQuietLists(app, check)
+        try await testCommentHeads(check)
     }
 
     // MARK: lists and search fields
@@ -71,6 +72,65 @@ extension MainWindowController {
         let groups = ["ui.fullPicture", "ui.loop", "ui.followPlayhead", "ui.follow", "ui.deleteRange", "ui.comment", "ui.select"].map(ShortcutsWindow.group)
         check("what plays is under Playback and what cuts under Timeline", groups == ["Playback", "Playback", "Playback", "Timeline", "Timeline", "Timeline", "Selection"], groups.joined(separator: ", "))
         _ = await front(window)
+    }
+
+    // MARK: comments
+
+    private func testCommentHeads(_ check: (String, Bool, String) -> Void) async throws {
+        guard let size = window?.frame, let before = await currentProject(), let main = before.tracks.first(where: { $0.kind == .main && !$0.locked }), let last = main.clips.last else { return check("a film for the comments", false, "") }
+        let asked = editPlace.columns.asked, bot = "Claude in the long editing session of Tuesday"
+        defer { editPlace.columns.asked = asked; window?.setFrame(size, display: true); editPlace.resized() }
+        /// A comment is signed by who makes it.
+        func says(_ id: String, _ by: String, _ from: Double, _ to: Double) async throws {
+            try await EditContext.$current.withValue(EditContext(author: Author(kind: .agent, name: by, id: "looks-selftest"))) {
+                _ = try await self.call("comment.add", ["id": .string(id), "text": .string("Is this the right moment?"), "time": .number(from)].merging(from == to ? [:] : ["to": .number(to)]) { $1 })
+            }
+        }
+        for (id, by, from, to) in [("looks_agent", bot, 0.5, 1.2), ("looks_short", "Claude", 0.2, 0.2), ("looks_cut", bot, last.start.seconds + 0.1, last.end.seconds - 0.1)] {
+            try await says(id, by, from, to)
+        }
+        stageNarrowLibrary()
+        go(to: .edit, tab: "Comments")
+        _ = await until { self.commentsPanel.controls["comment.go.looks_cut"] != nil }
+        commentsPanel.refresh()
+        window?.contentView?.layoutSubtreeIfNeeded()
+        for (id, says) in [("looks_agent", "–"), ("looks_short", "00:"), ("looks_cut", "Cut from the film")] {
+            if id == "looks_cut" {
+                // Every clip goes, or another one that shows the same moment would keep the comment.
+                _ = try await call("clip.remove", ["ids": .array(before.tracks.flatMap(\.clips).filter { $0.asset == last.asset }.map { .string($0.id.raw) })])
+                _ = await until { (self.commentsPanel.controls["comment.go.looks_cut"] as? NSButton)?.title == says }
+                window?.contentView?.layoutSubtreeIfNeeded()
+            }
+            let c = commentsPanel.controls
+            guard let when = c["comment.go.\(id)"] as? NSButton, let resolve = c["comment.resolve.\(id)"], let remove = c["comment.remove.\(id)"], let card = card(of: when) else { check("the comment \(id)", false, ""); continue }
+            let who = when.superview?.subviews.compactMap { $0 as? NSTextField }.first
+            let parts: [NSView] = [when, resolve, remove] + (who.map { [$0] } ?? []), boxes = parts.map { $0.convert($0.bounds, to: card) }
+            var wrong: [String] = []
+            for (i, b) in boxes.enumerated() {
+                if !card.bounds.insetBy(dx: 1, dy: 1).contains(b) { wrong.append("\(i) out of the card: \(b) in \(card.bounds)") }
+                for j in boxes.indices where j > i && boxes[j].insetBy(dx: 0.5, dy: 0.5).intersects(b) { wrong.append("\(i) over \(j)") }
+            }
+            for v in [when, resolve, remove] where v.frame.width < v.intrinsicContentSize.width - 1 { wrong.append("“\((v as? NSButton)?.title ?? "")” is cut") }
+            if (who?.frame.width ?? 0) < 24 { wrong.append("no room for the name: \(who?.frame.width ?? 0)") }
+            check("in the narrowest library nothing on a comment overlaps or is cut off: \(when.title)", wrong.isEmpty && when.title.contains(says) && editPlace.library.frame.width <= 241, "\(wrong), library \(editPlace.library.frame.width)")
+        }
+        for _ in 0..<10 where await currentProject() != before { _ = try? await call("history.undo", [:]) }
+        _ = await until { self.project == before }
+        go(to: .edit, tab: "Clip")
+    }
+
+    private func card(of v: NSView) -> NSView? {
+        var at: NSView? = v
+        while let now = at, !(now is CardBox) { at = now.superview }
+        return at
+    }
+
+    /// The window at 1000 points, with the library as narrow as it goes.
+    func stageNarrowLibrary() {
+        resize(width: 1000, height: 700)
+        editPlace.columns.asked.left = 240
+        editPlace.resized()
+        window?.contentView?.layoutSubtreeIfNeeded()
     }
 
     // MARK: layers

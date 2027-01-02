@@ -293,7 +293,7 @@ extension MainWindowController {
         let w = AppBox(value: self)
         return [
             Tool("ui.stage", .manage, "Debug-only: stage a sheet, inline rename or focus ring for visual inspection.", [
-                Parameter("what", .oneOf(["exportPreset", "otherMacs", "renameTrack", "focusSlider", "focusButton", "focusTile", "focusCard", "focusRail", "contrast", "keysPicked", "keysFocused", "keysSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch", "mediaSearch", "clear"]), "State to show", required: true),
+                Parameter("what", .oneOf(["exportPreset", "otherMacs", "renameTrack", "focusSlider", "focusButton", "focusTile", "focusCard", "focusRail", "contrast", "keysPicked", "keysFocused", "keysSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch", "mediaSearch", "narrowLibrary", "clear"]), "State to show", required: true),
             ]) { _, args in
                 let what = try args.requiredString("what")
                 return await MainActor.run {
@@ -333,6 +333,9 @@ extension MainWindowController {
                     case "mediaSearch":
                         mw.showTab("Media")
                         mw.window?.makeFirstResponder(mw.mediaPanel.browser.search)
+                    case "narrowLibrary":
+                        mw.stageNarrowLibrary()
+                        mw.go(to: .edit, tab: "Comments")
                     case "clear":
                         InlineRename.current?.cancel()
                         CommentPopover.closeActive()
