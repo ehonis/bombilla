@@ -14,7 +14,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
     /// What the arrows go through: the selected files, or all when one is selected.
     private var group: [FootageItem] = []
     let screen = FootageScreen(), bar = FootageTimeBar()
-    private let play = SoftButton(title: "", target: nil, action: nil)
+    let play = SoftButton(title: "", target: nil, action: nil)
     private let shut = SoftButton(title: "", target: nil, action: nil)
     private let name = NSTextField(labelWithString: ""), time = NSTextField(labelWithString: "")
     let check = Toggle(checkboxWithTitle: "Import", target: nil, action: nil)
@@ -165,7 +165,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
     /// Back to the grid, with the files that were selected.
     func close() {
         guard isOpen else { return }
-        let focused = window?.firstResponder === self
+        let focused = hasKeys || (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
         stop()
         (item, group) = (nil, [])
         isHidden = true
@@ -267,9 +267,13 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         card?.tick(only: item, check.state == .on)
     }
 
-    /// Every key that means something here, before the film's own keys see it.
+    /// Nobody else has the keyboard. A click on a button leaves it with the window.
+    private var hasKeys: Bool { window.map { $0.firstResponder === self || $0.firstResponder === $0 } ?? false }
+
+    /// Every key that means something here, before the film's own keys see it. The rail, a button or
+    /// a source reached with Tab keeps its own.
     func take(_ key: String, held: Bool) -> Bool {
-        guard let item, let owner = card?.mainWindow, owner.takesCommands(), window != nil else { return false }
+        guard let item, let owner = card?.mainWindow, owner.takesCommands(), hasKeys else { return false }
         let binding = owner.binding(key)
         if binding?.tool == "player.step" { step(binding?.args?["frames"]?.doubleValue ?? 1); return true }
         if key == "up" || key == "down" { if !held { go(key == "up" ? -1 : 1) }; return true }

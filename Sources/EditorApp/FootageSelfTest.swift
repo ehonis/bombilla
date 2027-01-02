@@ -86,6 +86,7 @@ extension MainWindowController {
         try await Task.sleep(for: .milliseconds(150))
         check("Return on a camera card neither attaches nor cuts", footagePlace.link.add.isHiddenOrHasHiddenAncestor && footagePlace.link.shot == target && revision == revisionBeforeReturn && here == .footage, here.rawValue)
         await testCardViewer(check)
+        try await testImportForShot("CLIP_0003.MP4", target, check)
         _ = try await call("history.undo", [:])
         _ = await until { self.footagePlace.link.shot == nil }
 

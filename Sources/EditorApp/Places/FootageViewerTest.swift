@@ -82,6 +82,27 @@ extension MainWindowController {
               && card.toCut.intrinsicContentSize.height == 28, card.toCut.title)
         mediaPanel.select([file.id, lost[0].id, lost[2].id])
         check("with one of three missing the footer and the button count two", card.toCut.title == "Add 2 to cut" && card.note.stringValue.hasPrefix("Return adds 2 · 1 missing"), card.note.stringValue)
+        // An agent names the one to play first, wherever the grid has it.
+        let order = grid.items.map(\.id).filter { [file.id, lost[2].id].contains($0) }
+        _ = try await call("ui.footage", ["media": .array(order.reversed().map { .string($0.raw) }), "play": .bool(true)])
+        check("playing several files starts with the first that was named", order.count == 2 && card.viewer.item?.id == order.last && grid.picked == Set(order), card.viewer.item?.name ?? "")
+        _ = await until { card.viewer.isPlaying }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        comeForward()
+        await Hands.click(card.viewer.play)
+        let paused = await until { !card.viewer.isPlaying }
+        press(49, " ", [])
+        check("after a click on Pause the keys still work", await until { card.viewer.isPlaying } && paused, "")
+        press(53, "\u{1b}", [])
+        check("and Esc gives the keyboard back to the files", await until { !card.viewer.isOpen } && window?.firstResponder === grid, "")
+        press(49, " ", [])
+        _ = await until { card.viewer.isOpen }
+        let shown = card.viewer.item?.id
+        window?.makeFirstResponder(rail)
+        press(125, "\u{f701}", [.numericPad, .function])
+        check("with the keyboard on the rail the arrows go to the next place", await until { self.here == .edit } && shown != nil, here.rawValue)
+        go(to: .footage)
+        mediaPanel.select([file.id, lost[0].id, lost[2].id])
         window?.contentView?.layoutSubtreeIfNeeded()
         comeForward()
         await Hands.click(card.toCut)
@@ -141,6 +162,46 @@ extension MainWindowController {
         card.open(disk)
         _ = await until(10) { card.rows.count == 3 }
         card.tickAll()
+    }
+
+    /// Files checked on a card go to the shot they were imported for, and to no other.
+    func testImportForShot(_ name: String, _ target: EntityID, _ check: (String, Bool, String) -> Void) async throws {
+        let card = footagePlace.card, link = footagePlace.link, previews = card.withPreviews.state
+        guard let before = project, let disk = card.place, let path = card.rows.first(where: { $0.name == name })?.path else { return check("a file to import for a shot", false, "") }
+        defer { card.withPreviews.state = previews }
+        let other = EntityID.random("card")
+        func takes(_ id: EntityID) -> Int { project?.plan.first { $0.id == id }?.takes.count ?? -1 }
+        func back() async throws {
+            for _ in 0..<4 where project != before { _ = try await call("history.undo", [:]); _ = await until(1) { self.project == before } }
+        }
+        func start() async -> Bool {
+            link.find(target)
+            card.open(disk)
+            _ = await until(10) { card.rows.count == 3 }
+            card.withPreviews.state = .off
+            guard let item = card.browser.grid.items.first(where: { $0.asset.path == path }) else { return false }
+            card.tickNone()
+            card.tick(only: item, true)
+            guard card.importButton.isEnabled else { return false }
+            card.importButton.performClick(nil)
+            return card.busy
+        }
+        var ran = await start()
+        let attached = await until(20) { takes(target) == 1 && self.here == .plan }
+        check("Import and attach gives the file to its shot and goes back to it", ran && attached && planPanel.open == target, "\(ran), \(takes(target)) takes, \(here.rawValue)")
+        _ = await until { !card.busy }
+        try await back()
+        await perform([AddCard(what: "Another shot", id: other)], in: openSession)
+        ran = await start()
+        link.cancel.performClick(nil)
+        link.find(other)
+        let done = await until(20) { !card.busy }
+        let came = project?.media.contains { $0.path.hasSuffix(name) } == true
+        check("an import for a shot that was let go attaches to no other", ran && done && came && takes(target) == 0 && takes(other) == 0, "\(ran), \(came), \(takes(target)) and \(takes(other)) takes")
+        try await back()
+        link.find(target)
+        card.open(disk)
+        _ = await until(10) { card.rows.count == 3 }
     }
 
     #if DEBUG

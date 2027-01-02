@@ -334,12 +334,15 @@ final class CardView: NSView {
         viewer.open(item, at: seconds, in: browser.grid.items.filter { browser.grid.picked.contains($0.id) && $0.source?.problem == nil && $0.place != .missing })
     }
 
-    /// Files of the project, selected and in view; with `play` the first one opens large.
+    /// Files of the project, selected and in view; with `play` the first one of `media` opens large,
+    /// wherever it stands in the grid.
     func show(_ media: [EntityID], play: Bool) -> Bool {
         showProject()
         mainWindow?.mediaPanel.select(media)
         browser.grid.revealPicked()
-        return play && browser.grid.open(nil) && viewer.isOpen
+        guard play, let first = browser.grid.items.first(where: { $0.id == media.first }) else { return false }
+        watch(first, at: nil)
+        return viewer.isOpen
     }
 
     func viewerChanged() {
@@ -455,7 +458,7 @@ final class CardView: NSView {
         var args: [String: JSONValue] = ["paths": .array(paths), "previews": .bool(withPreviews.state == .on)]
         if let m = place.mac { args["on"] = .string(m) }
         let previews = withPreviews.state == .on
-        let previous = Set(mainWindow.mediaPanel.rows.map(\.id))
+        let previous = Set(mainWindow.mediaPanel.rows.map(\.id)), shot = mainWindow.footagePlace.link.shot
         outcome.stringValue = ""
         busy = true
         refresh()
@@ -511,7 +514,7 @@ final class CardView: NSView {
             outcome.toolTip = report
             mainWindow.mediaPanel.lookAgain()
             // With a file left behind the person stays here, where the report says which.
-            await mainWindow.footagePlace.link.attach(imported: added, done: added.count == requested.count)
+            await mainWindow.footagePlace.link.attach(imported: added, to: shot, done: added.count == requested.count)
         }
     }
 }

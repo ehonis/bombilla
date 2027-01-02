@@ -88,9 +88,10 @@ final class ShotFootage: NSStackView {
 }
 
 extension ShotFootage {
-    /// Files just imported for the shot in hand. Back to the shot when they are `done`.
-    func attach(imported files: [MediaAsset], done: Bool) async {
-        guard let owner, let shot, let session = owner.openSession, !files.isEmpty,
+    /// Files just imported for `shot`. Back to it when they are `done`. An import can take minutes:
+    /// with the shot let go or another one in hand by then, the files are only in the project.
+    func attach(imported files: [MediaAsset], to shot: EntityID?, done: Bool) async {
+        guard let owner, let shot, shot == self.shot, let session = owner.openSession, !files.isEmpty,
               await owner.perform(files.map { $0.attach(to: shot) }, in: session), self.shot == shot, done else { return }
         back()
     }
