@@ -119,7 +119,13 @@ final class PostModel {
     }
 
     private func lookAtCuts() async {
-        await cuts.look(at: Set((draft?.parts ?? []).map(\.file) + files.map(\.path) + (showsQueue ? queue.flatMap(\.parts).map(\.file) : []) + (confirming?.rows.map(\.file.path) ?? [])))
+        var held = Set(files.map(\.path))
+        for part in draft?.parts ?? [] { held.insert(part.file) }
+        for row in confirming?.rows ?? [] { held.insert(row.file.path) }
+        if showsQueue {
+            for post in queue { for part in post.parts { held.insert(part.file) } }
+        }
+        await cuts.look(at: held)
     }
 
     /// Keep even a zero measurement so a collapse and return starts the look over.

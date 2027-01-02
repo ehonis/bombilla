@@ -47,7 +47,10 @@ extension MainWindowController {
         dock.cancel()
         check("the Dock icon shows an agent's export and is itself again after it", bar && cleared, "\(bar) \(cleared)")
         let first = form.recent.first
-        check("an agent's export is in Recent exports with its preset, and is the cut as it is", first?.path == file.path && first?.record.preset == preset && first?.changed == false && first?.gone == false && first?.facts.contains(ExportModel.Tile.title(preset)) == true, "\(String(describing: first))")
+        var listed = false
+        if let first { listed = first.path == file.path && first.record.preset == preset && first.facts.contains(ExportModel.Tile.title(preset)) }
+        let asItIs = first?.changed == false && first?.gone == false
+        check("an agent's export is in Recent exports with its preset, and is the cut as it is", listed && asItIs, "\(String(describing: first))")
         check("an agent's export does not ask the person for notices", Notices.asked == asked, "\(Notices.asked)")
         let kept = ExportBook(directory: runtime.editor.settings.directory).recent(of: project?.id.raw ?? "")
         check("recent exports are in the settings folder for the next session", kept.first?.path == file.path, "\(kept.count)")
@@ -158,8 +161,10 @@ extension MainWindowController {
         check("an export by the person's own hand asks for notices", Notices.asked == askedBefore + 1, "\(Notices.asked - askedBefore)")
         posting.onlooker.pretendedInput = Date()
         _ = await until(180) { posting.waiting == nil && form.progress == nil && posting.ready }
-        let part = posting.draft?.parts.first, mark = try? Editor.fingerprint(file)
-        check("the same draft gets the new film", posting.draft?.id == id && part?.file == file.path && part?.fingerprint != old && mark.map { part?.fingerprint?.hasPrefix($0) == true } == true, "\(part?.file ?? "") \(part?.fingerprint ?? "")")
+        let part = posting.draft?.parts.first, print = part?.fingerprint ?? ""
+        var isNew = false
+        if let mark = try? Editor.fingerprint(file) { isNew = print != old && print.hasPrefix(mark) }
+        check("the same draft gets the new film", posting.draft?.id == id && part?.file == file.path && isNew, "\(part?.file ?? "") \(print)")
         posting.onlooker.pretendedInput = .distantPast
         try? await Task.sleep(for: .seconds(3))
         let again = !seen(id)
@@ -179,7 +184,8 @@ extension MainWindowController {
         _ = await until(5) { Notices.said.count >= said + 2 }
         try? await Task.sleep(for: .milliseconds(1200))
         let notes = Notices.said.dropFirst(said), titles = Set(notes.map(\.content.title))
-        check("the Mac says once that an export is done or failed while the person is elsewhere", notes.count == 2 && titles == ["Ridge.mp4 is exported", "The export failed"] && notes.contains { $0.content.body.contains("space") }, "\(notes.map(\.content.title))")
+        let wanted: Set<String> = ["Ridge.mp4 is exported", "The export failed"], why = notes.contains { $0.content.body.contains("space") }
+        check("the Mac says once that an export is done or failed while the person is elsewhere", notes.count == 2 && titles == wanted && why, "\(titles.sorted())")
         ExportNews.away = { false }
         let third = await runtime.jobs.start("export") { _ in .object(["path": .string(file.path)]) }
         _ = try? await runtime.jobs.wait(third, timeout: 5)
@@ -208,7 +214,8 @@ extension MainWindowController {
             let back = await until(8) { self.says("Back to draft") }
             await press("Back to draft") { self.sharePlace.tab == "Post" }
             let new = app.accounts.list.first { $0.platform == .youtube }?.id
-            check("connecting leads back to the draft, which has the account", none && back && sharePlace.tab == "Post" && posting.draft?.id == id && new != nil && posting.draft?.parts.first?.account == new, "\(none) \(back) \(sharePlace.tab) \(posting.draft?.parts.first?.account ?? "none")")
+            let account = posting.draft?.parts.first?.account, there = sharePlace.tab == "Post" && posting.draft?.id == id
+            check("connecting leads back to the draft, which has the account", none && back && there && new != nil && account == new, "\(none) \(back) \(sharePlace.tab) \(account ?? "none")")
         }
 
         // Nothing there yet: the film, a word, a button.
