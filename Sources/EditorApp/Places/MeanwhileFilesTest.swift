@@ -298,9 +298,10 @@ extension MainWindowController {
             window?.contentView?.layoutSubtreeIfNeeded()
             guard let row = timeline.rows.first(where: { $0.track.kind == .main }), let clip = row.track.clips.first else { return nil }
             timeline.select([clip.id])
-            timeline.reveal([clip.id])
-            // Its middle, or what of it is beside the names of the tracks.
-            let box = timeline.clipRect(clip, in: row).intersection(timeline.visibleRect)
+            // A long film with many tracks may be scrolled anywhere. The names and the ruler cover two sides of it.
+            let all = timeline.clipRect(clip, in: row), top = timeline.rulerBottom - timeline.rulerTop
+            timeline.scrollView?.contentView.scroll(to: NSPoint(x: max(0, all.minX - timeline.header), y: max(0, all.minY - top - 4)))
+            let seen = timeline.visibleRect, box = all.intersection(NSRect(x: seen.minX + timeline.header, y: timeline.rulerBottom, width: seen.width, height: seen.height))
             return timeline.menu(for: mouse(.rightMouseDown, NSPoint(x: box.midX, y: box.midY)))?.item(withTitle: "Attach to Shot")?.submenu?.items.first { $0.title.hasSuffix("  Next") }
         }
         func choose(_ item: NSMenuItem?) -> Bool { item?.action.map { NSApp.sendAction($0, to: item?.target, from: item) } == true }
@@ -330,10 +331,10 @@ extension MainWindowController {
         if await opened(home), let clip = project?.tracks.first(where: { $0.kind == .main })?.clips.first?.id {
             let chosen = choose(attachItem())
             let attached = await until { self.project?.cardsByClip()[clip] == next }
-            _ = try await call("history.undo", [:])
+            if attached { _ = try await call("history.undo", [:]) }
             let pressed = replace { new }
             let replaced = await until { self.project?.plan.first { $0.id == shot }?.reference == new.path }
-            _ = try await call("history.undo", [:])
+            if replaced { _ = try await call("history.undo", [:]) }
             _ = await until { self.project?.plan.first { $0.id == shot }?.reference == old.path }
             check("in their own project both change the shot", chosen && attached && pressed && replaced, "\(chosen) \(attached) \(pressed) \(replaced)")
         }
