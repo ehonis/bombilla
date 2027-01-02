@@ -460,7 +460,7 @@ public enum LayerTools {
                     let t = Time.min(try args.time("time")!.snapped(to: q.settings.frameRate), q.duration - q.settings.frameRate.frameDuration)
                     guard t >= .zero else { continue }
                     try await media.layers.finish(q, package: s.url, during: TimeRange(start: t, duration: q.settings.frameRate.frameDuration))
-                    frames.append((t, try await FrameCapture.timelineFrame(try await media.composition(for: q), at: t, maxWidth: try args.int("frameWidth") ?? 360)))
+                    frames.append((t, try await FrameCapture.timelineFrame(try await media.composition(for: q, sound: .pictures), at: t, maxWidth: try args.int("frameWidth") ?? 360)))
                     var changed: [String: JSONValue] = [:]
                     for a in q.media where a.layer != nil {
                         guard let was = base.media.first(where: { $0.id == a.id })?.layer, was != a.layer else { continue }

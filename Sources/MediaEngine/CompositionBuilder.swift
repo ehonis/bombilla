@@ -33,6 +33,10 @@ public struct BuiltComposition: @unchecked Sendable {
     /// has no room for its lead-in: the same timeline built `shift` later,
     /// where it has. Frames in `stretches` are read from there.
     public var preroll: Preroll?
+    /// The sound files of its clips at another speed.
+    var sounds = StretchedSounds.Lease()
+    /// Set when a clip's sound cannot be made; the rest plays.
+    public var soundProblem: SoundProblem?
 
     public final class Preroll: @unchecked Sendable {
         public let shift: Time
@@ -95,9 +99,15 @@ public enum BuildError: Error, CustomStringConvertible {
 public actor CompositionBuilder {
     private struct Source {
         var fingerprint: String
+        /// The file as it was when it was opened.
+        var stamp: String?
         var asset: AVURLAsset
         var video: AVAssetTrack?
         var audio: AVAssetTrack?
+        /// Of its sound, two at most.
+        var channels: Int
+        /// Zero when its parts differ.
+        var rate: Double
         var rotation: Int
         var space: FrameSpace?
         var segments: [AVAssetTrackSegment] = []
@@ -129,6 +139,8 @@ public actor CompositionBuilder {
     private var sliceTracks: [String: (asset: AVURLAsset, track: AVAssetTrack, segments: [AVAssetTrackSegment])] = [:]
     /// The ones the build going on asked for; the others are let go.
     private var slicesUsed: Set<String> = []
+    /// Sound of clips at another speed, by path, opened once. A file made again is another file.
+    private var soundTracks: [String: (inode: UInt64, asset: AVURLAsset, track: AVAssetTrack)] = [:]
     /// Depth compositions in use and when their outline is lit.
     private var hfDepth: [EntityID: [ClosedRange<Double>]] = [:]
     /// Still pictures in use, decoded once: the frame the compositor draws.
@@ -145,31 +157,34 @@ public actor CompositionBuilder {
     /// Closes every file it holds; the next build opens what it needs.
     public func letGo() async {
         await last?.value
-        (sources, stills, decodeStarts) = ([:], [:], [:])
+        (sources, stills, decodeStarts, soundTracks) = ([:], [:], [:], [:])
     }
 
     /// `package`, `hyperframes` and `layers` are needed only for projects
     /// with HyperFrames compositions or code layers. `sdrPreview` makes an HLG project come out
     /// in SDR for a display without HDR; it has no effect on an SDR project.
     /// Footage whose original is not on this Mac is read from its preview;
-    /// with `small`, all footage that has one.
+    /// with `small`, all footage that has one. `sound` says whether to wait
+    /// for the sound of clips at another speed.
     public func build(_ p: Project, package: URL? = nil, hyperframes: HyperFramesHost? = nil,
-                      layers: LayerHost? = nil, mattes: MatteStore? = nil, matteSettings: UserSettings.MatteSettings = .init(),
+                      layers: LayerHost? = nil, mattes: MatteStore? = nil, sounds: StretchedSounds? = nil, sound: StretchedSounds.Need = .exact,
+                      matteSettings: UserSettings.MatteSettings = .init(),
                       sdrPreview: Bool = false, small: Bool = false) async throws -> BuiltComposition {
         // One after another: a build keeps what it loads in this actor, and
         // an export and a tool may ask at the same time.
-        let before = last
-        let mine = Task {
+        let before = last, sounds = sounds ?? StretchedSounds()
+        let mine = Task<Unchecked<BuiltComposition>, Error> {
             await before?.value
-            return Unchecked(try await self.make(p.here(package: package, small: small), package: package, hyperframes: hyperframes, layers: layers, mattes: mattes,
+            try Task.checkCancellation()
+            return Unchecked(try await self.make(p.here(package: package, small: small), package: package, hyperframes: hyperframes, layers: layers, mattes: mattes, sounds: sounds, sound: sound,
                                                  matteSettings: matteSettings, sdrPreview: sdrPreview))
         }
         last = Task { _ = try? await mine.value }
-        return try await mine.value.value
+        return try await withTaskCancellationHandler { try await mine.value.value } onCancel: { mine.cancel() }
     }
 
     private func make(_ p: Project, package: URL?, hyperframes: HyperFramesHost?, layers: LayerHost?, mattes: MatteStore?,
-                      matteSettings: UserSettings.MatteSettings, sdrPreview: Bool) async throws -> BuiltComposition {
+                      sounds: StretchedSounds, sound: StretchedSounds.Need, matteSettings: UserSettings.MatteSettings, sdrPreview: Bool) async throws -> BuiltComposition {
         let t0 = Date()
         let used = Set(p.tracks.flatMap { $0.clips.map(\.asset) })
         hfSlices = [:]
@@ -187,6 +202,7 @@ public actor CompositionBuilder {
         sources = sources.filter { used.contains($0.key) }
         stills = stills.filter { used.contains($0.key) }
         sliceTracks = sliceTracks.filter { slicesUsed.contains($0.key) }
+        let (places, lease) = try await loadSounds(p, from: sounds, need: sound)
 
         let comp = AVMutableComposition()
         let fps = p.settings.frameRate
@@ -209,9 +225,30 @@ public actor CompositionBuilder {
                 visual.append(v)
             }
             if p.hears(track), track.clips.contains(where: { sources[$0.asset]?.audio != nil }) {
-                let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-                try insert(track.clips, into: ct) { sources[$0]?.audio }
-                mixInputs.append(mixParameters(track, trackID: ct.trackID))
+                let voices = Self.voices(track, places) { sources[$0.asset]?.audio != nil }
+                let lanes = (voices.map(\.lane).max() ?? 0) + 1
+                // One sample too many would sound together with another lane (see `SpeedRun.onSample`).
+                let onSample = lanes > 1
+                var heard = false
+                for lane in 0..<lanes {
+                    let own = voices.filter { $0.lane == lane }
+                    for ct in try insertSound(own.map(\.clip), onSample: onSample, in: comp, places, lease) {
+                        mixInputs.append(Self.mixParameters(own, trackID: ct.trackID))
+                        heard = true
+                    }
+                }
+                // A track of gaps alone cannot be read, so when nothing is heard the
+                // files as they are hold it, turned down to nothing.
+                let asTheyAre = heard ? [] : voices.map { v -> Piece in
+                    (sources[v.clip.asset]!.audio!, v.clip.sourceStart, v.clip.start, Time.min(v.clip.sourceDuration, v.clip.duration))
+                }
+                if let ct = try lay(asTheyAre, in: comp) {
+                    let silent = AVMutableAudioMixInputParameters()
+                    silent.trackID = ct.trackID
+                    silent.audioTimePitchAlgorithm = .spectral
+                    silent.setVolume(0, at: .zero)
+                    mixInputs.append(silent)
+                }
             }
         }
 
@@ -251,27 +288,33 @@ public actor CompositionBuilder {
         var built = BuiltComposition(composition: comp.copy() as! AVComposition, videoComposition: videoComposition,
                                      audioMix: audioMix, duration: duration, frameRate: fps, hdr: hdr, sdrPreview: sdrPreview,
                                      buildSeconds: Date().timeIntervalSince(t0), live: table, late: late)
+        built.sounds = lease
+        built.soundProblem = SoundProblem(p, places, lease)
         built.inOrderOnly = visual.flatMap(\.inOrderOnly).sorted { $0.start < $1.start }
         for v in visual { if let m = v.matte { built.matteTracks[v.track.id] = m } }
         let unreachable = visual.flatMap(\.unreachable)
         if !unreachable.isEmpty {
-            // One second later every clip has room for its lead-in.
+            // One second later every clip has room for its lead-in. Only its pictures are used.
             let shift = Time(ticks: fps.frameDuration.ticks * Int64(fps.fps))
             var later = p
             for t in later.tracks.indices {
                 for c in later.tracks[t].clips.indices { later.tracks[t].clips[c].start = later.tracks[t].clips[c].start + shift }
             }
             let other = try await make(later, package: package, hyperframes: hyperframes, layers: layers, mattes: mattes,
-                                       matteSettings: matteSettings, sdrPreview: sdrPreview)
+                                       sounds: sounds, sound: .pictures, matteSettings: matteSettings, sdrPreview: sdrPreview)
             built.preroll = .init(shift: shift, stretches: unreachable, built: other)
         }
+        // Some of what it reads is left out when it cannot be opened, also because nobody waits any more.
+        try Task.checkCancellation()
         return built
     }
 
     // MARK: private
 
     private func load(_ a: MediaAsset) async throws {
-        if let s = sources[a.id], s.fingerprint == a.fingerprint, s.asset.url.path == a.path { return }
+        // A file replaced at the same path is another file, whatever the project remembers.
+        let stamp = FileStamp(a.path)?.text
+        if let s = sources[a.id], s.fingerprint == a.fingerprint, s.asset.url.path == a.path, stamp == nil || s.stamp == stamp { return }
         guard FileManager.default.fileExists(atPath: a.path), !Disks.isLeaving(a.path) else { throw BuildError.missingFile(a.id, a.path) }
         let asset = AVURLAsset(url: URL(fileURLWithPath: a.path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         do {
@@ -285,8 +328,11 @@ public actor CompositionBuilder {
                 rotation = Int((atan2(t.b, t.a) * 180 / .pi).rounded())
             }
             let segments = try await v?.load(.segments) ?? []
-            sources[a.id] = Source(fingerprint: a.fingerprint, asset: asset, video: v, audio: au, rotation: rotation, space: space, segments: segments)
+            let sound = try await au?.load(.formatDescriptions).compactMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee } ?? []
+            sources[a.id] = Source(fingerprint: a.fingerprint, stamp: stamp, asset: asset, video: v, audio: au, channels: Int(min(2, max(1, sound.map(\.mChannelsPerFrame).max() ?? 1))),
+                                   rate: Set(sound.map(\.mSampleRate)).count == 1 ? sound[0].mSampleRate : 0, rotation: rotation, space: space, segments: segments)
         } catch {
+            try Task.checkCancellation()
             throw BuildError.unreadable(a.id, error.localizedDescription)
         }
     }
@@ -378,7 +424,7 @@ public actor CompositionBuilder {
 
     /// The earlier source time to decode a clip from, if it needs one.
     private func decodeStart(_ c: Clip, _ src: Source) -> (start: Time, keyframe: Time)? {
-        let key = "\(src.fingerprint)@\(c.sourceStart.ticks)"
+        let key = "\(src.fingerprint)|\(src.stamp ?? "")@\(c.sourceStart.ticks)"
         if let known = decodeStarts[key] { return known }
         let t = src.video.flatMap { DecodeStart.leadIn($0, segments: src.segments, at: cm(c.sourceStart)) }.map { (time($0.start), time($0.keyframe)) }
         if decodeStarts.count > 20_000 { decodeStarts.removeAll() }
@@ -405,6 +451,105 @@ public actor CompositionBuilder {
             }
             cursor = c.end
         }
+    }
+
+    /// Asks for the sound of every clip heard at another speed and opens what there is.
+    private func loadSounds(_ p: Project, from store: StretchedSounds, need: StretchedSounds.Need) async throws -> ([EntityID: [SpeedRun.Place]], StretchedSounds.Lease) {
+        var places: [EntityID: [SpeedRun.Place]] = [:], runs: [SpeedRun] = []
+        for t in p.tracks where p.hears(t) {
+            let of = SpeedRun.places(t.clips) { id in
+                guard let s = sources[id], s.audio != nil, let stamp = s.stamp else { return nil }
+                return .init(path: s.asset.url.path, stamp: stamp, channels: s.channels, rate: s.rate)
+            }
+            places.merge(of) { a, _ in a }
+            runs += t.clips.flatMap { of[$0.id] ?? [] }.map(\.run)
+        }
+        var lease = try await store.files(runs, project: p.id, need: need)
+        var spoiled = try await openSounds(lease)
+        if !spoiled.isEmpty {
+            // Of the right length and still no sound file: made again, once.
+            await store.discard(spoiled, project: p.id)
+            lease = try await store.files(runs, project: p.id, need: need)
+            spoiled = try await openSounds(lease)
+            if let run = spoiled.first, need == .exact { throw StretchedSounds.unopenable(run).error }
+        }
+        return (places, lease)
+    }
+
+    /// Opens the files of a lease that are not open yet, and gives back those that cannot be.
+    private func openSounds(_ lease: StretchedSounds.Lease) async throws -> [SpeedRun] {
+        var kept: [String: (inode: UInt64, asset: AVURLAsset, track: AVAssetTrack)] = [:], new: [(run: SpeedRun, url: URL, inode: UInt64)] = []
+        for (run, url) in lease.files {
+            let inode = FileStamp(url.path)?.inode ?? 0
+            if let t = soundTracks[url.path], t.inode == inode { kept[url.path] = t } else { new.append((run, url, inode)) }
+        }
+        typealias Opened = (run: SpeedRun, inode: UInt64, asset: AVURLAsset, track: AVAssetTrack?)
+        let opened = await withTaskGroup(of: Unchecked<Opened>.self, returning: [Opened].self) { group in
+            for n in new {
+                group.addTask {
+                    let asset = AVURLAsset(url: n.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+                    let track = try? await asset.loadTracks(withMediaType: .audio).first
+                    return Unchecked((n.run, n.inode, asset, track))
+                }
+            }
+            var all: [Opened] = []
+            for await o in group { all.append(o.value) }
+            return all
+        }
+        try Task.checkCancellation()
+        var spoiled: [SpeedRun] = []
+        for o in opened {
+            if let track = o.track { kept[o.asset.url.path] = (o.inode, o.asset, track) } else { spoiled.append(o.run) }
+        }
+        soundTracks = kept
+        return spoiled
+    }
+
+    private typealias Piece = (of: AVAssetTrack, from: Time, at: Time, length: Time)
+
+    /// Lays pieces of sound one after another on a composition track of their own.
+    private func lay(_ pieces: [Piece], in comp: AVMutableComposition) throws -> AVMutableCompositionTrack? {
+        guard !pieces.isEmpty else { return nil }
+        let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
+        var cursor = Time.zero
+        for p in pieces {
+            if p.at > cursor { ct.insertEmptyTimeRange(CMTimeRange(start: cm(cursor), duration: cm(p.at - cursor))) }
+            try ct.insertTimeRange(CMTimeRange(start: cm(p.from), duration: cm(p.length)), of: p.of, at: cm(p.at))
+            cursor = p.at + p.length
+        }
+        return ct
+    }
+
+    /// Lays the sound of the clips of one lane, never scaled: a clip at another
+    /// speed plays its own file, made at that speed, and is silent while there
+    /// is none. Of a clip beside it the edges lie over the clip, or a copy
+    /// takes its place once it is there (see `SpeedRun`). Those files get composition tracks of their own, one for each
+    /// number of channels, because a gain above 0 dB (a tap) on a track of two
+    /// kinds of sound stops the player and the reader for good (measured).
+    private func insertSound(_ clips: [Clip], onSample: Bool, in comp: AVMutableComposition, _ places: [EntityID: [SpeedRun.Place]],
+                             _ lease: StretchedSounds.Lease) throws -> [AVMutableCompositionTrack] {
+        func file(_ run: SpeedRun) -> AVAssetTrack? { lease.files[run].flatMap { soundTracks[$0.path]?.track } }
+        let asIs = try lay(clips.compactMap { c -> Piece? in
+            guard c.sourceDuration == c.duration, let s = sources[c.asset], let src = s.audio else { return nil }
+            guard let of = places[c.id] else {
+                return (src, onSample && s.rate == PitchStretcher.rate ? SpeedRun.onSample(c.sourceStart) : c.sourceStart, c.start, c.duration)
+            }
+            // A copy takes its place once it is there.
+            if let run = of.first?.run, run.part == .copy { return file(run) == nil ? (src, c.sourceStart, c.start, c.duration) : nil }
+            return (src, SpeedRun.onSample(c.sourceStart), c.start, c.duration)
+        }, in: comp)
+        var heard: [AVMutableCompositionTrack] = []
+        if let asIs { heard.append(asIs) }
+        // A loop, not a map: Swift 6.2 takes `lay` in a closure for a data race.
+        let places = clips.flatMap { places[$0.id] ?? [] }
+        for channels in [1, 2] {
+            let made = try lay(places.compactMap { p -> Piece? in
+                guard p.run.channels == channels, let of = file(p.run) else { return nil }
+                return (of, p.offset, p.start, p.length)
+            }, in: comp)
+            if let made { heard.append(made) }
+        }
+        return heard
     }
 
     /// A track's person mattes: each clip's source range from the chunks of
@@ -566,31 +711,102 @@ public actor CompositionBuilder {
         return out
     }
 
-    /// Gains, fades and the short fades at joins, as volume ramps.
-    private func mixParameters(_ track: Track, trackID: CMPersistentTrackID) -> AVMutableAudioMixInputParameters {
+    /// A clip with sound, and how loud it is from its start to its end.
+    struct Voice {
+        var clip: Clip
+        /// What it starts at, and what it stands at once it has risen.
+        var from: Float, gain: Float
+        var rises: Time, falls: Time
+        var lane = 0
+
+        var last: Float { falls > .zero ? 0 : gain }
+        /// Whether the mixer has got to that by its end.
+        var settled: Bool {
+            if gain == 0 { return true }
+            if falls > .zero { return falls >= CompositionBuilder.ease }
+            return rises == .zero || clip.duration >= CompositionBuilder.ease
+        }
+        /// Whether it can go to or from another level, in its own half.
+        var canEase: Bool { clip.duration.ticks >= 2 * CompositionBuilder.ease.ticks }
+    }
+
+    /// What the mixer needs from nothing to full, and a split whose halves are not as loud as each other to go from one to the other.
+    static let ease = Time(seconds: 0.025)
+
+    /// The clips of a track that have sound. The mixer is never asked to change
+    /// a level faster than it can, but by a fade the person made. At a cut
+    /// between two levels it has two volumes for one time. It keeps one, and
+    /// glides from there through all of the next clip: beside a fade a clip was
+    /// half as loud, and a muted one was heard (measured; points further apart do
+    /// not help). So a clip goes on a lane, which has composition tracks and volumes of
+    /// its own, only where its first level already stands or has the time to.
+    static func voices(_ track: Track, _ places: [EntityID: [SpeedRun.Place]], hasSound: (Clip) -> Bool) -> [Voice] {
+        var out: [Voice] = []
+        // The last clip on each lane, by its place in `out`.
+        var lanes: [Int] = []
+        for (i, c) in track.clips.enumerated() where hasSound(c) {
+            let touchesPrev = i > 0 && track.clips[i - 1].end == c.start
+            let touchesNext = i + 1 < track.clips.count && track.clips[i + 1].start == c.end
+            let half = Time(ticks: c.duration.ticks / 2)
+            let fadeIn = Time.min(half, Time.max(c.fadeIn, touchesPrev ? track.joinFade : .zero))
+            let fadeOut = Time.min(half, Time.max(c.fadeOut, touchesNext ? track.joinFade : .zero))
+            let gain = c.muted ? 0 : Float(pow(10, c.gainDB / 20))
+            var v = Voice(clip: c, from: fadeIn > .zero ? 0 : gain, gain: gain, rises: fadeIn, falls: fadeOut)
+            var stays = false
+            if let last = out.last, last.gain > 0, gain > 0, c.carriesOn(from: last.clip, places) {
+                // The same sound goes on: on one lane it is never cut, however late the mixer is.
+                if last.last == v.from {
+                    stays = true
+                } else if fadeIn == .zero, v.canEase {
+                    (v.from, v.rises, stays) = (last.last, ease, true)
+                } else if fadeIn > .zero, last.canEase {
+                    out[out.count - 1].falls = ease
+                    stays = true
+                }
+            }
+            func fits(_ lane: Int) -> Bool {
+                let l = out[lanes[lane]]
+                // It stands ready from halfway through the gap.
+                return l.settled && l.last == v.from || (c.start - l.clip.end).ticks >= 2 * ease.ticks
+            }
+            let before = out.last?.lane ?? 0
+            if stays || lanes.isEmpty || fits(before) { v.lane = before } else { v.lane = lanes.indices.first(where: fits) ?? lanes.count }
+            if v.lane == lanes.count { lanes.append(out.count) } else { lanes[v.lane] = out.count }
+            out.append(v)
+        }
+        return out
+    }
+
+    struct Ramp { var from: Float, to: Float, start: Time, end: Time }
+
+    /// The volume of one lane, in ramps all the way, also where nothing changes:
+    /// between two points the mixer glides.
+    static func ramps(_ voices: [Voice]) -> [Ramp] {
+        var out: [Ramp] = [], past = Time.zero
+        for v in voices {
+            let c = v.clip, full = c.start + v.rises, falls = c.end - v.falls
+            // Ready before it starts, since the mixer needs 25 ms to get there.
+            // Not from the end of the clip before, whose last 8 ms it changed.
+            let ready = past == .zero ? .zero : Time(ticks: (past.ticks + c.start.ticks) / 2)
+            out.append(Ramp(from: v.from, to: v.from, start: ready, end: c.start))
+            out.append(Ramp(from: v.from, to: v.gain, start: c.start, end: full))
+            out.append(Ramp(from: v.gain, to: v.gain, start: full, end: falls))
+            out.append(Ramp(from: v.gain, to: 0, start: falls, end: c.end))
+            past = c.end
+        }
+        return out.filter { $0.end > $0.start }
+    }
+
+    private static func mixParameters(_ voices: [Voice], trackID: CMPersistentTrackID) -> AVMutableAudioMixInputParameters {
         let mp = AVMutableAudioMixInputParameters()
         mp.trackID = trackID
         mp.audioTimePitchAlgorithm = .spectral
         // Gains above 0 dB: ramps are scaled by the largest gain and a tap
         // multiplies the track back up (see GainTap).
-        let boost = Float(max(1, track.clips.filter { !$0.muted }.map { pow(10, $0.gainDB / 20) }.max() ?? 1))
+        let boost = max(1, voices.flatMap { [$0.from, $0.gain] }.max() ?? 1)
         if boost > 1.0001 { mp.audioTapProcessor = GainTap.make(gain: boost) }
-        for (i, c) in track.clips.enumerated() {
-            guard sources[c.asset]?.audio != nil else { continue }
-            let gain = c.muted ? 0 : Float(pow(10, c.gainDB / 20)) / boost
-            let touchesPrev = i > 0 && track.clips[i - 1].end == c.start
-            let touchesNext = i + 1 < track.clips.count && track.clips[i + 1].start == c.end
-            let half = Time(ticks: c.duration.ticks / 2)
-            let fin = Time.min(half, Time.max(c.fadeIn, touchesPrev ? track.joinFade : .zero))
-            let fout = Time.min(half, Time.max(c.fadeOut, touchesNext ? track.joinFade : .zero))
-            if fin.ticks > 0 {
-                mp.setVolumeRamp(fromStartVolume: 0, toEndVolume: gain, timeRange: CMTimeRange(start: cm(c.start), duration: cm(fin)))
-            } else {
-                mp.setVolume(gain, at: cm(c.start))
-            }
-            if fout.ticks > 0 {
-                mp.setVolumeRamp(fromStartVolume: gain, toEndVolume: 0, timeRange: CMTimeRange(start: cm(c.end - fout), duration: cm(fout)))
-            }
+        for r in ramps(voices) {
+            mp.setVolumeRamp(fromStartVolume: r.from / boost, toEndVolume: r.to / boost, timeRange: CMTimeRange(start: cm(r.start), end: cm(r.end)))
         }
         return mp
     }
@@ -598,3 +814,14 @@ public actor CompositionBuilder {
 
 func cm(_ t: Time) -> CMTime { CMTime(value: t.ticks, timescale: CMTimeScale(Time.ticksPerSecond)) }
 func time(_ t: CMTime) -> Time { t.isNumeric ? Time(seconds: t.seconds) : .zero }
+
+private extension Clip {
+    /// The same sound goes on, as after a split: of the source itself, or of one made file.
+    /// At almost the same speed it is another sound, which starts for itself.
+    func carriesOn(from last: Clip, _ places: [EntityID: [SpeedRun.Place]]) -> Bool {
+        guard asset == last.asset, last.end == start, last.sourceEnd == sourceStart else { return false }
+        if sourceDuration == duration, last.sourceDuration == last.duration { return true }
+        guard let run = places[id]?.first?.run, run.part == .run else { return false }
+        return run == places[last.id]?.first?.run
+    }
+}

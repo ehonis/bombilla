@@ -540,3 +540,8 @@ in one batch take about a quarter of a second.
 - Locked tracks refuse every edit until `track_set` unlocks them.
 - A clip's speed is the ratio of its source length to its timeline length.
   Splitting never makes the timeline drift.
+  The sound of a clip at another speed is made once and kept (`sound.cacheGB`;
+  `export_clearCache` throws it away). In the player the clip is silent for the
+  moment that takes; an export and the loudness tools wait for it. If it cannot
+  be made, `player_state.soundError` names the clip and why; the film plays on
+  without it, and it is tried again by itself.

@@ -199,9 +199,10 @@ A decoded frame that cannot be read is skipped and the frame below shows.
 ### Timeline to composition
 
 The project is translated into an `AVMutableComposition`: one segment per
-clip, speed applied by scaling the segment's time range, audio pitch kept with
-the spectral time-pitch algorithm. Rebuilding the composition after an
-edit touches only segment tables, so it stays cheap with hundreds of cuts.
+clip, and for pictures speed applied by scaling the segment's time range. Sound
+is never scaled: a clip at another speed plays a file made at that speed (see
+Audio, "Speed"). Rebuilding the composition after an edit touches only segment
+tables, so it stays cheap with hundreds of cuts.
 `AVPlayer` drives playback and owns the audio and video clock, which keeps
 sync after any number of cuts.
 
@@ -334,8 +335,10 @@ and the design that follows from it:
   (waveforms or loudness), three picture reads (including skimming, face
   detection and mattes) and three file probes can run concurrently. Waiting
   for a slot suspends the caller so tool calls can still make progress.
-- The only rendered media the editor writes are HyperFrames slices and export
-  segments, both in the bounded cache.
+- The only rendered media the editor writes are HyperFrames slices, export
+  segments and the sound of clips at another speed. The last is kept up to
+  `sound.cacheGB` (default 4) for all projects together, least recently used first
+  to go and never what a composition still plays, in this Bombilla or another.
 
 ## Accounts
 
@@ -678,11 +681,116 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
 
 - Internal format: 48 kHz, 32-bit float.
 - Timeline audio is part of the same composition as the picture. Gains, fades
-  and the short join fade at every cut are volume ramps in the audio mix,
-  with pitch kept on speed changes (spectral time-pitch).
+  and the short join fade at every cut are volume ramps in the audio mix.
+- **Every clip at its own level.** Of two volumes at one time, the end of one clip
+  and the start of the next, the mixer keeps one and glides from it through
+  all of the next clip. So a clip between two faded ones was silent, a muted
+  clip was heard, and -9/+4/-12 dB came out as 0.279 and 0.265 where the last two
+  should be 0.448 and 0.071 (measured, on macOS 27). Moving the points apart does not help, not even by 30 ms.
+  - One rule: the mixer is never asked to change a level faster than it can, which is from nothing to full in 25 ms.
+    Only a fade the person made may be shorter, and keeps its length.
+  - A track has *lanes*: each has composition tracks (also for its made sounds, below) and volumes of its
+    own. A clip goes on the lane of the one before if that ended at the level it starts at,
+    or has been free for 50 ms, else on the first lane where that is so, else on a
+    new one. Most films have one lane, cuts between levels make two, and clips of a frame or two more (four at most at 60 fps).
+  - A last level counts only if the mixer had 25 ms to get there. After a fade of 5 ms a muted clip was heard for 20 ms (measured).
+  - Ramps cover each clip from start to end, also where nothing changes. After
+    a gap a lane stands at its next clip's level from halfway through it, so that 50 ms give the mixer its 25.
+  - At a split the same sound goes on, and a hard change of level would click. So halves with
+    different gains stay on one lane, and the second goes from one to the other in 25 ms. Where only one side fades, the other goes
+    to or from nothing in 25 ms. Whichever does that is 50 ms long or more. A shorter one goes on another lane with a
+    hard cut, and so does any other sound, also a made one at almost the same speed.
+  - With more than one lane 48 kHz clips start on a whole sample: the one sample too
+    many (see below) would sound together with the next clip.
+  - A muted clip at its own speed is laid all the same, at zero: without it what follows moves, at 44.1 kHz.
 - The audio mix can only lower a level. For gains above 0 dB a track's
   volume ramps are scaled by its largest gain and an audio tap multiplies the
   track by that gain again, so each clip ends at exactly its own gain.
+- **Speed.** The sound of a clip at another speed is stretched once, with its
+  pitch kept, into a 48 kHz float file as long as the clip. Every
+  composition plays that file unscaled, so the player, both export formats and
+  the loudness all have the same sound at the same time, and a fast clip cannot
+  move what comes after it.
+  - Why not the scaled segment AVFoundation offers (measured on macOS 27): for
+    clips of a movie file, 7 to 16 reads in 20 of one film put all its sound
+    4,095 samples (85 ms) late, and the rest did not. The same cut from a WAV file never did, but
+    there what followed a clip drifted, 1,446 samples after a minute at
+    1.22 and up to 1,985 at 1.1. `.timeDomain` was 548 early to 897 late outside
+    the clip, and above 32× or below 1/32× the reader gave no sound at all.
+    macOS 26.7 never was 4,095 late in 600 reads, but its reads differ too, and
+    at 2× at least 29 in 150 had lost a click.
+  - The stretcher is the system's NewTimePitch unit, driven by hand offline
+    (`PitchStretcher`). The same source gives the same bytes. It rounds its speed
+    (1,250 samples off after a minute at 1.22), so the speed is corrected by at
+    most 1% from how much source it has taken; then the middle of every click
+    stays within 70 samples through a minute, at 0.5, 1.1, 1.22 and 2. Its transient
+    preservation is off: with it the loudness of speech at 2× followed the
+    source at 0.85, without it at 0.99, as AVFoundation's did.
+  - Around the clip the stretcher is given silence: it looks some 20 ms around,
+    and sound that was cut away was heard at the edges. A word that starts
+    right at the cut is at most 1.5 dB softer in its first and last 20 ms from
+    0.8× up, and 2.6 dB at 0.5×, and all of it is heard: AVFoundation ran late there and lost the last
+    15 ms of it (-36 dB or less at most speeds). The clip's own sound
+    mirrored at its edges was worse, up to 4.5 dB down for a tone.
+  - **Where a sped clip meets other sound** the two waves do not fit, and the
+    step between them clicks: up to 0.41 for a tone of 0.4, where
+    AVFoundation's stretching smoothed it over. So a run fades in and out within 2 ms,
+    in its file. What the stretcher is given fades within 1.5 ms as well, or
+    it smears the hard edge over the 20 ms around it. Inside a
+    run (a split) nothing fades. A clip at its own speed beside it fades too, by one of two files:
+    - Of a 48 kHz file, an *edge*: 2 ms that lie over the clip's own sound
+      and take away exactly what a fade would (it fits to 3e-8). Until it is
+      made the clip plays as it is. The clip starts on a whole
+      sample of its file, at most 21 µs early: from between two, AVFoundation
+      plays one sample too many at the end.
+    - Of any other sample rate, a *copy* at 48 kHz of the clip and all it carries on
+      with, which takes its place once it is made. AVFoundation converts such a file up
+      to 70 samples off, depending on where in the film it is, so nothing fits over
+      it, and a film with one beside a sped clip read differently from one read to
+      the next. Above five minutes (115 MB in stereo) there is no copy and the edge stays hard,
+      as between two clips at their own speed.
+    - Why not volume ramps: the mixer never moves a volume faster than from
+      nothing to full in 25 ms, so a ramp of 5 ms only dips to 0.8, and
+      short ramps differ from read to read, by up to 0.001 (measured). That long a
+      ramp takes 7 dB off the start of a word. A film without a change of speed has none of this.
+  - A file has as many channels as its source, two at most. In two, one channel
+    measures 3 LU louder, and `audio_normalize` would turn a fast clip down.
+  - Files are in `~/Library/Caches/Bombilla/sound/<project>/`, named by a SHA-256 of the
+    source's path, its size and date now (not what the project remembers, so a
+    file replaced in its place is heard), its channels, the source range, the length,
+    the stretcher's version and that of macOS. Gains, fades and mutes are not in them. Clips that carry on
+    from each other (a split) share one, so a cut changes no sample. They are
+    written beside their place and moved there when whole, and made again when
+    missing, of the wrong length or not to be opened, so nothing of them is in a project.
+  - Whoever plays files of a project holds a shared `flock` on its folder, and
+    only a folder nobody else holds is trimmed. So making room in one program
+    never takes what another one plays, and a program that ends lets go.
+    `export_clearCache` does not ask: it throws them away whoever plays them, and they are made again.
+  - Export and loudness wait for them, in a composition builder of their own. The player does not: a clip whose
+    sound is not there yet is silent, everything else is in step, and the
+    player is rebuilt once all of them are there, and every 3 s while there are
+    more to make. A rebuild while playing holds the playhead until the new
+    item has landed. That takes 29 ms for a clip of 3 s, 0.42 s
+    for a minute and 4.2 s for ten (debug build); a film of 98 clips of 2.9 s, all at 1.22,
+    1.3 s the first time and 4.5 ms for each build after (0.8 ms
+    before), and with every other one at 1.22 0.8 s and 7.8 ms. Rendering its sound for an export takes 0.71 s (0.75 s before).
+  - A cancelled export makes no more of them, except one the player waits for too.
+  - A clip whose sound cannot be made is silent and the film plays. The window
+    and `player_state.soundError` name the clip and the reason, and it is tried
+    again every 30 s for as long as it is wanted. When it is there, whoever made it (an
+    export, another Bombilla), the player gets it, once. An export stops with that reason.
+  - Nothing is made for a composition that is gone. When a project is closed or
+    another one opened, what its player still waited for is dropped; an export goes on, and when it has
+    ended nothing of it is tried again.
+  - The player gets a new item when sound arrives, which takes a moment. What is
+    pressed in that moment (pause, a step, another speed) counts, not what played before.
+    AVPlayer's own rate does not count right after that either: on macOS 26 it gives
+    the one from before again for up to 5 ms (measured), after a pause as after a start.
+  - The files have composition tracks of their own, one for each number of channels,
+    beside the track's other clips. On one track with two kinds of sound (compressed and not, or two
+    sample rates) the tap for gains above 0 dB stops the player at 0 s and
+    the reader for good (measured); without a tap the mix plays.
+  - Faster than 32× or slower than 1/32× a clip is silent.
 - Sound effects and music are ordinary clips on audio tracks.
 - Loudness is measured to ITU-R BS.1770 (integrated, short-term, true peak)
   and offered as a query, so an agent can set gains against a target.
@@ -1756,7 +1864,8 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
 - Reading starts through `safeStart` and frames
   before the segment are dropped.
 - The sound is rendered in one pass with the player's audio mix (gains,
-  fades, speed with pitch kept), as AAC or 24-bit PCM.
+  fades), as AAC or 24-bit PCM, once the sound of every clip at another speed is
+  made (Audio, "Speed").
 - Segments and sound are joined into the output without re-encoding. The
   output is written under a temporary name and moved into place when
   finished, so a failed export leaves no half file; a replaced file goes to

@@ -83,7 +83,7 @@ final class FullPicture: NSWindow {
         let p = owner.runtime.player
         if film.stillImage !== owner.playerView.stillImage { film.showStill(owner.playerView.stillImage) }
         guard !controls.isHidden else { return }
-        let rate = Stage.speedText(p.player.rate)
+        let rate = Stage.speedText(p.rate)
         let text = MainWindowController.format(p.currentTime) + (rate.isEmpty ? "" : "  " + rate)
         if time.stringValue != text { time.stringValue = text }
         play.playing = p.isPlaying

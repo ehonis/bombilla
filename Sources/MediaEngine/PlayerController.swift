@@ -14,6 +14,8 @@ public final class PlayerController {
     public private(set) var revision = -1
     public private(set) var playbackError: Error?
     public var lastError: String? { playbackError.map { String(describing: $0) } }
+    /// A clip that stays silent because its sound cannot be made; the film plays.
+    public private(set) var soundProblem: SoundProblem?
     /// Called on the main actor after each rebuild.
     public var onRebuild: (() -> Void)?
     /// An explicit step or jump, separate from scrubbing and playback.
@@ -52,17 +54,19 @@ public final class PlayerController {
         guard let session = await media.editor.session else {
             watcher?.cancel()
             watcher = nil
+            let last = observedSession
             observedSession = nil
             moves.changedSession(to: nil)
             forgetSeek()
             late = nil
-            loopRate = 0
+            (loopRate, resuming) = (0, nil)
             ahead.removeAll()
             player.replaceCurrentItem(with: nil)
             built = nil
             frameRate = .fps60
-            playbackError = nil
+            (playbackError, soundProblem) = (nil, nil)
             revision = -1
+            if let last { await media.close(last) }
             return
         }
         let id = session.instanceID
@@ -73,14 +77,18 @@ public final class PlayerController {
             if behind || previewMode != builtMode { await rebuild() }
             return
         }
+        let last = observedSession
         observedSession = id
+        // Its picture stays until the next one is there; its sounds are not made any more.
+        built?.sounds = .init()
         moves.changedSession(to: id)
-        playbackError = nil
+        (playbackError, soundProblem) = (nil, nil)
         forgetSeek()
         late = nil
         loopRate = 0
         ahead.removeAll()
         watcher?.cancel()
+        if let last { await media.close(last) }
         let rate = await session.project.settings.frameRate
         guard observedSession == id else { return }
         frameRate = rate
@@ -137,11 +145,19 @@ public final class PlayerController {
     /// Rebuilds the composition and keeps the playhead and the play state.
     /// Rebuilds run one after another: two at once would read the playhead
     /// of an item still seeking (0) and move it back to the start.
-    public func rebuild() async {
+    public func rebuild() async { await rebuild { true } }
+
+    /// Sound was made, or cannot be: builds again if the film lacks some, and
+    /// not when an edit has brought it along already.
+    public func soundsChanged() async {
+        await rebuild { self.built.map { $0.sounds.pending || !$0.sounds.isWhole } ?? false }
+    }
+
+    private func rebuild(if needed: @escaping @MainActor () -> Bool) async {
         let previous = rebuildChain
         let task = Task { @MainActor in
             await previous?.value
-            await self.rebuildNow()
+            if needed() { await self.rebuildNow() }
         }
         rebuildChain = task
         await task.value
@@ -156,8 +172,11 @@ public final class PlayerController {
         #endif
         // Before it is built: an edit in the meantime is not in it, and a seek
         // past the old end has to wait for the next one.
-        let from = await media.editor.session?.revision ?? -1
-        if let session = await media.editor.session { hdrFootage = await session.project.showsHDRFootage }
+        // Nothing is open: it was asked for by what was closed meanwhile.
+        let followed = observedSession
+        guard let session = await media.editor.session else { return }
+        let from = await session.revision
+        hdrFootage = await session.project.showsHDRFootage
         let mode = previewMode
         builtMode = mode
         do {
@@ -170,13 +189,19 @@ public final class PlayerController {
                 rest.partial = true
                 built = try await media.composition(preview: rest)
             }
+            // Closed while it was built: it comes too late.
+            guard observedSession == followed else { return }
             await install(built, from: from)
+            guard observedSession == followed else { return }
             revision = from
             playbackError = missing
+            soundProblem = built.soundProblem
         } catch is CancellationError {
             return
         } catch {
+            guard observedSession == followed else { return }
             playbackError = error
+            soundProblem = nil
             await settleEnd(from: from)
         }
         onRebuild?()
@@ -186,7 +211,7 @@ public final class PlayerController {
     func install(_ built: BuiltComposition, from: Int) async {
         if let old = self.built, old.composition === built.composition, player.currentItem != nil {
             // The compositor already reads the new looks.
-            if player.rate == 0 { redrawFrame() }
+            if rate == 0 { redrawFrame() }
         } else {
             await replaceItem(with: built)
         }
@@ -194,17 +219,22 @@ public final class PlayerController {
     }
 
     private func replaceItem(with built: BuiltComposition) async {
-        let wasPlaying = player.rate != 0
+        // It goes on as it did, or as it is told to until then.
+        resuming = isPlaying ? player.defaultRate : 0
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
         // asked for that time last.
-        let kept = (wanted ?? restartTime ?? rawTime).snapped(to: built.frameRate)
+        let stands = rawTime
+        var kept = (wanted ?? restartTime ?? stands).snapped(to: built.frameRate)
+        // Playing goes on from the next frame, never from one already passed.
+        if rate > 0, wanted == nil, restartTime == nil, kept < stands { kept = Time.min(kept + built.frameRate.frameDuration, Time.max(kept, duration)) }
         restartTime = nil
         wanted = kept
         let item = AVPlayerItem(asset: built.composition)
         item.videoComposition = built.videoComposition
         item.audioMix = built.audioMix
         item.audioTimePitchAlgorithm = .spectral
+        settling = item
         player.replaceCurrentItem(with: item)
         self.built = built
         frameRate = built.frameRate
@@ -212,13 +242,18 @@ public final class PlayerController {
         built.late.onLate { [weak self, weak late = built.late] t in Task { @MainActor in self?.drewLate(at: t, by: late) } }
         watchLoop()
         let target = Time.min(kept, duration), ask = asks
-        if await exactSeek(target), ask == asks, target == kept, wanted == kept {
+        let landed = await exactSeek(target)
+        // A newer seek, still on its way, keeps showing where it goes.
+        if landed || ask == asks { settled(item) }
+        if landed, ask == asks, target == kept, wanted == kept {
             wanted = nil
             await revealNavigation(at: target)
         }
         redrawLate()
+        let goesOn = isPlaying
+        resuming = nil
         // Paused meanwhile, as by another sound, it stays so.
-        if wasPlaying, loopRate != 0 { player.play() }
+        if goesOn, loopRate != 0 { player.play() }
     }
 
     /// Even a failed build can make the installed item's end final.
@@ -273,7 +308,7 @@ public final class PlayerController {
     /// alone: it asks here once it has landed. Where the app lays an exact
     /// still over there is no need.
     private func redrawLate() {
-        guard player.rate == 0, wanted == nil, let t = late, isFrame(t, at: rawTime),
+        guard rate == 0, wanted == nil, let t = late, isFrame(t, at: rawTime),
               let built, built.inOrderStart(at: t) == nil, built.prerolled(at: t) == nil else { return }
         late = nil
         redrawFrame()
@@ -289,13 +324,18 @@ public final class PlayerController {
     public func previewLive(_ p: Project) {
         guard let built else { return }
         built.setLive(p)
-        if player.rate == 0 { redrawFrame() }
+        if rate == 0 { redrawFrame() }
     }
 
     /// The playhead: where a seek or a rebuild still on its way is going,
     /// else where the player stands. While an item is being replaced the
-    /// player itself reads 0 for a moment; the playhead never jumps there.
-    public var currentTime: Time { player.rate == 0 ? wanted ?? restartTime ?? rawTime : rawTime }
+    /// player itself reads 0 for a moment, playing or not; the playhead never
+    /// jumps there.
+    public var currentTime: Time { rate == 0 || settling != nil ? wanted ?? restartTime ?? rawTime : rawTime }
+
+    /// A new item until a seek has landed on it.
+    private var settling: AVPlayerItem?
+    private func settled(_ item: AVPlayerItem?) { if item === settling { settling = nil } }
 
     /// Where the player's current item actually stands.
     private var rawTime: Time { time(player.currentTime()) }
@@ -305,7 +345,22 @@ public final class PlayerController {
     public var droppedFrames: Int {
         player.currentItem?.accessLog()?.events.reduce(0) { $0 + max(0, $1.numberOfDroppedVideoFrames) } ?? 0
     }
-    public var isPlaying: Bool { player.rate != 0 }
+    public var isPlaying: Bool { rate != 0 }
+
+    /// How fast it plays, backward below zero. While an item is being replaced
+    /// the player may stand still for a moment; what it goes on with counts.
+    public var rate: Float {
+        if let resuming { return resuming }
+        guard let told else { return player.rate }
+        // AVPlayer stops by itself at the end, but it never starts by itself.
+        return told.rate == 0 || told.at.duration(to: .now) < .milliseconds(50) ? told.rate : player.rate
+    }
+    /// The last thing it was told. AVPlayer on macOS 26 can give the rate from
+    /// before that again, for up to 5 ms (measured): a new item in that
+    /// moment would start a paused film, or stop one just started.
+    private var told: (rate: Float, at: ContinuousClock.Instant)?
+    /// What it goes on with, while an item is being replaced.
+    private var resuming: Float?
     public var duration: Time { built?.duration ?? .zero }
 
     /// The stretch playback repeats; nil plays to the end and stops.
@@ -333,7 +388,7 @@ public final class PlayerController {
             let reverse = edge == loop.start
             loopWatch.append(player.addBoundaryTimeObserver(forTimes: [NSValue(time: cm(edge))], queue: .main) { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, self.isPlaying, (self.player.rate < 0) == reverse else { return }
+                    guard let self, self.isPlaying, (self.rate < 0) == reverse else { return }
                     self.again()
                 }
             })
@@ -351,6 +406,7 @@ public final class PlayerController {
     private func again() {
         guard let loop, loopRate != 0 else { return }
         restart(loop, at: loopRate)
+        told = (loopRate, .now)
         player.rate = loopRate
     }
 
@@ -362,8 +418,10 @@ public final class PlayerController {
         let t = rate < 0 ? end : Time.min(range.start, end)
         forgetSeek()
         restartTime = t
-        player.seek(to: cm(t), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, asks] _ in
+        let item = player.currentItem
+        player.seek(to: cm(t), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, asks, weak item] landed in
             Task { @MainActor in
+                if landed { self?.settled(item) }
                 if self?.asks == asks { self?.restartTime = nil }
             }
         }
@@ -383,15 +441,19 @@ public final class PlayerController {
         }
         playRequest += 1
         loopRate = rate
+        told = (rate, .now)
         // A rebuild resumes with AVPlayer.play(), which uses defaultRate.
         player.defaultRate = rate
+        if resuming != nil { resuming = rate }
         player.isMuted = rate != 1 && rate != 2
         player.rate = rate
     }
 
     public func pause() {
-        let reverse = player.rate < 0
+        let reverse = rate < 0
         loopRate = 0
+        told = (0, .now)
+        if resuming != nil { resuming = 0 }
         player.pause()
         // In reverse AVFoundation timestamps a picture at its upper
         // boundary. Recompose at the paused clock, as for an exact seek.
@@ -523,9 +585,11 @@ public final class PlayerController {
                 let ask = self.asks
                 // With no item, replaceItem will land the seek on the new one.
                 guard self.built != nil, let goal = self.wanted.map({ Time.min($0, self.duration) }) else { break }
+                let item = self.player.currentItem
                 let landed = await self.exactSeek(goal)
-                if landed { self.seeksLanded += 1 }
-                if landed, ask == self.asks, self.wanted == goal {
+                if landed { self.seeksLanded += 1; self.settled(item) }
+                // Landed on an item that is gone by now: the new one is still on its way there.
+                if landed, ask == self.asks, self.wanted == goal, item === self.player.currentItem {
                     self.wanted = nil
                     await self.revealNavigation(at: goal)
                 }
@@ -635,7 +699,7 @@ extension MediaTools {
                 .object([
                     "time": .number(player.currentTime.seconds),
                     "playing": .bool(player.isPlaying),
-                    "rate": .number(Double(player.player.rate)),
+                    "rate": .number(Double(player.rate)),
                     "loop": player.loop.map { .object(["start": .number($0.start.seconds), "end": .number(Time.min($0.end, player.duration).seconds)]) } ?? .null,
                     "duration": .number(player.duration.seconds),
                     "revision": .number(Double(player.revision)),
@@ -643,6 +707,7 @@ extension MediaTools {
                     "displayHDR": player.displayHDR.map { .bool($0) } ?? .null,
                     "droppedFrames": .number(Double(player.droppedFrames)),
                     "error": player.lastError.map { .string($0) } ?? .null,
+                    "soundError": player.soundProblem.map { .string($0.message) } ?? .null,
                 ])
             }
         }

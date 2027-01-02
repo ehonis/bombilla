@@ -10,10 +10,15 @@ import Foundation
 enum AudioReader {
     static let rate = 48_000.0
 
-    static func stream(_ asset: AVAsset, range: CMTimeRange? = nil, audioMix: AVAudioMix? = nil,
-                       _ body: (UnsafeBufferPointer<Float>, Int) throws -> Void) async throws {
+    struct Open {
+        var reader: AVAssetReader
+        var out: AVAssetReaderAudioMixOutput
+        var channels: Int
+    }
+
+    /// A reader for all of an asset's sound, not started yet.
+    static func open(_ asset: AVAsset, range: CMTimeRange? = nil, audioMix: AVAudioMix? = nil) async throws -> Open {
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard !tracks.isEmpty else { return }
         var channels = 1
         for t in tracks {
             for f in try await t.load(.formatDescriptions) {
@@ -31,6 +36,14 @@ enum AudioReader {
         out.audioMix = audioMix
         out.audioTimePitchAlgorithm = .spectral
         reader.add(out)
+        return Open(reader: reader, out: out, channels: channels)
+    }
+
+    static func stream(_ asset: AVAsset, range: CMTimeRange? = nil, audioMix: AVAudioMix? = nil,
+                       _ body: (UnsafeBufferPointer<Float>, Int) throws -> Void) async throws {
+        guard !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else { return }
+        let o = try await open(asset, range: range, audioMix: audioMix)
+        let (reader, out, channels) = (o.reader, o.out, o.channels)
         try Task.checkCancellation()
         guard reader.startReading() else { throw reader.error ?? EditorError(.io, "cannot read sound") }
         var buf = [Float]()

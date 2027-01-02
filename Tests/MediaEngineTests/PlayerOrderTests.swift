@@ -206,6 +206,25 @@ extension PlayerTests {
         if !close { try await r.editor.closeProject() }
     }
 
+    /// For a moment after it is told something AVPlayer on macOS 26 gives the
+    /// rate from before. New sound put into the player just then must neither
+    /// start a paused film nor stop one that plays.
+    @Test(arguments: [false, true]) func anOldRateDoesNotCount(_ plays: Bool) async throws {
+        let r = try await rig()
+        await r.player.seek(f(5))
+        await r.media.invalidate()
+        let next = try await r.media.composition(preview: r.player.previewMode), revision = await r.session.revision
+        r.player.play()
+        if !plays { r.player.pause() }
+        r.player.player.rate = plays ? 0 : 1
+        #expect(r.player.isPlaying == plays)
+        await r.player.install(next, from: revision)
+        #expect(r.player.isPlaying == plays)
+        if plays { #expect(r.player.player.rate == 1) }
+        r.player.pause()
+        try await r.editor.closeProject()
+    }
+
     @Test func stepsCountOnlyFromTheSeekTheyFollow() async throws {
         let r = try await rig(follow: false)
         let release = Gate(), ready = Gate(), next = Gate()

@@ -762,6 +762,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 parts.append("Couldn’t play this film. Check that its files open and try again.")
             }
         }
+        if project != nil, let sound = runtime.player.soundProblem { parts.append(sound.text) }
         toast.text = parts.joined(separator: "\n")
     }
 
@@ -774,7 +775,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             loopButton.state = p.loop == nil ? .off : .on
         }
         timeline.loop = p.loop
-        stage.show(time: Self.format(t), of: "of " + Self.format(p.duration), rate: p.player.rate)
+        stage.show(time: Self.format(t), of: "of " + Self.format(p.duration), rate: p.rate)
         fullPicture?.updatePicture()
         timeline.playing = p.isPlaying
         timelineBar.show(timeline.pixelsPerSecond)

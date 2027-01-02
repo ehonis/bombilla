@@ -95,7 +95,7 @@ public enum AnalysisTools {
                     }
                     return try JSONValue(encoding: l)
                 }
-                let built = try await media.composition()
+                let built = try await media.composition(sound: .exact)
                 let end = try args.time("end") ?? built.duration
                 let l = try await MediaReads.sound.run {
                     try await Loudness.measure(built.composition, range: CMTimeRange(start: cm(start), end: cm(end)), audioMix: built.audioMix)
