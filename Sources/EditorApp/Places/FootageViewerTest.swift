@@ -132,8 +132,15 @@ extension MainWindowController {
         _ = await until { !viewer.isOpen }
         press(37, "l", [])
         check("L plays the selected file on a card", await until { viewer.isPlaying }, "")
-        press(53, "\u{1b}", [])
-        _ = await until { !viewer.isOpen }
+        // A disk can only be ejected once nothing on it is open.
+        guard let disk = card.place else { return }
+        Disks.leaving(disk.path)
+        card.letGo()
+        check("ejecting a card closes the file that plays from it", !viewer.isOpen && viewer.player == nil, "")
+        Disks.stayed(disk.path)
+        card.open(disk)
+        _ = await until(10) { card.rows.count == 3 }
+        card.tickAll()
     }
 
     #if DEBUG
@@ -141,10 +148,15 @@ extension MainWindowController {
     func shotsTool() -> Tool {
         let w = AppBox(value: self)
         return Tool("ui.shotsTest", .manage, "Run the parts of ui.selfTest about Plan and Footage alone, on the open project. Its main track needs a clip, and its plan must be empty.", [
-            Parameter("media", .string, "A video with sound of 34 s or more", required: true),
-            Parameter("asset", .string, "The same video in the project", required: true),
+            Parameter("media", .string, "A video with sound of 34 s or more"),
+            Parameter("asset", .string, "The same video in the project"),
+            Parameter("find", .string, "Only look for footage for this card, to take a picture of it"),
             Parameter("part", .oneOf(["shots", "plan", "footage"]), "Which one; all without it"),
         ]) { _, args in
+            if let card = try args.string("find") {
+                await MainActor.run { w.value.footagePlace.link.find(EntityID(card)) }
+                return .object(["finds": .string(card)])
+            }
             let path = try args.requiredString("media"), asset = EntityID(try args.requiredString("asset")), part = try args.string("part")
             return try await EditContext.$current.withValue(EditContext(author: .person)) { try await w.value.shotChecks(path, asset, part) }
         }

@@ -21,6 +21,8 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
     private(set) var player: AVPlayer?
     private var ticks: Any?, length = 0.0
     private var loading: Task<Void, Never>?
+    /// The file that is open, which may be the original where the grid reads the preview.
+    private(set) var reading: String?
     /// Where a seek on its way ends. Steps add up from there.
     private var wanted: Double?
     var isOpen: Bool { item != nil }
@@ -93,6 +95,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
             screen.message = it.source == nil ? "\(it.name) is missing." : "This file is on another Mac. Import it to play it."
             return
         }
+        reading = path
         if it.asset.isImage { return loadStill(path) }
         start(URL(fileURLWithPath: path), length: it.length, from: seconds)
         guard it.sound else { return }
@@ -153,7 +156,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         loading?.cancel()
         player?.pause()
         if let ticks { player?.removeTimeObserver(ticks) }
-        (ticks, player, loading, wanted, length) = (nil, nil, nil, nil, 0)
+        (ticks, player, loading, reading, wanted, length) = (nil, nil, nil, nil, nil, 0)
         screen.clear()
         bar.range = nil
         for v in [play, bar] { v.isHidden = true }

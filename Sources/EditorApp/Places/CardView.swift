@@ -217,7 +217,7 @@ final class CardView: NSView {
 
     func letGo() {
         browser.grid.letGo()
-        if let path = viewer.item?.local, Disks.isLeaving(path) { viewer.close() }
+        if let path = viewer.reading, Disks.isLeaving(path) { viewer.close() }
         guard let listing, let place, place.mac == nil, Disks.isLeaving(place.path) else { return }
         listing.cancel()
         showEject(place)
