@@ -36,7 +36,8 @@ final class Toast: NSView {
     private let label = NSTextField(labelWithString: "")
     private let press = SoftButton(title: "", target: nil, action: nil)
     /// Something to do about it.
-    var button: (String, () -> Void)? { didSet { press.title = button?.0 ?? ""; press.isHidden = button == nil } }
+    var button: (String, () -> Void)? { didSet { press.title = button?.0 ?? ""; press.isHidden = button == nil; row.edgeInsets.right = button == nil ? 14 : 10 } }
+    private let row = NSStackView()
 
     init() {
         super.init(frame: .zero)
@@ -54,9 +55,10 @@ final class Toast: NSView {
         press.isHidden = true
         press.target = self
         press.action = #selector(pressed)
-        let row = NSStackView(views: [label, press])
+        [label, press].forEach(row.addArrangedSubview)
         row.spacing = 12
-        cover(row, insets: .init(top: 8, left: 14, bottom: 8, right: 10))
+        row.edgeInsets = .init(top: 8, left: 14, bottom: 8, right: 14)
+        cover(row)
         alphaValue = 0
     }
 

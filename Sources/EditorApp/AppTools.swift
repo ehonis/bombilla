@@ -343,7 +343,7 @@ extension MainWindowController {
     /// call is no longer in the SDK (its successor needs the screen recording
     /// permission even for a program's own window), so it is looked up; nil
     /// when it is gone or the window is not on a display.
-    private func windowServerPicture(_ w: NSWindow?) -> CGImage? {
+    func windowServerPicture(_ w: NSWindow?) -> CGImage? {
         typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let w, w.isVisible, !w.isMiniaturized,
               let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }

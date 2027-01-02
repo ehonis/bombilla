@@ -243,5 +243,11 @@ extension MainWindowController {
         let takes = draggingEntered(drag) == .copy, lit = welcome.receiving, did = performDragOperation(drag)
         let opened = await until(5) { self.project != nil && self.window?.representedURL?.standardizedFileURL.path == url.standardizedFileURL.path }
         check("a project dropped on Welcome opens", takes && lit && did && opened, "takes \(takes), lit \(lit), opened \(opened)")
+        guard opened, await front(window) else { return }
+        go(to: .edit)
+        window?.makeFirstResponder(timeline)
+        _ = try? await call("project.close", [:])
+        let welcomed = await until(3) { self.project == nil && !self.welcome.isHidden }
+        check("Welcome after Close Project does not put the keyboard in the rail", welcomed && window?.firstResponder === window, window?.firstResponder.map { "\(type(of: $0))" } ?? "nothing")
     }
 }

@@ -179,7 +179,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         (NSApp.delegate as? AppDelegate)?.refreshPlanKeys()
         rail.show(project: project != nil, selected: project == nil && place.needsProject ? nil : here)
         stage.hasFilm = project != nil
-        host.subviews.first?.isHidden = project == nil && place.needsProject
+        if let places = host.subviews.first {
+            let hide = project == nil && place.needsProject
+            // Hidden with the keyboard in it, AppKit would hand that to the rail.
+            if hide, !places.isHidden, (window?.firstResponder as? NSView)?.isDescendant(of: places) == true { window?.makeFirstResponder(nil) }
+            places.isHidden = hide
+        }
         topRow.offers = project != nil || !place.needsProject
         guard project == nil, place.needsProject else { welcome.isHidden = true; return }
         Task { [weak self] in
