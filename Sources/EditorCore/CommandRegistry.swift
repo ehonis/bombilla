@@ -14,7 +14,7 @@ public enum CommandRegistry {
         AddMarker.self, RemoveMarkers.self, SetMarker.self,
         PutLayer.self, SetLayerParams.self, LinkLayerParam.self, SetClipAnchor.self, SetClipMask.self, SetMediaCredit.self,
         PutCover.self, AddCover.self, PinCover.self, UnpinCover.self, UpdateCover.self, RemoveCover.self, ShowCovers.self,
-        SetPlanTarget.self, AddCard.self, UpdateCard.self, MoveCard.self, RemoveCards.self, AttachToCard.self, DetachFromCard.self, AcceptSuggestion.self,
+        SetPlanTarget.self, AddCard.self, UpdateCard.self, MoveCard.self, RemoveCards.self, AttachToCard.self, DetachFromCard.self, AcceptSuggestion.self, AddShotsToCut.self,
         AddComment.self, ReplyToComment.self, UpdateComment.self, RemoveComments.self,
         AddVersion.self, SwitchVersion.self, RenameVersion.self, RemoveVersion.self,
         AddTranscript.self, RemoveTranscripts.self,
