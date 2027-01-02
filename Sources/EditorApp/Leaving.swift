@@ -26,7 +26,11 @@ extension MainWindowController {
     func maySwitchFilms() async -> Bool {
         let leaving = await runtime.editor.session
         for w in codeWindows.values {
-            guard w.window?.attachedSheet == nil, await w.mayGo() else { return false }
+            if let window = w.window, window.attachedSheet != nil {
+                window.makeKeyAndOrderFront(nil)
+                return false
+            }
+            guard await w.mayGo() else { return false }
         }
         return await runtime.editor.session === leaving
     }
