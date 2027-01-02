@@ -192,7 +192,7 @@ public actor EditorSession {
     /// have been opened in between. Without `p` any version of this project will do.
     public nonisolated func checkFilm(_ p: Project?) throws {
         guard let film = EditContext.current.film else { return }
-        guard film.session == instanceID else { throw EditorError.invalid("Another project is open now, so nothing was changed") }
+        guard film.session == instanceID else { throw EditorError.otherProject }
         if let p, film.version != p.version ?? p.id { throw EditorError.invalid("Another version is open now, so nothing was changed") }
     }
 

@@ -935,7 +935,8 @@ window, or when the person allowed it.
   later, when another project or version can be open, often with clips of the same
   ids. So the window notes both at once (`EditContext.film`, `start(for:)`), the
   session compares them in the same turn in which it makes the edit, and refuses
-  when they differ. A gap keeps the film it was picked in, a name being typed the one it was begun in.
+  when they differ. (`EditContext.session` is the project alone, for work that goes on through
+  a change of version, such as an import.) A gap keeps the film it was picked in, a name being typed the one it was begun in.
 - An agent's steps in a row are a run: one undo for the person, however many
   steps it took. `edit.begin` starts a new run and names it; without it a run
   ends when someone else edits or after 2 minutes.

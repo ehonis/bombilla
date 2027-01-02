@@ -109,7 +109,7 @@ final class PlanToCut: NSObject {
             let cards = filmed.waiting.map(\.card.id)
             adding = true
             update()
-            Task {
+            owner.start { [self] in
                 await owner.addShotsToCut(cards, in: session)
                 adding = false
                 update()

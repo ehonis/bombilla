@@ -244,28 +244,25 @@ final class PlanStrip: NSView, TakesKeys {
         Task { _ = await owner.callTool("plan.move", in: session, .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
     }
 
-    /// What a right-click on a card offers.
+    /// What a right-click on a card offers: for the card it was opened on, in the film that was open then.
     override func menu(for e: NSEvent) -> NSMenu? {
-        guard let r = row(at: convert(e.locationInWindow, from: nil)) else { return nil }
-        owner?.planPanel.show(card: r.card.id)
-        let m = NSMenu()
-        func item(_ title: String, _ action: Selector) {
-            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            (i.target, i.representedObject) = (self, r.card.id.raw)
-            m.addItem(i)
+        guard let r = row(at: convert(e.locationInWindow, from: nil)), let owner, let session = owner.openSession else { return nil }
+        owner.planPanel.show(card: r.card.id)
+        let m = NSMenu(), film = owner.film
+        m.autoenablesItems = false
+        m.addItem(ShotAction("Open in Plan") { [weak owner] in owner?.showPlan(card: r.card.id) })
+        if r.start != nil { m.addItem(ShotAction("Go to Its Clips") { [weak self] in self?.goTo(r) }) }
+        // As on the card in Plan: the first that can go in, named when it is a later one, else why none can.
+        let takes = r.card.takes.filter { $0.suggested == nil }, n = takes.firstIndex { owner.fits($0) }
+        if let first = takes.first {
+            let add = ShotAction(n.map { $0 > 0 ? "Add Take \($0 + 1) at Playhead" : "Add Its Take at Playhead" } ?? "Add Its Take at Playhead") { [weak owner] in
+                if let n { owner?.start(for: film) { [weak owner] in await owner?.addTake(takes[n].id, of: r.card.id, in: session) } }
+            }
+            add.isEnabled = n != nil
+            if n != 0, let why = owner.unfit(first) { add.toolTip = n == nil ? why : "Take 1: " + why }
+            m.addItem(add)
         }
-        item("Open in Plan", #selector(menuOpen(_:)))
-        if r.start != nil { item("Go to Its Clips", #selector(menuGo(_:))) }
-        if r.card.takes.contains(where: { $0.suggested == nil }) { item("Add Its Take at Playhead", #selector(menuAdd(_:))) }
         return m
-    }
-
-    private func row(of i: NSMenuItem) -> PlanComparison.Row? { plan.rows.first { $0.card.id.raw == i.representedObject as? String } }
-    @objc private func menuOpen(_ i: NSMenuItem) { if let r = row(of: i) { owner?.showPlan(card: r.card.id) } }
-    @objc private func menuGo(_ i: NSMenuItem) { if let r = row(of: i) { goTo(r) } }
-    @objc private func menuAdd(_ i: NSMenuItem) {
-        guard let r = row(of: i), let take = r.card.takes.first(where: { $0.suggested == nil }) else { return }
-        Task { await owner?.addTake(take.id, of: r.card.id) }
     }
 
     /// Shows the card's clips, or the card itself where it has none yet.

@@ -52,6 +52,8 @@ extension MainWindowController {
         // That version has the same clips under the same names.
         try await agent("marker.add", ["time": .number(6), "name": .string("Hook")])
         try await agent("clip.remove", ["ids": .array([.string(b.raw)]), "ripple": .bool(false)])
+        let card = made(try await agent("plan.add", ["what": .string("Step")]))
+        try await agent("plan.attach", ["card": .string(card.raw), "media": .string(asset.raw), "from": .number(0), "to": .number(1)])
         _ = await settled { spans($0, main) == [[0, 4], [8, 12]] && $0.markers.count == first.markers.count + 1 }
         guard let gapped = await currentProject(), let hook = gapped.markers.first(where: { $0.name == "Hook" }) else { return check("a film with a gap", false, "") }
         func pickGap() -> NSPoint {
@@ -71,6 +73,12 @@ extension MainWindowController {
             (".", { self.timeline.select([o]); return { _ = self.handleKey(".") } }),
             ("a marked range", { self.timeline.markedRange = (s(1), s(2)); return { self.cutMarked() } }),
             ("a marker's menu", { [timeline] in timeline.menu(for: self.mouse(.rightMouseDown, NSPoint(x: timeline.xPosition(hook.time) + 3, y: timeline.laneY)))?.items.first { $0.title == "Remove Marker" }.map { i in { _ = i.target?.perform(i.action, with: i) } } }),
+            ("a shot's take from the strip", { [planStrip] in
+                _ = await self.until { planStrip.plan.rows.contains { $0.card.id == card && !$0.card.takes.isEmpty } }
+                guard let r = planStrip.plan.rows.first(where: { $0.card.id == card }) else { return nil }
+                let box = planStrip.rect(of: r), menu = planStrip.menu(for: self.mouse(.rightMouseDown, NSPoint(x: box.midX, y: box.midY), in: planStrip))
+                return menu?.item(withTitle: "Add Its Take at Playhead").map { i in { _ = i.target?.perform(i.action, with: i) } }
+            }),
             ("letting a clip go", { guard let d = HandDrag(self, clip: o) else { return nil }; d.move(to: s(6), .track(over), .control); return { d.letGo() } }),
         ]
         for (name, ready) in edits {

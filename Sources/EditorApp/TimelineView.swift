@@ -1302,12 +1302,12 @@ final class TimelineView: NSView {
             if let cards = project?.plan.filter({ $0.suggested == nil }), !cards.isEmpty {
                 let sub = NSMenu(), top = NSMenuItem(title: "Attach to Shot", action: nil, keyEquivalent: "")
                 // What the menu was opened for, whatever is open or selected when it is chosen.
-                let session = owner?.openSession, clips = JSONValue.array(selection.sorted().map { .string($0.raw) })
+                let session = owner?.openSession, film = owner?.film, clips = JSONValue.array(selection.sorted().map { .string($0.raw) })
                 let mine = project?.cardsByClip()[c.id]
                 for (i, card) in cards.enumerated() {
                     let e = ShotAction("\(i + 1)  \(card.what)") { [weak self] in
                         guard let session else { return }
-                        Task { _ = await self?.owner?.callTool("plan.attach", in: session, .object(["card": .string(card.id.raw), "clips": clips])) }
+                        self?.owner?.start(for: film) { _ = await self?.owner?.callTool("plan.attach", in: session, .object(["card": .string(card.id.raw), "clips": clips])) }
                     }
                     e.state = card.id == mine ? .on : .off
                     sub.addItem(e)

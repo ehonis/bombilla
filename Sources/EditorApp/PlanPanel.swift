@@ -256,7 +256,7 @@ final class PlanPanel: ControlPanel {
         if !suggested, shot.suggested == nil, let a, !a.isHyperFrames {
             let button = action("take.add.\(t.id)", "Add at playhead") { [weak self] _ in
                 guard let owner = self?.owner, let session = owner.openSession else { return }
-                Task { await owner.addTake(t.id, of: shot.id, in: session) }
+                owner.start { await owner.addTake(t.id, of: shot.id, in: session) }
             }
             (button.isEnabled, button.toolTip) = (owner?.fits(t) == true, owner?.unfit(t))
             line.addArrangedSubview(button)
