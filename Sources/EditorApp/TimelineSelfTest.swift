@@ -210,11 +210,12 @@ extension MainWindowController {
         // Main: a 0-4, a gap, c 8-12, a gap, e 16-18. A track of sound: bed 0-10, tap 14-14.5.
         _ = try await call("clip.remove", ["ids": .array([.string(b.raw)]), "ripple": .bool(false)])
         let sound = id(try await call("track.add", ["kind": .string("audio"), "name": .string("Beds")]))
-        func add(_ track: EntityID, _ start: Double, _ length: Double) async throws -> EntityID {
-            let r = try await call("clip.add", ["asset": .string(asset.raw), "track": .string(track.raw), "start": .number(start), "sourceStart": .number(5), "sourceDuration": .number(length)])
+        func add(_ track: EntityID, _ start: Double, _ length: Double, from: Double = 5) async throws -> EntityID {
+            let r = try await call("clip.add", ["asset": .string(asset.raw), "track": .string(track.raw), "start": .number(start), "sourceStart": .number(from), "sourceDuration": .number(length)])
             return id(r)
         }
-        let e = try await add(main, 16, 2), bed = try await add(sound, 0, 10), tap = try await add(sound, 14, 0.5)
+        // Another part of the file than a shows, else the bed is a's own sound and goes with it.
+        let e = try await add(main, 16, 2), bed = try await add(sound, 0, 10, from: 3), tap = try await add(sound, 14, 0.5)
         guard let start = await currentProject() else { return }
         _ = await until { self.timeline.project?.tracks == start.tracks }
         testShortSound(tap, check)
