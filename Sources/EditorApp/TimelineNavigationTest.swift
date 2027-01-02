@@ -49,14 +49,17 @@ extension MainWindowController {
             _ = try? await self.call("player.jump", ["to": .string("start")])
             check("an agent jumps without scrolling", self.runtime.player.currentTime == .zero && scroll.bounds.minX == view, "\(scroll.bounds)")
         }
+        // The head arrives first and the scroll a moment later. Each is waited for, so that the one of
+        // End cannot come after the manual scroll: the step would have nothing left to reveal.
+        func revealed() -> Bool { abs(t.visibleRect.maxX - t.x(t.playhead) - 40) <= 1 }
         scroll.scroll(to: .zero)
         press(119, "", [])
-        _ = await until { t.playhead == p.duration }
-        check("End reveals the paused head with space after it", abs(t.visibleRect.maxX - t.x(p.duration) - 40) <= 1, "\(t.visibleRect)")
+        let end = await until { t.playhead == p.duration && revealed() }
+        check("End reveals the paused head with space after it", end, "head at \(t.playhead.seconds) of \(p.duration.seconds) s, \(t.visibleRect)")
         scroll.scroll(to: .zero)
         press(123, "", [])
-        _ = await until { t.playhead != p.duration }
-        check("a step reveals the head again after a manual scroll", abs(t.visibleRect.maxX - t.x(t.playhead) - 40) <= 1, "\(t.visibleRect)")
+        let stepped = await until { t.playhead != p.duration && revealed() }
+        check("a step reveals the head again after a manual scroll", stepped, "head at \(t.playhead.seconds) s, \(t.visibleRect)")
         scroll.scroll(to: NSPoint(x: 100, y: 0))
         func middle() -> CGFloat { (t.visibleRect.midX - t.header / 2) / t.pps }
         let center = middle()
