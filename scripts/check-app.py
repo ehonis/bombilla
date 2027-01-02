@@ -96,8 +96,8 @@ try:
         print("FAIL", failed[-1])
 
     t = time.time()
-    # One call for the whole self-test: 510 to 610 s on a CI Mac, so call's 600 s cut off a good run.
-    r = call("ui_selfTest", media=MEDIA, timeout=1200)
+    # One call for the whole self-test: 508 to 579 s on a CI Mac. One run logged every check and had not answered at 600 s.
+    r = call("ui_selfTest", media=MEDIA, timeout=900)
     with open(os.path.join(OUT, "selftest.json"), "w") as f:
         json.dump(r, f, indent=1)
     failed += [c for c in r["checks"] if not c["ok"]]
@@ -164,6 +164,8 @@ except OSError as e:
         print(f"FAIL the app stopped with status {app.wait(20)}: {e}")
     except subprocess.TimeoutExpired:
         print(f"FAIL the app did not answer: {e}")
+        # What it was doing, for a wait that never ends. app.log has the last step.
+        subprocess.run(["sample", str(app.pid), "3", "-file", os.path.join(OUT, "stuck.txt")], capture_output=True)
     failed.append("stopped")
     subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "crash-reports.py"), str(time.time() - started), OUT])
 finally:
