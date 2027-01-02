@@ -134,8 +134,8 @@ extension MainWindowController {
 
     /// Every version has comments of its own, so what is typed about the cut is about that version. The plan is shared.
     private func testDraftsOfVersions(_ cut: String, _ shot: String, _ check: (String, Bool, String) -> Void) async throws {
-        guard project?.version == nil else { return check("a film without versions", false, "") }
-        let b = EntityID("version_drafts"), a = EntityID("version_drafts_before"), start = allSaid, reply = "comment.reply.comment_drafts3"
+        // With versions already, the one that is open is the first here.
+        let had = project?.version, b = EntityID("version_drafts"), a = had ?? "version_drafts_before", start = allSaid, reply = "comment.reply.comment_drafts3"
         _ = try await call("comment.add", ["text": .string("Is this the take?"), "time": .number(0), "id": .string("comment_drafts3")])
         go(to: .edit, tab: "Comments")
         _ = await until { self.commentsPanel.controls[reply] != nil }
@@ -165,8 +165,8 @@ extension MainWindowController {
         // One version left is a film without versions.
         _ = try await call("version.switch", ["id": .string(a.raw)])
         _ = try await call("version.remove", ["id": .string(b.raw)])
-        let left = await waiting(nil)
-        check("and stays when its version is the only one left", left == "Darker/The second", "“\(left)”")
+        let left = await waiting(had)
+        check("and stays when the other version is gone, also when it is the only one left", left == "Darker/The second", "“\(left)”")
         if let field = draftField(cut) { await Hands.click(field) }
         await Hands.press("escape")
         _ = try await call("comment.remove", ["ids": .array([.string("comment_drafts3")])])
