@@ -64,13 +64,14 @@ public actor StretchedSounds {
         case .ready: return ready(runs, all)
         case .exact:
             // Held from the start, so making the last one cannot push out the first.
-            let lease = hold(Lease(all))
+            let lease = hold(Lease(all)), before = changes
             try await withThrowingTaskGroup(of: Void.self) { group in
                 var left = all.makeIterator()
                 func launch() { if let (run, url) = left.next() { group.addTask { try await self.make(run, to: url) } } }
                 for _ in 0..<Self.parallel { launch() }
                 while try await group.next() != nil { launch() }
             }
+            if changes != before { prune() }
             return lease
         }
     }

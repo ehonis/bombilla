@@ -198,9 +198,10 @@ A decoded frame that cannot be read is skipped and the frame below shows.
 ### Timeline to composition
 
 The project is translated into an `AVMutableComposition`: one segment per
-clip, speed applied by scaling the segment's time range, audio pitch kept with
-the spectral time-pitch algorithm. Rebuilding the composition after an
-edit touches only segment tables, so it stays cheap with hundreds of cuts.
+clip, and for pictures speed applied by scaling the segment's time range. Sound
+is never scaled: a clip at another speed plays a file made at that speed (see
+Audio, "Speed"). Rebuilding the composition after an edit touches only segment
+tables, so it stays cheap with hundreds of cuts.
 `AVPlayer` drives playback and owns the audio and video clock, which keeps
 sync after any number of cuts.
 
@@ -333,8 +334,10 @@ and the design that follows from it:
   (waveforms or loudness), three picture reads (including skimming, face
   detection and mattes) and three file probes can run concurrently. Waiting
   for a slot suspends the caller so tool calls can still make progress.
-- The only rendered media the editor writes are HyperFrames slices and export
-  segments, both in the bounded cache.
+- The only rendered media the editor writes are HyperFrames slices, export
+  segments and the sound of clips at another speed. The last is kept up to
+  `sound.cacheGB` (default 4) for all projects together, least recently used first
+  to go and never what a composition still plays.
 
 ## Accounts
 
@@ -655,11 +658,45 @@ Effects/blur.gaussian/        built in (in the app: Contents/Resources/Effects)
 
 - Internal format: 48 kHz, 32-bit float.
 - Timeline audio is part of the same composition as the picture. Gains, fades
-  and the short join fade at every cut are volume ramps in the audio mix,
-  with pitch kept on speed changes (spectral time-pitch).
+  and the short join fade at every cut are volume ramps in the audio mix.
 - The audio mix can only lower a level. For gains above 0 dB a track's
   volume ramps are scaled by its largest gain and an audio tap multiplies the
   track by that gain again, so each clip ends at exactly its own gain.
+- **Speed.** The sound of a clip at another speed is stretched once, with its
+  pitch kept, into a 48 kHz float stereo file as long as the clip. Every
+  composition plays that file unscaled, so the player, both export formats and
+  the loudness all have the same sound at the same time, and a fast clip cannot
+  move what comes after it.
+  - Why not the scaled segment AVFoundation offers (measured on macOS 27): for
+    clips of a movie file, 7 to 16 reads in 20 of one film put all its sound
+    4,095 samples (85 ms) late, and the rest did not. The same cut from a WAV file never did, but
+    there what followed a clip drifted, 1,446 samples after a minute at
+    1.22 and up to 1,985 at 1.1. `.timeDomain` was 548 early to 897 late outside
+    the clip, and above 32× or below 1/32× the reader gave no sound at all.
+  - The stretcher is the system's NewTimePitch unit, driven by hand offline
+    (`PitchStretcher`). The same source gives the same bytes. It rounds its speed
+    (1,250 samples off after a minute at 1.22), so the speed is corrected by at
+    most 1% from how much source it has taken; then the middle of every click
+    stays within 70 samples through a minute, at 0.5, 1.1, 1.22 and 2. Its transient
+    preservation is off: with it the loudness of speech at 2× followed the
+    source at 0.85, without it at 0.99, as AVFoundation's did.
+  - Files are in `~/Library/Caches/Bombilla/sound/<project>/`, named by a SHA-256 of the
+    source's path and fingerprint, the source range, the length, the stretcher's version and
+    that of macOS. Gains, fades and mutes are not in them. Clips that carry on
+    from each other (a split) share one, so a cut changes no sample. They are
+    written beside their place and moved there when whole, and made again when
+    missing, so nothing of them is in a project.
+  - Export and loudness wait for them. The player does not: a clip whose
+    sound is not there yet is silent, everything else is in step, and the
+    player is rebuilt once when it is. That takes 29 ms for a clip of 3 s, 0.42 s
+    for a minute and 4.2 s for ten (debug build); a film of 98 clips of 2.9 s, all at 1.22,
+    1.0 s the first time and 3.5 ms for each build after (0.8 ms
+    before). Rendering its sound for an export takes 0.71 s (0.75 s before).
+  - The files have a composition track of their own beside the track's other
+    clips. On one track with two kinds of sound (compressed and not, or two
+    sample rates) the tap for gains above 0 dB stops the player at 0 s and
+    the reader for good (measured); without a tap the mix plays.
+  - Faster than 32× or slower than 1/32× a clip is silent.
 - Sound effects and music are ordinary clips on audio tracks.
 - Loudness is measured to ITU-R BS.1770 (integrated, short-term, true peak)
   and offered as a query, so an agent can set gains against a target.
@@ -1567,7 +1604,8 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
 - Reading starts through `safeStart` and frames
   before the segment are dropped.
 - The sound is rendered in one pass with the player's audio mix (gains,
-  fades, speed with pitch kept), as AAC or 24-bit PCM.
+  fades), as AAC or 24-bit PCM, once the sound of every clip at another speed is
+  made (Audio, "Speed").
 - Segments and sound are joined into the output without re-encoding. The
   output is written under a temporary name and moved into place when
   finished, so a failed export leaves no half file; a replaced file goes to
