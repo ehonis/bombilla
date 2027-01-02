@@ -63,7 +63,7 @@ extension MainWindowController {
         try await testLeftBehind(main, ids, check)
         try await testCompareInDrag(look, check)
         try await testAgentInDrag(main, ids, look, check)
-        try await testDrawer(main, ids, check)
+        try await testNarrowInspector(main, ids, check)
         try await testBesideBlade(main, ids, check)
         _ = try await call("look.remove", ["id": .string(look.raw)])
         showTab("Clip")
@@ -452,25 +452,25 @@ extension MainWindowController {
         _ = try await call("clip.setTransform", ["ids": ids, "scale": .number(1)])
     }
 
-    // MARK: the drawer
+    // MARK: the narrow inspector
 
-    private func testDrawer(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
+    private func testNarrowInspector(_ main: Clip, _ ids: JSONValue, _ check: (String, Bool, String) -> Void) async throws {
         guard let window else { return }
         let view = playerView.overlay, size = window.frame, asked = editPlace.columns.asked, hides = memory.hidesInspector
         func settle() { window.contentView?.layoutSubtreeIfNeeded() }
         _ = try await call("clip.setMask", ["ids": ids, "shape": .string("rectangle"), "width": .number(0.8), "height": .number(0.5)])
         timeline.select([main.id])
         showTab("Clip")
-        resize(width: 900, height: 800)
         let scroll = clipPanel.content.enclosingScrollView
         var wrong: [String] = []
-        for width in [340.0, 300] {
+        for (width, height, side) in [(900.0, 600.0, 340.0), (946, 760, 300), (990, 800, 340)] {
+            resize(width: width, height: height)
             for (mode, key, end) in [(PictureOverlay.Mode.crop, "crop.onPicture", UInt16(53)), (.mask, "mask.onPicture", 36)] {
                 let at = "\(mode) at \(Int(width))"
-                editPlace.columns.asked.right = width
+                editPlace.columns.asked.right = side
                 editPlace.show(inspector: true)
                 settle()
-                guard let b = await steady({ self.clipPanel.controls[key] as? NSButton }), !editPlace.inspector.isHidden else { wrong.append("\(at): no open drawer"); continue }
+                guard let b = await steady({ self.clipPanel.controls[key] as? NSButton }), !editPlace.inspector.isHidden else { wrong.append("\(at): no open inspector"); continue }
                 b.scrollToVisible(b.bounds)
                 settle()
                 let place = scroll?.contentView.bounds.origin
@@ -479,14 +479,16 @@ extension MainWindowController {
                 _ = await until { view.mode == mode && (mode == .mask || self.previewShown) }
                 settle()
                 if view.mode != mode { wrong.append("\(at): not on") }
-                if !editPlace.inspector.isHidden { wrong.append("\(at): the drawer lies over the picture") }
+                if editPlace.inspector.isHidden || editPlace.inspector.frame.intersects(editPlace.columns.middle.frame) {
+                    wrong.append("\(at): the inspector must stay beside the picture")
+                }
                 func handles() -> [NSPoint] {
                     if mode == .crop { return view.outlines.first { $0.part == .clip }?.corners ?? [] }
                     return view.clip?.mask.map { let g = view.maskGeometry($0); return g.corners + [g.radiusHandle, g.featherHandle] } ?? []
                 }
                 let under = handles().filter { !view.bounds.insetBy(dx: -1, dy: -1).contains($0) || window.contentView?.superview?.hitTest(view.convert($0, to: nil)) !== view }
                 if handles().count < 4 || !under.isEmpty { wrong.append("\(at): out of reach \(under) of \(handles())") }
-                if width == 340, let corner = handles().dropFirst().first {
+                if side == 340, let corner = handles().dropFirst().first {
                     let before = await steps()
                     hand(.leftMouseDown, corner, in: view)
                     for d in [8, 16, 24] { hand(.leftMouseDragged, NSPoint(x: corner.x - CGFloat(d), y: corner.y + CGFloat(d)), in: view) }
@@ -495,7 +497,9 @@ extension MainWindowController {
                     await pause(0.4)
                     if await steps() != before + 1 { wrong.append("\(at): the right corner cannot be dragged") } else { try await takeBack() }
                 }
-                if width == 300 {
+                if side == 300 {
+                    toggleInspector(nil)
+                    settle()
                     toggleInspector(nil)
                     settle()
                     if editPlace.inspector.isHidden || view.mode != mode { wrong.append("\(at): cannot be opened by hand, mode \(view.mode)") }
@@ -512,7 +516,7 @@ extension MainWindowController {
                 if memory.hidesInspector != hides { wrong.append("\(at): remembered") }
             }
         }
-        check("an inspector that lies over the picture folds away for crop and mask, and comes back as it was", wrong.isEmpty, wrong.joined(separator: "; "))
+        check("a narrow inspector stays beside crop and mask with all handles in reach", wrong.isEmpty, wrong.joined(separator: "; "))
 
         // Beside the picture it is in nobody's way.
         window.setFrame(size, display: true)
