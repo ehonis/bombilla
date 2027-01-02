@@ -56,7 +56,8 @@ final class CardView: NSView {
     var discovery: Task<Void, Never>?
     var asleep = Set<String>()
     private var projectID: EntityID?
-    private(set) var busy = false
+    /// Files are being imported. Only the self-test sets it from outside.
+    var busy = false
     private var job: String?
     private(set) var projectShown = true
     private(set) var offlineMac: String?

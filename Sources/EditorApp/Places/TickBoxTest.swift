@@ -57,9 +57,11 @@ extension MainWindowController {
         await Hands.click(b.tick)
         check("a click on the box of one of several selected files checks them all", await until { card.ticked == before } && none && kept && grid.picked.count == 2, "\(card.ticked.count) of \(before.count), selected \(grid.picked.count)")
         // While files come in: nothing is checked, and the tile behind the box hears nothing of it either.
-        grid.canTick = false
+        // The card is busy for it, as in an import: a change of the project on its way would free the boxes otherwise.
+        (card.busy, grid.canTick) = (true, false)
         await Hands.click(a.tick)
         let two = grid.picked.count
+        card.projectChanged()
         grid.picked = []
         await Hands.click(a.tick)
         let fresh = grid.picked.count
@@ -67,7 +69,7 @@ extension MainWindowController {
         let opened = card.viewer.isOpen
         if opened { card.viewer.close() }
         let held = card.ticked == before && a.tick.state == .on && !a.tick.isEnabled
-        grid.canTick = true
+        (card.busy, grid.canTick) = (false, true)
         check("the boxes hold still while files are imported", held && a.tick.isEnabled && two == 2 && fresh == 0 && !opened,
               "checks kept \(held), \(two) of 2 still selected, \(fresh) selected by a click, opened by a double-click \(opened)")
         grid.picked = old
