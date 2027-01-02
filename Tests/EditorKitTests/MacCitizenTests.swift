@@ -143,6 +143,7 @@ import Testing
         for tool in ["ui.place", "ui.mark", "player.shuttle", "ui.fullPicture", "ui.addCard", "ui.moveCard"] {
             migrated.bindings += added.filter { $0.tool == tool }
         }
+        migrated.bindings += added.filter { ["shift+cmd+b", "alt+cmd+a"].contains($0.key) }
         #expect(store.current == migrated)
         #expect(store.current.binding(key: "cmd+z")?.tool == "history.undo")
         #expect(store.current.binding(key: "k")?.tool == "timeline.split")

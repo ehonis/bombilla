@@ -242,6 +242,8 @@ extension MainWindowController {
         if wants("fine") { try await testFine(asset: asset, check) }
         if wants("held") { try await testHeld(asset: asset, check) }
         if wants("keys") { try await testKeys(asset: asset, check) }
+        if wants("cards") { try await testPlan(check) }
+        if wants("edits") { try await testEdits(asset: asset, check) }
         if wants("leaving") { try await testLeaving(asset: asset, check) }
         return .object(["checks": .array(out)])
     }
@@ -254,7 +256,7 @@ extension MainWindowController {
             Parameter("asset", .string, "A video with sound of 20 s or more, for check"), 
             Parameter("time", .number, "Seconds"), Parameter("track", .string, "A track"),
             Parameter("height", .number, "0 the top of the track, 1 its bottom, beyond that outside it; default 0.5"),
-            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "name", "line", "markIn", "markOut", "lane", "hands", "blade", "pastes", "fine", "held", "keys", "leaving", "shuttle", "palette"]), "For check, which checks. Else a handle of the clip, the track's name or the line under it, a mark, or the lane of markers"),
+            Parameter("clip", .string, "A clip, for part"), Parameter("part", .oneOf(["volume", "fadeIn", "fadeOut", "name", "line", "markIn", "markOut", "lane", "hands", "blade", "pastes", "fine", "held", "keys", "edits", "cards", "leaving", "shuttle", "palette"]), "For check, which checks. Else a handle of the clip, the track's name or the line under it, a mark, or the lane of markers"),
             Parameter("dx", .number, "Points from there"), Parameter("dy", .number, "Points from there"),
             Parameter("keys", .array(.string), "Held keys: cmd, alt, ctrl, shift"),
         ]) { _, args in
