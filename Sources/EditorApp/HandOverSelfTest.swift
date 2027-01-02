@@ -235,6 +235,15 @@ extension MainWindowController {
         guard let app = NSApp.delegate as? AppDelegate else { return }
         app.showShortcuts(nil)
         guard let shortcuts = app.shortcutsWindow else { return check("Keyboard Shortcuts opens", false, "") }
+        let list = shortcuts.table
+        list.scrollRowToVisible(0)
+        shortcuts.window?.layoutIfNeeded()
+        let centers = (0...2).compactMap { column -> CGFloat? in
+            let cell = list.view(atColumn: column, row: 0, makeIfNecessary: true)
+            guard let label = cell?.firstSubview(of: NSTextField.self) else { return nil }
+            return label.convert(label.bounds, to: list).midY
+        }
+        check("Shortcut labels line up with the keycaps", centers.count == 3 && centers.max()! - centers.min()! <= 1, "\(centers)")
         let edges = shortcuts.shown.filter { $0.keys.contains("Page Up") }
         check("Shortcuts puts alternate keys on one action", edges.count == 1 && edges.first?.keys.contains("Return") == true
               && shortcuts.shown.contains { $0.keys.contains("Page Down") }, "")

@@ -204,7 +204,15 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         }
         f.lineBreakMode = .byTruncatingTail
         f.toolTip = f.stringValue
-        return f
+        let cell = NSView()
+        f.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(f)
+        NSLayoutConstraint.activate([
+            f.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            f.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            f.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+        ])
+        return cell
     }
 
     @objc private func changeKeys() {

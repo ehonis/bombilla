@@ -19,6 +19,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private let empty = NSTextField(labelWithString: "")
     private lazy var change = SoftButton(title: "Change key…", target: self, action: #selector(changeKey))
     private lazy var remove = SoftButton(title: "Remove", target: self, action: #selector(removeBinding))
+    private lazy var reset = SoftButton(title: "Restore defaults", target: self, action: #selector(resetKeys))
     private lazy var paths = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(applyFilter))
     private lazy var details = Toggle(checkboxWithTitle: "Advanced", target: self, action: #selector(filterKeys))
     private var visible: [Keymap.Binding] = []
@@ -69,7 +70,6 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         keyFilter.placeholderString = "Find a key or an action"
         keyFilter.delegate = self
         let add = SoftButton(title: "Add…", target: self, action: #selector(addBinding))
-        let reset = SoftButton(title: "Restore defaults", target: self, action: #selector(resetKeys))
         let kBar = NSStackView(views: [change, add, remove, NSView(), details, reset])
         addTab("Keys", to: tabs, keyFilter, keysTable, kBar)
         updateActions()
@@ -131,9 +131,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     func reload() {
         guard let mainWindow else { return }
-        // The same in-memory map as keymap.get, ready when the tab opens.
-        bindings = mainWindow.runtime.keymap.current.bindings
-        filterKeys()
+        reloadKeys()
         Task {
             if let s = await mainWindow.callTool("settings.get", .object([:])) {
                 var out: [(String, JSONValue)] = []
@@ -175,6 +173,19 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         ShortcutsWindow.describe(b, entries: (NSApp.delegate as? AppDelegate)?.entries ?? [])
     }
 
+    /// Refresh only the list. The search field or a sheet may have the keyboard.
+    func reloadKeys() {
+        guard let latest = mainWindow?.runtime.keymap.current.bindings, latest != bindings || bindings.isEmpty else { return }
+        let selected = pickedBinding, origin = keysTable.visibleRect.origin
+        bindings = latest
+        filterKeys()
+        if let selected, let index = visible.firstIndex(of: selected) {
+            keysTable.selectRowIndexes([index], byExtendingSelection: false)
+        }
+        keysTable.scroll(origin)
+        updateActions()
+    }
+
     @objc func filterKeys() {
         let q = keyFilter.stringValue.lowercased()
         keysTable.deselectAll(nil)
@@ -192,13 +203,20 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private func updateActions() {
         change.isEnabled = pickedBinding != nil
         remove.isEnabled = pickedBinding != nil
+        reset.isEnabled = changedKeys > 0
+    }
+
+    private var changedKeys: Int {
+        let defaults = Keymap.capcut.bindings
+        let changed = bindings.filter { !defaults.contains($0) } + defaults.filter { !bindings.contains($0) }
+        return Set(changed.map(\.key)).count
     }
 
     static func text(_ v: JSONValue) -> String {
         switch v {
         case .string(let s): s
         case .number(let n): n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n)
-        case .bool(let b): b ? "true" : "false"
+        case .bool(let b): b ? "On" : "Off"
         case .null: "null"
         default: (try? String(decoding: v.data(), as: UTF8.self)) ?? ""
         }
@@ -207,10 +225,6 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     // MARK: tables
 
     func numberOfRows(in tableView: NSTableView) -> Int { tableView === settingsTable ? shown.count : visible.count }
-
-    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
-        tableView === settingsTable && shown[row].key == nil
-    }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         tableView !== settingsTable || shown[row].key != nil
@@ -223,6 +237,9 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         if tableView === settingsTable {
             let item = shown[row]
             if item.key == nil {
+                guard key == "key" else { return nil }
+                f.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
+                f.setAccessibilityLabel(item.label)
                 f.stringValue = item.label
                 f.font = Theme.font(15, .semibold)
                 f.textColor = Theme.text
@@ -233,6 +250,9 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
                 switch item.value {
                 case .bool(let on): f.stringValue = on ? "On" : "Off"
                 case .number: f.stringValue = Self.text(item.value) + (item.unit.isEmpty ? "" : " " + item.unit)
+                case .string("makeRoom") where item.key == "timeline.landing": f.stringValue = "Make room"
+                case .array(let values) where paths.state != .on && values.allSatisfy({ $0.stringValue != nil }):
+                    f.stringValue = values.isEmpty ? "None" : values.map(Self.text).joined(separator: ", ")
                 default: f.stringValue = Self.text(item.value)
                 }
             }
@@ -267,7 +287,12 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             case .number:
                 guard let n = Double(input.trimmingCharacters(in: .whitespaces)) else { mainWindow.show("\(key) needs a number"); return }
                 value = .number(n)
-            case .bool: value = .bool(["true", "yes", "1", "on"].contains(input.lowercased().trimmingCharacters(in: .whitespaces)))
+            case .bool:
+                switch input.lowercased().trimmingCharacters(in: .whitespaces) {
+                case "true", "yes", "1", "on": value = .bool(true)
+                case "false", "no", "0", "off": value = .bool(false)
+                default: mainWindow.show("Enter On or Off for \(label)."); return
+                }
             case .string: value = .string(input)
             default:
                 guard let v = try? JSONValue.parse(Data(input.utf8)) else { mainWindow.show("\(key) needs JSON"); return }
@@ -285,24 +310,12 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         return visible.indices.contains(i) ? visible[i] : nil
     }
 
-    /// False when the key was refused.
-    @discardableResult
-    private func setBinding(_ key: String, _ tool: String?, _ args: JSONValue?) async -> Bool {
-        var a: [String: JSONValue] = ["key": .string(key)]
-        if let tool { a["tool"] = .string(tool) }
-        if let args { a["args"] = args }
-        return await mainWindow?.callTool("keymap.set", .object(a)) != nil
-    }
-
     @objc private func changeKey() {
         guard let b = pickedBinding else { return }
         Task {
             guard let key = await ask("New key for \(actionName(b))", "For example cmd+b, q, shift+left, cmd+shift+z.", b.key)?.trimmingCharacters(in: .whitespaces),
                   !key.isEmpty, Keymap.normalize(key) != Keymap.normalize(b.key) else { return }
-            // A refused key leaves the one it had.
-            if await setBinding(key, b.tool, b.args) { await setBinding(b.key, nil, nil) }
-            reload()
-            (NSApp.delegate as? AppDelegate)?.refreshMenuKeys()
+            replace(b, with: key)
         }
     }
 
@@ -317,26 +330,33 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
                 guard let v = try? JSONValue.parse(Data(argsText.utf8)) else { mainWindow?.show("the arguments are not JSON"); return }
                 args = v
             }
-            await setBinding(key, tool, args)
-            reload()
-            (NSApp.delegate as? AppDelegate)?.refreshMenuKeys()
+            var values: [String: JSONValue] = ["key": .string(key), "tool": .string(tool)]
+            values["args"] = args
+            await mainWindow?.runTool("keymap.set", .object(values))
+            reloadKeys()
         }
     }
 
     @objc private func removeBinding() {
         guard let b = pickedBinding else { return }
-        Task {
-            await setBinding(b.key, nil, nil)
-            reload()
-            (NSApp.delegate as? AppDelegate)?.refreshMenuKeys()
-        }
+        replace(b, with: nil)
+    }
+
+    private func replace(_ binding: Keymap.Binding, with key: String?) {
+        do { try mainWindow?.runtime.keymap.replace(binding, with: key) }
+        catch { mainWindow?.show("\(error)"); NSSound.beep() }
+        reloadKeys()
     }
 
     @objc private func resetKeys() {
+        let count = changedKeys, shown = bindings
+        guard count > 0, let window, window.attachedSheet == nil else { return }
         Task {
-            await mainWindow?.runTool("keymap.reset", .object([:]))
-            reload()
-            (NSApp.delegate as? AppDelegate)?.refreshMenuKeys()
+            let info = count == 1 ? "Your change to one key will be lost." : "Your changes to \(count) keys will be lost."
+            guard await Sheets.sure("Restore the default keys?", info, "Restore Defaults", on: window) else { return }
+            do { try mainWindow?.runtime.keymap.reset(ifUnchanged: shown) }
+            catch { mainWindow?.show("\(error)"); NSSound.beep() }
+            reloadKeys()
         }
     }
 }

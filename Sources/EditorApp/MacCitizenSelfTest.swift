@@ -68,6 +68,9 @@ extension MainWindowController {
             splitItem?.keyEquivalent == "b" && splitItem?.keyEquivalentModifierMask == .command && newItem?.keyEquivalent == "n"
         }
 
+        try await testSettings(app, check)
+        _ = await front(window)
+
         // 2. Undo by name: person edit and agent run.
         _ = try await call("marker.add", ["time": .number(1.5), "name": .string("NamedUndo")])
         _ = await until { self.undoMenuTitle == "Undo add marker" }
