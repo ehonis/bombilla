@@ -292,14 +292,16 @@ struct SpeedSoundTests {
     /// clip: a fade next door made it half as loud, and a muted one was heard.
     static func beside(_ b: Beside, _ film: ClickFilm, _ a: MediaAsset, middle speed: Double) -> (film: Project, gains: [Double]) {
         let length = b == .oneFrame ? speed / 30 : speed
-        var p = film.project(a, [(0.5, 1, 1), (3, length, speed), (1.7, 1, 1)]), gains = [1.0, 1, 1]
+        var p = film.project(a, [(0.5, 1, 1), (3, length, speed), (1.7, 1, 1)])
+        var gains: [Double] = [1, 1, 1]
         let fade = Time(seconds: 0.08), last = 2
         if b == .fades || b == .fadeBefore { p.tracks[1].clips[0].fadeOut = fade }
         if b == .fades || b == .fadeAfter { p.tracks[1].clips[last].fadeIn = fade }
         if b == .mutedBefore { (p.tracks[1].clips[0].muted, gains[0]) = (true, 0) }
         if b == .mutedAfter { (p.tracks[1].clips[last].muted, gains[last]) = (true, 0) }
         if b == .gains || b == .oneFrame {
-            for (i, dB) in [-9.0, 4, -12].enumerated() {
+            let set: [Double] = [-9, 4, -12]
+            for (i, dB) in set.enumerated() {
                 p.tracks[1].clips[i].gainDB = dB
                 gains[i] = pow(10, dB / 20)
             }
@@ -361,9 +363,14 @@ struct SpeedSoundTests {
             var p = film.project(a, [(0.5, 3 * speed, speed)]), ids = IDGenerator(seed: "cut")
             p.tracks[1].clips[0].sourceStart = Time(seconds: 0.5) + Time(ticks: Int64(ticks))
             for at in [1.0, 2] { _ = p.tracks[1].split(at: Time(seconds: at), ids: &ids) }
-            for (i, dB) in [-9.0, 0, -12].enumerated() { p.tracks[1].clips[i].gainDB = dB }
+            let set: [Double] = [-9, 0, -12]
+            var gains: [Double] = []
+            for (i, dB) in set.enumerated() {
+                p.tracks[1].clips[i].gainDB = dB
+                gains.append(pow(10, dB / 20))
+            }
             let b = try await film.media.composition(for: p), s = try await ClickFilm.read(b.composition, b.audioMix)
-            let wrong = Self.wrongLevels(p, [pow(10, -9 / 20), 1, pow(10, -12 / 20)], s)
+            let wrong = Self.wrongLevels(p, gains, s)
             #expect(wrong == [])
             for c in p.tracks[1].clips.dropFirst() {
                 let step = Self.step(s, at: c.start.seconds)
