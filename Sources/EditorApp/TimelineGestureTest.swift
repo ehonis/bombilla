@@ -90,7 +90,7 @@ extension MainWindowController {
         let gap = TimelineView.Gap(track: main, range: TimeRange(start: s(4), end: s(8)))
         _ = try await agent("clip.add", ["asset": .string(asset.raw), "track": .string(main.raw), "start": .number(5), "sourceStart": .number(5), "sourceDuration": .number(1)])
         let revision = await runtime.editor.session?.revision
-        await timeline.close(gap)
+        await timeline.close(gap)?.value
         let same = await runtime.editor.session?.revision == revision, kept = spans(await currentProject(), main)
         check("a gap that was filled meanwhile is not closed", same && kept == [[0, 4], [5, 6], [8, 12]], "\(kept)")
         await back()
