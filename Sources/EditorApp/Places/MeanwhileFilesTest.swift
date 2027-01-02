@@ -106,6 +106,20 @@ extension MainWindowController {
         try await back()
     }
 
+    /// Keys go through the app's queue. What comes in behind them shows that they had their turn.
+    private func keysHandled() async -> Bool {
+        var came = false
+        let watch = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { event in
+            guard event.data1 == 78 else { return event }
+            came = true
+            return nil
+        }
+        defer { watch.map(NSEvent.removeMonitor) }
+        if let last = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                                         subtype: 0, data1: 78, data2: 0) { NSApp.postEvent(last, atStart: false) }
+        return await until { came }
+    }
+
     /// The viewer while nobody knows yet where the new file is.
     func testLookingFor(_ file: MediaAsset, by url: URL, _ check: (String, Bool, String) -> Void) async throws {
         let card = footagePlace.card, viewer = card.viewer, gate = Gate()
@@ -122,8 +136,9 @@ extension MainWindowController {
         let note = card.note.stringValue, off = !card.toCut.isEnabled
         press(36, "\r", [])
         press(49, " ", [])
+        let handled = await keysHandled()
         check("while a file is looked for the viewer says so", says && !viewer.canPlay, viewer.screen.message)
-        check("and nothing offers to play or to add it", note == "Looking for Linked.mov… · Esc closes" && off && viewer.isOpen && here == .footage, note)
+        check("and nothing offers to play or to add it", note == "Looking for Linked.mov… · Esc closes" && off && handled && project?.tracks == tracks && viewer.isOpen && here == .footage, note)
         gate.open()
         let plays = await until { viewer.isPlaying && viewer.reading == link.path }
         check("once it is here it plays, and can be added", plays && viewer.screen.message.isEmpty && project?.tracks == tracks && card.toCut.isEnabled && card.toCut.title == "Add to cut"
