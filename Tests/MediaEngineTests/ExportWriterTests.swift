@@ -96,4 +96,69 @@ struct ExportWriterTests {
             #expect(error.message.contains("no error"))
         }
     }
+
+    @Test func aFullDiskAtTheTargetSaysSo() async throws {
+        let to = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-full-\(UUID().uuidString).mp4")
+        let disk = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.diskFull.rawValue)
+        for cause in [disk, NSError(domain: AVFoundationErrorDomain, code: -11800, userInfo: [NSUnderlyingErrorKey: disk])] {
+            await #expect { try await ExportTools.place(at: to, replace: false) { _ in throw cause } } throws: { ($0 as? EditorError)?.message == "No space left on device" }
+        }
+        // The cache's own message stays: it names another place.
+        await #expect(throws: ExportEngine.cacheFull) { try await ExportTools.place(at: to, replace: false) { _ in throw ExportEngine.cacheFull } }
+    }
+
+    @Test func aFullCacheDuringTheSoundSaysSoAndLeavesNoFile() async throws {
+        let disk = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.diskFull.rawValue)
+        #expect(ExportEngine.soundError(disk) == ExportEngine.cacheFull)
+        #expect(ExportEngine.soundError(nil) != ExportEngine.cacheFull)
+        let b = try await LayerTests.Bench()
+        let (wav, _) = try await Self.sound(b)
+        try await b.call("media.import", ["paths": .array([.string(wav)])])
+        try await b.call("track.add", ["kind": .string("audio"), "name": .string("Tone")])
+        let p = try await b.project, track = try #require(p.tracks.last { $0.kind == .audio })
+        try await b.call("clip.add", ["track": .string(track.id.raw), "asset": .string(p.media[0].id.raw), "start": .number(0)])
+        let built = try await b.runtime.media.composition(for: try await b.project)
+        let preset = try #require(b.editor.settings.current.exportPresets["reel"]), url = b.dir.appendingPathComponent("sound.caf")
+        let made = try await ExportEngine.renderAudio(built, preset, to: url)
+        #expect(made == url && FileManager.default.fileExists(atPath: url.path))
+        try FileManager.default.removeItem(at: url)
+        await #expect(throws: EditorError.self) { _ = try await ExportEngine.renderAudio(built, preset, to: url) { _, _ in false } }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        await b.clean()
+    }
+
+    /// A second of film with a tone.
+    static func sound(_ b: LayerTests.Bench) async throws -> (String, Double) {
+        let url = b.dir.appendingPathComponent("tone.wav")
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        let f = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16])
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000))
+        buffer.frameLength = 48000
+        for c in 0..<2 { for i in 0..<48000 { buffer.floatChannelData![c][i] = 0.2 * sin(Float(i) * 0.05) } }
+        try f.write(from: buffer)
+        return (url.path, 1)
+    }
+
+    /// A sibling's error cancels the others. One whose own writer had failed says that, since a full
+    /// disk fails several at once and only one of them is first.
+    @Test(.timeLimit(.minutes(1))) func aCancelledSegmentReportsItsWritersError() async throws {
+        let fixture = try ExportStallTests()
+        let (built, settings) = try await fixture.setup()
+        let s = fixture.segment(1, "cancelled")
+        let end = await Task { () -> Error? in
+            do {
+                _ = try await ExportEngine.renderSegment(built, s, settings: settings.value, to: s.url, stallLimit: 20) { adaptor, buffer, _, writer in
+                    // The same time twice fails the writer.
+                    for _ in 0..<2 { _ = adaptor.append(buffer, withPresentationTime: CMTime(value: 1, timescale: 2)) }
+                    // It fails a moment later, on its own queue.
+                    for _ in 0..<500 where writer.status == .writing { usleep(10_000) }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return true
+                }
+                return nil
+            } catch { return error }
+        }.value
+        #expect((end as? EditorError)?.message.contains("Writer status: failed") == true, "\(String(describing: end))")
+        #expect(!FileManager.default.fileExists(atPath: s.url.path))
+    }
 }

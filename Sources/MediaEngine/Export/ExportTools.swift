@@ -103,7 +103,7 @@ public enum ExportTools {
             try? fm.removeItem(at: tmp)
             // Job failures cross the tool boundary as text. Keep the cause
             // while the file system still gives us a typed error.
-            if (error as? CocoaError)?.code == .fileWriteOutOfSpace || (error as? POSIXError)?.code == .ENOSPC {
+            if !(error is EditorError), ExportEngine.isOutOfSpace(error) {
                 throw EditorError(.io, "No space left on device")
             }
             if (error as? CocoaError)?.code == .fileWriteNoPermission {
