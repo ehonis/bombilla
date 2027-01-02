@@ -207,7 +207,10 @@ struct SpeedSoundTests {
     /// The biggest step from one sample to the next within 10 ms of a time.
     static func step(_ a: [Float], at t: Double) -> Float {
         let i = Int(t * ClickFilm.rate)
-        return (i - 480..<min(a.count, i + 480)).reduce(0) { max($0, abs(a[$1] - a[$1 - 1])) }
+        // A loop: Swift 6.2 gives up on the same as one expression.
+        var most: Float = 0
+        for k in i - 480..<min(a.count, i + 480) { most = max(most, abs(a[k] - a[k - 1])) }
+        return most
     }
 
     /// A deep tone that goes on, or jumps, at a change of speed or at a cut in
@@ -221,7 +224,8 @@ struct SpeedSoundTests {
         for i in 0..<4 {
             // Off the samples of the file, and at every phase of the wave.
             let from = 0.50321 + Double(i) / 480
-            let p = film.project(a, [(from, 1, 1), (from + 1, speed, speed), (from + 1 + speed, 1, 1), (from + 3, speed, speed), (from + 0.5, speed, speed)])
+            let second = from + 1, third = second + speed, fourth = from + 3, fifth = from + 0.5
+            let p = film.project(a, [(from, 1, 1), (second, speed, speed), (third, 1, 1), (fourth, speed, speed), (fifth, speed, speed)])
             let b = try await film.media.composition(for: p), s = try await ClickFilm.read(b.composition, b.audioMix)
             let steps = p.tracks[1].clips.dropFirst().map { Self.step(s, at: $0.start.seconds) }
             #expect(steps.allSatisfy { $0 < 2 * natural }, "\(steps)")
@@ -255,7 +259,8 @@ struct SpeedSoundTests {
             let of = SpeedRun.places(p.tracks[1].clips) { _ in SpeedRun.Source(path: a.path, stamp: "", channels: 2, rate: rate) }
             func said(_ place: SpeedRun.Place) -> String {
                 let run = place.run
-                return run.part.rawValue + (run.fadesIn ? " in" : "") + (run.fadesOut ? " out" : "")
+                let starts = run.fadesIn ? " in" : "", ends = run.fadesOut ? " out" : ""
+                return "\(run.part.rawValue)\(starts)\(ends)"
             }
             return p.tracks[1].clips.map { c -> String in (of[c.id] ?? []).map(said).joined(separator: ", ") }
         }
@@ -273,7 +278,10 @@ struct SpeedSoundTests {
 
         let word = film.project(a, [(3, 2, 2), (1, 1, 1), (3, 2, 2)]), b = try await film.media.composition(for: word), s = try await ClickFilm.read(b.composition, b.audioMix)
         let mid = StretchedSoundTests.level(s, 1.4, 1.6)
-        for from in [1, 1.98] { #expect(20 * log10(StretchedSoundTests.level(s, from, from + 0.02) / mid) > -1) }
+        for from in [1, 1.98] {
+            let db = 20 * log10(StretchedSoundTests.level(s, from, from + 0.02) / mid)
+            #expect(db > -1)
+        }
     }
 
     /// The export itself asks for the sound and waits for it: nothing is made

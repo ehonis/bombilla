@@ -59,7 +59,8 @@ struct StretchedSoundTests {
             var ids = IDGenerator(seed: "cut")
             for s in [1.5, 2.2] { _ = p.tracks[1].split(at: Time(seconds: s).snapped(to: .fps30), ids: &ids) }
             let cut = try await film.media.composition(for: p), after = try await ClickFilm.read(cut.composition, cut.audioMix)
-            let apart = zip(before, after).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+            var apart: [Int] = []
+            for i in 0..<min(before.count, after.count) where before[i] != after[i] { apart.append(i) }
             #expect(p.tracks[1].clips.count == 5 && before.count == after.count && apart.isEmpty, "\(ticks) ticks: \(apart.count) samples differ from \(apart.first ?? 0)")
         }
     }

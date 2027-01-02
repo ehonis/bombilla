@@ -340,7 +340,8 @@ struct SoundCacheTests {
             if want == 0 { try await Task.sleep(nanoseconds: 150_000_000) }
             while want != 0, player.currentTime == asked, Date() < until { try await Task.sleep(nanoseconds: 5_000_000) }
             let moved = (player.currentTime - asked).seconds
-            #expect(want == 0 ? moved == 0 : want < 0 ? moved < 0 : moved > 0, "\(command): \(moved) s on")
+            let right: Bool = if want == 0 { moved == 0 } else if want < 0 { moved < 0 } else { moved > 0 }
+            #expect(right, "\(command): \(moved) s on")
         }
         player.pause()
         player.player.replaceCurrentItem(with: nil)
