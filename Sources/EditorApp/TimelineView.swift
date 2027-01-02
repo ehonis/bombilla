@@ -1251,13 +1251,16 @@ final class TimelineView: NSView {
             i.representedObject = obj
             m.addItem(i)
         }
-        if let mk = marker(at: p) {
+        let marks = markers(at: p)
+        for mk in marks {
+            // Two on one frame: each under its own name.
+            if marks.count > 1 { m.addItem(.sectionHeader(title: mk.name.isEmpty ? "Marker" : mk.name)) }
             item("Go to Marker", #selector(menuGoToMarker(_:)), mk.id.raw)
             item("Rename…", #selector(menuRenameMarker(_:)), mk.id.raw)
             if !selection.isEmpty { item("Move Selected Clips With It", #selector(menuAnchor(_:)), mk.id.raw) }
             item("Remove Marker", #selector(menuRemoveMarker(_:)), mk.id.raw)
-            return m
         }
+        if !marks.isEmpty { return m }
         if p.y < rulerBottom {
             item("Add Marker Here", #selector(menuAddMarker(_:)))
             item("Comment Here…", #selector(menuComment(_:)))

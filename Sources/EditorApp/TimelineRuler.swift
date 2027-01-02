@@ -99,7 +99,8 @@ extension TimelineView {
     // MARK: the lane
 
     struct LaneItem {
-        enum What { case marker(Marker), comment(Comment, TimeRange) }
+        /// Markers on one frame share a flag. The first one named on it is the one a click takes.
+        enum What { case marker([Marker]), comment(Comment, TimeRange) }
         var what: What
         /// From here to there it can be clicked.
         var from: CGFloat, to: CGFloat
@@ -114,7 +115,14 @@ extension TimelineView {
     func laneItems(_ p: Project, from a: CGFloat, to b: CGFloat) -> [LaneItem] {
         let bubble: CGFloat = 13, widest: CGFloat = 220
         var all: [(x: CGFloat, what: LaneItem.What)] = []
-        for m in p.markers { let mx = x(m.time); if mx > a - widest, mx < b + widest { all.append((mx, .marker(m))) } }
+        for m in p.markers {
+            let mx = x(m.time)
+            guard mx > a - widest, mx < b + widest else { continue }
+            if case .marker(let same)? = all.last?.what, same[0].time == m.time {
+                // One without a name goes last: what the flag says first is what is taken.
+                all[all.count - 1].what = .marker(same.filter { !$0.name.isEmpty } + (m.name.isEmpty ? [] : [m]) + same.filter(\.name.isEmpty) + (m.name.isEmpty ? [m] : []))
+            } else { all.append((mx, .marker([m]))) }
+        }
         let markers = all.count
         for (c, r) in comments { if x(r.end) > a - widest, x(r.start) < b + widest { all.append((x(r.start), .comment(c, r))) } }
         guard !all.isEmpty else { return [] }
@@ -124,7 +132,7 @@ extension TimelineView {
         while i < order.count {
             let at = all[order[i]]
             i += 1
-            guard case .marker(let m) = at.what else {
+            guard case .marker(let some) = at.what else {
                 // Before a marker that is close it goes to the left of its time.
                 let next = i < order.count && order[i] < markers ? all[order[i]].x : .infinity
                 let from = next < at.x + bubble + 1 && at.x - bubble >= header ? at.x - bubble : at.x
@@ -141,9 +149,9 @@ extension TimelineView {
             var item = LaneItem(what: at.what, from: at.x - 2, to: at.x + 9, x: at.x)
             let room = (i < order.count ? all[order[i]].x : .infinity) - 6 - free
             taken = free
-            let size = NSAttributedString(string: m.name, attributes: Self.markerText).size()
+            let name = Self.names(some), size = NSAttributedString(string: name, attributes: Self.markerText).size()
             // A letter and three dots say nothing.
-            if !m.name.isEmpty, room >= min(ceil(size.width) + 1, 32) {
+            if !name.isEmpty, room >= min(ceil(size.width) + 1, 32) {
                 item.name = NSRect(x: free, y: laneY - size.height / 2, width: min(ceil(size.width) + 1, widest, room), height: ceil(size.height))
             }
             out.append(item)
@@ -151,6 +159,9 @@ extension TimelineView {
         }
         return out
     }
+
+    /// "M4, M7"
+    private static func names(_ some: [Marker]) -> String { some.map(\.name).filter { !$0.isEmpty }.joined(separator: ", ") }
 
     private static var markerText: [NSAttributedString.Key: Any] { [.foregroundColor: Theme.text, .font: Theme.font(10.5, .medium)] }
 
@@ -162,8 +173,17 @@ extension TimelineView {
         return near ?? all.last { $0.name.insetBy(dx: -2, dy: -4).contains(p) }
     }
 
-    /// The marker whose flag or name is at `p`.
-    func marker(at p: CGPoint) -> Marker? { if case .marker(let m) = laneItem(at: p)?.what { m } else { nil } }
+    /// The markers whose flag or name is at `p`: more than one when they are on the same frame.
+    func markers(at p: CGPoint) -> [Marker] { if case .marker(let m) = laneItem(at: p)?.what { m } else { [] } }
+
+    /// The one that is taken there: the first its flag names.
+    func marker(at p: CGPoint) -> Marker? { markers(at: p).first }
+
+    /// What the flag at a time says (the self-test).
+    func flagName(at t: Time) -> String? {
+        let some = markers(at: NSPoint(x: x(t) + 3, y: laneY))
+        return some.isEmpty ? nil : Self.names(some)
+    }
 
     func comment(at p: CGPoint) -> (comment: Comment, range: TimeRange)? { if case .comment(let c, let r) = laneItem(at: p)?.what { (c, r) } else { nil } }
 
@@ -185,7 +205,7 @@ extension TimelineView {
         }
     }
 
-    private func draw(_ m: Marker, _ item: LaneItem) {
+    private func draw(_ m: [Marker], _ item: LaneItem) {
         let top = timesBottom + 3
         Theme.text.setFill()
         let flag = NSBezierPath()
@@ -199,7 +219,7 @@ extension TimelineView {
         Theme.text.withAlphaComponent(0.25).setFill()
         NSRect(x: item.x, y: rulerBottom, width: 1, height: bounds.height - rulerBottom).fill()
         if item.name.width > 0, fitsBesideArrow(item.name) {
-            NSAttributedString(string: m.name, attributes: Self.markerText).draw(with: item.name, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            NSAttributedString(string: Self.names(m), attributes: Self.markerText).draw(with: item.name, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
 

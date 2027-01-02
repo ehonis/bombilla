@@ -105,19 +105,21 @@ extension MainWindowController {
     }
 
     /// Keys and buttons that the timeline does itself. Keys saved before these
-    /// tools were there name the commands under them.
+    /// tools were there name the commands under them, with just these arguments.
+    /// One that says more (ripple, follow, dryRun) means the command itself.
     func timelineBinding(_ tool: String, _ args: JSONValue?) -> Bool {
         let own: String
         var given = JSONValue.object([:])
+        func just(_ known: [String: JSONValue], _ free: String? = nil) -> Bool { args?.objectValue?.filter { $0.key != free } == known }
         switch tool {
-        case "clip.nudge" where args?["ids"] == .string("$selection"): (own, given) = ("ui.nudge", .object(["frames": args?["frames"] ?? .number(1)]))
+        case "clip.nudge" where just(["ids": .string("$selection")], "frames"): (own, given) = ("ui.nudge", .object(["frames": args?["frames"] ?? .number(1)]))
         case "ui.nudge": (own, given) = (tool, args ?? given)
-        case "timeline.split" where args?["tracks"] == .string("$selectedTracks"): own = "ui.split"
-        case "timeline.deleteToEdge" where args?["time"] == .string("$playhead") && args?["track"] == nil:
+        case "timeline.split" where just(["time": .string("$playhead"), "tracks": .string("$selectedTracks")]): own = "ui.split"
+        case "timeline.deleteToEdge" where just(["time": .string("$playhead")], "side"):
             (own, given) = ("ui.deleteToEdge", .object(["side": args?["side"] ?? .null]))
         case "ui.deleteToEdge": (own, given) = (tool, args ?? given)
-        case "clip.copyTo" where args?["ids"] == .string("$copied"): own = "ui.paste"
-        case "clip.duplicate" where args?["ids"] == .string("$selection"): own = "ui.duplicate"
+        case "clip.copyTo" where just(["ids": .string("$copied"), "start": .string("$playhead")]): own = "ui.paste"
+        case "clip.duplicate" where just(["ids": .string("$selection")]): own = "ui.duplicate"
         case "ui.deleteRange" where args == nil:
             cutMarked()
             return true

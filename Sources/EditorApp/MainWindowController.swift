@@ -608,10 +608,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         showWhatIsCut(tool, args)
         if timelineBinding(tool, args) { return }
         let filled = filled(tool, args)
-        // Delete closes the gap that was clicked.
-        if tool == "clip.remove", args?["ids"] == .string("$selection"), timeline.pickedGap != nil { return timeline.closeGap() }
+        // Delete closes the gap that was clicked. A key that says more about it means the clips.
+        let plain = args == .object(["ids": .string("$selection")])
+        if tool == "clip.remove", plain, timeline.pickedGap != nil { return timeline.closeGap() }
         // Delete with a marked range and no clips selected removes the range.
-        if tool == "clip.remove", filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
+        if tool == "clip.remove", plain, filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
         // Nothing to act on: a key that needs clips does nothing without them.
         if ["clip.remove", "clip.duplicate", "clip.nudge", "clip.copyTo", "clip.detachAudio"].contains(tool), filled["ids"]?.arrayValue?.isEmpty ?? true {
             show("select clips first")

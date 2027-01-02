@@ -1121,6 +1121,7 @@ extension MainWindowController {
             try await testPastes(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testFine(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testEdits(asset: EntityID(asset)) { check($0, $1, $2) }
+            try await testGestures(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testLeaving(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testHeld(asset: EntityID(asset)) { check($0, $1, $2) }
             try await testKeys(asset: EntityID(asset)) { check($0, $1, $2) }

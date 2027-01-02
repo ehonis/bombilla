@@ -143,20 +143,20 @@ final class TimelineBar: NSView, HoldsControls {
         magnet.setButtonType(.pushOnPushOff)
         magnet.target = self
         magnet.action = #selector(magnetPressed)
-        along.image = Theme.symbol("link", 14, .medium, "Titles, sounds and markers follow their shot")
+        along.image = Theme.symbol("link", 14, .medium, "Titles, sounds and markers move with their shot")
         along.side = 30
         along.setButtonType(.pushOnPushOff)
         along.target = self
         along.action = #selector(alongPressed)
         follow.image = Theme.symbol("play.rectangle", 15, .medium, "Follow playhead")
         follow.imagePosition = .imageLeading
-        follow.title = "Follow"
+        follow.title = "Follow playhead"
         follow.setAccessibilityLabel("Follow playhead")
         follow.side = 30
         follow.setButtonType(.pushOnPushOff)
         follow.target = self
         follow.action = #selector(followPressed)
-        tipButtons.append((follow, "Follow the playhead during playback. Scroll away to pause following.", "ui.followPlayhead", nil))
+        tipButtons.append((follow, "Follow playhead: the view goes along while the film plays. Scroll away to pause it", "ui.followPlayhead", nil))
         insert.title = "T⌄"
         insert.side = 28
         insert.look = .bare
@@ -237,7 +237,8 @@ final class TimelineBar: NSView, HoldsControls {
             // What it would like to have counts more than the window's size.
             zoomWidth?.constant = tight ? 62 : 110
         }
-        let side: CGFloat? = windowWidth >= 1080 ? nil : tight ? 27 : 30
+        // "Follow" alone could also be about titles and their shots: whole words or only the symbol.
+        let side: CGFloat? = windowWidth >= 1160 ? nil : tight ? 27 : 30
         if follow.side != side { follow.side = side }
     }
 
@@ -254,7 +255,7 @@ final class TimelineBar: NSView, HoldsControls {
     func showAlong(_ on: Bool, key: String) {
         along.state = on ? .on : .off
         light(along, on)
-        along.toolTip = (on ? "Titles, sounds and markers go with their shot. Music stays" : "Titles, sounds and markers stay when their shot moves") + key
+        along.toolTip = (on ? "Move with shots: titles, sounds and markers go with their shot. Music stays" : "Move with shots is off: titles, sounds and markers stay when their shot moves") + key
     }
 
     /// What is switched on is a filled button, as Make room beside it. Amber is for what is picked.
