@@ -78,6 +78,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var closedRun: Int?
     /// For the self-test: what happens between a gesture and the tool it calls.
     var beforeTool: (() async -> Void)?
+    /// For the self-test: each message as it is shown. Another may take its place before anyone looks.
+    var onMessage: ((String) -> Void)?
     let versionTabs = VersionTabs()
     let allowBar = AllowBar()
     var loopButton: SoftButton { stage.loop }
@@ -731,6 +733,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Says something for a few seconds, with a button when there is something to do about it.
     func show(_ text: String, button: (String, () -> Void)? = nil) {
         message = (text, Date())
+        onMessage?(text)
         toast.button = button
         refreshStatus()
     }

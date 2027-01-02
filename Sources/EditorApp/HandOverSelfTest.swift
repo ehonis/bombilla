@@ -289,7 +289,11 @@ extension MainWindowController {
         check("⌘B is visible and clickable in Settings › Keys", table.visibleRect.intersects(rect) && key == "⌘B"
               && settings.pickedBinding?.key == "cmd+b" && change.isEnabled, "\(rect) in \(table.visibleRect)")
         change.performClick(nil)
-        let asked = await until { w?.attachedSheet?.isKeyWindow == true && w?.attachedSheet?.firstResponder is NSTextView }
+        // A sheet has the keyboard a moment before it is in its place on the screen, and a click then lands beside it (seen in CI).
+        let asked = await until {
+            guard let sheet = w?.attachedSheet else { return false }
+            return sheet.isKeyWindow && sheet.firstResponder is NSTextView && NSWindow.place(of: sheet.windowNumber) == sheet.frame
+        }
         (w?.attachedSheet?.firstResponder as? NSTextView)?.insertText("cmd+q", replacementRange: NSRange(location: NSNotFound, length: 0))
         if let ok = w?.attachedSheet?.contentView?.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "OK" }) { await Hands.click(ok) }
         let refused = await shortcutAlert(w, containing: "Quit Bombilla")

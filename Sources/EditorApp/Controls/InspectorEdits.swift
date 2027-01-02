@@ -29,11 +29,14 @@ enum InspectorEdits {
             _ = await before?.value
             guard let owner else { return false }
             // Unless the next drag has begun by now: its own end comes.
-            defer { if owner.previewCount == seen { owner.endPreview() } }
-            guard let session, let now = await owner.runtime.editor.session?.project, owner.openSession === session else { return false }
+            // And in another film the picture is that one's, whatever this edit came to.
+            defer { if owner.openSession === session, owner.previewCount == seen { owner.endPreview() } }
+            // Another film may be open by now. The tool refuses it then and says so: what was set is not lost without a word.
+            guard let session else { return false }
+            let now = await session.project
             guard let (tool, args) = make(now), result(of: tool, args, on: now) != now else { return true }
             let done = await owner.callTool(tool, in: session, .object(args)) != nil
-            if !done {
+            if !done, owner.openSession === session {
                 if owner.previewCount == seen { cancelPreview(in: owner) }
                 refused()
             }
