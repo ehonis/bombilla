@@ -75,8 +75,12 @@ final class PlanStart: NSView {
         (dropLabel.isEmpty ? Theme.faint : Theme.you).setStroke()
         path.stroke()
         if !dropLabel.isEmpty {
-            let font = Theme.font(12, .semibold), text = NSAttributedString(string: dropLabel, attributes: [.font: font, .foregroundColor: Theme.you]), size = text.size()
-            return text.draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2))
+            // In a narrow window the card is no wider than the longest of these words in one line.
+            let middle = NSMutableParagraphStyle()
+            middle.alignment = .center
+            let text = NSAttributedString(string: dropLabel, attributes: [.font: Theme.font(12, .semibold), .foregroundColor: Theme.you, .paragraphStyle: middle])
+            let room = r.insetBy(dx: 14, dy: 14), height = ceil(text.boundingRect(with: room.size, options: .usesLineFragmentOrigin).height)
+            return text.draw(with: NSRect(x: room.minX, y: room.midY - height / 2, width: room.width, height: height), options: .usesLineFragmentOrigin)
         }
         if let icon = Theme.symbol("plus", 24, Theme.quiet) { icon.draw(at: NSPoint(x: r.midX - icon.size.width / 2, y: r.midY - icon.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1) }
     }
