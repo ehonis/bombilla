@@ -1333,6 +1333,8 @@ window, or when the person allowed it.
   with the amber ring while its list has the keyboard, and every search is a `SoftSearchField`. That one
   stays an `NSSearchField`, which ⌘F, Esc and VoiceOver ask for. A field's ring shows only while its
   window has the keyboard (`FocusRing.isLit`).
+- The box that checks a file for import is our own (`TickBox`): empty it is the ground with a line that is always there,
+  checked it is the accent. It can't be changed while an import runs. VoiceOver asks a button's cell, so its label is set there.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and

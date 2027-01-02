@@ -457,6 +457,7 @@ final class CardView: NSView {
         withPreviews.isEnabled = !busy && place?.mac == nil
         if place?.mac != nil { withPreviews.state = .on }
         if browser.grid.ticked != ticked { browser.grid.ticked = ticked }
+        browser.grid.canTick = !busy
         viewer.showCheck()
         let available = shown, chosen = available.filter { ticked.contains($0.path) }
         let hidden = ticked.count - chosen.count

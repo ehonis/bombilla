@@ -12,6 +12,8 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
     weak var pool: MediaPoolPanel?
     var toggle: ((FootageItem, Bool) -> Void)?
     var ticked = Set<String>() { didSet { for tile in tiles.values { tile.refresh() } } }
+    /// Not while files are imported: the checks are what is on its way then.
+    var canTick = true { didSet { if canTick != oldValue { for tile in tiles.values { tile.refresh() } } } }
     var onSelection: (() -> Void)?
     /// Opens a file large, at a time when the pointer is on one. Only Footage has the room for it.
     var onOpen: ((FootageItem, Double?) -> Void)?

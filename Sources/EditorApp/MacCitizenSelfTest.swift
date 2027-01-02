@@ -293,7 +293,7 @@ extension MainWindowController {
         let w = AppBox(value: self)
         return [
             Tool("ui.stage", .manage, "Debug-only: stage a sheet, inline rename or focus ring for visual inspection.", [
-                Parameter("what", .oneOf(["exportPreset", "otherMacs", "renameTrack", "focusSlider", "focusButton", "focusTile", "focusCard", "focusRail", "contrast", "keysPicked", "keysFocused", "keysSearch", "settingsSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch", "mediaSearch", "narrowLibrary", "clear"]), "State to show", required: true),
+                Parameter("what", .oneOf(["exportPreset", "otherMacs", "renameTrack", "focusSlider", "focusButton", "focusTile", "focusCard", "focusRail", "contrast", "keysPicked", "keysFocused", "keysSearch", "settingsSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch", "mediaSearch", "narrowLibrary", "ticks", "ticksSmall", "ticksLarge", "ticksHeld", "clear"]), "State to show", required: true),
             ]) { _, args in
                 let what = try args.requiredString("what")
                 return await MainActor.run {
@@ -330,6 +330,7 @@ extension MainWindowController {
                         mw.exportButton.needsDisplay = true
                     case "contrast":
                         Accessibility.staged.toggle()
+                        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
                     case "keysPicked", "keysFocused", "keysSearch", "settingsSearch", "addKey", "shortcutsPicked", "shortcutsFocused", "shortcutsSearch":
                         mw.stageList(what)
                     case "mediaSearch":
@@ -338,6 +339,8 @@ extension MainWindowController {
                     case "narrowLibrary":
                         mw.stageNarrowLibrary()
                         mw.go(to: .edit, tab: "Comments")
+                    case "ticks", "ticksSmall", "ticksLarge", "ticksHeld":
+                        mw.stageTicks(size: what == "ticksSmall" ? 96 : what == "ticksLarge" ? 320 : 200, held: what == "ticksHeld")
                     case "clear":
                         InlineRename.current?.cancel()
                         CommentPopover.closeActive()
