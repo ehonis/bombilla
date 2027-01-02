@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 final class InspectorView: NSView, HoldsControls {
     weak var owner: MainWindowController?
 
-    private let lookPopup = SoftPopUp(frame: .zero, pullsDown: false)
+    let lookPopup = SoftPopUp(frame: .zero, pullsDown: false)
     /// Saved looks as pictures of the frame; the last one used is remembered.
     let gallery = LookGallery()
     private var presetsLoaded = false
@@ -731,7 +731,7 @@ final class InspectorView: NSView, HoldsControls {
     private func ensureLook(_ target: Target) async -> String? {
         guard let owner, let session = target.session, session === owner.openSession else { return nil }
         if let id = target.look { return id }
-        return await makeLook(target.clips)
+        return await makeLook(target.clips, in: session)
     }
 
     /// Changes the look, as one undo step also when the clip has none yet.
@@ -766,14 +766,15 @@ final class InspectorView: NSView, HoldsControls {
 
     private static func ids(_ clips: [EntityID]) -> JSONValue { .array(clips.map { .string($0.raw) }) }
 
-    private func makeLook(_ selection: [EntityID]) async -> String? {
+    /// A new look on the clips, and its id, or nil when it was refused.
+    private func makeLook(_ selection: [EntityID], in session: EditorSession) async -> String? {
         guard let owner, let p = project, !selection.isEmpty else { return nil }
         let id = "look_" + IDGenerator.newSeed()
-        await owner.runTool("batch.apply", .object(["commands": .array([
+        let made = await owner.callTool("batch.apply", in: session, .object(["commands": .array([
             .object(["name": .string("look.create"), "args": .object(["id": .string(id)])]),
             .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": Self.ids(p.takingNewGrade(selection))])]),
         ])]))
-        return id
+        return made == nil ? nil : id
     }
 
     private func previewProject(_ change: (inout Look) -> Void) -> Project? {
@@ -806,21 +807,28 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     @objc private func inputChosen() {
-        guard let p = project else { return }
+        guard let owner, let session = owner.openSession, let p = project else { return }
         let files = Set(selection.compactMap { id in (try? p.locate(clip: id)).map { p.tracks[$0.track].clips[$0.clip].asset } })
         let media = JSONValue.array(p.media.filter { files.contains($0.id) && $0.info.video != nil }.map { .string($0.id.raw) })
+        // For the files of this project: another one can be open by the time a LUT is chosen.
+        func set(_ input: [String: JSONValue]) async {
+            if await owner.callTool("media.setInput", in: session, .object(input.merging(["media": media]) { $1 })) == nil { refresh() }
+        }
         switch inputPopup.indexOfSelectedItem {
-        case 0: Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("normal")])) }
-        case 1: Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("dlogm")])) }
+        case 0: Task { await set(["input": .string("normal")]) }
+        case 1: Task { await set(["input": .string("dlogm")]) }
         case 2:
             Task {
                 defer { refresh() }
-                guard let path = await chooseCube("Choose the LUT made for the camera") else { return }
-                await owner?.runTool("media.setInput", .object(["media": media, "input": .string("lut"), "path": .string(path)]))
+                guard let path = await cameraCube() else { return }
+                await set(["input": .string("lut"), "path": .string(path)])
             }
         default: break
         }
     }
+
+    /// Asks for the camera's LUT. The self-test answers in the person's place.
+    lazy var cameraCube: () async -> String? = { [unowned self] in await chooseCube("Choose the LUT made for the camera") }
 
     private func chooseCube(_ message: String) async -> String? {
         let panel = NSOpenPanel()
@@ -916,16 +924,14 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     @objc private func lookChosen() {
-        guard let owner, !selection.isEmpty else { return }
-        let ids = Self.ids(project?.withPicture(selection) ?? selection)
-        if lookPopup.indexOfSelectedItem == 0 {
-            Task { await owner.runTool("look.assign", .object(["clips": ids])) }
-        } else if lookPopup.indexOfSelectedItem == lookPopup.numberOfItems - 1 {
-            look = nil
-            let target = targetLook
-            Task { _ = await ensureLook(target) }
-        } else if let id = lookPopup.selectedItem?.representedObject as? String {
-            Task { await owner.runTool("look.assign", .object(["look": .string(id), "clips": ids])) }
+        guard let owner, let session = owner.openSession, !selection.isEmpty else { return }
+        let clips = selection, isNew = lookPopup.indexOfSelectedItem == lookPopup.numberOfItems - 1
+        var args = ["clips": Self.ids(project?.withPicture(clips) ?? clips)]
+        args["look"] = (lookPopup.selectedItem?.representedObject as? String).map { .string($0) }
+        Task {
+            let done = isNew ? await makeLook(clips, in: session) != nil : await owner.callTool("look.assign", in: session, .object(args)) != nil
+            // Refused: the menu goes back to the look the clip still wears.
+            if !done { refresh() }
         }
     }
 

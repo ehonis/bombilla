@@ -23,6 +23,7 @@ extension MainWindowController {
         try await travelling(in: session) {
             await perform(plain, in: session)
             try await testLocked(ids, session, check)
+            try await testRefusedChoice(ids, session, check)
             try await testPasteTwice(ids, session, check)
             try await testLostLUT(ids, session, check)
         }
@@ -33,6 +34,8 @@ extension MainWindowController {
         }
         try await travelling(in: session) { try await testWhiteIsNoAccent(session, check) }
         try await testFaultIsPutBack(ids, session, check)
+        // Last, as it closes the film and opens it again.
+        try await testInputStaysHome(ids, session, check)
     }
 
     private func grade(_ id: EntityID, _ exposure: Double, on clips: [EntityID], in session: EditorSession) async {
