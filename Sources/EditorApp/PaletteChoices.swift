@@ -69,14 +69,20 @@ extension MainWindowController {
             if tool == "ui.paste" { return paste }
             if ["timeline.deleteToEdge", "clip.freezeFrame", "timeline.closeGaps", "audio.applySilenceCuts", "audio.normalize"].contains(tool), !hasClips { return "Add a clip first" }
             if tool == "ui.split", let project {
-                return Blade.atPlayhead(runtime.player.currentTime.snapped(to: project.settings.frameRate), selection: timeline.selection, in: project).why
+                return Blade.atPlayhead(runtime.player.currentTime.snapped(to: project.settings.frameRate), selection: timeline.selection, all: args?["all"] == .bool(true), in: project).why
+            }
+            if tool == "ui.select", args?["ids"] == .string("$later"), let project {
+                return Blade.later(runtime.player.currentTime, in: project).isEmpty ? "No clip starts after the playhead" : nil
+            }
+            if tool == "timeline.deleteToEdge", let project, let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) {
+                return Blade.toEdge(runtime.player.currentTime.snapped(to: project.settings.frameRate), side, selection: timeline.selection, in: project).why
             }
             if tool == "ui.deleteRange" || tool == "ui.mark" && args?["clear"] == .bool(true) {
                 return timeline.markedRange == nil ? "Mark a range first" : nil
             }
-            if tool == "clip.remove", timeline.markedRange != nil { return nil }
+            if tool == "clip.remove", timeline.pickedGap != nil || timeline.markedRange != nil { return nil }
             if args?["ids"] == .string("$selection") || ["ui.copy", "ui.duplicate"].contains(tool) { return pick }
-            if tool == "ui.select", args?["ids"] == .array([]), timeline.markedRange == nil { return pick }
+            if tool == "ui.select", args?["ids"] == .array([]), timeline.markedRange == nil, timeline.pickedGap == nil { return pick }
             return nil
         }
 

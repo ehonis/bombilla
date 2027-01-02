@@ -47,6 +47,7 @@ final class TimelineView: NSView {
                     self?.owner?.planStrip.needsDisplay = true
                     self?.hoverAgain()
                     self?.placeTips()
+                    if self?.waiting != nil { self?.placeWaiting() }
                 }
             }
         }
@@ -55,10 +56,14 @@ final class TimelineView: NSView {
     var tips: [(rect: NSRect, says: String, tag: NSView.ToolTipTag)] = []
     private var scrollObserver: NSObjectProtocol?
 
-    private(set) var project: Project?
+    private(set) var project: Project? { didSet { scrubEdges = nil } }
+    /// What the playhead catches on while it is dragged, in order; gathered once for a drag.
+    var scrubEdges: [Time]?
     private(set) var selection = Set<EntityID>() {
-        didSet { if selection != oldValue { owner?.selectionChanged() } }
+        didSet { gapPicked = nil; if selection != oldValue { owner?.selectionChanged() } }
     }
+    /// The gap that was clicked last. Ask `pickedGap`: it may be closed by now.
+    var gapPicked: Gap? { didSet { if gapPicked != oldValue { needsDisplay = true } } }
     /// What the box being drawn picks: lit in place of the selection until it is let go.
     var boxed: Set<EntityID>?
     /// The blade cuts where it is clicked; everything else is the usual pointer.
@@ -205,7 +210,7 @@ final class TimelineView: NSView {
             }
         }
     }
-    var drag: Drag?
+    var drag: Drag? { didSet { if drag == nil { scrubEdges = nil } } }
     /// ⌥ was down when the clip was picked up: a copy is dragged.
     private(set) var copying = false
     /// That ⌥ is still down, and does not mean "exactly here" as well.
@@ -214,7 +219,9 @@ final class TimelineView: NSView {
     /// The edit a drag would make if the mouse were let go now.
     struct Plan {
         /// None: letting go here changes nothing.
-        var commands: [any EditorCommand] = []
+        var commands: [any EditorCommand] = [] { didSet { follow = commands.follows } }
+        /// What goes along with the shots they move.
+        private(set) var follow = Follow()
         /// The project with them applied: what is drawn.
         var project: Project
         /// The clips that are held.
@@ -252,6 +259,8 @@ final class TimelineView: NSView {
     /// What is being dragged in from outside.
     var drop: Incoming?
     var pendingOverwrite: PendingOverwrite?
+    /// Its question, while it waits for an answer.
+    var waiting: WaitingLabel?
     /// The ids of what this drag makes.
     private(set) var ids = Landing.IDs()
     /// The new tracks this drag has shown.
@@ -557,7 +566,10 @@ final class TimelineView: NSView {
         guard let sv = scrollView, let d = project.map({ max($0.duration, owner?.planStrip.end ?? .zero).seconds }), d > 0 else { return }
         pps = min(Self.maxPPS, max(Self.minPPS, (sv.contentSize.width - header - 30) / CGFloat(d)))
         resize()
-        sv.contentView.scroll(to: .zero)
+        // From the top, or as far down as it takes to have the main track in view.
+        let main = rows.first { $0.track.kind == .main }, low = main.map { $0.y + $0.height + 4 } ?? 0
+        sv.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, low - sv.contentView.bounds.height), max(0, bounds.height - sv.contentView.bounds.height))))
+        sv.reflectScrolledClipView(sv.contentView)
         needsDisplay = true
     }
 
@@ -639,6 +651,8 @@ final class TimelineView: NSView {
         beginDrag()
         (scrubbedFrom, markedBefore) = (playhead, markedRange)
         let fine = FineMove(e.modifierFlags)
+        // A key of the selected clip: the playhead goes there, and nothing is picked up.
+        if let t = keyframe(at: p) { return go(to: t) }
         let shape = soundHandle(at: p), edge = shape?.fade == nil ? edge(at: p) : nil
         if let (r, c) = edge.map({ ($0.0, $0.1) }) ?? (p.y >= rulerBottom ? hit(p) : nil) {
             if fine == nil, e.modifierFlags.contains(.shift) {
@@ -666,7 +680,7 @@ final class TimelineView: NSView {
         } else if let m = markedRange, let edge = markEdge(at: p) {
             drag = .markEdge(other: edge == .start ? m.end : m.start, grab: p.x - x(edge == .start ? m.start : m.end))
         } else {
-            if !e.modifierFlags.contains(.shift) { selection = [] }
+            // The ruler only moves the playhead: what is picked stays picked.
             if let c = comment(at: p) {
                 scrub(to: x(c.range.start))
                 owner?.showComment(c.comment.id)
@@ -715,9 +729,9 @@ final class TimelineView: NSView {
             }
         }
         switch drag {
-        case .scrub: scrub(to: dragPoint.x)
+        case .scrub: followScrub()
         case .mark(let from) where dragStarted:
-            let t = snapped(time(atX: dragPoint.x), excluding: []).time
+            let t = snapped(time(atX: dragPoint.x), excluding: [], marks: false).time
             markedRange = t == from ? nil : (Time.min(from, t), Time.max(from, t))
         case .markEdge(let other, let grab): if dragStarted { followMark(other, grab) }
         case .move, .trim, .marker, .volume, .fade, .slip, .slide, .track: if dragStarted { updatePlan() }
@@ -734,6 +748,9 @@ final class TimelineView: NSView {
         super.flagsChanged(with: e)
         guard drag != nil, dragStarted else { return hoverAgain(e.modifierFlags) }
         switch drag {
+        case .scrub:
+            modifiers = e.modifierFlags
+            followScrub()
         case .trim, .move, .marker, .volume, .fade, .slide:
             modifiers = e.modifierFlags
             updatePlan()
@@ -825,7 +842,7 @@ final class TimelineView: NSView {
         if case .move = d { show(plan.landed, glides: true) }
         needsDisplay = true
         let count = dragCount, session = owner.openSession, made = copying
-        Task {
+        owner.start { [self] in
             let done = await owner.perform(plan.commands, in: session)
             if dragCount == count { endDrag() }
             if done, made { select(plan.clips.sorted()) }
@@ -931,11 +948,11 @@ final class TimelineView: NSView {
             }
             // An edge being trimmed stays under the mouse; what follows it is drawn with it.
             let shift = plan?.shift.flatMap { s in r.track.clips.firstIndex { $0.id == s.from }.map { (from: $0, by: s.by) } }
-            var i = r.track.firstClipIndex(endingAfter: Time.max(.zero, t0 - (shift?.by ?? .zero) - reach))
+            var i = r.track.firstClipIndex(endingAfter: Time.max(.zero, t0 - (plan?.shift?.by ?? .zero) - reach))
             var held: [Clip] = []
             while i < r.track.clips.count, r.track.clips[i].start < t1 + reach {
                 var c = r.track.clips[i]
-                if let shift, i >= shift.from { c.start = c.start + shift.by }
+                if shift.map({ i >= $0.from }) ?? drawnLater(c), let by = plan?.shift?.by { c.start = c.start + by }
                 i += 1
                 if carried?.contains(c.id) == true { held.append(c) } else { drawClip(c, in: r, project: p, dirty: dirty, alpha: faded(r.track), away: clipGlide.offset(c.id, now)) }
             }
@@ -952,7 +969,7 @@ final class TimelineView: NSView {
         if p.tracks.allSatisfy(\.clips.isEmpty) { drawEmpty() }
         drawHand(now, dirty)
         drawRuler(dirty)
-        drawLane(dirty, project: p)
+        drawLane(dirty, project: withMarkersDrawn(p))
         if let l = loop {
             let end = Time.min(l.end, Time.max(p.duration, l.start))
             Theme.you.setFill()
@@ -968,10 +985,13 @@ final class TimelineView: NSView {
         NSRect(x: visible.minX, y: rulerBottom, width: visible.width, height: max(0, visible.height - rulerHeight)).clip()
         for r in rows where NSRect(x: visible.minX, y: r.y, width: header, height: r.height + 3).intersects(dirty) { drawHeader(r) }
         NSGraphicsContext.restoreGraphicsState()
+        drawGap()
         drawPlan()
         drawPlayhead()
         drawAim()
         drawBox()
+        // Nothing runs through what is to be read.
+        drawLabel()
         if whole { films.end() }
     }
 
@@ -1083,6 +1103,7 @@ final class TimelineView: NSView {
             drawHandles(rect, picked ? Theme.you : .white)
             if asset?.info.audio != nil { drawSoundHandles(c, in: rect, sound: sound) }
         }
+        if picked, carried == nil { drawKeyframes(c, in: rect) }
     }
 
     /// The ends of a clip, where it is trimmed.
@@ -1230,13 +1251,16 @@ final class TimelineView: NSView {
             i.representedObject = obj
             m.addItem(i)
         }
-        if let mk = marker(at: p) {
+        let marks = markers(at: p)
+        for mk in marks {
+            // Two on one frame: each under its own name.
+            if marks.count > 1 { m.addItem(.sectionHeader(title: mk.name.isEmpty ? "Marker" : mk.name)) }
             item("Go to Marker", #selector(menuGoToMarker(_:)), mk.id.raw)
             item("Rename…", #selector(menuRenameMarker(_:)), mk.id.raw)
             if !selection.isEmpty { item("Move Selected Clips With It", #selector(menuAnchor(_:)), mk.id.raw) }
             item("Remove Marker", #selector(menuRemoveMarker(_:)), mk.id.raw)
-            return m
         }
+        if !marks.isEmpty { return m }
         if p.y < rulerBottom {
             item("Add Marker Here", #selector(menuAddMarker(_:)))
             item("Comment Here…", #selector(menuComment(_:)))
@@ -1278,12 +1302,12 @@ final class TimelineView: NSView {
             if let cards = project?.plan.filter({ $0.suggested == nil }), !cards.isEmpty {
                 let sub = NSMenu(), top = NSMenuItem(title: "Attach to Shot", action: nil, keyEquivalent: "")
                 // What the menu was opened for, whatever is open or selected when it is chosen.
-                let session = owner?.openSession, clips = JSONValue.array(selection.sorted().map { .string($0.raw) })
+                let session = owner?.openSession, film = owner?.film, clips = JSONValue.array(selection.sorted().map { .string($0.raw) })
                 let mine = project?.cardsByClip()[c.id]
                 for (i, card) in cards.enumerated() {
                     let e = ShotAction("\(i + 1)  \(card.what)") { [weak self] in
                         guard let session else { return }
-                        Task { _ = await self?.owner?.callTool("plan.attach", in: session, .object(["card": .string(card.id.raw), "clips": clips])) }
+                        self?.owner?.start(for: film) { _ = await self?.owner?.callTool("plan.attach", in: session, .object(["card": .string(card.id.raw), "clips": clips])) }
                     }
                     e.state = card.id == mine ? .on : .off
                     sub.addItem(e)
@@ -1297,6 +1321,12 @@ final class TimelineView: NSView {
             item("Freeze Frame at Playhead", #selector(menuBinding(_:)), "freeze")
             if abs(c.speed - 1) > 0.001 { item("Normal Speed", #selector(menuBinding(_:)), "speed1") }
             return m
+        }
+        if let g = gap(at: p) {
+            select([])
+            gapPicked = g
+            item("Close This Gap", #selector(menuCloseGap(_:)))
+            m.addItem(.separator())
         }
         item("Paste at Playhead", #selector(menuBinding(_:)), "paste")
         item("Add Marker at Playhead", #selector(menuBinding(_:)), "marker")
@@ -1319,15 +1349,15 @@ final class TimelineView: NSView {
     @objc private func menuAnchor(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
         let ids = JSONValue.array(selection.sorted().map { .string($0.raw) })
-        Task { await owner?.runTool("clip.setAnchor", .object(["ids": ids, "marker": .string(id)])) }
+        owner?.start { [weak owner] in await owner?.runTool("clip.setAnchor", .object(["ids": ids, "marker": .string(id)])) }
     }
     @objc private func menuRemoveMarker(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
-        Task { await owner?.runTool("marker.remove", .object(["ids": .array([.string(id)])])) }
+        owner?.start { [weak owner] in await owner?.runTool("marker.remove", .object(["ids": .array([.string(id)])])) }
     }
     @objc private func menuAddMarker(_ i: NSMenuItem) {
         let t = time(atX: menuPoint.x)
-        Task { await owner?.runTool("marker.add", .object(["time": .number(t.seconds)])) }
+        owner?.start { [weak owner] in await owner?.runTool("marker.add", .object(["time": .number(t.seconds)])) }
     }
     @objc private func menuMark(_ i: NSMenuItem) {
         guard let what = i.representedObject as? String else { return }
@@ -1347,19 +1377,19 @@ final class TimelineView: NSView {
     }
     @objc private func menuMoveTrack(_ i: NSMenuItem) {
         guard let (id, dir) = split(i.representedObject), let to = project?.trackIndex(id, up: dir == "up") else { return }
-        Task { await owner?.runTool("track.reorder", .object(["id": .string(id.raw), "index": .number(Double(to))])) }
+        owner?.start { [weak owner] in await owner?.runTool("track.reorder", .object(["id": .string(id.raw), "index": .number(Double(to))])) }
     }
     @objc private func menuAddTrack(_ i: NSMenuItem) {
         guard let kind = i.representedObject as? String else { return }
-        Task { await owner?.runTool("track.add", .object(["kind": .string(kind)])) }
+        owner?.start { [weak owner] in await owner?.runTool("track.add", .object(["kind": .string(kind)])) }
     }
     @objc private func menuCloseGaps(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }
-        Task { await owner?.runTool("timeline.closeGaps", .object(["track": .string(id)])) }
+        owner?.start { [weak owner] in await owner?.runTool("timeline.closeGaps", .object(["track": .string(id)])) }
     }
     @objc private func menuRemoveTrack(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String, let t = project?.tracks.first(where: { $0.id.raw == id }) else { return }
-        Task {
+        owner?.start { [self] in
             // Asked again when an agent changed its clips while the question was up.
             var asked = Set<EntityID>(), now = t
             while Set(now.clips.map(\.id)) != asked {

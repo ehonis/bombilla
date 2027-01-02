@@ -95,6 +95,10 @@ extension MainWindowController {
         _ = await until { self.planStrip.plan.rows.last?.card.takes.count == 2 }
         down(1, to: to)
         check("the card names the accepted take being placed", timeline.plan?.note.contains("Take 1 of 2") == true, timeline.plan?.note ?? "")
+        press(48, "\t", [])
+        let other = await until(1) { self.timeline.plan?.note.contains("Take 2 of 2") == true }
+        let range = timeline.drop?.items.first?.range
+        check("Tab takes its next one, in the same place", other && range == TimeRange(start: .zero, end: Time(seconds: 1)) && timeline.plan?.commands.isEmpty == false, timeline.plan?.note ?? "")
         planStrip.cancelCard()
         _ = try await call("history.undo", [:])
         _ = await until { self.timeline.project?.plan == start.plan }
@@ -102,5 +106,10 @@ extension MainWindowController {
         down(0, to: away)
         planStrip.mouseUp(with: mouse(.leftMouseUp, away))
         check("an empty card asks for footage and leaves the plan alone", message?.0 == "Attach footage first" && timeline.drop == nil && timeline.project?.plan == start.plan, message?.0 ?? "")
+        // Nothing of it is in the film to go to: the card itself.
+        let box = planStrip.rect(of: planStrip.plan.rows[0])
+        planStrip.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: box.midX, y: box.midY), in: planStrip, clicks: 2))
+        check("a double-click on a card without a clip opens it in Plan", await until(1) { self.here == .plan && self.planPanel.open == empty }, "\(here)")
+        go(to: .edit)
     }
 }

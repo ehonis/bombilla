@@ -8,6 +8,9 @@ public struct ApplyResult: Codable, Sendable {
     public var dryRun: Bool
     /// The commands as applied: times snapped and new ids filled in.
     public var applied: [StoredCommand]
+    /// Sounds that could not go along with their shot and are out of step with
+    /// it now, and why. Left out when there are none.
+    public var stayed: String?
 }
 
 /// One step in the history of the open session.
@@ -129,8 +132,8 @@ public actor EditorSession {
         try checkCaller(ifRevision: ifRevision, dryRun: dryRun)
         guard !commands.isEmpty else { throw EditorError.invalid("no commands to apply") }
         var p = project
-        var applied: [StoredCommand] = []
-        for (i, var c) in commands.enumerated() {
+        var applied: [StoredCommand] = [], along: [any EditorCommand] = []
+        for (i, var c) in commands.following(EditContext.current.follows, in: p).enumerated() {
             do {
                 if var signed = c as? any SignedCommand {
                     let me = EditContext.current.author
@@ -144,6 +147,7 @@ public actor EditorSession {
                 throw e
             }
             applied.append(try StoredCommand(c))
+            along.append(c)
         }
         try p.checkLimits()
         for a in p.media where a.layer != nil && !project.media.contains(a) { try a.checkLayer() }
@@ -152,9 +156,9 @@ public actor EditorSession {
             let known = Set(project.media.map(\.id))
             for a in p.media where !known.contains(a.id) { try checkNewID(a.id) }
         }
-        if dryRun { return ApplyResult(revision: revision, dryRun: true, applied: applied) }
+        if dryRun { return ApplyResult(revision: revision, dryRun: true, applied: applied, stayed: along.follows.stayed) }
         try commit(.apply, commands: applied, before: project, after: p)
-        return ApplyResult(revision: revision, dryRun: false, applied: applied)
+        return ApplyResult(revision: revision, dryRun: false, applied: applied, stayed: along.follows.stayed)
     }
 
     /// Refuses a caller who means another state of the project than this one.
@@ -163,6 +167,7 @@ public actor EditorSession {
             throw EditorError(.staleRevision, "the project is at revision \(revision), not \(ifRevision); read it again and retry")
         }
         if ifRevision == nil, !dryRun { try checkSeen() }
+        try checkFilm(project)
     }
 
     public func applyStored(_ stored: [StoredCommand], ifRevision: Int? = nil, dryRun: Bool = false) throws -> ApplyResult {
@@ -180,6 +185,15 @@ public actor EditorSession {
         guard let last = news.last else { return }
         let what = news.suffix(5).map { r in "\(r.op == .apply ? (r.commands ?? []).prefix(3).map(\.name).joined(separator: ", ") : r.op.rawValue)" }.joined(separator: "; ")
         throw EditorError(.staleRevision, "\(last.by == .person ? "the person" : "another agent") changed the project since you last looked (\(what); now revision \(revision)). Nothing was changed. Read what your edit depends on again, then retry; or pass ifRevision \(revision) if it still holds")
+    }
+
+    /// Refuses an edit the person made to another film than this one is now: a
+    /// key or a click is done a moment later, and a project or a version can
+    /// have been opened in between. Without `p` any version of this project will do.
+    public nonisolated func checkFilm(_ p: Project?) throws {
+        guard let film = EditContext.current.film else { return }
+        guard film.session == instanceID else { throw EditorError.otherProject }
+        if let p, film.version != p.version ?? p.id { throw EditorError.invalid("Another version is open now, so nothing was changed") }
     }
 
     /// Changes by others that the caller has not seen, oldest first.
@@ -265,6 +279,7 @@ public actor EditorSession {
     @discardableResult
     public func undo() throws -> Int {
         try checkSeen()
+        try checkFilm(nil)
         let author = EditContext.current.author
         guard var step = undoStack.last else { throw EditorError.invalid("nothing to undo") }
         try store.append(step.journaled ? JournalEntry(revision: revision + 1, op: .undo, author: author)
@@ -285,6 +300,7 @@ public actor EditorSession {
     @discardableResult
     public func redo() throws -> Int {
         try checkSeen()
+        try checkFilm(nil)
         let author = EditContext.current.author
         guard var step = redoStack.last else { throw EditorError.invalid("nothing to redo") }
         try store.append(step.journaled ? JournalEntry(revision: revision + 1, op: .redo, author: author)

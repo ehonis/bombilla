@@ -125,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Runs a tool and shows its error, if any. Every menu item and key goes
     /// through here, the same way agents do.
     func run(_ name: String, _ args: [String: JSONValue] = [:]) {
-        Task { await window.runTool(name, .object(args)) }
+        window.start { [window] in await window.runTool(name, .object(args)) }
     }
 
     // MARK: menu actions
@@ -566,6 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             responderTool("Delete", #selector(NSText.delete(_:)), "clip.remove", ["ids": sel]),
             .separator(),
             responderTool("Select All", #selector(NSText.selectAll(_:)), "ui.select", ["ids": .string("$all")]),
+            tool("Select From the Playhead On", "ui.select", ["ids": .string("$later")]),
             tool("Deselect All", "ui.select", ["ids": .array([])]),
         ])
 
@@ -605,8 +606,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Add Overlay Track", "track.add", ["kind": .string("overlay")]),
             tool("Add Audio Track", "track.add", ["kind": .string("audio")]),
             .separator(),
+            tool("Split All Tracks", "ui.split", ["all": .bool(true)]),
             tool("Switch Between Make Room and Overwrite", "ui.landing"),
             tool("Snapping", "ui.snap"),
+            tool("Titles and Sounds Follow Their Shot", "ui.follow"),
             tool("Pointer", "ui.tool", ["tool": .string("select")]),
             tool("Blade", "ui.tool", ["tool": .string("blade")]),
             .separator(),
@@ -689,6 +692,7 @@ extension AppDelegate: NSMenuDelegate {
             switch entry.tool {
             case "ui.followPlayhead": on = window.timelineSettings.followPlayhead
             case "ui.snap": on = window.timelineSettings.snapping
+            case "ui.follow": on = window.timelineSettings.follow
             case "ui.tool": on = entry.args?["tool"]?.stringValue == window.timeline.tool.rawValue
             case "ui.loop": on = runtime.player.loop != nil
             case "ui.place" where entry.args?["library"] != nil: on = window.here == .edit && window.editPlace.showsLibrary

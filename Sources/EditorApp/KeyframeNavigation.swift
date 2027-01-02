@@ -93,7 +93,8 @@ extension EffectsInspectorView {
         let keys = navigation
         guard let t = forward ? keys.next : keys.previous else { return }
         owner?.timeline.go(to: t)
-        owner?.timeline.revealDestination(t)
+        // While it plays with Follow on, the timeline goes along by itself.
+        if owner?.runtime.player.isPlaying != true { owner?.timeline.revealDestination(t) }
     }
 }
 

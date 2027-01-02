@@ -697,22 +697,24 @@ final class OtherMacsSheet: FormSheetController, NSTextFieldDelegate {
 
 extension TimelineView {
     func beginInlineRename(of track: Track) {
+        let seen = owner?.film
         InlineRename.begin(in: self, place: { [weak self] in
             guard let self, let r = rows.first(where: { $0.track.id == track.id }) else { return nil }
             return nameRect(r).insetBy(dx: -2, dy: -3)
         }, value: track.name) { [weak self] name in
-            Task { await self?.owner?.runTool("track.set", .object(["id": .string(track.id.raw), "name": .string(name)])) }
+            self?.owner?.start(for: seen) { await self?.owner?.runTool("track.set", .object(["id": .string(track.id.raw), "name": .string(name)])) }
         }
     }
 
     func beginInlineRename(of marker: Marker) {
+        let seen = owner?.film
         InlineRename.begin(in: self, place: { [weak self] in
             guard let self, let m = project?.markers.first(where: { $0.id == marker.id }) else { return nil }
             // At the right edge it slides left to stay whole; it goes under the track names with its marker.
             let width: CGFloat = 150, x = xPosition(m.time) + 1
             return NSRect(x: min(x, max(visibleRect.minX + TimelineView.headerWidth, visibleRect.maxX - width - 6)), y: laneY - 10, width: width, height: 20)
         }, value: marker.name, font: Theme.font(10, .semibold)) { [weak self] name in
-            Task { await self?.owner?.runTool("marker.set", .object(["id": .string(marker.id.raw), "name": .string(name)])) }
+            self?.owner?.start(for: seen) { await self?.owner?.runTool("marker.set", .object(["id": .string(marker.id.raw), "name": .string(name)])) }
         }
     }
 

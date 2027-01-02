@@ -226,7 +226,7 @@ extension TimelineView {
 
     /// Flips a track's lock, mute, solo or hide through track.set.
     func toggle(_ f: TrackFlag, of t: Track) {
-        Task { await owner?.runTool("track.set", .object(["id": .string(t.id.raw), f.rawValue: .bool(!Self.isOn(f, t))])) }
+        owner?.start { [weak owner] in await owner?.runTool("track.set", .object(["id": .string(t.id.raw), f.rawValue: .bool(!Self.isOn(f, t))])) }
     }
 }
 

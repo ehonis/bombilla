@@ -14,6 +14,7 @@ extension TimelineView {
 
     func releaseDrop() -> Bool {
         guard let files = drop, let session = owner?.openSession, let plan, !plan.commands.isEmpty else {
+            if let project, drop?.isGone(from: project) == true { owner?.show(Incoming.gone) }
             cancelDrop()
             return false
         }
@@ -21,11 +22,11 @@ extension TimelineView {
         drop = nil
         mouseInWindow = nil
         openLanes = []
+        takeKeyboard()
         if at.way.mode == .overwrite, !files.unread.isEmpty {
             pendingOverwrite = PendingOverwrite(files: files, at: at, session: session)
             owner?.dragSettingsChanged(updating: false)
-            window?.makeFirstResponder(self)
-            Task {
+            owner?.start { [self] in
                 await files.reading?.value
                 guard pendingOverwrite?.files === files, let project else { return }
                 guard let corrected = dropPlan(project, files, at), !corrected.commands.isEmpty else {
@@ -51,8 +52,8 @@ extension TimelineView {
         var corrected = preview
         pendingOverwrite?.ready = true
         corrected.hand = []
-        corrected.note = "Return to apply · Escape to cancel   " + corrected.note
         show(corrected, glides: true)
+        placeWaiting()
         needsDisplay = true
         findFilms()
     }
@@ -77,6 +78,7 @@ extension TimelineView {
         guard let pendingOverwrite else { return }
         pendingOverwrite.files.reading?.cancel()
         self.pendingOverwrite = nil
+        placeWaiting()
         endDrag()
         if explain { owner?.show(Self.changedDrop) }
     }
@@ -91,15 +93,17 @@ extension TimelineView {
 
     private func applyDrop(_ files: Incoming, _ at: DropPoint, _ preview: Plan, _ session: EditorSession) {
         pendingOverwrite = nil
+        placeWaiting()
         let count = dragCount
         show(preview.landed, glides: true)
         needsDisplay = true
-        Task {
+        owner?.start { [self] in
             await files.reading?.value
             defer { if dragCount == count { endDrag() } }
             guard let owner else { return }
             let done = await owner.perform(in: session) { p in
-                let commands = files.commands(in: p) { at.commands($0, unread: files.unread, in: p) }
+                if files.isGone(from: p) { throw EditorError.invalid(Incoming.gone) }
+                let commands = try files.commands(in: p) { try at.commands($0, unread: files.unread, in: p) }
                 if at.way.mode == .overwrite {
                     guard let result = applied(commands, to: p), matches(preview, before: p, after: result.project) else {
                         throw EditorError.invalid(Self.changedDrop)

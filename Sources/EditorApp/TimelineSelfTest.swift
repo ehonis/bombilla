@@ -210,11 +210,12 @@ extension MainWindowController {
         // Main: a 0-4, a gap, c 8-12, a gap, e 16-18. A track of sound: bed 0-10, tap 14-14.5.
         _ = try await call("clip.remove", ["ids": .array([.string(b.raw)]), "ripple": .bool(false)])
         let sound = id(try await call("track.add", ["kind": .string("audio"), "name": .string("Beds")]))
-        func add(_ track: EntityID, _ start: Double, _ length: Double) async throws -> EntityID {
-            let r = try await call("clip.add", ["asset": .string(asset.raw), "track": .string(track.raw), "start": .number(start), "sourceStart": .number(5), "sourceDuration": .number(length)])
+        func add(_ track: EntityID, _ start: Double, _ length: Double, from: Double = 5) async throws -> EntityID {
+            let r = try await call("clip.add", ["asset": .string(asset.raw), "track": .string(track.raw), "start": .number(start), "sourceStart": .number(from), "sourceDuration": .number(length)])
             return id(r)
         }
-        let e = try await add(main, 16, 2), bed = try await add(sound, 0, 10), tap = try await add(sound, 14, 0.5)
+        // Another part of the file than a shows, else the bed is a's own sound and goes with it.
+        let e = try await add(main, 16, 2), bed = try await add(sound, 0, 10, from: 3), tap = try await add(sound, 14, 0.5)
         guard let start = await currentProject() else { return }
         _ = await until { self.timeline.project?.tracks == start.tracks }
         testShortSound(tap, check)
@@ -260,8 +261,9 @@ extension MainWindowController {
         _ = handleKey("cmd+z")
         _ = await until { self.timeline.project?.tracks == start.tracks }
         await moved("a selection goes together when the main clip is grabbed", a, [a, o], to: 11, main, .control, "c 4.0, a 8.0, e 12.0 | o 10.0 | \(still)")
-        await moved("clips of the main track that lay apart go side by side", a, [a, e], to: 11, main, .control, "c 4.0, a 8.0, e 12.0 | o 2.0 | \(still)")
-        await moved("covering, they keep their distance", a, [a, c], to: 1, main, [.control, .command], "a 1.0, c 9.0, e 16.0 | o 2.0 | \(still)")
+        // The title goes with its shot, though only the shots are picked.
+        await moved("clips of the main track that lay apart go side by side", a, [a, e], to: 11, main, .control, "c 4.0, a 8.0, e 12.0 | o 10.0 | \(still)")
+        await moved("covering, they keep their distance", a, [a, c], to: 1, main, [.control, .command], "a 1.0, c 9.0, e 16.0 | o 3.0 | \(still)")
         timeline.select([])
         // Back to three clips on the main track and one over them.
         for _ in 0..<8 where await currentProject()?.tracks != before.tracks {

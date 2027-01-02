@@ -13,17 +13,21 @@ extension Project {
     }
 }
 
-public struct SetClipSpeed: EditorCommand {
+public struct SetClipSpeed: FollowsShots {
     public static let name = "clip.setSpeed"
     public static let spec = CommandSpec(short: "change speed", badge: "Speed", "Change clip speed; the voice keeps its pitch. The clip's length changes and, on the main track, later clips move with it.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("speed", .number, "1 is normal, 1.22 is 22% faster", required: true),
         Parameter("ripple", .boolean, "Move later clips by the change in length; default true on the main track"),
+        followParameter,
     ])
 
     public var ids: [EntityID]
     public var speed: Double
     public var ripple: Bool?
+    public var follow: Follow?
+
+    public func tracksItMoves(in p: Project) -> Set<EntityID> { ripple == true ? p.tracks(of: ids) : [] }
 
     public init(ids: [EntityID], speed: Double, ripple: Bool? = nil) {
         self.ids = ids
@@ -31,7 +35,7 @@ public struct SetClipSpeed: EditorCommand {
         self.ripple = ripple
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         try ClipLimits.speed(speed)
         let rate = p.settings.frameRate
         for (ti, indexes) in try p.clipsByTrack(ids) {

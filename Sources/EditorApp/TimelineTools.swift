@@ -33,6 +33,7 @@ extension MainWindowController {
         if updating { timeline.settingsChanged() }
         let mode = timeline.pendingOverwrite?.at.way.mode ?? (timeline.isLanding ? timeline.way.mode : timelineSettings.landing)
         timelineBar.show(mode, snapping: timelineSettings.snapping, keys: (key(of: "ui.landing"), key(of: "ui.snap")))
+        timelineBar.showAlong(timelineSettings.follow, key: key(of: "ui.follow"))
         timelineBar.show(timeline.tool, keys: HandTool.allCases.map { key(of: "ui.tool", ["tool": .string($0.rawValue)]) })
     }
 

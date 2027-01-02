@@ -6,7 +6,7 @@ import EditorKit
 /// time it was planned for, and under it, joined by a line, where its clips
 /// are in the cut. A card without footage is an empty dashed box.
 ///
-/// Click a card to choose it, double-click to go to its clips, click the
+/// Click a card to choose it, double-click to go to its clips or, without any, to the card itself, click the
 /// word Plan to go to the cards themselves, drag it to another place in the plan, drop footage on it.
 @MainActor
 final class PlanStrip: NSView, TakesKeys {
@@ -16,7 +16,8 @@ final class PlanStrip: NSView, TakesKeys {
     private var spans: [EntityID: [(start: Time, end: Time)]] = [:]
     /// The card open in Plan.
     var selected: EntityID? { didSet { if selected != oldValue { needsDisplay = true } } }
-    var drag: (card: EntityID, from: CGFloat, x: CGFloat, placing: Bool)?
+    /// `take`: which of its takes is held over the timeline. `at`: the mouse in the window.
+    var drag: (card: EntityID, from: CGFloat, x: CGFloat, placing: Bool, take: Int, at: NSPoint)?
     private var target: EntityID?
 
     static let height: CGFloat = 70
@@ -126,7 +127,7 @@ final class PlanStrip: NSView, TakesKeys {
         let missing = plan.missing.count
         NSAttributedString(string: "Plan", attributes: [.foregroundColor: Theme.text, .font: Theme.font(12, .medium)]).draw(at: NSPoint(x: 14, y: 8))
         NSAttributedString(string: missing > 0 ? "\(missing) to shoot" : "Nothing to shoot", attributes: [
-            .foregroundColor: missing > 0 ? Theme.you : Theme.faint, .font: Theme.font(11, .medium)]).draw(at: NSPoint(x: 14, y: 25))
+            .foregroundColor: missing > 0 ? Theme.quiet : Theme.faint, .font: Theme.font(11, .medium)]).draw(at: NSPoint(x: 14, y: 25))
         if let target = plan.target {
             let s = "\(Int(plan.estimatedLength.seconds.rounded())) / \(Int(target.seconds.rounded())) s"
             let over = plan.estimatedLength > target || plan.cutLength > target
@@ -134,7 +135,8 @@ final class PlanStrip: NSView, TakesKeys {
                 .draw(with: NSRect(x: 14, y: 42, width: header - 16, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             let at = x(target)
             if at > header && at <= bounds.width {
-                Theme.you.setFill()
+                // Gray: a second amber line here looked like the playhead.
+                Theme.quiet.setFill()
                 NSRect(x: at - 1, y: 0, width: 2, height: bounds.height).fill()
             }
         }
@@ -146,15 +148,15 @@ final class PlanStrip: NSView, TakesKeys {
         guard rect.maxX > header, rect.minX < bounds.width else { return }
         let picked = selected == r.card.id || target == r.card.id, empty = r.state == .missing || r.state == .suggested
         let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
-        (r.state == .suggested ? Theme.pane : empty ? Theme.you.withAlphaComponent(0.05) : Theme.control).setFill()
+        (empty ? Theme.pane : Theme.control).setFill()
         shape.fill()
         if r.card.length == nil, r.state != .suggested {
             PlanBar.hatch(NSRect(x: rect.minX + 5, y: rect.minY + 1, width: max(0, rect.width - 10), height: 4))
         }
         if picked || empty {
-            shape.lineWidth = picked ? 2 : 1.25
-            if empty { shape.setLineDash([4, 3], count: 2, phase: 0) }
-            (r.state == .suggested ? Theme.agent : picked ? Theme.you : Theme.you.withAlphaComponent(0.6)).setStroke()
+            shape.lineWidth = picked ? 2 : r.state == .suggested ? 1.25 : 1
+            if empty, !picked || r.state == .suggested { shape.setLineDash([4, 3], count: 2, phase: 0) }
+            (r.state == .suggested ? Theme.agent : picked ? Theme.you : Theme.quiet.withAlphaComponent(0.6)).setStroke()
             shape.stroke()
         }
         if r.state == .suggested {
@@ -174,7 +176,7 @@ final class PlanStrip: NSView, TakesKeys {
         case .filmed, .footage: PlanBoard.state(r)
         default: r.difference.map { Self.difference($0) } ?? r.card.shot
         }
-        NSAttributedString(string: below, attributes: [.foregroundColor: r.state == .missing ? Theme.you : Theme.quiet, .font: Theme.font(10.5)])
+        NSAttributedString(string: below, attributes: [.foregroundColor: Theme.quiet, .font: Theme.font(10.5)])
             .draw(with: NSRect(x: left, y: rect.minY + 22, width: room, height: 14), options: options)
     }
 
@@ -208,7 +210,8 @@ final class PlanStrip: NSView, TakesKeys {
         let others = plan.rows.filter { $0.card.id != id }
         let i = others.firstIndex { $0.state != .suggested && rect(of: $0).midX > px } ?? others.count
         let line = i < others.count ? rect(of: others[i]).minX - 1 : (others.last.map { rect(of: $0).maxX } ?? header) + 1
-        return (i, line)
+        // Scrolled sideways, its place may be out of view: the line stays at that end.
+        return (i, min(max(line, header + 2), bounds.width - 2))
     }
 
     override func mouseDown(with e: NSEvent) {
@@ -219,7 +222,7 @@ final class PlanStrip: NSView, TakesKeys {
         }
         // It is open in Plan, for when the person goes there.
         owner?.planPanel.show(card: r.card.id)
-        if e.clickCount == 2 { goTo(r) } else { drag = (r.card.id, p.x, p.x, false) }
+        if e.clickCount == 2 { goTo(r) } else { drag = (r.card.id, p.x, p.x, false, 0, e.locationInWindow) }
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -241,9 +244,31 @@ final class PlanStrip: NSView, TakesKeys {
         Task { _ = await owner.callTool("plan.move", in: session, .object(["id": .string(d.card.raw), "index": .number(Double(at))])) }
     }
 
-    /// Shows the card's clips.
+    /// What a right-click on a card offers: for the card it was opened on, in the film that was open then.
+    override func menu(for e: NSEvent) -> NSMenu? {
+        guard let r = row(at: convert(e.locationInWindow, from: nil)), let owner, let session = owner.openSession else { return nil }
+        owner.planPanel.show(card: r.card.id)
+        let m = NSMenu(), film = owner.film
+        m.autoenablesItems = false
+        m.addItem(ShotAction("Open in Plan") { [weak owner] in owner?.showPlan(card: r.card.id) })
+        if r.start != nil { m.addItem(ShotAction("Go to Its Clips") { [weak self] in self?.goTo(r) }) }
+        // As on the card in Plan: the first that can go in, named when it is a later one, else why none can.
+        let takes = r.card.takes.filter { $0.suggested == nil }, n = takes.firstIndex { owner.fits($0) }
+        if let first = takes.first {
+            let add = ShotAction(n.map { $0 > 0 ? "Add Take \($0 + 1) at Playhead" : "Add Its Take at Playhead" } ?? "Add Its Take at Playhead") { [weak owner] in
+                if let n { owner?.start(for: film) { [weak owner] in await owner?.addTake(takes[n].id, of: r.card.id, in: session) } }
+            }
+            add.isEnabled = n != nil
+            if n != 0, let why = owner.unfit(first) { add.toolTip = n == nil ? why : "Take 1: " + why }
+            m.addItem(add)
+        }
+        return m
+    }
+
+    /// Shows the card's clips, or the card itself where it has none yet.
     func goTo(_ r: PlanComparison.Row) {
-        guard let owner, let start = r.start else { return }
+        guard let owner else { return }
+        guard let start = r.start else { return owner.showPlan(card: r.card.id) }
         owner.timeline.select(r.clips)
         owner.timeline.reveal(Set(r.clips))
         Task { await owner.runTool("player.seek", .object(["time": .number(start.seconds)])) }

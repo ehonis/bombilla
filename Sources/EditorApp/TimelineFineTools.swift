@@ -56,9 +56,9 @@ extension MainWindowController {
             }))
             return NSSound.beep()
         }
-        Task {
+        start { [self] in
             do { _ = try await deleteRange(m.start, m.end) } catch {
-                show((error as? EditorError)?.message ?? "\(error)")
+                show(EditorError.words(of: error))
                 NSSound.beep()
             }
         }
@@ -91,10 +91,12 @@ extension MainWindowController {
         guard let p = project else { return }
         let t = timeline.playhead
         switch tool {
-        case "ui.split", "timeline.split": timeline.bringCut(at: t, on: Blade.atPlayhead(t, selection: timeline.selection, in: p).tracks)
+        case "ui.split", "timeline.split": timeline.bringCut(at: t, on: Blade.atPlayhead(t, selection: timeline.selection, all: args?["all"] == .bool(true), in: p).tracks)
         case "timeline.deleteToEdge":
-            let track = args?["track"]?.stringValue.map { EntityID($0) } ?? p.tracks.first { $0.kind == .main }?.id
-            timeline.bringCut(at: t, on: track.map { [$0] } ?? [], taking: args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init))
+            guard let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) else { return }
+            // The command itself cuts on one track; the plain key goes by what is selected.
+            let plain = args?.objectValue?.count == 2, track = args?["track"]?.stringValue.map { EntityID($0) } ?? (plain ? nil : p.tracks.first { $0.kind == .main }?.id)
+            timeline.bringCut(at: t, on: track.map { [$0] } ?? Blade.toEdge(t, side, selection: timeline.selection, in: p).tracks, taking: side)
         default: break
         }
     }
@@ -103,9 +105,9 @@ extension MainWindowController {
     /// of them fit in the view; then it says how many went unseen.
     func removeClips(_ args: JSONValue, _ ids: Set<EntityID>) {
         let hidden = timeline.bringClips(ids), n = ids.count
-        Task {
-            guard await callTool("clip.remove", args) != nil, hidden > 0 else { return }
-            show(n == 1 ? "Removed a clip that is out of view" : "Removed \(n) clips, \(hidden) of them out of view")
+        start { [self] in
+            guard let done = await callTool("clip.remove", args), hidden > 0 else { return }
+            say([n == 1 ? "Removed a clip that is out of view" : "Removed \(n) clips, \(hidden) of them out of view", done["stayed"]?.stringValue])
         }
     }
 

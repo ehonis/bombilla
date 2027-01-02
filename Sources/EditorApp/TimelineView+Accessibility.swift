@@ -26,7 +26,7 @@ extension TimelineView {
         }
         let marks = markedRange == nil ? [] : [element(.marks)]
         spoken = kept
-        return tracks + marks
+        return tracks + marks + (waiting.map { [$0] } ?? [])
     }
 
     fileprivate func row(_ id: EntityID) -> Row? { rows.first { $0.track.id == id } }

@@ -12,7 +12,7 @@ extension PlanBoard: NSMenuItemValidation {
     }
 
     private func menu(shot i: Int) -> NSMenu {
-        let menu = NSMenu(), c = rows[i].card, id = c.id, session = owner?.openSession
+        let menu = NSMenu(), c = rows[i].card, id = c.id, session = owner?.openSession, film = owner?.film
         menu.autoenablesItems = false
         func add(_ title: String, _ on: Bool = true, _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
             let item = ShotAction(title, run)
@@ -28,7 +28,7 @@ extension PlanBoard: NSMenuItemValidation {
         // The first take that can go in. When that is a later one the item says so: another take is a choice.
         let takes = c.takes.filter { $0.suggested == nil }, n = takes.firstIndex { owner?.fits($0) == true }
         let adds = add(n.map { $0 > 0 ? "Add take \($0 + 1) at playhead" : "Add at playhead" } ?? "Add at playhead", n != nil) { [weak self] in
-            if let n, let session { Task { await self?.owner?.addTake(takes[n].id, of: id, in: session) } }
+            if let n, let session { self?.owner?.start(for: film) { await self?.owner?.addTake(takes[n].id, of: id, in: session) } }
         }
         if n != 0, let first = takes.first, let why = owner?.unfit(first) { adds.toolTip = n == nil ? why : "Take 1: " + why }
         _ = add("Find footage…") { [weak self] in self?.owner?.footagePlace.link.find(id) }

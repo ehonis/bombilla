@@ -364,7 +364,11 @@ extension MainWindowController: NSMenuItemValidation {
         case "ui.moveCard": return planPlace.board.canMove(Int(args?["by"]?.doubleValue ?? 0))
         case "ui.split":
             let at = (timeline.pendingSeek ?? runtime.player.currentTime).snapped(to: project.settings.frameRate)
-            return Blade.atPlayhead(at, selection: timeline.selection, in: project).why == nil
+            return Blade.atPlayhead(at, selection: timeline.selection, all: args?["all"] == .bool(true), in: project).why == nil
+        case "timeline.deleteToEdge":
+            guard let side = args?["side"]?.stringValue.flatMap(DeleteToClipEdge.Side.init) else { return false }
+            let at = (timeline.pendingSeek ?? runtime.player.currentTime).snapped(to: project.settings.frameRate)
+            return Blade.toEdge(at, side, selection: timeline.selection, in: project).why == nil
         case "ui.paste":
             guard let board = clipboard, board.project == project.id, !board.clips.isEmpty else { return false }
             let locked = Set(project.tracks.filter(\.locked).map(\.id))
@@ -374,12 +378,13 @@ extension MainWindowController: NSMenuItemValidation {
         case "ui.duplicate": return project.takes("clip.duplicate", clips: timeline.selection)
         case "ui.deleteRange": return timeline.markedRange != nil
         case "ui.select":
-            if case .array(let a) = args?["ids"], a.isEmpty { return !timeline.selection.isEmpty || timeline.markedRange != nil }
+            if case .array(let a) = args?["ids"], a.isEmpty { return !timeline.selection.isEmpty || timeline.pickedGap != nil || timeline.markedRange != nil }
+            if args?["ids"] == .string("$later") { return !Blade.later(timeline.pendingSeek ?? runtime.player.currentTime, in: project).isEmpty }
             return hasClips
         case "ui.loop", "ui.followPlayhead", "ui.fullPicture": return place.showsPicture && hasClips
         case "audio.applySilenceCuts", "audio.normalize": return hasClips && project.tracks.first { $0.kind == .main }?.locked == false
         case _ where tool.hasPrefix("player."): return hasClips
-        case "clip.remove" where timeline.selection.isEmpty && timeline.markedRange != nil: return true
+        case "clip.remove" where timeline.selection.isEmpty && (timeline.pickedGap != nil || timeline.markedRange != nil): return true
         default:
             return project.takes(tool, clips: args?["ids"] == .string("$copied") ? Set(copiedClips) : timeline.selection,
                                  at: timeline.pendingSeek ?? runtime.player.currentTime, on: timeline.selectedTracks, args)

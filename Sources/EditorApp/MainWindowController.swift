@@ -28,6 +28,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let timelineBar = TimelineBar()
     /// The project in the window; what is dropped goes to the one that was open then.
     private(set) var openSession: EditorSession?
+    /// The one the window shows: the same, once it is loaded.
+    private(set) var shownSession: EditorSession?
     /// The settings of a drag as the timeline last showed them.
     private var seenTimelineSettings: UserSettings.TimelineSettings?
     #if DEBUG
@@ -223,7 +225,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             revision = -1
             await runtime.player.follow()
             guard let session = ref?.session else {
-                project = nil
+                (project, shownSession) = (nil, nil)
                 if !place.needsProject { go(to: .edit) }
                 window?.representedURL = nil
                 updateUndoState(undo: nil, redo: nil)
@@ -266,7 +268,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if prior < 0 || p.version != project?.version { timeline.forgetVersion() }
         let codeMayDiffer = p.media != project?.media || p.versions != project?.versions || !foreignCode.isEmpty
         let restore = project == nil && !settled && here == .edit ? memory.place : nil
-        project = p
+        (project, shownSession) = (p, session)
         revision = state.revision
         if let restore { go(to: restore) }
         window?.title = "\(p.name) — Bombilla"
@@ -358,11 +360,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let session else { return false }
         do {
             guard await runtime.editor.session === session else { throw EditorError.invalid("Another project is open now, so nothing was changed") }
-            try await session.apply(commands)
+            let done = try await byHand { try await session.apply(commands) }
             if await runtime.editor.session === session { await load(session) }
+            sayStayed(done.stayed)
             return true
         } catch {
-            show("\(error)")
+            show(EditorError.words(of: error))
             NSSound.beep()
             return false
         }
@@ -376,7 +379,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             try await edit(in: session, make)
             return true
         } catch {
-            show("\(error)")
+            show(EditorError.words(of: error))
             NSSound.beep()
             return false
         }
@@ -385,11 +388,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// The same for a caller that says itself what went wrong.
     func edit(in session: EditorSession, _ make: (Project) throws -> [any EditorCommand]) async throws {
         while await runtime.editor.session === session {
-            let (revision, p) = await (session.revision, session.project), commands = try make(p)
+            let (revision, p) = await (session.revision, session.project)
+            try session.checkFilm(p)
+            let commands = try make(p)
             guard !commands.isEmpty else { return }
             do {
-                try await session.apply(commands, ifRevision: revision)
+                let done = try await byHand { try await session.apply(commands, ifRevision: revision) }
                 if await runtime.editor.session === session { await load(session) }
+                sayStayed(done.stayed)
                 return
             } catch let e as EditorError where e.code == .staleRevision {
                 continue
@@ -425,7 +431,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var followed: (session: UUID, revision: Int)?
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = {
-        var all = appTools() + timelineTools() + editTools() + fineTools() + [perfTool()]
+        var all = appTools() + timelineTools() + editTools() + fineTools() + [followTool(), perfTool()]
         #if DEBUG
         all += [dragTool(), handTool(), shotsTool()] + debugStageTools()
         #endif
@@ -560,7 +566,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: running tools
 
     /// Runs a tool exactly as an agent would; errors show in the status bar.
-    func runTool(_ name: String, _ args: JSONValue) async {
+    func runTool(_ name: String, _ args: JSONValue, byHand hand: Bool = true) async {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return }
         if name == "project.open" || name == "project.create" {
             if name == "project.open", let path = args["path"]?.stringValue,
@@ -569,11 +575,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         let before = name == "history.undo" || name == "history.redo" ? await currentProject() : nil
         do {
-            _ = try await tool.call(runtime.editor, arguments: args)
+            let done = try await hand ? byHand { try await tool.call(runtime.editor, arguments: args) } : tool.call(runtime.editor, arguments: args)
+            sayStayed(done)
             if let before, let now = await currentProject() { sayWhere(name, from: before, to: now) }
         } catch {
             // A post that holds the window says why itself, where it stands.
-            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { show("\(name): \(error)") }
+            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { show(EditorError.words(of: error)) }
             NSSound.beep()
         }
     }
@@ -594,9 +601,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return nil }
         await beforeTool?()
         do {
-            return try await tool.call(runtime.editor, arguments: args)
+            let done = try await byHand { try await tool.call(runtime.editor, arguments: args) }
+            sayStayed(done)
+            return done
         } catch {
-            show("\(name): \(error)")
+            show(EditorError.words(of: error))
             NSSound.beep()
             return nil
         }
@@ -608,15 +617,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         showWhatIsCut(tool, args)
         if timelineBinding(tool, args) { return }
         let filled = filled(tool, args)
+        // Delete closes the gap that was clicked. A key that says more about it means the clips.
+        let plain = args == .object(["ids": .string("$selection")])
+        if tool == "clip.remove", plain, timeline.pickedGap != nil { return timeline.closeGap() }
         // Delete with a marked range and no clips selected removes the range.
-        if tool == "clip.remove", filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
+        if tool == "clip.remove", plain, filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
         // Nothing to act on: a key that needs clips does nothing without them.
         if ["clip.remove", "clip.duplicate", "clip.nudge", "clip.copyTo", "clip.detachAudio"].contains(tool), filled["ids"]?.arrayValue?.isEmpty ?? true {
             show("select clips first")
             return
         }
         if tool == "clip.remove" { return removeClips(filled, Set((filled["ids"]?.arrayValue ?? []).compactMap { $0.stringValue.map { EntityID($0) } })) }
-        Task { await runTool(tool, filled) }
+        // A batch on a key is what the same batch is from an agent: its commands
+        // follow where they say so, each by itself. Only what the app does in
+        // one go is one gesture.
+        start { [self] in await runTool(tool, filled, byHand: tool != "batch.apply") }
     }
 
     func filled(_ tool: String, _ args: JSONValue?) -> JSONValue {
@@ -632,6 +647,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             switch v {
             case .string("$copied"): .array(copiedClips.map { .string($0.raw) })
             case .string("$all"): .array((project?.tracks.flatMap(\.clips).map(\.id) ?? []).map { .string($0.raw) })
+            case .string("$later"): .array((project.map { Blade.later(playhead, in: $0) } ?? []).map { .string($0.raw) })
             case .object(let o): .object(o.mapValues(fill))
             default: v
             }
@@ -670,7 +686,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if here == .edit, timeline.takeOverwriteKey(key) { return true }
         guard let b = binding(key), keyCounts(b.tool), b.tool != "ui.place" || placeAvailable(b.args) else { return false }
         // Escape: the selection first, then the marks, where they can be seen.
-        if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty { timeline.markedRange = nil }
+        if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty, timeline.pickedGap == nil { timeline.markedRange = nil }
         runBinding(tool: b.tool, args: b.args)
         return true
     }

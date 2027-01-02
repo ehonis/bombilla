@@ -89,15 +89,16 @@ import Testing
         #expect(marks(store.current) == ["i", "alt+x"])
         let cards = store.current.bindings.filter { $0.tool == "ui.addCard" || $0.tool == "ui.moveCard" }
         #expect(cards.map(\.key) == ["cmd+n", "alt+cmd+left", "alt+cmd+right"])
-        #expect(store.current.bindings.count == 6)
+        #expect(store.current.bindings.count == 8)
         #expect(store.current.binding(key: "o")?.tool == "player.toggle")
         var k = store.current
-        k.bindings.removeAll { $0.tool == "ui.mark" || cards.contains($0) }
+        #expect(store.current.binding(key: "shift+cmd+b")?.args == .object(["all": .bool(true)]))
+        k.bindings.removeAll { $0.tool == "ui.mark" || $0.tool == "ui.split" || $0.tool == "ui.select" || cards.contains($0) }
         try store.save(k)
         let reopened = KeymapStore(settings: settings).current
         #expect(marks(reopened).isEmpty)
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? [String: Any]
-        for flag in ["knowsPlaces", "knowsMarks", "knowsPlayback", "knowsCards"] {
+        for flag in ["knowsPlaces", "knowsMarks", "knowsPlayback", "knowsCards", "knowsAllTracks"] {
             #expect(saved?[flag] as? Bool == true)
         }
         #expect(reopened.bindings == [.init("o", "player.toggle")])

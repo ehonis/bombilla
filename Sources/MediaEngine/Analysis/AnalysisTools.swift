@@ -131,7 +131,7 @@ public enum AnalysisTools {
                 return .object([
                     "count": .number(Double(cuts.count)), "removedSeconds": .number((removed * 100).rounded() / 100),
                     "revision": .number(Double(r.revision)), "dryRun": .bool(r.dryRun),
-                ])
+                ].merging(r.stayed.map { ["stayed": .string($0)] } ?? [:]) { $1 })
             },
             Tool("audio.normalize", .write, "Set one gain on every clip of a track so the track reaches a loudness target without its peaks passing a ceiling, whichever comes first. Measured on the track alone.", [
                 Parameter("track", .id, "Track id; default the main track"),

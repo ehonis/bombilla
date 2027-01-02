@@ -27,7 +27,7 @@ import Testing
         map.bindings += [.init("Q", q.tool, q.args), .init("cmd+shift+b", "ui.split"), .init("shift+cmd+b", "ui.snap")]
         try store.save(map)
         let shown = try store.current.displaced(by: q, at: "shift+command+b")
-        #expect(shown.count == 2)
+        #expect(shown.count == 3)
         var changes = store.changes().makeAsyncIterator()
         try store.replace(q, with: "shift+command+b", displacing: shown)
         let saved = try JSONDecoder().decode(Keymap.self, from: Data(contentsOf: store.url))

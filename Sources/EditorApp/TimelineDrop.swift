@@ -30,12 +30,17 @@ final class Incoming {
         }
     }
 
-    private(set) var takes = 0
+    /// How many takes its card has, and which of them this is.
+    private(set) var takes = 0, take = 1
     private var attachment: AttachToCard?
 
-    init(take: Landing.Item, card: EntityID, count: Int) {
+    /// Someone removed the shot while its card was held.
+    func isGone(from p: Project) -> Bool { attachment.map { a in !p.plan.contains { $0.id == a.card } } ?? false }
+    static let gone = "This shot was removed"
+
+    init(take: Landing.Item, card: EntityID, number: Int, count: Int) {
         items = [take]
-        takes = count
+        (self.take, takes) = (number, count)
         attachment = AttachToCard(card: card, clips: [take.clip])
     }
 
@@ -131,8 +136,8 @@ final class Incoming {
     }
 
     /// The commands that bring in what is new and place all of it.
-    func commands(in p: Project, _ place: ([Landing.Item]) -> [any EditorCommand]) -> [any EditorCommand] {
-        let (items, added) = ready(in: p), placed = place(items)
+    func commands(in p: Project, _ place: ([Landing.Item]) throws -> [any EditorCommand]) rethrows -> [any EditorCommand] {
+        let (items, added) = ready(in: p), placed = try place(items)
         guard !placed.isEmpty else { return [] }
         if let attachment { return placed + [attachment] }
         return (added.isEmpty ? [] : [AddMedia(assets: added)]) + placed
@@ -225,8 +230,11 @@ extension TimelineView {
             Landing.lane(sound: sound, at: place, over: !sound && items.allSatisfy { $0.sound || $0.over }, in: p)
         }
 
-        func commands(_ items: [Landing.Item], unread: Set<EntityID>, in p: Project) -> [any EditorCommand] {
-            Landing.add(items, at: start(items, unread: unread, in: p).start, mouse: want, way, ids: ids, in: p) { lane(sound: $0, items, in: p) }
+        /// Throws when they can't go there, and why.
+        func commands(_ items: [Landing.Item], unread: Set<EntityID>, in p: Project) throws -> [any EditorCommand] {
+            let m = Landing.add(items, at: start(items, unread: unread, in: p).start, mouse: want, way, ids: ids, in: p) { lane(sound: $0, items, in: p) }
+            if let why = m.why { throw EditorError.invalid(why) }
+            return m.commands
         }
     }
 
@@ -258,6 +266,11 @@ extension TimelineView {
 
     func dropPlan(_ p: Project, _ drop: Incoming, _ at: DropPoint) -> Plan? {
         let (items, added) = drop.ready(in: p), clips = Set(items.map(\.clip))
+        if drop.isGone(from: p) {
+            var out = Plan(project: p, clips: [])
+            (out.limited, out.label) = (true, Incoming.gone)
+            return out
+        }
         guard let lead = at.lead(items) else {
             var out = Plan(project: p, clips: [])
             out.limited = true
@@ -275,17 +288,30 @@ extension TimelineView {
             }
             return out
         }
-        for sound in Set(items.map(\.sound)) {
-            guard case .locked(let t) = at.lane(sound: sound, items, in: p) else { continue }
+        /// Held at the mouse, and not to be put down there.
+        func refused(_ why: String, on t: EntityID) -> Plan {
             var q = p
             q.media += added
             var out = Plan(project: q, clips: clips, lifted: true)
             out.hand = hand(on: t, in: q)
-            out.refused = t
-            out.label = "Track is locked"
+            (out.label, out.limited) = (why, true)
             return out
         }
-        guard let done = applied(drop.commands(in: p) { at.commands($0, unread: drop.unread, in: p) }, to: p), let (t, k) = try? done.project.locate(clip: lead.clip) else { return Plan(project: p, clips: []) }
+        for sound in Set(items.map(\.sound)) {
+            guard case .locked(let t) = at.lane(sound: sound, items, in: p) else { continue }
+            var out = refused("Track is locked", on: t)
+            (out.refused, out.limited) = (t, false)
+            return out
+        }
+        let commands: [any EditorCommand]
+        let here: EntityID? = if case .track(let t) = at.lane(sound: lead.sound, items, in: p) { t } else { p.tracks.first { $0.kind == (lead.sound ? .audio : .main) }?.id }
+        do { commands = try drop.commands(in: p) { try at.commands($0, unread: drop.unread, in: p) } } catch {
+            return refused((error as? EditorError)?.message ?? "\(error)", on: here ?? "")
+        }
+        guard let done = applied(commands, to: p), let (t, k) = try? done.project.locate(clip: lead.clip) else {
+            guard let why = refusal(commands, in: p) else { return Plan(project: p, clips: []) }
+            return refused(why, on: here ?? "")
+        }
         var out = Plan(project: done.project, clips: clips, lifted: true)
         out.commands = done.commands
         let track = done.project.tracks[t], landed = track.clips[k], (start, caught) = at.start(items, unread: drop.unread, in: p)
@@ -293,7 +319,7 @@ extension TimelineView {
         let same = items.filter { $0.sound == lead.sound }
         var words = [same.count > 1 ? "\(same.count) clips" : String(format: "%.2f s", landed.duration.seconds)]
         if !drop.unread.isEmpty { words[0] = "Reading length…" }
-        if drop.takes > 1 { words.append("Take 1 of \(drop.takes)") }
+        if drop.takes > 1 { words.append("Take \(drop.take) of \(drop.takes), Tab for the next") }
         // Pictures and sounds land on tracks of their own: say where the others go.
         if let other = items.first(where: { $0.sound != lead.sound }), let (a, b) = try? done.project.locate(clip: other.clip) {
             let to = done.project.tracks[a]

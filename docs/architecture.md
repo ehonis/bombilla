@@ -931,6 +931,12 @@ window, or when the person allowed it.
   last looked (`stale_revision`). The check is on the whole project, not on
   the clips an edit touches: an edit that is still valid can still be wrong
   when what is around it changed, and looking again is cheap.
+- A person's edit is for the film they see. A key or a click is done a moment
+  later, when another project or version can be open, often with clips of the same
+  ids. So the window notes both at once (`EditContext.film`, `start(for:)`), the
+  session compares them in the same turn in which it makes the edit, and refuses
+  when they differ. (`EditContext.session` is the project alone, for work that goes on through
+  a change of version, such as an import.) A gap keeps the film it was picked in, a name being typed the one it was begun in.
 - An agent's steps in a row are a run: one undo for the person, however many
   steps it took. `edit.begin` starts a new run and names it; without it a run
   ends when someone else edits or after 2 minutes.
@@ -985,22 +991,77 @@ window, or when the person allowed it.
 - **A clip that lands makes room or overwrites**, on every track, by the switch
   on the timeline's bar (`timeline.landing`; ⌘ does the other one for one drag).
   *Make room*: over the first half of a clip it goes before it, over the second
-  half after it. A gap is room: a clip that fits goes in and nothing moves, a
-  longer one starts at the front of the gap and later clips on that track move
-  only by what is missing (`PlacementMode.push`), so a title further on stays
-  with its shot. A clip put back where the order stays the same changes nothing.
-  ⌥ goes in exactly at the mouse, splits the clip there and moves everything
-  after it. *Overwrite* cuts away what is covered and moves nothing; until the
+  half after it. A gap is room: a clip that fits goes in and nothing moves, and
+  later clips on that track move only by what is missing (`PlacementMode.push`).
+  Off the main track a clip by hand goes back from the mouse at most 24 points to
+  fit before the next one; further away it starts at the mouse and the next one
+  moves (`Way.pull`). It used to go back as far as it took, which held a title
+  seconds away from the hand. Without a `pull` (an agent's `clip.move`) it still does. A clip put back where the order stays the same changes nothing.
+  Music never makes way by hand (`Way.follows`): it is in the way like a locked
+  clip, and what is held takes the nearest place beside it, however far that is.
+  With no such place the label says so before the drop, which changes nothing.
+  A paste or a copy that is sent on like this says where it went and what was in
+  the way. ⌥ goes in exactly at the mouse, splits the clip there and moves everything
+  after it. With a shot in the hand that is the film, whichever of the held clips
+  the mouse has: a title goes by the shot it lies on, and the shots go in side by side without a
+  hole. A copy does the same, and only the film is cut in two. A sound put in alone moves
+  only what has to make room when something that stays lies behind it, and is refused
+  when that is where it would go. *Overwrite* cuts away what is covered and moves nothing; until the
   mouse lets go that part looks out over the clip, hatched and struck out, and
-  the label names it. Neither touches another track, except that clips held by a
-  marker follow it as always. Only the main track closes behind a clip that
+  the label names it. Only the main track closes behind a clip that
   leaves, and only when making room.
+- **Titles, sounds and markers go with their shot** (`Follow`). When an edit moves
+  a shot of the main track, a clip on another track moves by what the moment of
+  footage under its start moved, so it stays on that moment through an insert
+  that splits the shot, a trimmed head, Q and W, a reorder or a change of speed.
+  A marker does the same, and what is anchored to one moves with it, once.
+  What the person selected and dragged goes where they put it. Left alone are
+  locked tracks, *music* (a sound under more than one shot, or longer than its
+  own), a picture over the whole film, and what lay on a shot that is gone. Where
+  two then meet, the later one makes room. A sound of the same file in step with
+  exactly one shot is that shot's own, cut to start early or end late, and goes
+  with it although it lies under two. It **keeps step or isn't moved at all**, for a
+  voice beside the lips is worse than one that stayed. When something is in its way, a
+  landing (a drag, a paste, a reorder, a nudge) is refused and names it. A delete,
+  a trim or a change of speed goes ahead, the sound stays where it was, and the
+  edit says so (`ApplyResult.stayed`). The label says it while the mouse still holds
+  it. Where there is little room names are cut, never the reason. An agent's error names
+  the command of the batch, and what a person reads leaves that out (`EditorError.words`).
+- **Each of them is placed once per gesture** (`Gesture`), however many commands
+  the gesture is: from where it was before the first one, to where the whole
+  leaves the moment under it. Working it out command by command moved a title
+  twice when it was held together with its shot, and let an exact insert
+  lose its place half way. What stays (`Project.staying`) is an obstacle from
+  the start rather than put back afterwards. A marker and the clips anchored to
+  it go as a whole; if one of them can't (music, a locked track, something in the
+  way, the start of the film) none does. Only when a held clip is put right on
+  them do they go on, and then together. Both halves of a cut know which clip they
+  came from, so footage that is in the film twice is never mistaken for the
+  other. `GesturePropertyTests` makes random films and gestures and checks this.
+- **What the app does in one go is one gesture, a batch is not.** A batch the
+  person put on a key does what the same batch does from an agent: each command
+  follows where it says `follow`, worked out by itself. Mixed commands, some
+  of which follow and some not, have no one answer to where a title was before.
+- **The result is stored, not the rule.** The switch beside Snapping
+  (`timeline.follow`, on) speaks for edits by hand; an agent asks with `follow`,
+  off unless it does. `prepare` works the new starts out and stores them in that
+  same field, on the last command of the gesture, so a journal from before this replays as it did, one undo takes
+  all of it back, and the drag's label ("3 clips follow") counts what will land.
+  From outside `follow` is only true or false: an agent can't send starts. An
+  older Bombilla can't read the starts in a journal that isn't compacted yet, so
+  close the project here, which empties the journal, before you open it in an older one.
+  It used to be that no edit touched another track; people then moved every title
+  by hand after each change to the cut.
 - **Selected clips move together.** On each destination track, touching clips
   push as one block. Search in both directions from the requested position for
-  the nearest shift that fits the group, earlier on a tie. A copy uses the
+  the nearest shift that fits the group, earlier on a tie. By hand that counts
+  only within the 24 points; further away the group stays at the mouse, and one
+  that would start inside a clip goes to that clip's nearer side. A copy uses the
   same rule. Main takes a block side by side at a cut, from zero through the
   last clip's end. A drop at either end stays there. If no cut fits all tracks,
-  Main decides and the other tracks make room. They keep their distance to
+  Main decides and the other tracks make room. What stays (`follow`) makes none:
+  when it or the start of the film leaves no cut, nothing lands, and the label or
+  the error says why. Beside a cut it would leave black. They keep their distance to
   the clip in the hand if it lands on Main, otherwise to the first clip in
   the block. The label says when separated clips on Main will be packed
   together. For `clip.move` with `push` and `along`, `prepare` records the
@@ -1019,12 +1080,16 @@ window, or when the person allowed it.
   into the library meanwhile is used from there, and when another project was
   opened nothing is placed. If an early Finder overwrite would cut a different
   range, the corrected hatching stays until Return applies it or Escape cancels.
+  The label then has both answers as buttons as well (`WaitingLabel`, a view over
+  the timeline, so the playhead does not run through it). A drop takes the
+  keyboard: Return went to Finder, whose window was still the active one.
   Scrubbing and edits that leave the proposed clips and losses unchanged
   keep that preview. Leaving Edit or changing the result dismisses it with
   a message. A known length or a Make room drop needs no confirmation.
 - Over the timeline a plan card previews its first accepted take with that
   take’s source marks, using the same landing and undo path as a library
-  drop. The label identifies the take when several are accepted. Returning
+  drop. The label identifies the take when several are accepted, and Tab takes the
+  next one. A card whose shot is removed meanwhile says so and lands nothing. Returning
   to the strip resumes reordering. While the insertion line is visible,
   releasing the card moves it there, even above the strip. Escape cancels
   either gesture. Suggestions stay in the plan.
@@ -1034,6 +1099,9 @@ window, or when the person allowed it.
 - Snapping (`timeline.snapping`, the button beside the switch, N) catches the
   start or the end of what is held within 8 points; ⌃ skips it for one drag.
   Being right on an edge counts, so the line and the tick stay steady.
+  The in and out marks are edges too. A playhead that is dragged catches within
+  6 points; a click goes exactly where it is, as people click to look at a moment.
+  Zoomed out so far that three edges are within reach, it catches on none.
   SF Symbols has no magnet, so its icon is two arrows that meet at a line, and
   point away from it when it is off.
 - **Every gesture is one step or none.** Escape takes back whatever is held, and
@@ -1044,6 +1112,9 @@ window, or when the person allowed it.
 - A drag from empty track space is a box: it lights what it touches at once and
   selects when the mouse lets go, so the panels are not filled again for every
   clip on the way. A click there clears the selection and moves the playhead.
+- **A click in a gap picks the gap** (`TimelineGap`): it gets an outline, and Delete
+  closes it on its own track; titles go with their shots as in any edit. Its
+  right-click menu does the same. The space after the last clip is none.
 - The blade (B, the switch on the bar; A is the pointer) cuts at the frame its
   line shows and leaves the playhead alone. Ends of the clip's own track do not
   pull it, and within 3 points of one it offers no cut: a second click on a cut
@@ -1067,7 +1138,13 @@ window, or when the person allowed it.
   crop mode's picture comes back after it. Escape first gives up what the mouse holds, then goes to what has the
   keyboard, and only then puts the blade away.
 - ⌘B cuts the selected clips under the playhead, else the clip under it on the
-  main track, and says why when it cuts nothing (`Blade.atPlayhead`).
+  main track, and says why when it cuts nothing (`Blade.atPlayhead`). ⇧⌘B cuts every
+  track that is not locked, whatever is selected. ⌥⌘A selects what starts at or
+  after the playhead (`$later`), not the clip it runs through.
+- Q and W choose the same way (`Blade.toEdge`, `ui.deleteToEdge`): they take the
+  start or the end of the selected clips under the playhead, else of the one on the
+  main track. Only the main track closes up. What stays of a selected clip stays
+  selected, though cut from the front it is a new clip.
 - **⌥ when a clip is picked up drags a copy, ⌥ pressed later means exactly
   here.** The first is what Final Cut and Finder do. Letting ⌥ go and pressing it
   again during a copy also means exactly here, so nothing is lost.
@@ -1160,6 +1237,9 @@ window, or when the person allowed it.
   how many clips are in view changes only where one of them comes in or goes out, so
   trying those places finds the most there can be. Cutting a range says what was cut.
   Tools are not limited by the view.
+- **Keyframes of the selected clip are diamonds on it** (`TimelineKeyframes`), one
+  for each moment whatever is keyed there. A click goes to it; moving and
+  removing them stays in the Clip panel.
 - **One press takes one thing.** Delete, Q, W, ⌘B and Escape do nothing more while
   they are held: Delete would go on from the clip to the marked range, and Q and W
   from clip to clip. In a text field Delete repeats as everywhere.
@@ -1167,6 +1247,12 @@ window, or when the person allowed it.
   have the same ids there, so the drop would land in the wrong one.
 - The ruler has two rows: times, which scrub, and a lane for markers and comments,
   so a name never covers a time. A name ends before the next thing in the lane.
+  Going somewhere on it keeps the selection, so a clip can be picked and then cut
+  at another moment; Escape and a click on empty track space clear it.
+- Amber on the timeline is what is picked, where a drag lands, and the playhead.
+  A switch that is on is a filled gray button, the zoom is gray, and a planned shot
+  without footage is a dashed gray box: with all of those amber too, the selection
+  did not stand out.
 - On a paused picture the covers of the clip in the Clip panel and the selected
   clip have an outline with corners (`PictureOverlay`). Dragging works like on
   the timeline: a copy of the project is changed and shown, letting go sends
@@ -1316,7 +1402,7 @@ window, or when the person allowed it.
   places (click a word to go there, search). History opens from the rail.
 - Timeline: track headers have lock, mute, solo and hide buttons (double-click
   the name to rename); markers are flags under the ruler's times that edges snap
-  to; I and O, or ⌥-drag on the ruler, mark a range that Delete removes from
+  to, one flag for all on a frame of the film as its rate is now; I and O, or ⌥-drag on the ruler, mark a range that Delete removes from
   every track;
   right-click menus on clips, headers, the ruler and markers. Footage
   dropped on the picture goes to the end of the main track, pictures and sound
@@ -1324,8 +1410,9 @@ window, or when the person allowed it.
   the library adds footage exactly at the playhead. Make room splits Main there
   and moves the tail. Overwrite starts there too. Only drags use the midpoint.
 - The inspector for effects and looks is generated from parameter schemas.
-- The keymap maps key chords to tools with fixed arguments; `$playhead` and
-  `$selection` are filled in when the key is pressed. The default follows
+- The keymap maps key chords to tools with fixed arguments; `$playhead`,
+  `$selection` and `$later` (the clips from the playhead on) are filled in when the
+  key is pressed. The default follows
   CapCut; a user `keymap.json` next to the settings file replaces it, and
   the `keymap` tools change it. A bound key is taken from the menu item that
   had it, except the keys of the Mac and of typing (⌘Q, ⌘H, ⌘, and ⌘Z X C V A),

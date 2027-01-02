@@ -49,22 +49,27 @@ public struct CopyClipsTo: EditorCommand {
 }
 
 /// Moves clips by whole frames (the , and . keys).
-public struct NudgeClips: EditorCommand {
+public struct NudgeClips: FollowsShots {
     public static let name = "clip.nudge"
     public static let spec = CommandSpec(short: "nudge clips", badge: "Nudge", "Move clips earlier (negative) or later by whole frames, keeping their tracks. Fails when a clip would overlap another or go before 0 s.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("frames", .integer, "Frames to move; negative is earlier", required: true),
+        followParameter,
     ])
 
     public var ids: [EntityID]
     public var frames: Int
+    public var follow: Follow?
+
+    public var own: Set<EntityID> { Set(ids) }
+    public var lands: Bool { true }
 
     public init(ids: [EntityID], frames: Int) {
         self.ids = ids
         self.frames = frames
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         guard !ids.isEmpty else { throw EditorError.invalid("no clips to move", parameter: "ids") }
         // All or nothing: work on a copy.
         var p2 = p
@@ -105,17 +110,22 @@ public struct NudgeClips: EditorCommand {
 }
 
 /// Puts clips somewhere else in the order of a track with no gap left behind.
-public struct ReorderClips: EditorCommand {
+public struct ReorderClips: FollowsShots {
     public static let name = "clip.reorder"
     public static let spec = CommandSpec(short: "reorder clips", badge: "Reorder", "Move clips to another place in a track's order: before a clip, or to the end. The gap they leave closes and later clips make room, so nothing overlaps.", [
         Parameter("ids", .array(.id), "Clip ids; they keep their order among themselves", required: true),
         Parameter("before", .id, "The clip they go in front of; default the end of the track"),
         Parameter("track", .id, "Target track; default the track of before, else of the first clip"),
+        followParameter,
     ])
 
     public var ids: [EntityID]
     public var before: EntityID?
     public var track: EntityID?
+    public var follow: Follow?
+
+    public var own: Set<EntityID> { Set(ids) }
+    public var lands: Bool { true }
 
     public init(ids: [EntityID], before: EntityID? = nil, track: EntityID? = nil) {
         self.ids = ids
@@ -123,7 +133,7 @@ public struct ReorderClips: EditorCommand {
         self.track = track
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         guard let first = ids.first else { throw EditorError.invalid("no clips to move", parameter: "ids") }
         let moving = Set(ids)
         if let before, moving.contains(before) { throw EditorError.invalid("before is one of the clips to move", parameter: "before") }
@@ -223,18 +233,20 @@ public struct DetachAudio: EditorCommand {
 /// is inserted (later clips move). Being the same footage, it keeps the
 /// clip's look, its transform as shown at that moment, its person matte and
 /// exact color; it is silent.
-public struct FreezeFrame: EditorCommand {
+public struct FreezeFrame: FollowsShots {
     public static let name = "clip.freezeFrame"
     public static let spec = CommandSpec(short: "freeze frame", badge: "Freeze", "Freeze frame: hold the clip's picture at a time for a while. The clip is split there and one source frame is inserted, stretched over duration (later clips move); it keeps the look, the transform as shown at that moment and the person matte, and is silent. One undo step.", [
         Parameter("time", .seconds, "Timeline time of the frame to hold", required: true),
         Parameter("duration", .seconds, "How long to hold it; default 2 s"),
         Parameter("track", .id, "Track; default the main track"),
+        followParameter,
     ])
 
     public var time: Time
     public var duration: Time?
     public var track: EntityID?
     public var idSeed: String?
+    public var follow: Follow?
 
     public init(time: Time, duration: Time? = nil, track: EntityID? = nil) {
         self.time = time
@@ -246,9 +258,10 @@ public struct FreezeFrame: EditorCommand {
         time = try p.snap(time, "time")
         if let d = duration { duration = try p.snap(d, "duration") }
         idSeed = idSeed ?? IDGenerator.newSeed()
+        try takeAlong(in: p)
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         let hold = duration ?? Time(seconds: 2).snapped(to: p.settings.frameRate)
         guard hold.ticks > 0 else { throw EditorError.invalid("duration must be at least one frame", parameter: "duration") }
         let ti = try track.map { try p.trackIndex($0) } ?? p.tracks.firstIndex { $0.kind == .main }

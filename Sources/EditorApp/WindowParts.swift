@@ -96,8 +96,11 @@ final class TimelineBar: NSView, HoldsControls {
     let landing = LandingSwitch(), hands = ToolSwitch(), magnet = SoftButton()
     private var tools: [ObjectIdentifier: (String, JSONValue?)] = [:]
     private let row = NSStackView()
+    private var zoomWidth: NSLayoutConstraint?
     let insert = SoftButton()
     let follow = SoftButton()
+    /// Titles, sounds and markers go with their shot.
+    let along = SoftButton()
     /// Snapping as the button shows it.
     private var caught: Bool?
     private var tipButtons: [(button: SoftButton, label: String, tool: String, args: JSONValue?)] = []
@@ -128,7 +131,9 @@ final class TimelineBar: NSView, HoldsControls {
         zoomWidth.priority = .defaultHigh
         zoomWidth.isActive = true
         zoom.widthAnchor.constraint(greaterThanOrEqualToConstant: 62).isActive = true
+        self.zoomWidth = zoomWidth
         zoom.toolTip = "How close the timeline is"
+        zoom.isView = true
         let stretch = NSView()
         stretch.setContentHuggingPriority(.init(1), for: .horizontal)
         landing.onChoose = { [weak self] m in self?.owner?.runBinding(tool: "ui.landing", args: .object(["mode": .string(m)])) }
@@ -138,15 +143,20 @@ final class TimelineBar: NSView, HoldsControls {
         magnet.setButtonType(.pushOnPushOff)
         magnet.target = self
         magnet.action = #selector(magnetPressed)
+        along.image = Theme.symbol("link", 14, .medium, "Titles, sounds and markers move with their shot")
+        along.side = 30
+        along.setButtonType(.pushOnPushOff)
+        along.target = self
+        along.action = #selector(alongPressed)
         follow.image = Theme.symbol("play.rectangle", 15, .medium, "Follow playhead")
         follow.imagePosition = .imageLeading
-        follow.title = "Follow"
+        follow.title = "Follow playhead"
         follow.setAccessibilityLabel("Follow playhead")
         follow.side = 30
         follow.setButtonType(.pushOnPushOff)
         follow.target = self
         follow.action = #selector(followPressed)
-        tipButtons.append((follow, "Follow the playhead during playback. Scroll away to pause following.", "ui.followPlayhead", nil))
+        tipButtons.append((follow, "Follow playhead: the view goes along while the film plays. Scroll away to pause it", "ui.followPlayhead", nil))
         insert.title = "T⌄"
         insert.side = 28
         insert.look = .bare
@@ -160,12 +170,12 @@ final class TimelineBar: NSView, HoldsControls {
             undoButton, redoButton, space(8),
             hands, space(8),
             b("square.and.line.vertical.and.square", "Split at the playhead", "ui.split"),
-            b("arrow.left.to.line", "Cut away what is before the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
-            b("arrow.right.to.line", "Cut away what is after the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
+            b("rectangle.righthalf.inset.filled.arrow.right", "Delete the clip's start, up to the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("left")]),
+            b("rectangle.lefthalf.inset.filled.arrow.left", "Delete the clip's end, from the playhead", "timeline.deleteToEdge", ["time": head, "side": .string("right")]),
             b("trash", "Delete the selected clips, or the marked range", "clip.remove", ["ids": picked]), insert,
-            b("bookmark", "Marker at the playhead", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead", "ui.comment"),
+            b("flag", "Marker at the playhead", "marker.add", ["time": head]), b("text.bubble", "Comment at the playhead", "ui.comment"),
             b("mic", "Record your voice at the playhead", "audio.record", ["action": .string("toggle")]),
-            stretch, landing, space(4), magnet, space(4), follow, space(4),
+            stretch, landing, space(4), magnet, along, space(4), follow, space(4),
             b("minus.magnifyingglass", "Zoom out", "ui.zoom", ["to": .string("out")]), zoom, b("plus.magnifyingglass", "Zoom in", "ui.zoom", ["to": .string("in")]),
             b("arrow.left.and.right", "Show the whole film", "ui.zoom", ["to": .string("fit")])], in: .leading)
         row.spacing = 2
@@ -223,21 +233,36 @@ final class TimelineBar: NSView, HoldsControls {
         let spacing: CGFloat = tight ? 0 : 2
         if row.spacing != spacing {
             row.spacing = spacing
-            for item in tipButtons where item.button !== follow { item.button.side = tight ? 28 : 30 }
+            for b in tipButtons.map(\.button) + [magnet, along] where b !== follow { b.side = tight ? 27 : 30 }
+            // What it would like to have counts more than the window's size.
+            zoomWidth?.constant = tight ? 62 : 110
         }
-        let side: CGFloat? = windowWidth >= 1080 ? nil : 30
+        // "Follow" alone could also be about titles and their shots: whole words or only the symbol.
+        let side: CGFloat? = windowWidth >= 1160 ? nil : tight ? 27 : 30
         if follow.side != side { follow.side = side }
     }
 
     func showFollow(_ on: Bool) {
         let state: NSControl.StateValue = on ? .on : .off
-        guard follow.state != state || (follow.contentTintColor != nil) != on else { return }
-        follow.state = state
-        follow.look = on ? .plain : .bare
-        follow.contentTintColor = on ? Theme.you : nil
+        if follow.state != state { follow.state = state }
+        light(follow, on)
     }
 
     @objc private func magnetPressed() { owner?.runBinding(tool: "ui.snap", args: .object(["on": .bool(magnet.state == .on)])) }
+
+    @objc private func alongPressed() { owner?.runBinding(tool: "ui.follow", args: .object(["on": .bool(along.state == .on)])) }
+
+    func showAlong(_ on: Bool, key: String) {
+        along.state = on ? .on : .off
+        light(along, on)
+        along.toolTip = (on ? "Move with shots: titles, sounds and markers go with their shot. Music stays" : "Move with shots is off: titles, sounds and markers stay when their shot moves") + key
+    }
+
+    /// What is switched on is a filled button, as Make room beside it. Amber is for what is picked.
+    private func light(_ b: SoftButton, _ on: Bool) {
+        let tint = on ? Theme.text : Theme.quiet
+        if b.contentTintColor != tint { (b.look, b.contentTintColor) = (on ? .plain : .bare, tint) }
+    }
 
     /// What the mouse does, and the keys for it.
     func show(_ tool: HandTool, keys: [String]) {
@@ -254,10 +279,9 @@ final class TimelineBar: NSView, HoldsControls {
         guard caught != snapping else { return }
         caught = snapping
         magnet.state = snapping ? .on : .off
-        // On, two ends meet at a line and the button is lit; off, they are apart.
+        // On, two ends meet at a line and the button is filled; off, they are apart.
         magnet.image = Theme.symbol(snapping ? "arrowtriangle.right.and.line.vertical.and.arrowtriangle.left" : "arrowtriangle.left.and.line.vertical.and.arrowtriangle.right", 13, .medium, "Snapping")
-        magnet.look = snapping ? .plain : .bare
-        magnet.contentTintColor = snapping ? Theme.you : nil
+        light(magnet, snapping)
     }
 
     // Each step of the slider zooms by the same factor.

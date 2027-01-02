@@ -77,10 +77,18 @@ extension MainWindowController {
             ]) { _, args in
                 try await w.value.duplicate((try args.strings("ids")).map { Set($0.map { EntityID($0) }) })
             },
-            Tool("ui.split", .write, "Cut at the playhead (⌘B): the selected clips it runs through, else the clip under it on the main track. Says so when there is nothing to cut. For your own edits use timeline.split.", [
+            Tool("ui.split", .write, "Cut at the playhead (⌘B): the selected clips it runs through, else the clip under it on the main track. With all (⇧⌘B), every clip it runs through on tracks that are not locked. Says so when there is nothing to cut. For your own edits use timeline.split.", [
+                Parameter("time", .seconds, "Default the playhead"),
+                Parameter("all", .boolean, "On all tracks; default false"),
+            ]) { _, args in
+                try await w.value.split(at: try args.time("time"), all: try args.bool("all") ?? false)
+            },
+            Tool("ui.deleteToEdge", .write, "Delete the start of a clip up to the playhead (Q), or its end from there on (W): of the selected clips under the playhead, else of the one on the main track. The main track closes up; on the others nothing else moves. For your own edits use timeline.deleteToEdge.", [
+                Parameter("side", .oneOf(DeleteToClipEdge.Side.allCases.map(\.rawValue)), "left (the start) or right (the end)", required: true),
                 Parameter("time", .seconds, "Default the playhead"),
             ]) { _, args in
-                try await w.value.split(at: try args.time("time"))
+                guard let side = try args.string("side").flatMap(DeleteToClipEdge.Side.init) else { throw EditorError.invalid("side is left or right", parameter: "side") }
+                return try await w.value.deleteToEdge(side, at: try args.time("time"))
             },
             Tool("ui.tool", .manage, "What the mouse does on the timeline: select (picks clips up) or blade (cuts where it is clicked).", [
                 Parameter("tool", .oneOf(HandTool.allCases.map(\.rawValue)), "select or blade; omit to switch"),
@@ -97,16 +105,21 @@ extension MainWindowController {
     }
 
     /// Keys and buttons that the timeline does itself. Keys saved before these
-    /// tools were there name the commands under them.
+    /// tools were there name the commands under them, with just these arguments.
+    /// One that says more (ripple, follow, dryRun) means the command itself.
     func timelineBinding(_ tool: String, _ args: JSONValue?) -> Bool {
-        let own: String
-        var given = JSONValue.object([:])
+        let own: String, none = JSONValue.object([:])
+        // What the key says, whole: with the playhead and the selection filled in.
+        var given = filled(tool, args)
+        func just(_ known: [String: JSONValue], _ free: String? = nil) -> Bool { args?.objectValue?.filter { $0.key != free } == known }
         switch tool {
-        case "clip.nudge" where args?["ids"] == .string("$selection"): (own, given) = ("ui.nudge", .object(["frames": args?["frames"] ?? .number(1)]))
-        case "ui.nudge": (own, given) = (tool, args ?? given)
-        case "timeline.split" where args?["tracks"] == .string("$selectedTracks"): own = "ui.split"
-        case "clip.copyTo" where args?["ids"] == .string("$copied"): own = "ui.paste"
-        case "clip.duplicate" where args?["ids"] == .string("$selection"): own = "ui.duplicate"
+        case "clip.nudge" where just(["ids": .string("$selection")], "frames"): (own, given) = ("ui.nudge", .object(["frames": args?["frames"] ?? .number(1)]))
+        case "ui.nudge", "ui.split", "ui.deleteToEdge", "ui.paste", "ui.duplicate": own = tool
+        case "timeline.split" where just(["time": .string("$playhead"), "tracks": .string("$selectedTracks")]): (own, given) = ("ui.split", none)
+        case "timeline.deleteToEdge" where just(["time": .string("$playhead")], "side"):
+            (own, given) = ("ui.deleteToEdge", .object(["side": args?["side"] ?? .null]))
+        case "clip.copyTo" where just(["ids": .string("$copied"), "start": .string("$playhead")]): (own, given) = ("ui.paste", none)
+        case "clip.duplicate" where just(["ids": .string("$selection")]): (own, given) = ("ui.duplicate", none)
         case "ui.deleteRange" where args == nil:
             cutMarked()
             return true
@@ -121,13 +134,12 @@ extension MainWindowController {
             // At once: ⌘V may be right behind it.
             do { try copyClips(nil) } catch { show((error as? EditorError)?.message ?? "\(error)") }
             return true
-        case "ui.split", "ui.paste", "ui.duplicate": own = tool
         default: return false
         }
-        Task { [given] in
+        start { [self, given] in
             // What it says when nothing happens is for a person, without the tool's name.
             do { _ = try await uiTools.first { $0.name == own }?.call(runtime.editor, arguments: given) } catch {
-                show((error as? EditorError)?.message ?? "\(error)")
+                show(EditorError.words(of: error))
                 NSSound.beep()
             }
         }
@@ -152,14 +164,15 @@ extension MainWindowController {
         guard let board = clipboard else { throw EditorError.invalid("Nothing was copied yet: select clips and press ⌘C") }
         guard board.project == project?.id else { throw EditorError.invalid("These clips are from another project, and its files are not in this one") }
         return try await inTurn { [self] in
-            let from = playhead, mode = mode ?? timelineSettings.landing, ids = Landing.IDs()
-            let made = try await land { Landing.paste(board.clips, kinds: board.kinds, at: t ?? from, mode, looks: board.looks, ids: ids, in: $0) }
+            let from = playhead, mode = mode ?? timelineSettings.landing, follows = handFollows, ids = Landing.IDs()
+            let (made, aside) = try await land("Pasted") { Landing.paste(board.clips, kinds: board.kinds, at: t ?? from, mode, looks: board.looks, follows: follows, ids: ids, in: $0) }
             let ends = project?.tracks.flatMap { $0.clips.filter { made.contains($0.id) }.map(\.end) } ?? []
             if t == nil { goOn(after: made, to: ends.max(), from: from, seed: ids.seed) }
             // In the version they were copied in, a look that was changed since is no surprise.
             let differ = board.version == project?.version ? [] : project.map { Landing.changed(board.looks, in: $0) } ?? []
-            if !differ.isEmpty { show("\(differ.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) look\(differ.count == 1 ? "s" : "") different in this version") }
-            return .object(["clips": .array(made.sorted().map { .string($0.raw) }), "looksDiffer": .array(differ.map { .string($0) })])
+            let looks = differ.isEmpty ? nil : "\(differ.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) look\(differ.count == 1 ? "s" : "") different in this version"
+            say([aside, looks])
+            return .object(["clips": .array(made.sorted().map { .string($0.raw) }), "looksDiffer": .array(differ.map { .string($0) })].merging(aside.map { ["note": .string($0)] } ?? [:]) { $1 })
         }
     }
 
@@ -175,10 +188,11 @@ extension MainWindowController {
     /// The copies are selected, so the next ones go behind them; the playhead stays.
     private func duplicate(_ given: Set<EntityID>?) async throws -> JSONValue {
         try await inTurn { [self] in
-            let held = given ?? timeline.selection, mode = timelineSettings.landing, ids = Landing.IDs()
+            let held = given ?? timeline.selection, mode = timelineSettings.landing, follows = handFollows, ids = Landing.IDs()
             guard !held.isEmpty else { throw EditorError.invalid("Select clips first") }
-            let made = try await land { Landing.duplicate(held, mode, ids: ids, in: $0) }
-            return .object(["clips": .array(made.sorted().map { .string($0.raw) })])
+            let (made, aside) = try await land("Copied") { Landing.duplicate(held, mode, follows: follows, ids: ids, in: $0) }
+            say([aside])
+            return .object(["clips": .array(made.sorted().map { .string($0.raw) })].merging(aside.map { ["note": .string($0)] } ?? [:]) { $1 })
         }
     }
 
@@ -197,21 +211,24 @@ extension MainWindowController {
         return try await mine.value
     }
 
-    /// Does what `make` works out, as one step, and selects and returns the clips it made.
-    private func land(_ make: (Project) -> Landing.Move) async throws -> Set<EntityID> {
+    /// Does what `make` works out, as one step, and selects and returns the clips it made,
+    /// with a word about it when they are not where they were asked to be.
+    private func land(_ done: String, _ make: (Project) -> Landing.Move) async throws -> (clips: Set<EntityID>, aside: String?) {
         guard let session = openSession else { throw EditorError.invalid("Open or create a project first") }
-        var made = Set<EntityID>()
+        var made = Set<EntityID>(), aside: String?
         try await edit(in: session) { p in
             let m = make(p)
             if let why = m.why { throw EditorError.invalid(why) }
-            made = Set(m.commands.flatMap { ($0 as? PasteClips)?.clips.map(\.clip.id) ?? [] })
+            let clips = m.commands.flatMap { ($0 as? PasteClips)?.clips.map(\.clip) ?? [] }
+            made = Set(clips.map(\.id))
+            aside = m.aside.flatMap { why in clips.map(\.start).min().map { "\(done) at \(Self.format($0)): \(why)" } }
             return m.commands
         }
         // An agent may have taken one away already.
         made = made.filter { (try? project?.locate(clip: $0)) != nil }
         timeline.select(made.sorted())
         timeline.reveal(made)
-        return made
+        return (made, aside)
     }
 
     /// After an undo or a redo of a paste or an addition the playhead is where it was then,
@@ -232,17 +249,37 @@ extension MainWindowController {
         }
     }
 
-    private func split(at t: Time?) async throws -> JSONValue {
+    private func split(at t: Time?, all: Bool) async throws -> JSONValue {
         guard let session = openSession else { throw EditorError.invalid("Open or create a project first") }
         return try await inTurn { [self] in
             var at = t ?? playhead, tracks: [EntityID] = []
             try await edit(in: session) { p in
                 at = at.snapped(to: p.settings.frameRate)
-                let cut = Blade.atPlayhead(at, selection: timeline.selection, in: p)
+                let cut = Blade.atPlayhead(at, selection: timeline.selection, all: all, in: p)
                 if let why = cut.why { throw EditorError.invalid(why) }
                 tracks = cut.tracks
                 return [SplitAt(time: at, tracks: tracks)]
             }
+            return .object(["time": .number(at.seconds), "tracks": .array(tracks.map { .string($0.raw) })])
+        }
+    }
+
+    /// What stays of a clip that was selected is selected: cut from the front it is a new one.
+    private func deleteToEdge(_ side: DeleteToClipEdge.Side, at t: Time?) async throws -> JSONValue {
+        guard let session = openSession else { throw EditorError.invalid("Open or create a project first") }
+        return try await inTurn { [self] in
+            var at = t ?? playhead, tracks: [EntityID] = [], picked = Set<EntityID>(), known = Set<EntityID>()
+            try await edit(in: session) { p in
+                at = at.snapped(to: p.settings.frameRate)
+                let cut = Blade.toEdge(at, side, selection: timeline.selection, in: p)
+                if let why = cut.why { throw EditorError.invalid(why) }
+                tracks = cut.tracks
+                picked = Set(p.tracks.filter { tracks.contains($0.id) && Blade.under($0, at, side).map { timeline.selection.contains($0.id) } == true }.map(\.id))
+                known = Set(p.tracks.flatMap { $0.clips.map(\.id) })
+                return Blade.toEdge(at, side, on: tracks, in: p)
+            }
+            let left = project?.tracks.filter { picked.contains($0.id) }.flatMap { $0.clips.map(\.id) }.filter { !known.contains($0) } ?? []
+            if !left.isEmpty { timeline.select(timeline.selection.filter { (try? project?.locate(clip: $0)) != nil }.union(left).sorted()) }
             return .object(["time": .number(at.seconds), "tracks": .array(tracks.map { .string($0.raw) })])
         }
     }

@@ -115,7 +115,7 @@ extension TimelineView {
     func resetVolume(of id: EntityID) {
         let session = owner?.openSession
         endDrag()
-        Task {
+        owner?.start { [self] in
             await owner?.perform(in: session) { p in
                 let ids = voices(id, p).filter { $0.gainDB != 0 }.map(\.id)
                 return ids.isEmpty ? [] : [SetClipAudio(ids: ids, gainDB: 0)]

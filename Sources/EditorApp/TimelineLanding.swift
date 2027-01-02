@@ -19,8 +19,14 @@ extension TimelineView {
     /// still down from picking up a copy.
     var way: Landing.Way {
         let mode = owner?.timelineSettings.landing ?? .makeRoom
-        return Landing.Way(modifiers.contains(.command) ? mode.other : mode, exact: modifiers.contains(.option) && !optionCopies)
+        return Landing.Way(modifiers.contains(.command) ? mode.other : mode, exact: modifiers.contains(.option) && !optionCopies,
+                           pull: Time(seconds: Double(Self.pull / pps)), follows: follows)
     }
+
+    /// Making room, a clip comes back from the mouse no further than this to
+    /// fit in front of the next one. Else that one moves: a clip that jumps
+    /// away from the hand looks broken.
+    static let pull: CGFloat = 24
 
     var snaps: Bool { owner?.timelineSettings.snapping ?? true && !modifiers.contains(.control) }
 
@@ -75,13 +81,18 @@ extension TimelineView {
             out.refused = t
             return out
         }
+        var trouble: String?
         func moved(_ l: Landing.Lane) -> (move: Landing.Move, commands: [any EditorCommand], project: Project)? {
             let m = copying ? Landing.put(copies, lead: new(id), to: start, mouse: mouse, lane: l, way, ids: ids, in: p)
                 : Landing.move(id, held: held, to: start, mouse: mouse, lane: l, way, ids: ids, in: p)
-            return applied(m.commands, to: p).map { (m, $0.commands, $0.project) }
+            guard let done = applied(m.commands, to: p) else {
+                trouble = trouble ?? refusal(m.commands, in: p)
+                return nil
+            }
+            return (m, done.commands, done.project)
         }
         // Where several cannot go together they stay on their own tracks.
-        guard let done = moved(lane) ?? moved(.track(from.id)), let (t, k) = try? done.project.locate(clip: new(id)) else { return refused("They do not go together there", on: from.id) }
+        guard let done = moved(lane) ?? moved(.track(from.id)), let (t, k) = try? done.project.locate(clip: new(id)) else { return refused(trouble ?? "They do not go together there", on: from.id) }
         if let why = done.move.why { return refused(why, on: from.id) }
         var out = Plan(project: done.project, clips: landing, lifted: true)
         if done.project.tracks != p.tracks { out.commands = done.commands }
@@ -108,6 +119,8 @@ extension TimelineView {
         out.label = MainWindowController.format(landed.start)
         for kind in TrackKind.allCases where out.project.tracks.contains(where: { $0.id == ids.track(kind) }) && kind != .main { openLanes.insert(kind) }
         if track.id == ids.overlay || track.id == ids.sound { words.insert("New track", at: 0) } else if over != .track(track.id) { words.insert("On \(track.name)", at: 0) }
+        let along = out.follow.words
+        if !along.isEmpty { words.append(along) }
         out.note = words.joined(separator: "  ")
         if out.commands.isEmpty {
             out.cost = "Stays here"
@@ -115,15 +128,20 @@ extension TimelineView {
             out.losses = Landing.losses(out.clips, p, out.project)
             out.cost = out.losses.isEmpty ? "Overwrite" : Landing.words(out.losses, in: p)
         } else if way.exact {
-            out.cost = Landing.words(cuttingIn: out.clips, at: landed.start, on: track.id, p, out.project)
+            // With a shot in the hand it is the film that is cut, whichever clip the mouse holds.
+            let film = out.project.tracks.first { $0.kind == .main }, shot = track.kind == .main ? nil : film?.clips.first { out.clips.contains($0.id) }
+            out.cost = Landing.words(cuttingIn: out.clips, at: (shot ?? landed).start, on: shot == nil ? track.id : film!.id, p, out.project)
         }
     }
+
+    /// Why they can't be done with what follows them: a sound would be out of step with its shot.
+    func refusal(_ commands: [any EditorCommand], in p: Project) -> String? { commands.following(follows, in: p).follows.refusal }
 
     /// `commands` on a copy of the project; nil when they cannot be done.
     func applied(_ commands: [any EditorCommand], to p: Project) -> (commands: [any EditorCommand], project: Project)? {
         var q = p, out: [any EditorCommand] = []
         do {
-            for var c in commands {
+            for var c in commands.following(follows, in: p) {
                 try c.prepare(in: q)
                 try c.apply(to: &q)
                 out.append(c)
@@ -137,20 +155,37 @@ extension TimelineView {
     /// How far away an edge still pulls.
     var snapReach: Time { Time(seconds: Double(snapDistance / pps)) }
 
-    /// What a drag catches on: the playhead, 0 s, markers, the repeated
-    /// stretch and the ends of every clip that is not held.
-    func snapPoints(excluding held: Set<EntityID>, marker: EntityID? = nil) -> [Time] {
+    /// What a drag catches on: the playhead, 0 s, markers, the in and out
+    /// marks, the repeated stretch and the ends of every clip that is not held.
+    func snapPoints(excluding held: Set<EntityID>, marker: EntityID? = nil, marks: Bool = true, head: Bool = true) -> [Time] {
         guard let p = project else { return [] }
-        var out = [playhead, .zero] + p.markers.filter { $0.id != marker }.map(\.time)
+        var out = (head ? [playhead] : []) + [.zero] + p.markers.filter { $0.id != marker }.map(\.time)
         if let l = loop, l.duration < p.duration { out += [l.start, l.end] }
+        if marks, let m = markedRange { out += [m.start, m.end] }
         for t in p.tracks { for c in t.clips where !held.contains(c.id) { out += [c.start, c.end] } }
         return out
     }
 
     /// `t`, pulled to the nearest of them when it is close on screen, and what it caught on.
-    func snapped(_ t: Time, excluding held: Set<EntityID>, marker: EntityID? = nil) -> (time: Time, caught: Time?) {
-        guard snaps, let caught = Landing.snap(t, nil, to: snapPoints(excluding: held, marker: marker), within: snapReach).caught else { return (t, nil) }
+    func snapped(_ t: Time, excluding held: Set<EntityID>, marker: EntityID? = nil, marks: Bool = true) -> (time: Time, caught: Time?) {
+        guard snaps, let caught = Landing.snap(t, nil, to: snapPoints(excluding: held, marker: marker, marks: marks), within: snapReach).caught else { return (t, nil) }
         return (caught, caught)
+    }
+
+    /// The playhead on its way along the ruler catches on edges, markers and
+    /// marks, closer than a clip does. Only on its way: a click goes where it is.
+    /// Where cuts are closer than that there is nothing to aim at: it runs free.
+    func followScrub() {
+        let want = time(atX: dragPoint.x)
+        guard dragStarted, snaps else { return go(to: want) }
+        let edges = scrubEdges ?? Set(snapPoints(excluding: [], head: false)).sorted(), reach = Time(seconds: Double(6 / pps))
+        scrubEdges = edges
+        var low = 0, high = edges.count
+        while low < high { let m = (low + high) / 2; if edges[m] < want - reach { low = m + 1 } else { high = m } }
+        let near = edges[low...].prefix(3).filter { $0 <= want + reach }
+        let caught = near.count > 2 ? nil : near.min { abs(($0 - want).ticks) < abs(($1 - want).ticks) }
+        if let caught, caught != playhead { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted) }
+        go(to: caught ?? want)
     }
 
     /// A light tick under the finger each time something is caught.
@@ -256,7 +291,7 @@ extension TimelineView {
     }
 
     /// Over everything: a track that takes nothing, the edge a drag caught on,
-    /// the way to a landing place out of sight, and the label.
+    /// and the way to a landing place out of sight.
     func drawPlan() {
         guard let plan, isCarrying || pendingOverwrite != nil else { return }
         if let id = plan.refused, let r = rows.first(where: { $0.track.id == id }) {
@@ -268,12 +303,23 @@ extension TimelineView {
         }
         if let t = plan.snappedTo { drawGuide(x(t), plan) }
         if plan.lifted { drawWay(plan) }
-        guard !plan.label.isEmpty else { return }
+    }
+
+    private func words(of plan: Plan) -> NSAttributedString {
         let bad = plan.limited || plan.refused != nil
         let text = NSMutableAttributedString(string: plan.label, attributes: [.foregroundColor: bad ? Theme.wrong : Theme.text, .font: Theme.digits(12, .semibold)])
         if !plan.note.isEmpty { text.append(NSAttributedString(string: "  " + plan.note, attributes: [.foregroundColor: Theme.quiet, .font: Theme.digits(12)])) }
         if !plan.cost.isEmpty { text.append(NSAttributedString(string: "  " + plan.cost, attributes: [.foregroundColor: Theme.text, .font: Theme.digits(12, .medium)])) }
-        let size = text.size(), icon = plan.refused == nil ? nil : Theme.symbol("lock.fill", 11, Theme.wrong), lead = icon.map { $0.size.width + 6 } ?? 0
+        return text
+    }
+
+    /// Whether the label of `plan` is whole in view (`labelBox`).
+    func fits(_ plan: Plan) -> Bool { ceil(words(of: plan).size().width) + 20 <= visibleRect.width - header - 8 }
+
+    /// What the drag does, in words. One that waits for an answer says it itself.
+    func drawLabel() {
+        guard let plan, isCarrying || pendingOverwrite != nil, waiting == nil, !plan.label.isEmpty else { return }
+        let text = words(of: plan), size = text.size(), icon = plan.refused == nil ? nil : Theme.symbol("lock.fill", 11, Theme.wrong), lead = icon.map { $0.size.width + 6 } ?? 0
         let box = labelBox(NSSize(width: ceil(size.width) + lead + 20, height: ceil(size.height) + 10), plan)
         let shape = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)
         Theme.ground.withAlphaComponent(0.96).setFill()

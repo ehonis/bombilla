@@ -40,7 +40,7 @@ import Testing
     func add(_ track: EntityID, _ p: Project, start: Double, _ way: Landing.Way = .init(), count: Int = 1) throws -> Project {
         let a = try p.asset("short")
         let items = (0..<count).map { Landing.Item(a, clip: EntityID("new\($0)")) }
-        return try apply(Landing.add(items, at: s(start), mouse: s(start), way, ids: .init(), in: p) { _ in .track(track) }, to: p)
+        return try apply(Landing.add(items, at: s(start), mouse: s(start), way, ids: .init(), in: p) { _ in .track(track) }.commands, to: p)
     }
 
     // MARK: the commands
@@ -183,6 +183,60 @@ import Testing
         #expect(map(q, "music") == ["bed 0.0-10.0", "tap 11.0-11.5"])
         // Before 0 s there is no place: the whole group stops there.
         #expect(map(try moved(p, "tap", ["u", "tap"], to: 0, mouse: 0.1, "music").project, "music") == ["tap 0.0-0.5", "bed 0.5-10.5"])
+    }
+
+    /// Held further from where it would fit than the `pull`, a clip stays at the
+    /// mouse and the next one moves by what is missing.
+    @Test func theNeighborMovesRatherThanTheHand() throws {
+        var p = try gapped()
+        func u(to t: Double, _ held: Set<EntityID> = ["u"], pull: Double? = 0.5) throws -> [String] {
+            map(try moved(p, "u", held, to: t, "over", .init(pull: pull.map { s($0) })).project, "over")
+        }
+        // Close enough it goes back a little, and nothing moves.
+        #expect(try u(to: 11.3) == ["u 11.0-12.0", "t 12.0-15.0"])
+        #expect(try u(to: 11.8) == ["u 11.8-12.8", "t 12.8-15.8"])
+        // No later than the next clip's start; over its second half it goes behind.
+        #expect(try u(to: 12.6) == ["u 12.0-13.0", "t 13.0-16.0"])
+        #expect(try u(to: 13.4) == ["t 12.0-15.0", "u 15.0-16.0"])
+        // Without a pull it goes as far back as it takes.
+        #expect(try u(to: 11.8, pull: nil) == ["u 11.0-12.0", "t 12.0-15.0"])
+        // Several do the same; inside a clip they go to its nearer side.
+        try run(&p, MoveClip(id: "tap", start: s(30)))
+        let both: Set<EntityID> = ["u", "tap"]
+        #expect(try u(to: 11.3, both) == ["u 11.0-12.0", "t 12.0-15.0"])
+        #expect(try u(to: 11.6, both) == ["u 11.6-12.6", "t 12.6-15.6"])
+        #expect(try u(to: 12.4, both) == ["u 12.0-13.0", "t 13.0-16.0"])
+        #expect(try u(to: 13.8, both) == ["t 12.0-15.0", "u 15.0-16.0"])
+        #expect(try u(to: 12.4, both, pull: nil) == ["u 11.0-12.0", "t 12.0-15.0"])
+        // A file from outside as well, and a copy.
+        #expect(map(try add("over", short(p, 2), start: 11.5, .init(pull: s(0.5))), "over") == ["new0 11.5-13.5", "t 13.5-16.5", "u 20.0-21.0"])
+        let copies = Landing.copies(of: ["u"], ids: .init(), in: p)
+        let put = Landing.put(copies, lead: copies[0].clip.id, to: s(11.8), mouse: s(12), lane: .track("over"), .init(pull: s(0.5)), ids: .init(), in: p)
+        #expect(try apply(put.commands, to: p).tracks[1].clips.map(\.start) == [s(11.8), s(12.8), s(20)])
+    }
+
+    /// A shot and the title over it, both put on the title's track.
+    @Test func heldClipsThatMeetGoSideBySide() throws {
+        let p = try project()
+        let hand = try moved(p, "a", ["a", "x"], to: 20, "over").project
+        #expect(map(hand, "over") == ["y 4.0-6.0", "z 10.0-12.0", "a 20.0-24.0", "x 24.0-26.0"])
+        var agent = p
+        try run(&agent, MoveClip(id: "a", start: s(20), track: "over", mode: .push, along: ["x"], ripple: true))
+        #expect(agent.tracks.map(\.clips) == hand.tracks.map(\.clips))
+        // A title that starts first goes first, and the shot stays in the hand.
+        var q = p
+        try run(&q, MoveClip(id: "y", start: s(30)))
+        try run(&q, MoveClip(id: "x", start: s(3)))
+        #expect(map(try moved(q, "b", ["b", "x"], to: 20, "over").project, "over") == ["z 10.0-12.0", "x 18.0-20.0", "b 20.0-24.0", "y 30.0-32.0"])
+    }
+
+    @Test func anAgentHearsThatNothingWouldMove() throws {
+        let p = try project()
+        #expect(throws: EditorError.self) { var q = p; try run(&q, MoveClip(id: "a", start: s(3), mode: .push, along: ["x"])) }
+        // Putting them where they are is no mistake.
+        var q = p
+        try run(&q, MoveClip(id: "a", start: s(0), mode: .push, along: ["x"]))
+        #expect(q.tracks == p.tracks)
     }
 
     @Test func aSelectionStaysTogether() throws {

@@ -51,6 +51,7 @@ extension TimelineView {
         if markEdge(at: p) != nil { return .resizeLeftRight }
         if tool == .blade { return aim != nil ? Self.scissors : over?.0.track.locked == true ? .operationNotAllowed : .arrow }
         if let over, edge(at: p) == nil, let fine = FineMove(modifiers) { return over.0.track.locked ? .operationNotAllowed : fine == .slip ? Self.slip : Self.slide }
+        if keyframe(at: p) != nil { return .pointingHand }
         if let h = soundHandle(at: p) { return h.fade == nil ? .resizeUpDown : .resizeLeftRight }
         if edge(at: p) != nil { return .resizeLeftRight }
         guard over?.0.track.locked == false else { return .arrow }
@@ -110,7 +111,7 @@ extension TimelineView {
         point(blade: nil)
         heldKey?.cut = true
         let session = owner?.openSession, all = modifiers.contains(.shift), hair = hair
-        Task {
+        owner?.start { [weak owner] in
             // On the project as it is by then: the click before this one may have cut there.
             await owner?.perform(in: session) { p in
                 let tracks = Blade.cuts(a.time, on: a.track, all: all, hair: hair, in: p)

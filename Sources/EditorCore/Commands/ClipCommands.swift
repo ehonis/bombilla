@@ -34,7 +34,7 @@ extension Project {
     }
 }
 
-public struct AddClip: EditorCommand {
+public struct AddClip: FollowsShots {
     public static let name = "clip.add"
     public static let spec = CommandSpec(short: "add clip", badge: "Place", "Place part of a media file on a track.", [
         Parameter("track", .id, "Track id", required: true),
@@ -45,6 +45,7 @@ public struct AddClip: EditorCommand {
         Parameter("speed", .number, "Playback speed, 1 is normal; default 1"),
         Parameter("mode", .oneOf(PlacementMode.allCases.map(\.rawValue)), PlacementMode.explained),
         Parameter("id", .id, "Id for the new clip; one is made if omitted"),
+        followParameter,
     ])
 
     public var track: EntityID
@@ -56,6 +57,11 @@ public struct AddClip: EditorCommand {
     public var mode: PlacementMode?
     public var id: EntityID?
     public var idSeed: String?
+    public var follow: Follow?
+
+    public var own: Set<EntityID> { Set([id].compactMap { $0 }) }
+    public var lands: Bool { true }
+    public var pushes: Bool { mode == .push }
 
     public init(track: EntityID, asset: EntityID, start: Time? = nil, sourceStart: Time? = nil,
                 sourceDuration: Time? = nil, speed: Double? = nil, mode: PlacementMode? = nil, id: EntityID? = nil) {
@@ -74,9 +80,10 @@ public struct AddClip: EditorCommand {
         start = try p.snap(start ?? t.end, "start")
         if let id { try requireUnusedID(id, in: p) } else { id = .random("clip") }
         idSeed = idSeed ?? IDGenerator.newSeed()
+        try takeAlong(in: p)
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         let ti = try p.trackIndex(track)
         try p.tracks[ti].ensureUnlocked()
         let a = try p.asset(asset)
@@ -95,7 +102,7 @@ public struct AddClip: EditorCommand {
     }
 }
 
-public struct MoveClip: EditorCommand {
+public struct MoveClip: FollowsShots {
     public static let name = "clip.move"
     public static let spec = CommandSpec(short: "move clip", badge: "Move", "Move a clip, or several that keep their distances, to another time or track.", [
         Parameter("id", .id, "Clip id", required: true),
@@ -105,6 +112,7 @@ public struct MoveClip: EditorCommand {
         Parameter("along", .array(.id), "More clips that keep their distance to it. In push mode the group takes the nearest common gap. On Main the clips go side by side at a cut, and other tracks make room if necessary. Those on its track go to the target track with it, the others stay on theirs"),
         Parameter("starts", .array(.seconds), "Starts of their own for the clips in along, in the same order, instead of keeping the distance"),
         Parameter("ripple", .boolean, "Close the gap the clip leaves behind; default true when it leaves the main track for another, else false. With along, only the main track closes. To change the order of clips use clip.reorder"),
+        followParameter,
     ])
 
     public var id: EntityID
@@ -115,6 +123,11 @@ public struct MoveClip: EditorCommand {
     public var starts: [Time]?
     public var ripple: Bool?
     public var idSeed: String?
+    public var follow: Follow?
+
+    public var own: Set<EntityID> { Set([id] + (along ?? [])) }
+    public var lands: Bool { true }
+    public var pushes: Bool { mode == .push }
 
     public init(id: EntityID, start: Time, track: EntityID? = nil, mode: PlacementMode? = nil, along: [EntityID]? = nil, starts: [Time]? = nil, ripple: Bool? = nil) {
         self.along = along
@@ -133,9 +146,10 @@ public struct MoveClip: EditorCommand {
         // Decided once and stored, so an older journal keeps its meaning.
         if ripple == nil, let (ti, _) = try? p.locate(clip: id), p.tracks[ti].kind == .main, let track, track != p.tracks[ti].id { ripple = true }
         try prepareGroup(in: p)
+        try takeAlong(in: p)
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         let (own, ci) = try p.locate(clip: id)
         let by = start - p.tracks[own].clips[ci].start
         let target = try track.map { try p.trackIndex($0) } ?? own
@@ -175,7 +189,7 @@ public enum TrimMode: String, Codable, Sendable, CaseIterable {
     case roll
 }
 
-public struct TrimClip: EditorCommand {
+public struct TrimClip: FollowsShots {
     public enum Edge: String, Codable, Sendable, CaseIterable { case start, end }
 
     public static let name = "clip.trim"
@@ -185,6 +199,7 @@ public struct TrimClip: EditorCommand {
         Parameter("time", .seconds, "Timeline time for that edge (as the timeline is now). Give time or by"),
         Parameter("by", .seconds, "Move the edge by this much; negative is earlier. At the end positive makes the clip longer, at the start negative does"),
         Parameter("mode", .oneOf(TrimMode.allCases.map(\.rawValue)), "place (default): other clips stay. ripple: later clips follow. roll: the touching clip gives or takes"),
+        followParameter,
     ])
 
     public var id: EntityID
@@ -192,6 +207,7 @@ public struct TrimClip: EditorCommand {
     public var time: Time?
     public var by: Time?
     public var mode: TrimMode?
+    public var follow: Follow?
 
     public init(id: EntityID, edge: Edge, time: Time? = nil, by: Time? = nil, mode: TrimMode? = nil) {
         self.id = id
@@ -205,9 +221,10 @@ public struct TrimClip: EditorCommand {
         guard (time == nil) != (by == nil) else { throw EditorError.invalid("give time or by, one of them", parameter: "time") }
         if let time { self.time = try p.snap(time, "time") }
         if let by { self.by = by.snapped(to: p.settings.frameRate) }
+        try takeAlong(in: p)
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         let (ti, ci) = try p.locate(clip: id)
         try p.tracks[ti].ensureUnlocked()
         let old = p.tracks[ti].clips[ci]
@@ -313,22 +330,26 @@ public struct SlipClip: EditorCommand {
     }
 }
 
-public struct RemoveClips: EditorCommand {
+public struct RemoveClips: FollowsShots {
     public static let name = "clip.remove"
     public static let spec = CommandSpec(short: "delete clips", badge: "Remove", "Remove clips. On the main track the gap closes by default.", [
         Parameter("ids", .array(.id), "Clip ids", required: true),
         Parameter("ripple", .boolean, "Close the gap; default true on the main track, false elsewhere"),
+        followParameter,
     ])
 
     public var ids: [EntityID]
     public var ripple: Bool?
+    public var follow: Follow?
+
+    public func tracksItMoves(in p: Project) -> Set<EntityID> { ripple == true ? p.tracks(of: ids) : [] }
 
     public init(ids: [EntityID], ripple: Bool? = nil) {
         self.ids = ids
         self.ripple = ripple
     }
 
-    public func apply(to p: inout Project) throws {
+    public func edit(_ p: inout Project) throws {
         var byTrack: [Int: Set<EntityID>] = [:]
         for id in ids { byTrack[try p.locate(clip: id).track, default: []].insert(id) }
         for (ti, set) in byTrack {

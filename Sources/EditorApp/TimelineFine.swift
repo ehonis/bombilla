@@ -55,7 +55,12 @@ extension TimelineView {
             showCut(a, b, by: t.by, p, in: out.project, track: p.tracks[ti])
         } else {
             out.label = (t.mode == .ripple ? "Ripple " : "Trim ") + Self.amount(longer, rate)
-            out.note = [String(format: "%.2f s long", (c.duration + longer).seconds), t.why ?? left].compactMap { $0 }.joined(separator: "  ")
+            // What stayed behind matters more than how much footage is left.
+            let parts = [String(format: "%.2f s long", (c.duration + longer).seconds), t.why ?? (out.follow.stayed == nil ? left : nil), out.follow.words]
+            func note(_ names: Int) -> String { (parts + [out.follow.stayed(names: names)]).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ") }
+            out.note = note(.max)
+            // With long names those are cut, never the reason at the end.
+            if out.follow.stayed != nil { for most in [32, 24, 16, 12, 8, 5] where !fits(out) { out.note = note(most) } }
             owner?.previewEdge(of: c, edge, by: t.by)
         }
         return out
@@ -116,17 +121,20 @@ extension TimelineView {
         let (start, caught) = snaps ? Landing.snap(want, c.duration, to: snapPoints(excluding: still), within: snapReach) : (want, nil)
         guard let s = try? HandEdit.slide(held, by: start - c.start, in: p) else { return nil }
         var out = Plan(project: p, clips: held)
-        if s.by != .zero, let done = applied([SlideClips(ids: held.sorted(), by: s.by)], to: p) { (out.commands, out.project) = done }
-        out.limited = s.why != nil
-        if s.why == nil { out.snappedTo = caught }
-        out.label = "Slide " + Self.amount(s.by, rate)
-        out.note = s.why ?? "to \(MainWindowController.format(c.start + s.by))"
+        let commands = s.by == .zero ? [] : [SlideClips(ids: held.sorted(), by: s.by)], no = refusal(commands, in: p)
+        if no == nil, !commands.isEmpty, let done = applied(commands, to: p) { (out.commands, out.project) = done }
+        out.limited = no != nil || s.why != nil
+        if !out.limited { out.snappedTo = caught }
+        out.label = no ?? "Slide " + Self.amount(s.by, rate)
+        if no == nil { out.note = s.why ?? "to \(MainWindowController.format(c.start + s.by))" + (out.follow.isEmpty ? "" : "  " + out.follow.words) }
+        // Refused it stays where it is, and the pictures show that.
+        let by = no == nil ? s.by : .zero
         if p.tracks[t].kind == .overlay {
             // Where nothing touches it, its own first and last frame on what is under them now.
             let (first, last) = (clips[a], clips[b]), frame = rate.frameDuration
-            showFilm(out.project, p.tracks[t], before.map { ($0.end + s.by - frame, name($0, p), "last frame") } ?? (first.start + s.by, name(first, p), "first frame"),
-                     after.map { ($0.start + s.by, name($0, p), "first frame") } ?? (last.end + s.by - frame, name(last, p), "last frame"))
-        } else if p.tracks[t].kind == .main { showCut(before, after, by: s.by, p, in: out.project, track: p.tracks[t]) }
+            showFilm(out.project, p.tracks[t], before.map { ($0.end + by - frame, name($0, p), "last frame") } ?? (first.start + by, name(first, p), "first frame"),
+                     after.map { ($0.start + by, name($0, p), "first frame") } ?? (last.end + by - frame, name(last, p), "last frame"))
+        } else if p.tracks[t].kind == .main { showCut(before, after, by: by, p, in: out.project, track: p.tracks[t]) }
         return out
     }
 }
