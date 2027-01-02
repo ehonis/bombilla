@@ -110,6 +110,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         ("⌥ Drag edge", "Trim the other way"), ("⌘ Drag edge", "Move the cut between two clips"), ("⌥ Drag ruler", "Mark a range"),
         ("Drag a mark", "Move the in or out mark"), ("Drag a name", "Put the track elsewhere"), ("Drag under it", "Make the track taller; double-click resets"),
         ("⌥ Scroll names", "Make all tracks taller"), ("Double-click", "Volume line: as recorded"), ("⇧ Click", "Blade: cut every track"), ("Hold B", "Blade until you let go"),
+        ("Click a gap", "Delete then closes it"), ("Tab in a drag", "Plan shot: its next take"),
     ].map { (group: "Mouse", key: $0.0, action: $0.1) }
 
     func reload() {

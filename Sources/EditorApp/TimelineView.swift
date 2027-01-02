@@ -58,8 +58,10 @@ final class TimelineView: NSView {
 
     private(set) var project: Project?
     private(set) var selection = Set<EntityID>() {
-        didSet { if selection != oldValue { owner?.selectionChanged() } }
+        didSet { gapPicked = nil; if selection != oldValue { owner?.selectionChanged() } }
     }
+    /// The gap that was clicked last. Ask `pickedGap`: it may be closed by now.
+    var gapPicked: Gap? { didSet { if gapPicked != oldValue { needsDisplay = true } } }
     /// What the box being drawn picks: lit in place of the selection until it is let go.
     var boxed: Set<EntityID>?
     /// The blade cuts where it is clicked; everything else is the usual pointer.
@@ -975,6 +977,7 @@ final class TimelineView: NSView {
         NSRect(x: visible.minX, y: rulerBottom, width: visible.width, height: max(0, visible.height - rulerHeight)).clip()
         for r in rows where NSRect(x: visible.minX, y: r.y, width: header, height: r.height + 3).intersects(dirty) { drawHeader(r) }
         NSGraphicsContext.restoreGraphicsState()
+        drawGap()
         drawPlan()
         drawPlayhead()
         drawAim()
@@ -1307,6 +1310,12 @@ final class TimelineView: NSView {
             item("Freeze Frame at Playhead", #selector(menuBinding(_:)), "freeze")
             if abs(c.speed - 1) > 0.001 { item("Normal Speed", #selector(menuBinding(_:)), "speed1") }
             return m
+        }
+        if let g = gap(at: p) {
+            select([])
+            gapPicked = g
+            item("Close This Gap", #selector(menuCloseGap(_:)))
+            m.addItem(.separator())
         }
         item("Paste at Playhead", #selector(menuBinding(_:)), "paste")
         item("Add Marker at Playhead", #selector(menuBinding(_:)), "marker")

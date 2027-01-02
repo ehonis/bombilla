@@ -1065,6 +1065,9 @@ window, or when the person allowed it.
 - A drag from empty track space is a box: it lights what it touches at once and
   selects when the mouse lets go, so the panels are not filled again for every
   clip on the way. A click there clears the selection and moves the playhead.
+- **A click in a gap picks the gap** (`TimelineGap`): it gets an outline, and Delete
+  closes it on its own track; titles go with their shots as in any edit. Its
+  right-click menu does the same. The space after the last clip is none.
 - The blade (B, the switch on the bar; A is the pointer) cuts at the frame its
   line shows and leaves the playhead alone. Ends of the clip's own track do not
   pull it, and within 3 points of one it offers no cut: a second click on a cut

@@ -25,13 +25,16 @@ extension TimelineView {
         return NSRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y))
     }
 
-    /// The mouse came up: the box selects, a click clears and moves the playhead there.
+    /// The mouse came up: the box selects, a click clears, picks the gap it is in and moves the playhead there.
     func endBox(adding: Bool) {
         let picked = boxed
         endDrag()
         // An agent may have taken one away in the meantime.
         if let picked { return select(picked.filter { clip($0) != nil }.sorted()) }
-        if !adding { select([]) }
+        if !adding {
+            select([])
+            gapPicked = gap(at: downPoint)
+        }
         scrub(to: downPoint.x)
     }
 

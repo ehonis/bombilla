@@ -77,9 +77,9 @@ extension MainWindowController {
             if tool == "ui.deleteRange" || tool == "ui.mark" && args?["clear"] == .bool(true) {
                 return timeline.markedRange == nil ? "Mark a range first" : nil
             }
-            if tool == "clip.remove", timeline.markedRange != nil { return nil }
+            if tool == "clip.remove", timeline.pickedGap != nil || timeline.markedRange != nil { return nil }
             if args?["ids"] == .string("$selection") || ["ui.copy", "ui.duplicate"].contains(tool) { return pick }
-            if tool == "ui.select", args?["ids"] == .array([]), timeline.markedRange == nil { return pick }
+            if tool == "ui.select", args?["ids"] == .array([]), timeline.markedRange == nil, timeline.pickedGap == nil { return pick }
             return nil
         }
 

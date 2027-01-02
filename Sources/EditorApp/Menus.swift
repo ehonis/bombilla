@@ -378,12 +378,13 @@ extension MainWindowController: NSMenuItemValidation {
         case "ui.duplicate": return project.takes("clip.duplicate", clips: timeline.selection)
         case "ui.deleteRange": return timeline.markedRange != nil
         case "ui.select":
-            if case .array(let a) = args?["ids"], a.isEmpty { return !timeline.selection.isEmpty || timeline.markedRange != nil }
+            if case .array(let a) = args?["ids"], a.isEmpty { return !timeline.selection.isEmpty || timeline.pickedGap != nil || timeline.markedRange != nil }
+            if args?["ids"] == .string("$later") { return !Blade.later(timeline.pendingSeek ?? runtime.player.currentTime, in: project).isEmpty }
             return hasClips
         case "ui.loop", "ui.followPlayhead", "ui.fullPicture": return place.showsPicture && hasClips
         case "audio.applySilenceCuts", "audio.normalize": return hasClips && project.tracks.first { $0.kind == .main }?.locked == false
         case _ where tool.hasPrefix("player."): return hasClips
-        case "clip.remove" where timeline.selection.isEmpty && timeline.markedRange != nil: return true
+        case "clip.remove" where timeline.selection.isEmpty && (timeline.pickedGap != nil || timeline.markedRange != nil): return true
         default:
             return project.takes(tool, clips: args?["ids"] == .string("$copied") ? Set(copiedClips) : timeline.selection,
                                  at: timeline.pendingSeek ?? runtime.player.currentTime, on: timeline.selectedTracks, args)

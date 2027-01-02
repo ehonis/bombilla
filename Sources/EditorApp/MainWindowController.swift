@@ -608,6 +608,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         showWhatIsCut(tool, args)
         if timelineBinding(tool, args) { return }
         let filled = filled(tool, args)
+        // Delete closes the gap that was clicked.
+        if tool == "clip.remove", args?["ids"] == .string("$selection"), timeline.pickedGap != nil { return timeline.closeGap() }
         // Delete with a marked range and no clips selected removes the range.
         if tool == "clip.remove", filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
         // Nothing to act on: a key that needs clips does nothing without them.
@@ -670,7 +672,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if here == .edit, timeline.takeOverwriteKey(key) { return true }
         guard let b = binding(key), keyCounts(b.tool), b.tool != "ui.place" || placeAvailable(b.args) else { return false }
         // Escape: the selection first, then the marks, where they can be seen.
-        if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty { timeline.markedRange = nil }
+        if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty, timeline.pickedGap == nil { timeline.markedRange = nil }
         runBinding(tool: b.tool, args: b.args)
         return true
     }
