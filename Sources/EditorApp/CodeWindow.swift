@@ -77,6 +77,7 @@ final class CodeWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         source.documentView = text
         source.hasVerticalScroller = true
         source.backgroundColor = Theme.pane
+        Theme.round(source)
 
         let split = GapSplitView()
         split.isVertical = true

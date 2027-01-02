@@ -17,6 +17,9 @@ final class TickBox: NSButton, Hovering {
     override func updateTrackingAreas() { super.updateTrackingAreas(); trackHover() }
     override func mouseEntered(with e: NSEvent) { hovered = true }
     override func mouseExited(with e: NSEvent) { hovered = false }
+    /// AppKit hands a press on a disabled button on to what is behind it: here the tile, which would
+    /// select its file or open it.
+    override func mouseDown(with e: NSEvent) { if isEnabled { super.mouseDown(with: e) } }
 
     override func draw(_ dirty: NSRect) {
         let on = state == .on, lit = hovered && isEnabled, r = bounds.insetBy(dx: Self.room, dy: Self.room)

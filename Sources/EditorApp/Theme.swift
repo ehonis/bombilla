@@ -173,6 +173,11 @@ extension Theme {
         guard let scroll = t.enclosingScrollView else { return }
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
+        round(scroll)
+    }
+
+    /// The corners of a pane, on what scrolls in one.
+    @MainActor static func round(_ scroll: NSScrollView) {
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = paneRadius
         scroll.layer?.cornerCurve = .continuous
