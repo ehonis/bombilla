@@ -48,7 +48,7 @@ final class SharePlace: Place {
         }
         NSLayoutConstraint.activate([heading!.topAnchor.constraint(equalTo: view.topAnchor), room.topAnchor.constraint(equalTo: heading!.bottomAnchor), room.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
         posts = host(PostView(model: app.posting, showAccounts: { [weak self] in self?.tab = "Accounts" }, export: form, onPage: { [weak self] in self?.follow($0) }))
-        accounts = host(AccountsView(model: app.accounts, posting: app.posting).frame(maxWidth: 796).padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading))
+        accounts = host(AccountsView(model: app.accounts, posting: app.posting, showPost: { [weak self] in self?.tab = "Post" }).frame(maxWidth: 796).padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading))
         heading!.onPick = { [weak self] in self?.tab = $0 }
         arrange()
     }
@@ -72,6 +72,8 @@ final class SharePlace: Place {
             turnPage()
             arrange()
             if last == "Export", current != last { leftExport() }
+            if last == "Accounts", current != last { app.accounts.forgetVisit() }
+            if last == "Accounts" || current == "Accounts" || current == "Export" { FilmPlayer.pauseAll() }
             if newValue == "Accounts", view.window != nil { app.accounts.check() }
             owner.pictureChanged()
         }

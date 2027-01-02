@@ -1104,6 +1104,7 @@ extension MainWindowController {
             try await testPlan { check($0, $1, $2) }
             try await testPlaces { check($0, $1, $2) }
             try await testPosts { check($0, $1, $2) }
+            try await testFinishedFilm { check($0, $1, $2) }
             try await testFootage(out) { check($0, $1, $2) }
             // Only now: the picture is on the timeline that was exported and played.
             try? FileManager.default.trashItem(at: png, resultingItemURL: nil)

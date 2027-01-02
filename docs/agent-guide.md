@@ -433,7 +433,8 @@ card across cuts. Reply, resolve and remove them with the same tools.
 - Follow it with `job_wait` or `export_status`. The finished report includes the original `projectId`,
   `projectRevision` and `renderDigest` of the cut when the job started. If it stops, run the same
   export again: finished segments are reused. After a small edit, exporting
-  again renders only what changed.
+  again renders only what changed. The export is kept under **Recent exports**, and a draft that holds it tells the
+  person once the film was cut after it. To give a draft the new cut, export and prepare it again with its `id` and the new file.
 - `export_verify` checks the file: frames, duration, codec, color tags,
   sound, and whether the duration matches the project.
 

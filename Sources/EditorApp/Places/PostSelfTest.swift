@@ -49,7 +49,7 @@ extension MainWindowController {
         let newer = try await draft("The newer one")
 
         // Sample before the watch task or the film load can run.
-        let fresh = PostModel(posting.poster, accounts: app.accounts)
+        let fresh = PostModel(posting.poster, accounts: app.accounts, exports: ExportBook(directory: runtime.editor.settings.directory))
         fresh.open(newer)
         let opened = fresh.changed, box = CGSize(width: 600, height: 500)
         var accounts = app.accounts.list

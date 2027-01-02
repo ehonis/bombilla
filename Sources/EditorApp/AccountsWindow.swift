@@ -18,6 +18,9 @@ final class AccountsModel {
     private(set) var said: [Platform: ShareProblem] = [:]
     private(set) var trouble: ShareProblem?
     private(set) var waitingSince = Date()
+    /// Signed in to on this visit, for the way back to what it was for.
+    private(set) var connected: Account?
+    func forgetVisit() { connected = nil }
     private var task: Task<Void, Never>?
 
     init(_ accounts: Accounts, browse: @escaping @Sendable (URL) async -> Bool) {
@@ -46,7 +49,7 @@ final class AccountsModel {
         (signingIn, said[p], waitingSince) = (p, nil, Date())
         task = Task {
             do {
-                try await accounts.connect(p, open: browse)
+                connected = try await accounts.connect(p, open: browse).first
                 NSApp.activate()
             } catch is CancellationError {
             } catch let problem as PostProblem where problem.kind == .cancelled && problem.message == "You did not allow it on \(p.name)'s page, so nothing changed" {
@@ -114,19 +117,44 @@ final class AccountsModel {
 struct AccountsView: View {
     var model: AccountsModel
     var posting: PostModel
+    let showPost: () -> Void
 
     private var needed: Part? {
         posting.draft?.parts.first { posting.account($0)?.state != .connected }
     }
 
+    /// An account was connected on this visit: where to go on. The inner nil is a draft that is not there yet.
+    private var connectedFor: String?? {
+        guard model.connected != nil, posting.page == .post || posting.draft != nil else { return nil }
+        return .some(posting.draft?.id ?? posting.posts.first { $0.isDraft && !$0.isQueued }?.id)
+    }
+
+    private func back(_ id: String?) {
+        if posting.draft == nil { if let id { posting.open(id) } else { posting.new() } }
+        posting.takeAccounts()
+        showPost()
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Set up a free developer app once for each platform, then connect your account.").quiet()
-                Text("By default, agents can prepare drafts. Only you can send them.").quiet()
+                Text("Set up a free developer app once for each platform, then connect your account. By default, agents can prepare drafts. Only you can send them.")
+                    .quiet().fixedSize(horizontal: false, vertical: true)
                 if let t = model.trouble { ShareFailure(problem: t) }
-                ForEach(Platform.allCases) { PlatformCard(model: model, platform: $0, needed: needed?.platform == $0 ? needed : nil) }
-                Text("Sign-ins stay in this Mac’s Keychain. Only you can change what agents may post.").quiet(11).padding(.horizontal, 4)
+                if let to = connectedFor {
+                    HStack(spacing: 10) {
+                        Text("\(model.connected?.name ?? "Your account") is connected.")
+                        Button(posting.draft == nil && to == nil ? "Start a draft" : "Back to draft") { back(to) }.soft(.main)
+                    }
+                }
+                VStack(spacing: 0) {
+                    ForEach(Platform.allCases) { p in
+                        if p != Platform.allCases.first { Color(Theme.line).frame(height: 1) }
+                        PlatformCard(model: model, platform: p, needed: needed?.platform == p ? needed : nil)
+                    }
+                }
+                .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+                Text("Sign-ins stay in this Mac’s Keychain. Only you can change what agents may post.").quiet(11)
             }
             .padding(16)
         }
@@ -194,7 +222,6 @@ private struct PlatformCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(Theme.pane), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 

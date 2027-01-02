@@ -100,6 +100,12 @@ extension Accounts {
         }
     }
 
+    /// The person is having its film made again: what they saw is not what will go out.
+    public func forget(_ id: String) {
+        (noted[id], asked[id]) = (nil, nil)
+        accounts.forgetSeen(id)
+    }
+
     /// Also when it was before the app started again.
     public func has(_ p: Post) -> Bool {
         let c = p.content

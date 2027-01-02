@@ -1,64 +1,6 @@
 import Posting
 import SwiftUI
 
-/// A large still only for the open draft. The queue keeps its small thumbnails.
-struct SharePicture: View {
-    let file: VideoFile
-    @State private var picture: NSImage?
-
-    var body: some View {
-        Color(Theme.stage)
-            .overlay {
-                if let picture { Image(nsImage: picture).resizable().scaledToFit() }
-            }
-            .task { picture = await PostModel.picture(file, size: 1440) }
-    }
-}
-
-struct ShareStart: View {
-    var model: PostModel
-    var export: ExportModel
-    let showAccounts: () -> Void
-
-    var body: some View {
-        ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Post your film").font(Font(Theme.title))
-            if !model.accounts.list.contains(where: { $0.state == .connected }) {
-                Text("Connect YouTube, Instagram or TikTok to choose where your film goes. You’ll review the draft before posting.").quiet()
-                Button("Connect an account…", action: showAccounts).soft(.main)
-            } else {
-                if export.hasProject && !export.hasCut {
-                    Text("There’s nothing in the cut to export yet.").quiet()
-                    Button("Add a clip in Edit") { export.edit() }.soft()
-                } else if export.hasCut {
-                    if let tile = export.tile {
-                        Text("\(tile.title) · \(tile.facts) · \(tile.more)").fontWeight(.medium)
-                        if export.needsName { Text("Give the film a name in Export settings.").quiet() }
-                        else { Text("Export \(export.file.lastPathComponent) to \(export.folder.lastPathComponent) and start a draft. Nothing is posted.").quiet() }
-                    } else { Text("Choose a preset in Export settings.").quiet() }
-                    ShareFootageWarning(model: export)
-                    ShareSoundWarning(model: export)
-                    HStack {
-                        Button("Export and start draft") { export.startDraft() }.soft(.main).disabled(!export.ready)
-                        Button("Export settings…") { model.goToExport() }.soft()
-                    }
-                    if export.progress != nil { Text("Another export is running.").quiet() }
-                }
-                Button("Choose a video…") { model.choose(newDraft: true) }.soft(export.hasCut ? .plain : .main)
-                if !model.showsList { Button("Start a draft without a video") { model.new() }.soft(.bare) }
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 400, alignment: .leading)
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
 /// A short reminder above the scroll view. Each full account, audience and
 /// file is also written out in the draft between the reading markers.
 struct ShareDestinations: View {
@@ -92,7 +34,18 @@ struct ShareDestinations: View {
     }
 }
 
+extension Post {
+    /// The platforms it is for, each once.
+    var goesTo: String {
+        let names = Platform.allCases.filter { f in parts.contains { $0.platform == f } }.map(\.name)
+        return names.isEmpty ? "No platform yet" : names.joined(separator: ", ")
+    }
+}
+
 extension Part {
+    /// For a post that was sent without a word on who sees it: nobody knows from here.
+    var sentAudience: String? { platform == .youtube && privacy == nil && publishAt == nil && state != .draft ? "Audience not known" : nil }
+
     var shortAudience: String {
         switch platform {
         case .instagram: "Public at once"

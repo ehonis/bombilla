@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before the window and the server: `post.send` is among their tools.
         accounts = makeAccounts(settings)
         films = settings.directory == UserSettingsStore.usualDirectory ? RecentFilms() : .none
-        posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts)
+        posting = PostModel(Poster(accounts: accounts.accounts, book: PostBook(directory: settings.directory)), accounts: accounts, exports: ExportBook(directory: settings.directory))
         FoldingSection.settings = settings
         window = MainWindowController(runtime: runtime)
         NSApp.mainMenu = buildMenu()
@@ -40,7 +40,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startServer(settings)
         accounts.check()
         posting.sight = { [weak self] in self?.window.sharePlace.sight() ?? Sight() }
-        Notices.start { [weak self] id in self?.posting.open(id); self?.showPost(nil) }
+        Notices.start { [weak self] id in
+            guard let self else { return }
+            if id.hasPrefix(Notices.exportMark) { window.showWindow(nil); _ = window.go(to: .share, tab: "Export") } else { posting.open(id); showPost(nil) }
+        }
+        posting.cuts.film = { [weak self] in self.flatMap { me in me.window.project.map { ($0, me.window.revision) } } }
         posting.goToExport = { [weak self] in _ = self?.window.go(to: .share, tab: "Export") }
         Task { await posting.poster.pickUp() }
         disks = DiskWatch { [weak self] leaving in
@@ -48,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if leaving {
                 window.mediaPanel.browser.grid.letGo()
                 window.footagePlace.card.letGo()
+                FilmPlayer.letGo()
                 await AnalysisTools.levels.letGo()
                 await runtime.player.reopen()
             } else { await runtime.player.rebuild() }

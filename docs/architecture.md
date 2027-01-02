@@ -410,6 +410,12 @@ settings folder, a draft first and the history afterwards.
   scroll view and the height of the marked words on each look. Changes to those sizes, the
   window size or the accounts, a reloaded draft and a film arriving from an export all require
   fresh input and another look at both ends.
+- **An older cut is said, not stopped.** `CutWatch` compares each file in the open draft, the queue and the last
+  question with the export it came from (see Export). If the film was cut since, one line says so, and **Export again**
+  makes it with the same preset and puts it where the draft had the old file. From that click on the earlier look is
+  forgotten, the draft cannot be sent from the window, and no look counts until the new file is in. Another post that
+  still needs the old file keeps it: the new one gets a name beside it. Sharing, opening and dragging
+  a finished file are the person's, by their own click, so there is no tool for them.
 - **What the app cannot know** is whether the person really said it. `asked` holds their words as the
   agent gives them, shown with the post, and the Mac tells them at once that an agent posts. A program that
   can click on the Mac's screen, or write to the person's Keychain, can do all that the person can.
@@ -1745,7 +1751,21 @@ so each event crosses cuts: 120 events in 2.6 s, every seek landed, about
 - Segments and sound are joined into the output without re-encoding. The
   output is written under a temporary name and moved into place when
   finished, so a failed export leaves no half file; a replaced file goes to
-  the Trash.
+  the Trash. A full disk is said as that, in the cache and at the target, and
+  half-made sound is removed like a half-made segment.
+- **A finished export is remembered** (`ExportBook`, one file for each project in
+  `exports/` in the settings folder, the command line's too): path, time, preset and its format, version,
+  `Project.renderDigest` and the file's size and time. That mark finds the record again
+  after the file was renamed or moved, and a file that is not Bombilla's has none.
+  The digest leaves out what changes neither picture nor sound: names, notes, where a
+  file with a fingerprint is, and a track with nothing on it. A file is compared with the version it was
+  made from, also of a closed project, whose package is read without opening it; one with a journal to replay says nothing.
+  Share shows the last 10, the folder keeps 100 for older drafts.
+- While one runs the Mac does not go to sleep by itself (`Awake`), the Dock icon has a bar, and if the person is in
+  another app a notice says how it ended; its click opens Share › Export. Permission for notices is asked when
+  the person exports, never for an agent's export.
+- **Stills of an HDR film** (`FinishedStill`) bring HLG's white to white with the formula of the SDR preview.
+  The system's still leaves it at 166 of 255 and the picture as dark (measured).
 - `export.parallelSegments` (default 2) segments render at once; the hardware
   encoder is the limit (measured).
 - Stalls: AVFoundation can wait forever for a frame it cannot decode from

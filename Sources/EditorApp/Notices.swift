@@ -2,7 +2,8 @@ import Foundation
 import Posting
 import UserNotifications
 
-/// Tells the person on the Mac when an agent posts something, whatever they are doing.
+/// Tells the person on the Mac when an agent posts something, whatever they are doing, and when an
+/// export is through while they are in another app.
 @MainActor enum Notices {
     private final class Clicks: NSObject, UNUserNotificationCenterDelegate {
         let open: @MainActor (String) -> Void
@@ -25,12 +26,45 @@ import UserNotifications
         center?.delegate = clicks
     }
 
-    static func ask() { center?.requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+    #if DEBUG
+    /// With pretended platforms nothing leaves the app: a test never asks the Mac for permission.
+    private static let pretends = ProcessInfo.processInfo.environment["BOMBILLA_FAKE_PLATFORMS"] != nil
+    private(set) static var asked = 0
+    private(set) static var said: [UNNotificationRequest] = []
+    /// A click on a notice, as the Mac reports it.
+    static func click(_ id: String) { clicks?.open(id) }
+    private static func stands(_ r: UNNotificationRequest?) -> Bool {
+        if pretends { if let r { said.append(r) } else { asked += 1 } }
+        return pretends
+    }
+    #else
+    private static func stands(_ r: UNNotificationRequest?) -> Bool { false }
+    #endif
+
+    static func ask() {
+        if stands(nil) { return }
+        center?.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private static func send(_ c: UNMutableNotificationContent, _ id: String) {
+        let r = UNNotificationRequest(identifier: id, content: c, trigger: nil)
+        if !stands(r) { center?.add(r) }
+    }
+
+    /// Tells what a click on a notice is about: an export, else the post of that id.
+    static let exportMark = "export "
+
+    /// An export is through, or stopped with an error, while the person was elsewhere.
+    static func exported(_ title: String, _ body: String, id: String) {
+        let c = UNMutableNotificationContent()
+        (c.title, c.body) = (title, body)
+        send(c, exportMark + id)
+    }
 
     static func posted(_ p: Post, by who: String) {
         let c = UNMutableNotificationContent()
         c.title = "\(who) is posting “\(p.title)”".capitalizedFirst
         c.body = p.parts.map { "\($0.platform.name)\($0.accountName.map { ", \($0)" } ?? ""): \($0.audience)" }.joined(separator: "\n")
-        center?.add(UNNotificationRequest(identifier: p.id, content: c, trigger: nil))
+        send(c, p.id)
     }
 }

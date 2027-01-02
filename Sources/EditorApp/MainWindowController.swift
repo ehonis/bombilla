@@ -512,13 +512,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Starts an export through the export.start tool and follows the job in
     /// the status bar.
     @discardableResult
-    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false) async -> ExportEnd {
+    func startExport(path: String, preset: String, overwrite: Bool, reveal: Bool = true, on mac: String? = nil, draft: Bool = false, format: [String: JSONValue] = [:]) async -> ExportEnd {
         guard let tool = runtime.tool("export.start") else { return .failed("There is no export") }
         ownExport = true
         defer { ownExport = false }
         do {
             var args: [String: JSONValue] = ["path": .string(path), "preset": .string(preset), "overwrite": .bool(overwrite), "draft": .bool(draft)]
             if let mac { args["on"] = .string(mac) }
+            args.merge(format) { own, _ in own }
             let r = try await tool.call(runtime.editor, arguments: .object(args))
             guard let id = r["jobId"]?.stringValue else { return .failed("The export did not start") }
             exportJob = id
