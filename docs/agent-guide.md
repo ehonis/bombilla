@@ -149,6 +149,8 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   that range for drops, Return in the grid and attaching a file to a plan card.
   While finding footage for a shot, Return and double-click in Footage
   attach the selection to that shot. In Edit they add it to the cut.
+  What goes to the main track takes the person's playhead to its end, as a
+  paste does, so the next one follows it. Your own `clip_add` leaves it alone.
   For `clip_add` pass those values as `sourceStart` and `sourceDuration`.
   Existing clips keep their own ranges.
 
@@ -156,7 +158,10 @@ Each project keeps markdown notes (`notes_*` tools), inside the project.
   every clip on it with recording time, size and available format details
   (`bitDepth`, `transfer` and `hdr` for HDR). An unreadable folder returns an error.
   `ui_footage` shows the same list with pictures in Footage, for the
-  person to choose from.
+  person to choose from. With `media` it selects files of the project there,
+  and with `play` it plays the first one large, to show the person a take.
+  The person opens this viewer with Space, or L on a card. J K L, the arrows
+  and I and O work in it, and it leaves the film's playhead alone.
 - `footage_import` with `paths` adds them and makes small previews, as a job.
   Then the card can be taken out: editing goes on with the previews.
   `footage_status` says for every file whether the original is here.
@@ -291,7 +296,7 @@ the person can change it later without you.
 - In the window, use `ui_place` with `place: "plan"` and `tab` set to `Board`,
   `On the day` or `Agent notes`. To open a particular card, use `ui_panel`
   with `panel: "Plan"` and the card's id in `card`.
-- On the Plan board, `ui_addCard` presses Add card and `ui_moveCard` moves
+- On the Plan board, `ui_addCard` presses Add shot and `ui_moveCard` moves
   the selected card left or right (`by` is -1 or 1). Both request an edit.
   To write a card directly and wait for the result use `plan_add` or `plan_move`.
 - A project can start as a plan. `plan_add` makes a card: what happens, `shot`,
@@ -318,6 +323,11 @@ the person can change it later without you.
   `take` and `from` or `to` in file seconds. The cut stays as it was.
   `plan_detach` clears links to clips of that file across versions when
   no remaining take on the card covers them.
+- `plan_addToCut` puts the filmed plan into the cut in one undo step: the first
+  accepted take of every card without a clip there, in plan order, at the end
+  of the main track, with its in and out. `cards` limits it. Cards whose file is
+  missing come back in `leftOut`. Ask with `dryRun` first. In the window it is
+  "Add 3 shots to the cut" at the top of Plan.
 - When you are not sure, give `suggest` with your reason: it waits for the
   person's yes. For a good clip nobody planned, `plan_add` with `suggest`, then
   attach the clip to that card. `plan_match` finds candidates by words; look at

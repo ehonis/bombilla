@@ -64,7 +64,7 @@ extension MainWindowController {
                     return .object(["loop": p.loop.map { .object(["start": .number($0.start.seconds), "end": .number($0.end.seconds)]) } ?? .null])
                 }
             },
-            Tool("ui.addCard", .write, "Press Add card in Plan. For a shot with details, use plan_add.") { _, _ in
+            Tool("ui.addCard", .write, "Press Add shot in Plan. For a shot with details, use plan_add.") { _, _ in
                 try await MainActor.run {
                     guard w.value.keyCounts("ui.addCard") else { throw EditorError.invalid("Open a project and go to Plan first") }
                     w.value.planPlace.addCard()
@@ -140,14 +140,22 @@ extension MainWindowController {
                     return w.value.uiState()
                 }
             },
-            Tool("ui.footage", .manage, "Go to Footage, which shows a card or folder with pictures of its clips, for the person to choose what to import. Without a path it shows the first card.", [
+            Tool("ui.footage", .manage, "Go to Footage, which shows a card or folder with pictures of its clips, for the person to choose what to import. Without a path it shows the first card. With `media` it shows files of the project instead: selected, and with `play` the first one large and playing, to show the person a take.", [
                 Parameter("path", .string, "Card or folder"),
                 Parameter("on", .string, "Another Mac (mac.set) it is on"),
+                Parameter("media", .array(.id), "Files of the project to select"),
+                Parameter("play", .boolean, "Play the first of `media`"),
             ]) { _, args in
                 let path = try args.string("path"), mac = try args.string("on")
+                let media = (try args.strings("media") ?? []).map { EntityID($0) }, play = try args.bool("play") ?? false
                 return try await MainActor.run {
                     let me = w.value
+                    for id in media { _ = try me.project?.asset(id) }
                     try me.goAsked(.footage, nil)
+                    if !media.isEmpty {
+                        let playing = me.footagePlace.card.show(media, play: play)
+                        return .object(["place": .string(me.here.rawValue), "selected": .array(media.map { .string($0.raw) }), "playing": .bool(playing)])
+                    }
                     if let path { me.footagePlace.card.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
                     else { me.footagePlace.card.firstCard() }
                     return .object(["place": .string(me.here.rawValue), "path": me.footagePlace.card.place.map { .string($0.path) } ?? .null])
@@ -1075,6 +1083,9 @@ extension MainWindowController {
             try await testPicture { check($0, $1, $2) }
             try await testColor { check($0, $1, $2) }
             try await testControls { check($0, $1, $2) }
+            if let film = await currentProject()?.media.first(where: { $0.info.video != nil && !$0.isImage && $0.info.duration.seconds >= 34 }) {
+                try await testShots(film.id) { check($0, $1, $2) }
+            } else { check("a film for the shots", false, "") }
             try await testPlan { check($0, $1, $2) }
             try await testPlaces { check($0, $1, $2) }
             try await testPosts { check($0, $1, $2) }

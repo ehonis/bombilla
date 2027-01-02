@@ -9,7 +9,7 @@ extension MainWindowController {
         let initial = revision, link = footagePlace.link
         func button(_ name: String) { (planPanel.controls[name] as? NSButton)?.performClick(nil) }
         planPanel.show(card: last)
-        button("card.find")
+        await chooseTake("Find in Footage…")
         check("Find footage carries the shot number into This project", here == .footage && link.shot == last && link.add.title == "Attach to shot 2" && footagePlace.card.projectShown, link.add.title)
         go(to: .edit, tab: "Media")
         go(to: .footage)
@@ -21,7 +21,7 @@ extension MainWindowController {
         check("Cancel returns to the same card with no change", here == .plan && planPanel.open == last && project == original && link.shot == nil, here.rawValue)
         await perform([MarkMedia(id: asset.id, from: Time(seconds: 7), to: Time(seconds: 9)),
                        AttachToCard(card: first, media: asset.id, from: Time(seconds: 2), to: Time(seconds: 5))], in: openSession)
-        button("card.find")
+        await chooseTake("Find in Footage…")
         mediaPanel.select([asset.id])
         go(to: .edit)
         go(to: .footage)
@@ -59,5 +59,14 @@ extension MainWindowController {
         go(to: .plan, tab: "Board")
         try await testShotSearch(last, asset.id, check)
         await testFootageFocus(asset.id, check)
+    }
+
+    /// Picks an item of the open shot's "Add take" menu, whose title may go on with a count.
+    func chooseTake(_ title: String) async {
+        guard let menu = await steady({ self.planPanel.controls["card.file"] as? NSPopUpButton }) else { return }
+        if let menu = menu.menu { menu.delegate?.menuNeedsUpdate?(menu) }
+        guard let item = menu.itemArray.first(where: { $0.title == title || $0.title.hasPrefix(title + " (") }), item.isEnabled else { return }
+        menu.select(item)
+        menu.sendAction(menu.action, to: menu.target)
     }
 }

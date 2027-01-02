@@ -428,7 +428,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var uiTools: [Tool] = {
         var all = appTools() + timelineTools() + editTools() + fineTools() + [perfTool()]
         #if DEBUG
-        all += [dragTool(), handTool()] + debugStageTools()
+        all += [dragTool(), handTool(), shotsTool()] + debugStageTools()
         #endif
         return all.map(Self.startsLooksOver)
     }()

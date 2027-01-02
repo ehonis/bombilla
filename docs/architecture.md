@@ -1093,6 +1093,10 @@ window, or when the person allowed it.
   a deletion, a change of version or another paste of the same clip also brings
   pasted clips back, and leaves the playhead alone. While the film plays it is left alone. Duplicate leaves the playhead
   and goes on from the copies, which are selected.
+- **So does footage a person adds to the main track** with Return, a double-click,
+  Add to cut or Add at playhead: one after another they stand in that order, in
+  both placement modes. It is the same code and the same way back (`goOn`).
+  Titles, sounds and drops leave the playhead alone.
 - Volume and fades are shaped on the clip: a line over the sound, a handle at
   each end, both through `clip.setAudio`. They show on the clip under the mouse
   and on selected ones. At 44–64 points across, selecting a sound puts its
@@ -1283,6 +1287,16 @@ window, or when the person allowed it.
   once the grid is in the window, unless the rail still has it or another
   control is in use. On a card, Space toggles the highlighted
   files that can be imported.
+- **A take is played in Footage** (`FootageViewer`), over the grid with the
+  sources still there. Space opens it, on a card a double-click or L. It has an
+  `AVPlayer` of its own, so the film's playhead and composition are untouched,
+  and it reads the original while that is here, for a picture as sharp as its
+  size. It gets the keys before the grid. I and O mark at its playhead, and
+  Return does what Return does in the grid. macOS's own preview panel was not
+  used: it has no marks, no J K L, and hides what it was opened from.
+- A cell in Footage is as wide as its picture (`FootageGrid.frames`), so rows
+  hold as many files as fit and up and down go to the nearest cell. A row is as
+  high as its highest picture.
 - A file’s optional marks live on its media asset. A library drag carries
   the asset id alongside the URL. The timeline, picture and plan use the
   marked range. Finder drops use whole files. Selection, drag and import
@@ -1411,6 +1425,15 @@ The palette sends text editing shortcuts to its search field.
   of a marked take off the main thread and uses the timeline's `Glide` on
   both axes while dragging. Only a drop changes the project, via `plan.move`.
   The camera groups on the filming list do not change story order.
+- `plan.addShots` puts the filmed shots into the cut: the first accepted take of
+  each card with no clip there, in plan order, at the end of the main track. The
+  command only knows the project. Which files are on this Mac is asked by
+  `plan.addToCut`, the tool around it, and by the button, which leave the others
+  out and name them. A missing first take leaves its card out: another take
+  would be a choice nobody made.
+- Files dropped between shots make a shot each, in one undo step. Find footage
+  with a card open imports only what is checked, and attaches it: two steps, so
+  undoing the attachment keeps the import.
 - Find footage carries the shot id for the open session. Add at playhead
   uses the take’s own source range and the current placement mode. The clip
   and its explicit link to the shot are applied in one command batch.

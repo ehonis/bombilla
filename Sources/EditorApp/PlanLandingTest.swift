@@ -82,8 +82,8 @@ extension MainWindowController {
                     let length = timeline.drop?.items.first?.length(in: start)
                     check("dragging a whole still uses its library length", length == start.usualLength(of: file), "\(String(describing: length?.seconds))")
                 } else {
-                    let why = short ? "Mark at least one frame" : "Locate the file"
-                    check("dragging a take asks to \(why.lowercased())", timeline.drop == nil && message?.0.contains(why) == true, timeline.plan?.label ?? message?.0 ?? "")
+                    let why = short ? "Mark at least one frame" : "Locate it"
+                    check("dragging a take asks to \(short ? "mark at least one frame" : "locate the file")", timeline.drop == nil && message?.0.contains(why) == true, timeline.plan?.label ?? message?.0 ?? "")
                 }
                 planStrip.cancelCard()
                 _ = try await call("history.undo", [:])

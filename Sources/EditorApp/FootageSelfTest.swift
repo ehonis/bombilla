@@ -76,12 +76,16 @@ extension MainWindowController {
         footagePlace.link.find(target)
         w.open(.init(title: "Card", path: card.path, symbol: "folder"))
         var ok = await until(10) { w.rows.count == 3 }
-        check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1 && w.ticked.count == 2, "\(w.rows)")
+        check("Footage lists what is on a card and says what cannot be read", ok && w.rows.filter { $0.problem != nil }.count == 1, "\(w.rows)")
+        check("With a shot in hand nothing is checked, and the button says for which shot to check files", w.ticked.isEmpty && !w.importButton.isEnabled
+              && w.importButton.title.hasPrefix("Import and attach to shot") && w.importButton.toolTip?.hasPrefix("Check the files for shot") == true, "\(w.importButton.title), \(w.importButton.toolTip ?? "")")
+        w.tickAll()
         await testCheckedFiles(check)
         let revisionBeforeReturn = revision
         press(36, "\r", [])
         try await Task.sleep(for: .milliseconds(150))
-        check("Return on a camera card neither attaches nor cuts", !footagePlace.link.add.isEnabled && footagePlace.link.shot == target && revision == revisionBeforeReturn && here == .footage, here.rawValue)
+        check("Return on a camera card neither attaches nor cuts", footagePlace.link.add.isHiddenOrHasHiddenAncestor && footagePlace.link.shot == target && revision == revisionBeforeReturn && here == .footage, here.rawValue)
+        await testCardViewer(check)
         _ = try await call("history.undo", [:])
         _ = await until { self.footagePlace.link.shot == nil }
 
@@ -470,8 +474,9 @@ extension MainWindowController {
             try await repeats(36, "\r", count: 4)
             let n = await steps() - r
             let clips = project?.tracks.flatMap(\.clips) ?? []
-            let one = clips.count == total + 1 && clips.contains { $0.asset == id && !before.containsID($0.id) }
-            check("Return held in \(name) adds once and leaves the playhead there", added && n == 1 && one && at > .zero && timeline.playhead == at,
+            let new = clips.first { $0.asset == id && !before.containsID($0.id) }
+            let one = clips.count == total + 1 && new != nil
+            check("Return held in \(name) adds once and takes the playhead to its end", added && n == 1 && one && at == new?.end && timeline.playhead == at,
                   "\(n) steps, \(at.seconds) to \(timeline.playhead.seconds)")
             window?.makeFirstResponder(library)
             press(36, "\r", [])

@@ -28,7 +28,7 @@ extension MainWindowController {
         defer { try? FileManager.default.removeItem(at: list) }
         var notice = ""
         let emptyList = await planPanel.writeChecklist(to: list) { notice = $0 }
-        check("An empty shot list asks for a card", !emptyList && notice.contains("Add a card"), notice)
+        check("An empty shot list asks for a card", !emptyList && notice.contains("Add a shot"), notice)
         planPanel.addCard()
         var ok = await until { self.planPanel.plan.rows.count == 1 && self.planPanel.controls["card.what"] != nil }
         check("Add card opens an empty card", ok, "\(planPanel.controls.keys.sorted())")
@@ -89,8 +89,7 @@ extension MainWindowController {
         try await testBoard(door.id, check)
         planPanel.show(card: door.id)
         timeline.select([first.id])
-        _ = await until { self.planPanel.controls["card.attach"] != nil }
-        press("card.attach")
+        await chooseTake("Selected clips")
         ok = await until { self.planStrip.plan.rows.first?.state == .inCut }
         let missing = try await call("plan.get", [:])["missing"]?.arrayValue?.compactMap(\.stringValue)
         check("Attach selected clips fills the card", ok && missing == ["card_hill"], "\(missing ?? [])")
