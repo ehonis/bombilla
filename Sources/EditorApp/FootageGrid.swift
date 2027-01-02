@@ -326,7 +326,9 @@ final class FootageGrid: NSView, NSDraggingSource, TakesKeys {
             onOpen?(tile.item, seconds)
             return true
         }
-        guard let item = items.first(where: { picked.contains($0.id) }) else { return false }
+        // A missing file that stands first does not keep the others from playing.
+        let chosen = items.filter { picked.contains($0.id) }
+        guard let item = chosen.first(where: \.plays) ?? chosen.first else { return false }
         onOpen?(item, nil)
         return true
     }

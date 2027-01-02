@@ -33,7 +33,7 @@ import Testing
 
     @Test func filmedShotsGoInAfterTheCutInPlanOrder() throws {
         var p = try project()
-        #expect(p.shotsToAdd().map(\.number) == [3, 4, 5])
+        #expect(p.filmedShots().waiting.map(\.number) == [3, 4, 5])
         let old = p.tracks[0].clips[0]
         try run(&p, AddShotsToCut())
         let c = p.tracks[0].clips
@@ -43,7 +43,7 @@ import Testing
         #expect(c.map(\.start) == [.zero, s(4), s(7), s(9.5)])
         #expect(c[1].sourceStart == s(5) && c[1].duration == s(3) && c[2].sourceStart == s(1) && c[2].duration == s(2.5))
         #expect(c[3].duration == s(MediaAsset.stillDefaultSeconds))
-        #expect(p.comparePlan().rows.map(\.state) == [.inCut, .missing, .inCut, .inCut, .inCut] && p.shotsToAdd().isEmpty)
+        #expect(p.comparePlan().rows.map(\.state) == [.inCut, .missing, .inCut, .inCut, .inCut] && p.filmedShots() == FilmedShots())
         #expect(throws: EditorError.self) { try run(&p, AddShotsToCut()) }
     }
 
@@ -61,12 +61,53 @@ import Testing
         let p = try project()
         var c = AddShotsToCut()
         try c.prepare(in: p)
-        #expect(c.cards == ["c3", "c4", "c5"])
+        #expect(c.cards == ["c3", "c4", "c5"] && c.start == s(4))
         let again = try CommandRegistry.decode(name: AddShotsToCut.name, arguments: CommandRegistry.encode(c), stored: true)
         var one = p, two = p
         try c.apply(to: &one)
         try again.apply(to: &two)
         #expect(one == two && Set(one.tracks[0].clips.map(\.id)).count == 4)
+    }
+
+    /// Takes, order and the time of the first are settled before the edit, on whole frames at any rate.
+    @Test func everythingIsDecidedBeforeTheEdit() throws {
+        for rate in [24, 25, 30, 60].compactMap { FrameRate(fps: $0) } {
+            var p = try project()
+            p.settings.frameRate = rate
+            var c = AddShotsToCut()
+            try c.prepare(in: p)
+            #expect(c.takes == ["c3", "c4", "c5"].map { id in p.plan.first { $0.id == id }!.takes.first { $0.suggested == nil && $0.asset != "voice" }!.id })
+            #expect(c.start == s(4).snapped(to: rate) && c.clips.count == 3)
+            let stored = try CommandRegistry.encode(c)
+            var one = p, two = p
+            try CommandRegistry.decode(name: AddShotsToCut.name, arguments: stored, stored: true).apply(to: &one)
+            try CommandRegistry.decode(name: AddShotsToCut.name, arguments: stored, stored: true).apply(to: &two)
+            let new = one.tracks[0].clips.dropFirst()
+            #expect(one == two && new.map(\.id) == c.clips && new.first?.start == c.start)
+            #expect(zip(new, new.dropFirst()).allSatisfy { $0.end == $1.start } && new.allSatisfy { $0.start == $0.start.snapped(to: rate) && $0.end == $0.end.snapped(to: rate) })
+        }
+    }
+
+    /// The take that was looked at is the one that goes in, or none.
+    @Test func aCardWithAnotherTakeByThenIsRefused() throws {
+        var p = try project()
+        let was = p.filmedShots().waiting
+        try run(&p, DetachFromCard(card: "c4", takes: [p.plan[3].takes[0].id]))
+        let now = p, error = #expect(throws: EditorError.self) { try run(&p, AddShotsToCut(cards: was.map(\.card.id), takes: was.map(\.take.id))) }
+        #expect(error?.code == .conflict && p == now)
+    }
+
+    /// A card with only sound, or with less than a frame, is not passed over in silence.
+    @Test func footageThatCantBeAShotSaysWhy() throws {
+        var p = try project()
+        try run(&p, AddCard(what: "Sound", id: "c6"))
+        try run(&p, AttachToCard(card: "c6", media: "voice"))
+        try run(&p, AddCard(what: "Blink", id: "c7"))
+        try run(&p, AttachToCard(card: "c7", media: "b", from: s(1), to: s(1.01)))
+        #expect(p.filmedShots().unfit.map(\.number) == [6, 7] && p.filmedShots().unfit.map(\.reason) == [.noPicture, .tooShort])
+        try run(&p, AddShotsToCut())
+        #expect(p.filmedShots().waiting.isEmpty && p.filmedShots().unfit.count == 2)
+        #expect(throws: EditorError.self) { try run(&p, AddShotsToCut()) }
     }
 
     @Test func aLockedMainTrackStaysAsItIs() throws {

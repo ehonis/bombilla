@@ -52,8 +52,9 @@ final class MediaPoolPanel: NSView {
         rows = p?.media.filter { !$0.isHyperFrames } ?? []
         if changed { places = [:]; files = [:]; originals = [:]; drawn = [:] }
         if p?.media != old?.media {
-            let paths = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.path) })
-            for a in old?.media ?? [] where paths[a.id] != a.path { originals[a.id] = nil }
+            // Another file now: neither it nor its preview is where the one before was.
+            let now = Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
+            for a in old?.media ?? [] where now[a.id].map({ $0.isFile(of: a) }) != true { (originals[a.id], files[a.id], places[a.id]) = (nil, nil, nil) }
         }
         select(changed ? [] : rows.map(\.id).filter(browser.grid.picked.contains))
         browser.show(items, reset: changed)

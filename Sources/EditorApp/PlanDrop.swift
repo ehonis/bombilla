@@ -19,7 +19,28 @@ extension PlanBoard {
         }
     }
 
-    private func read(_ board: NSPasteboard) -> Drop? {
+    /// Between which shots new ones go, by what stands there and not by a number: files take a moment
+    /// to read, and the plan may change meanwhile.
+    struct Gap {
+        /// The shots before it and after it, the nearest first.
+        var before: [EntityID] = [], after: [EntityID] = []
+
+        init() {}
+        init(_ ids: [EntityID], at i: Int) { (before, after) = (ids[..<i].reversed(), Array(ids[i...])) }
+
+        /// Where that is now. With a neighbor gone it is beside the nearest one that is left.
+        func index(in plan: [PlanCard]) -> Int {
+            // After the last shot means at the end, whatever came there meanwhile.
+            guard !after.isEmpty else { return plan.count }
+            for k in 0..<max(before.count, after.count) {
+                if before.indices.contains(k), let i = plan.firstIndex(where: { $0.id == before[k] }) { return i + 1 }
+                if after.indices.contains(k), let i = plan.firstIndex(where: { $0.id == after[k] }) { return i }
+            }
+            return plan.count
+        }
+    }
+
+    func read(_ board: NSPasteboard) -> Drop? {
         guard let p = owner?.project, let files = MediaPoolPanel.drop(board, in: p) else { return nil }
         if case .files(let urls, let layers) = files, layers.isEmpty, urls.count == 1, let url = urls.first,
            UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true { return .reference(url) }
@@ -55,10 +76,7 @@ extension PlanBoard {
         guard let owner, let action = read(s.draggingPasteboard) else { return false }
         let p = convert(s.draggingLocation, from: nil)
         guard let i = index(at: p) else {
-            guard let project = owner.project, let files = MediaPoolPanel.drop(s.draggingPasteboard, in: project) else { return false }
-            let at = gap(at: p).index
-            Task { await owner.addShots(files, at: at) }
-            return true
+            return owner.dropShots(s.draggingPasteboard, at: Gap(rows.map(\.card.id), at: gap(at: p).index))
         }
         let id = rows[i].card.id
         owner.planPanel.show(card: id)
@@ -73,24 +91,30 @@ extension PlanBoard {
 }
 
 extension MainWindowController {
+    /// Takes the files at once, for the project and the gap the person sees.
+    func dropShots(_ board: NSPasteboard, at gap: PlanBoard.Gap) -> Bool {
+        guard let session = openSession, let p = project, let drop = MediaPoolPanel.drop(board, in: p) else { return false }
+        let files = Incoming(drop, in: p, prober: runtime.editor.prober) {}
+        Task { await addShots(files, at: gap, in: session) }
+        return true
+    }
+
     /// A shot per file, with the file as its take. New files come into the project in the same
     /// undo step.
-    func addShots(_ drop: MediaPoolPanel.Drop, at index: Int) async {
-        guard let session = openSession, let p = project else { return }
-        let files = Incoming(drop, in: p, prober: runtime.editor.prober) {}
+    func addShots(_ files: Incoming, at gap: PlanBoard.Gap, in session: EditorSession) async {
         await files.reading?.value
         let cards = files.items.map { _ in EntityID.random("card") }
         if let first = cards.first { planPanel.opens(first) }
         let done = await perform(in: session) { p in
-            let (items, added) = files.ready(in: p)
+            let (items, added) = files.ready(in: p), at = gap.index(in: p.plan)
             var commands: [any EditorCommand] = added.isEmpty ? [] : [AddMedia(assets: added)]
             for (k, item) in items.enumerated() {
                 let name = item.asset.layer == nil ? (item.asset.name as NSString).deletingPathExtension : item.asset.name
-                commands.append(AddCard(what: name, index: min(index, p.plan.count) + k, id: cards[k]))
+                commands.append(AddCard(what: name, index: at + k, id: cards[k]))
                 commands.append(AttachToCard(card: cards[k], media: item.asset.id, from: item.range?.start, to: item.range?.end))
             }
             return commands
         }
-        if done, let p = project, let trouble = files.trouble(in: p) { show(trouble) }
+        if done, session === openSession, let p = project, let trouble = files.trouble(in: p) { show(trouble) }
     }
 }

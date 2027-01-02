@@ -144,17 +144,24 @@ extension MainWindowController {
                 Parameter("path", .string, "Card or folder"),
                 Parameter("on", .string, "Another Mac (mac.set) it is on"),
                 Parameter("media", .array(.id), "Files of the project to select"),
-                Parameter("play", .boolean, "Play the first of `media`"),
+                Parameter("play", .boolean, "Play the first of `media`. Refused while the person types there, or answers a question"),
             ]) { _, args in
                 let path = try args.string("path"), mac = try args.string("on")
                 let media = (try args.strings("media") ?? []).map { EntityID($0) }, play = try args.bool("play") ?? false
                 return try await MainActor.run {
                     let me = w.value
                     for id in media { _ = try me.project?.asset(id) }
+                    // The files take the search, the selection and the keyboard, in Footage as on the way there.
+                    try me.leaveTyping()
                     try me.goAsked(.footage, nil)
+                    let card = me.footagePlace.card
+                    try card.free()
                     if !media.isEmpty {
-                        let playing = me.footagePlace.card.show(media, play: play)
-                        return .object(["place": .string(me.here.rawValue), "selected": .array(media.map { .string($0.raw) }), "playing": .bool(playing)])
+                        let playing = try card.show(media, play: play)
+                        var out: [String: JSONValue] = ["place": .string(me.here.rawValue), "playing": .bool(playing),
+                                                        "selected": .array(media.filter(card.browser.grid.picked.contains).map { .string($0.raw) })]
+                        if play, !playing, let name = me.project?.media.first(where: { $0.id == media.first })?.name { out["why"] = .string("\(name) is not on this Mac. footage_find looks for it") }
+                        return .object(out)
                     }
                     if let path { me.footagePlace.card.open(.init(title: (path as NSString).lastPathComponent, path: path, mac: mac, symbol: mac == nil ? "folder" : "desktopcomputer")) }
                     else { me.footagePlace.card.firstCard() }
@@ -269,13 +276,19 @@ extension MainWindowController {
         guard window?.attachedSheet == nil else { throw EditorError(.conflict, "the person is answering a question over the window. Wait until they have") }
     }
 
+    /// An agent never takes the keyboard, the search, the selection or the quiet from a person who
+    /// types or has the palette open. A window that is not in front has nobody at it.
+    private func leaveTyping() throws {
+        guard EditContext.current.author.kind == .agent else { return }
+        try askable()
+        if NSApp.isActive, window?.isKeyWindow == true, palette != nil || (window as? EditorWindow)?.typing == true {
+            throw EditorError(.conflict, "Nothing was shown: the person is typing or has the palette open. Wait until they are done, then try again.")
+        }
+    }
+
     fileprivate func goAsked(_ name: PlaceName, _ tab: String?) throws {
         if name != here || (tab != nil && tab != place.tab) { try askable() }
-        if name == .footage, here != name, EditContext.current.author.kind == .agent,
-           NSApp.isActive, window?.isKeyWindow == true,
-           palette != nil || (window as? EditorWindow)?.typing == true {
-            throw EditorError(.conflict, "Wait until the person finishes typing or closes the palette before going to Footage.")
-        }
+        if name == .footage, here != name { try leaveTyping() }
         go(to: name, tab: tab)
         guard here == name, tab == nil || place.tab == tab else { throw EditorError(.conflict, stays) }
     }

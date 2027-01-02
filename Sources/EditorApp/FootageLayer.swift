@@ -40,20 +40,19 @@ extension FootageTile {
         loading?.cancel()
         loading = Task { [weak self] in
             if layer.isNative {
-                guard let (picture, _) = try? await engine.layers.frame(asset, params: p.resolvedParams(asset), at: 0, project: p.id, package: package),
-                      !Task.isCancelled else { return }
-                self?.image = Self.small(picture)
-                self?.grid?.pool?.drawn[asset.id] = self?.image
-                self?.needsDisplay = true
+                let drawn = try? await engine.layers.frame(asset, params: p.resolvedParams(asset), at: 0, project: p.id, package: package)
+                if !Task.isCancelled { self?.keep(drawn.flatMap { Self.small($0.0) }) }
                 return
             }
             let pieces = await engine.layers.pieces(asset, in: p, package: package)
             let fps = max(1, asset.info.video?.frameRate ?? 1)
             let middle = asset.info.duration.seconds * fps / 2
-            let available = pieces.filter { $0.current != nil || $0.stale != nil }
-            guard !Task.isCancelled, let part = available.min(by: {
+            let failed = if case .failed = owner.layerStates[asset.id] { true } else { false }
+            let available = pieces.filter { $0.current != nil || $0.stale != nil && !failed }
+            guard !Task.isCancelled else { return }
+            guard let part = available.min(by: {
                 abs(Double($0.from + $0.to) / 2 - middle) < abs(Double($1.from + $1.to) / 2 - middle)
-            }), let url = part.current ?? part.stale else { return }
+            }), let url = part.current ?? part.stale else { if failed { self?.keep(nil) }; return }
             if layer.output == .audio {
                 var file = asset
                 file.path = url.path
@@ -67,6 +66,15 @@ extension FootageTile {
                 self?.grid?.pictures()
             }
         }
+    }
+
+    /// Its picture from now on. The one of what it was before a change goes, also when there is none
+    /// of what it is now.
+    private func keep(_ picture: CGImage?) {
+        if picture == nil { render = nil }
+        image = picture
+        grid?.pool?.drawn[item.id] = picture
+        needsDisplay = true
     }
 
     private static func small(_ image: CGImage) -> CGImage? {

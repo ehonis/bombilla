@@ -25,6 +25,9 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
     private(set) var reading: String?
     /// Where a seek on its way ends. Steps add up from there.
     private var wanted: Double?
+    /// Another file came in the place of the one that was open, and is still being looked for.
+    /// Whether it plays once it is here.
+    private var coming: Bool?
     var isOpen: Bool { item != nil }
     var isPlaying: Bool { (player?.rate ?? 0) != 0 }
     override var isFlipped: Bool { true }
@@ -72,7 +75,14 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { close() }
+        let center = NotificationCenter.default
+        center.removeObserver(self)
+        guard let window else { return close() }
+        // Nothing sounds that nobody sees.
+        for name in [NSWindow.willMiniaturizeNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
+            center.addObserver(self, selector: #selector(pause), name: name, object: window)
+        }
+        center.addObserver(self, selector: #selector(pause), name: NSApplication.didHideNotification, object: nil)
     }
 
     /// Opens a file at `seconds`, or where its marked part starts, and plays it.
@@ -87,7 +97,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         load(next, from: seconds ?? next.asset.marks?.start.seconds ?? 0)
     }
 
-    private func load(_ it: FootageItem, from seconds: Double) {
+    private func load(_ it: FootageItem, from seconds: Double, plays: Bool = true) {
         guard let pool = card?.mainWindow?.mediaPanel else { return }
         if it.asset.layer != nil { return loadLayer(it) }
         // A preview is small on purpose. Here the picture is large, so the original comes first.
@@ -97,7 +107,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         }
         reading = path
         if it.asset.isImage { return loadStill(path) }
-        start(URL(fileURLWithPath: path), length: it.length, from: seconds)
+        start(URL(fileURLWithPath: path), length: it.length, from: seconds, plays: plays)
         guard it.sound else { return }
         loading = Task { [weak self] in
             let levels = try? await AnalysisTools.levels.envelope(for: it.asset, reading: path)
@@ -135,7 +145,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         }
     }
 
-    private func start(_ url: URL, length: Double, from seconds: Double) {
+    private func start(_ url: URL, length: Double, from seconds: Double, plays: Bool = true) {
         self.length = length
         let player = AVPlayer(url: url)
         player.actionAtItemEnd = .pause
@@ -148,7 +158,20 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         needsLayout = true
         // Opened at its very end there would be nothing to watch.
         if seconds > 0.05, seconds < length - 0.05 { seek(seconds) }
-        player.play()
+        if plays { run() }
+        showTime()
+    }
+
+    /// The only way it starts to sound: the film stops first.
+    private func run(_ rate: Float = 1) {
+        if let film = card?.mainWindow?.runtime.player, film.isPlaying { film.pause() }
+        player?.rate = rate
+    }
+
+    @objc func pause() {
+        if coming == true { coming = false }
+        guard isPlaying else { return }
+        player?.pause()
         showTime()
     }
 
@@ -156,7 +179,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         loading?.cancel()
         player?.pause()
         if let ticks { player?.removeTimeObserver(ticks) }
-        (ticks, player, loading, reading, wanted, length) = (nil, nil, nil, nil, nil, 0)
+        (ticks, player, loading, reading, wanted, coming, length) = (nil, nil, nil, nil, nil, nil, 0)
         screen.clear()
         bar.range = nil
         for v in [play, bar] { v.isHidden = true }
@@ -178,12 +201,23 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
 
     @objc private func closed() { close() }
 
-    /// The project changed: new marks show, and a file that is gone closes.
+    /// The project changed: new marks show, a file that is gone closes, and another file in its place
+    /// is opened instead, since that is what Return adds now.
     func update(_ items: [FootageItem]) {
         guard let item else { return }
         guard let now = items.first(where: { $0.id == item.id }) else { return close() }
         self.item = now
         group = group.compactMap { old in items.first { $0.id == old.id } }
+        if !now.asset.isFile(of: item.asset) {
+            let playing = isPlaying || coming == true
+            stop()
+            coming = playing
+        }
+        // Where the new one is comes a moment later, from the disk.
+        if let plays = coming, now.local != nil || now.asset.layer != nil || now.place == .missing || now.source != nil {
+            coming = nil
+            load(now, from: now.asset.marks?.start.seconds ?? 0, plays: plays)
+        }
         show(now)
     }
 
@@ -193,10 +227,14 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         name.toolTip = it.asset.path
         setAccessibilityLabel("Viewer, \(it.name)")
         check.isHidden = it.source == nil || it.source?.inProject == true || it.source?.problem != nil
-        check.state = card?.ticked.contains(it.asset.path) == true ? .on : .off
+        showCheck()
         showTime()
         needsLayout = true
     }
+
+    /// The card knows what is checked. The box only shows it.
+    func showCheck() { check.state = isChecked ? .on : .off }
+    private var isChecked: Bool { item.map { card?.ticked.contains($0.asset.path) == true } ?? false }
 
     var seconds: Double { wanted ?? max(0, player?.currentTime().seconds ?? 0) }
 
@@ -220,7 +258,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         let to = min(length, max(0, to))
         wanted = to
         player.seek(to: CMTime(seconds: to, preferredTimescale: 60_000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
-            MainActor.assumeIsolated {
+            Task { @MainActor in
                 guard done, let self, self.player === player else { return }
                 self.wanted = nil
                 self.showTime()
@@ -233,7 +271,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         guard let player else { return }
         if isPlaying { player.pause() } else {
             if seconds >= length - 0.02 { seek(0) }
-            player.play()
+            run()
         }
         showTime()
     }
@@ -242,7 +280,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         guard let player else { return }
         let sign: Float = action == "reverse" ? -1 : 1
         guard action == "reverse" || action == "forward" else { player.pause(); return showTime() }
-        player.rate = sign * Float([1, 2, 4, 8].first { Float($0) > sign * player.rate } ?? 8)
+        run(sign * Float([1, 2, 4, 8].first { Float($0) > sign * player.rate } ?? 8))
         showTime()
     }
 
@@ -264,7 +302,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
 
     @objc private func checked() {
         guard let item else { return }
-        card?.tick(only: item, check.state == .on)
+        card?.tick(only: item, !isChecked)
     }
 
     /// Nobody else has the keyboard. A click on a button leaves it with the window.
@@ -285,7 +323,7 @@ final class FootageViewer: NSView, KeepsKeysAfterClick {
         } else if key == "escape" { close() }
         else if key == "return" {
             if item.source == nil { card?.browser.grid.add() }
-            else if !check.isHidden { card?.tick(only: item, check.state != .on) }
+            else if !check.isHidden { card?.tick(only: item, !isChecked) }
         } else if key == "space" || binding?.tool == "player.toggle" { toggle() }
         else if binding?.tool == "player.shuttle" { shuttle(binding?.args?["action"]?.stringValue) }
         else { player?.pause(); seek(["start", "previousEdge"].contains(binding?.args?["to"]?.stringValue) ? 0 : length) }

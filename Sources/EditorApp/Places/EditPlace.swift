@@ -22,7 +22,11 @@ final class EditPlace: Place {
         columns = Columns(library, slot, inspector)
 
         let scroll = TimelineScroll(), timeline = owner.timeline
-        owner.runtime.player.onStart = { [weak scroll] in scroll?.byHand = false }
+        owner.runtime.player.onStart = { [weak scroll, weak owner] in
+            scroll?.byHand = false
+            // One sound at a time: a take that is watched in Footage stops when the film starts.
+            owner?.footagePlace.card.viewer.pause()
+        }
         scroll.documentView = timeline
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = true

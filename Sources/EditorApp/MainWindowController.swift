@@ -579,6 +579,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Tools called in `work` are meant for this project. With another one open by then they change nothing.
+    func holding<T>(_ session: EditorSession, _ work: () async throws -> T) async rethrows -> T {
+        var context = EditContext.current
+        context.session = session
+        return try await EditContext.$current.withValue(context, operation: work)
+    }
+
+    func callTool(_ name: String, in session: EditorSession, _ args: JSONValue) async -> JSONValue? {
+        await holding(session) { await callTool(name, args) }
+    }
+
     /// Runs a tool and returns its result; errors show in the status bar and give nil.
     func callTool(_ name: String, _ args: JSONValue) async -> JSONValue? {
         guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return nil }

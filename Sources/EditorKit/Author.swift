@@ -28,6 +28,9 @@ public struct EditContext: Sendable {
     /// it makes the caller's edits stale. Nil: not checked (the person sees
     /// the window).
     public var seen: Int?
+    /// The project a person acted in. A tool that finds another one open by then changes nothing.
+    /// Nil: whichever is open.
+    public var session: EditorSession?
 
     public init(author: Author, seen: Int? = nil) {
         self.author = author

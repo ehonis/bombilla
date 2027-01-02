@@ -255,7 +255,7 @@ public enum Landing {
         }
 
         public func length(in p: Project) -> Time {
-            range?.duration.snapped(to: p.settings.frameRate) ?? p.usualLength(of: asset)
+            p.usualLength(of: asset, range)
         }
         public var sound: Bool { asset.info.video == nil }
         /// It lies over the film: a title, a still.
@@ -396,7 +396,7 @@ extension String {
 
 extension Project {
     /// How long a whole file is on the timeline, in whole frames.
-    public func usualLength(of a: MediaAsset) -> Time {
-        (a.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : a.info.duration).snapped(to: settings.frameRate)
+    public func usualLength(of a: MediaAsset, _ range: TimeRange? = nil) -> Time {
+        range?.duration.snapped(to: settings.frameRate) ?? (a.isImage ? Time(seconds: MediaAsset.stillDefaultSeconds) : a.info.duration).snapped(to: settings.frameRate)
     }
 }

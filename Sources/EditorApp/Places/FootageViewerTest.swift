@@ -38,12 +38,14 @@ extension MainWindowController {
         let on = await until { viewer.isPlaying && viewer.seconds > 0.6 }
         edge(37, "l")
         let faster = await until { viewer.player?.rate == 2 }
+        edge(38, "j")
+        let back = await until { viewer.player?.rate == -1 }
         edge(40, "k")
         await still()
         edge(31, "o")
         let marked = await until { (self.project?.media.first { $0.id == id }?.marks?.duration.seconds ?? 99) < 30 }
         let marks = project?.media.first { $0.id == id }?.marks
-        check("J K L play, and I and O mark where the viewer is", from && on && faster && marked && abs((marks?.end.seconds ?? 0) - viewer.seconds) < 0.05, "\(String(describing: marks)) at \(viewer.seconds)")
+        check("J K L play, and I and O mark where the viewer is", from && on && faster && back && marked && abs((marks?.end.seconds ?? 0) - viewer.seconds) < 0.05, "\(String(describing: marks)) at \(viewer.seconds)")
         check("the film's own playhead stays", timeline.playhead == head && !runtime.player.isPlaying, "\(timeline.playhead.seconds)")
         edge(53, "\u{1b}")
         check("Esc closes the viewer and keeps the selection and the keyboard", await until { !viewer.isOpen } && grid.picked == [id] && window?.firstResponder === grid
@@ -212,7 +214,7 @@ extension MainWindowController {
             Parameter("media", .string, "A video with sound of 34 s or more"),
             Parameter("asset", .string, "The same video in the project"),
             Parameter("find", .string, "Only look for footage for this card, to take a picture of it"),
-            Parameter("part", .oneOf(["shots", "plan", "footage"]), "Which one; all without it"),
+            Parameter("part", .oneOf(["shots", "meanwhile", "plan", "footage"]), "Which one; all without it"),
         ]) { _, args in
             if let card = try args.string("find") {
                 await MainActor.run { w.value.footagePlace.link.find(EntityID(card)) }
@@ -229,6 +231,7 @@ extension MainWindowController {
         runtime.keymap.lend(.capcut)
         defer { runtime.keymap.lend(nil) }
         if part == nil || part == "shots" { try await testShots(asset, check) }
+        if part == "meanwhile" { try await testMeanwhile(asset, check) }
         if part == nil || part == "plan" { try await testPlan(check) }
         if part == nil || part == "footage" {
             let copy = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
@@ -243,6 +246,7 @@ extension MainWindowController {
         try await testShotsToCut(asset, check)
         try await testShotMenu(asset, check)
         try await testFootageViewer(asset, check)
+        try await testMeanwhile(asset, check)
         go(to: .plan, tab: "Board")
     }
 }

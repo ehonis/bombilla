@@ -25,11 +25,12 @@ extension PlanBoard: NSMenuItemValidation {
             _ = add("Dismiss") { [weak self] in self?.remove(id) }
             return menu
         }
-        // The first take that is here: one that is missing can't go in.
-        let take = c.takes.first { $0.suggested == nil && owner?.mediaPanel.places[$0.asset] != .missing }
-        _ = add("Add at playhead", take != nil) { [weak self] in
-            if let take { Task { await self?.owner?.addTake(take.id, of: id) } }
+        // The first take that can go in. When that is a later one the item says so: another take is a choice.
+        let takes = c.takes.filter { $0.suggested == nil }, n = takes.firstIndex { owner?.fits($0) == true }
+        let adds = add(n.map { $0 > 0 ? "Add take \($0 + 1) at playhead" : "Add at playhead" } ?? "Add at playhead", n != nil) { [weak self] in
+            if let n { Task { await self?.owner?.addTake(takes[n].id, of: id) } }
         }
+        if n != 0, let first = takes.first, let why = owner?.unfit(first) { adds.toolTip = n == nil ? why : "Take 1: " + why }
         _ = add("Find footage…") { [weak self] in self?.owner?.footagePlace.link.find(id) }
         menu.addItem(.separator())
         add("Must have") { [weak self] in self?.change(id) { _, _ in [UpdateCard(id: id, mustHave: !c.mustHave)] } }.state = c.mustHave ? .on : .off

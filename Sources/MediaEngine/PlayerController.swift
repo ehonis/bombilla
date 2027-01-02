@@ -217,7 +217,8 @@ public final class PlayerController {
             await revealNavigation(at: target)
         }
         redrawLate()
-        if wasPlaying { player.play() }
+        // Paused meanwhile, as by another sound, it stays so.
+        if wasPlaying, loopRate != 0 { player.play() }
     }
 
     /// Even a failed build can make the installed item's end final.

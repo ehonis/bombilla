@@ -74,8 +74,9 @@ extension MainWindowController {
         _ = await until { button.title == "Add 3 shots to the cut" }
 
         await perform([RemoveCards(ids: [ids[0], ids[1], ids[2]])], in: openSession)
-        let off = await until { !button.isEnabled }
-        check("with nothing to add the button is off and says why", off || planPanel.plan.rows.contains { $0.state == .inCut }, button.toolTip ?? "")
+        let inCut = planPanel.plan.rows.contains { $0.state == .inCut }
+        let off = await until { button.toolTip?.hasPrefix("Summit.mov is missing. ") == true && button.isEnabled == inCut }
+        check("with nothing to add the button is off and says why", off && button.toolTip?.contains(inCut ? "The other shots with footage are in the cut" : "Locate it in Footage first") == true, button.toolTip ?? "")
         try await back(to: before)
         check("the shots of this part are gone again", project == before, "")
     }

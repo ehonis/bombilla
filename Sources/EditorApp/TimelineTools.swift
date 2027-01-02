@@ -53,7 +53,7 @@ extension MainWindowController {
         let files = Incoming(drop, in: p, prober: runtime.editor.prober) {}
         await files.reading?.value
         await place(files, in: session, footageAtEnd: true)
-        timeline.zoomToFit()
+        if session === openSession { timeline.zoomToFit() }
     }
 
     /// Puts files and layers of the library at the playhead.
@@ -69,7 +69,7 @@ extension MainWindowController {
             guard await perform(in: session, { p in
                 let end = p.tracks.first { $0.kind == .main }?.end
                 return files.commands(in: p) { Landing.addAtPlayhead($0, from, mode, footageAt: footageAtEnd ? end : nil, ids: ids, in: p) }
-            }) else { return }
+            }), session === openSession else { return }
             if let p = project, let trouble = files.trouble(in: p) { show(trouble) }
             let clips = Set(files.items.map(\.clip)).filter { clip(project, $0) != nil }
             guard !clips.isEmpty else { return }

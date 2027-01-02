@@ -183,6 +183,8 @@ final class PlanBoard: NSView, TakesKeys {
     }
 
     func tick(_ c: PlanCard) {
+        // With footage it is done, and its check is not for anyone to take away.
+        guard rows.first(where: { $0.card.id == c.id })?.covered != true else { return }
         change(c.id) { p, i in [UpdateCard(id: c.id, shotOnDay: !p.plan[i].shotOnDay)] }
     }
 

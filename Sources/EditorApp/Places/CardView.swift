@@ -137,7 +137,11 @@ final class CardView: NSView {
         guard let owner = mainWindow else { return }
         let changed = projectID != owner.project?.id
         projectID = owner.project?.id
-        if changed { outcome.stringValue = "" }
+        if changed {
+            outcome.stringValue = ""
+            // A card's file stays open, but the sound was for the project before.
+            viewer.pause()
+        }
         if projectShown {
             heading?.numbers = projectSummary
             if owner.mediaPanel.rows.isEmpty {
@@ -323,26 +327,31 @@ final class CardView: NSView {
 
     /// The viewer's own check, for the file it shows and not for the others that are selected.
     func tick(only item: FootageItem, _ on: Bool) {
-        guard !busy else { return viewer.update(browser.grid.items) }
+        guard !busy else { return viewer.showCheck() }
         if on { ticked.insert(item.asset.path) } else { ticked.remove(item.asset.path) }
         refresh()
-        viewer.update(browser.grid.items)
     }
 
     private func watch(_ item: FootageItem, at seconds: Double?) {
-        guard item.source?.problem == nil, item.place != .missing else { return }
-        viewer.open(item, at: seconds, in: browser.grid.items.filter { browser.grid.picked.contains($0.id) && $0.source?.problem == nil && $0.place != .missing })
+        guard item.plays else { return }
+        viewer.open(item, at: seconds, in: browser.grid.items.filter { browser.grid.picked.contains($0.id) && $0.plays })
     }
 
     /// Files of the project, selected and in view; with `play` the first one of `media` opens large,
     /// wherever it stands in the grid.
-    func show(_ media: [EntityID], play: Bool) -> Bool {
+    func show(_ media: [EntityID], play: Bool) throws -> Bool {
+        try free()
         showProject()
         mainWindow?.mediaPanel.select(media)
         browser.grid.revealPicked()
         guard play, let first = browser.grid.items.first(where: { $0.id == media.first }) else { return false }
         watch(first, at: nil)
         return viewer.isOpen
+    }
+
+    /// An import holds the list it was started from, so nothing else can be shown.
+    func free() throws {
+        if busy { throw EditorError(.conflict, "Footage shows an import that is running. Wait until it is done.") }
     }
 
     func viewerChanged() {
@@ -354,12 +363,46 @@ final class CardView: NSView {
         ByteCountFormatter.string(fromByteCount: Int64(mb * 1e6), countStyle: .file)
     }
 
+    /// What Return does with the selected files of the project. The button and the footer both say this.
+    @MainActor private enum Action {
+        case none
+        case attach(shot: Int, [MediaAsset])
+        /// None of them is here.
+        case locate([MediaAsset])
+        case add([MediaAsset], missing: Int)
+
+        var button: String {
+            switch self {
+            case .none, .attach: ""
+            case .locate: "Locate…"
+            case .add(let files, _): files.count > 1 ? "Add \(files.count) to cut" : "Add to cut"
+            }
+        }
+
+        var words: [String] {
+            switch self {
+            case .none: ["Skim to preview"]
+            case .attach(let shot, let files): ["Return attaches to shot \(shot)", files.count == 1 ? "\(files[0].name) · \(CardView.length(files[0]))" : "\(files.count) selected"]
+            case .locate(let files): files.count == 1 ? ["\(files[0].name) is missing", "Return locates it"] : ["\(files.count) files are missing", "Return locates the first"]
+            case .add(let files, 0) where files.count == 1: ["Return adds \(files[0].name)", CardView.length(files[0])]
+            case .add(let files, let missing): ["Return adds \(files.count)"] + (missing > 0 ? ["\(missing) missing"] : [])
+            }
+        }
+    }
+
+    private var action: Action {
+        let files = browser.grid.selection, places = mainWindow?.mediaPanel.places ?? [:]
+        if files.isEmpty { return .none }
+        if let shot = mainWindow?.footagePlace.link.number { return .attach(shot: shot, files) }
+        let here = files.filter { places[$0.id] != .missing }
+        return here.isEmpty ? .locate(files) : .add(here, missing: files.count - here.count)
+    }
+
     private func showSelection() {
         onSelection?()
         guard projectShown else { return }
-        let files = browser.grid.selection, here = files.filter { mainWindow?.mediaPanel.places[$0.id] != .missing }
-        toCut.title = files.count == 1 && here.isEmpty ? "Locate…" : here.count > 1 ? "Add \(here.count) to cut" : "Add to cut"
-        toCut.isHidden = files.isEmpty || !state.isHidden || mainWindow?.footagePlace.link.shot != nil
+        toCut.title = action.button
+        toCut.isHidden = toCut.title.isEmpty || !state.isHidden || mainWindow?.footagePlace.link.shot != nil
         onToCut?()
         writeNote()
         needsLayout = true
@@ -368,25 +411,10 @@ final class CardView: NSView {
     /// The footer of the project: what Return does with the selection, then the keys, as far as they fit.
     private func writeNote() {
         guard projectShown else { return }
-        let files = browser.grid.selection, places = mainWindow?.mediaPanel.places ?? [:]
-        let away = files.filter { places[$0.id] == .missing }, here = files.count - away.count
-        var parts: [String], keys = [String]()
-        let attach = files.isEmpty ? nil : mainWindow?.footagePlace.link.number.map { "Return attaches to shot \($0)" }
-        if files.isEmpty {
-            parts = ["Skim to preview"]
-            keys = ["Space plays", "I and O mark a range"]
-        } else if let attach {
-            parts = [attach, files.count == 1 ? "\(files[0].name) · \(Self.length(files[0]))" : "\(files.count) selected"]
-        } else if here == 0 {
-            parts = files.count == 1 ? ["\(files[0].name) is missing", "Return locates it"] : ["\(files.count) files are missing", "Return locates the first"]
-        } else if files.count == 1 {
-            parts = ["Return adds \(files[0].name)", Self.length(files[0])]
-        } else {
-            parts = ["Return adds \(here)"] + (away.isEmpty ? [] : ["\(away.count) missing"])
-        }
-        if here > 0 { keys = ["Space plays"] + (files.count == 1 && files[0].kind == .file ? ["I and O mark a range"] : []) }
+        let files = browser.grid.items.filter { browser.grid.picked.contains($0.id) }, parts = action.words
+        var keys = files.isEmpty ? ["Space plays", "I and O mark a range"] : []
+        if files.contains(where: \.plays) { keys = ["Space plays"] + (files.count == 1 && files[0].asset.kind == .file ? ["I and O mark a range"] : []) }
         if let item = viewer.item {
-            if files.count < 2, attach == nil { parts = [] }
             keys = (item.length > 0 ? ["Space plays and pauses", "← → step"] : []) + (item.canMark ? ["I and O mark a range"] : []) + ["Esc closes"]
         }
         note.lineBreakMode = .byTruncatingMiddle
@@ -421,6 +449,7 @@ final class CardView: NSView {
         withPreviews.isEnabled = !busy && place?.mac == nil
         if place?.mac != nil { withPreviews.state = .on }
         if browser.grid.ticked != ticked { browser.grid.ticked = ticked }
+        viewer.showCheck()
         let available = shown, chosen = available.filter { ticked.contains($0.path) }
         let hidden = ticked.count - chosen.count
         let mb = chosen.map(\.megabytes).reduce(0, +)
@@ -465,12 +494,13 @@ final class CardView: NSView {
         sidebar()
         Task {
             defer { job = nil; busy = false; importButton.progress = nil; refresh(); sidebar(); projectChanged() }
-            guard await mainWindow.runtime.editor.session === session else { return }
-            let result = await mainWindow.follow("footage.import", args) { [weak self] id, part, message in
-                self?.job = id
-                self?.importButton.isEnabled = true
-                self?.importButton.progress = part
-                self?.note.stringValue = message.capitalizedFirst
+            let result = await mainWindow.holding(session) {
+                await mainWindow.follow("footage.import", args) { [weak self] id, part, message in
+                    self?.job = id
+                    self?.importButton.isEnabled = true
+                    self?.importButton.progress = part
+                    self?.note.stringValue = message.capitalizedFirst
+                }
             }
             guard mainWindow.openSession === session else { ticked = []; return }
             let media = await session.project.media
@@ -514,7 +544,7 @@ final class CardView: NSView {
             outcome.toolTip = report
             mainWindow.mediaPanel.lookAgain()
             // With a file left behind the person stays here, where the report says which.
-            await mainWindow.footagePlace.link.attach(imported: added, to: shot, done: added.count == requested.count)
+            await mainWindow.footagePlace.link.attach(imported: added, to: shot, in: session, done: added.count == requested.count)
         }
     }
 }

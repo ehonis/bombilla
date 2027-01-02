@@ -130,7 +130,8 @@ final class PlanPlace: Place {
         }
         heading!.numbers = empty ? (p == nil ? "No project open" : "Plan the shots before you film.") : parts.joined(separator: " · ")
         list.isEnabled = !own.isEmpty
-        updateToCut()
+        toCut.update(plan)
+        updateLooks()
         add.isHidden = empty
         remaining.isHidden = !board.day
         if empty { remaining.state = .off }
@@ -163,6 +164,10 @@ final class PlanPlace: Place {
     /// Also when a file was found or went away.
     func updateToCut() {
         toCut.update()
+        updateLooks()
+    }
+
+    private func updateLooks() {
         add.look = toCut.leads ? .plain : .main
     }
 

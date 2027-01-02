@@ -2,6 +2,7 @@ import AppKit
 import EditorCore
 import EditorKit
 
+/// Plan before its first shot. Files dropped here are the first shots, as files beside the shots are later.
 final class PlanStart: NSView {
     weak var owner: MainWindowController?
     var shape: CGFloat = 1 { didSet { needsDisplay = true } }
@@ -22,8 +23,26 @@ final class PlanStart: NSView {
         presets.isHidden = presets.numberOfItems == 1
     }
 
+    /// What a drop over it would do.
+    private(set) var dropLabel = "" { didSet { if dropLabel != oldValue { needsDisplay = true } } }
+
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
+        let n = (owner?.project).flatMap { MediaPoolPanel.drop(s.draggingPasteboard, in: $0) }?.count ?? 0
+        dropLabel = n == 0 ? "" : "Add \(PlanToCut.shots(n))"
+        return n == 0 ? [] : .copy
+    }
+
+    override func draggingExited(_ s: NSDraggingInfo?) { dropLabel = "" }
+    override func draggingEnded(_ s: NSDraggingInfo) { dropLabel = "" }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        dropLabel = ""
+        return owner?.dropShots(s.draggingPasteboard, at: .init()) == true
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
+        registerForDraggedTypes([.fileURL, MediaPoolPanel.fileType, MediaPoolPanel.layerType])
         let title = NSTextField(labelWithString: "Start with one shot")
         title.font = Theme.heading
         title.textColor = Theme.text
@@ -54,8 +73,12 @@ final class PlanStart: NSView {
         let r = cardRect
         let path = NSBezierPath(roundedRect: r, xRadius: Theme.cardRadius, yRadius: Theme.cardRadius)
         path.setLineDash([5, 4], count: 2, phase: 0)
-        Theme.faint.setStroke()
+        (dropLabel.isEmpty ? Theme.faint : Theme.you).setStroke()
         path.stroke()
+        if !dropLabel.isEmpty {
+            let font = Theme.font(12, .semibold), text = NSAttributedString(string: dropLabel, attributes: [.font: font, .foregroundColor: Theme.you]), size = text.size()
+            return text.draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2))
+        }
         if let icon = Theme.symbol("plus", 24, Theme.quiet) { icon.draw(at: NSPoint(x: r.midX - icon.size.width / 2, y: r.midY - icon.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1) }
     }
 

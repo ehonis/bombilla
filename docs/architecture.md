@@ -1096,7 +1096,8 @@ window, or when the person allowed it.
 - **So does footage a person adds to the main track** with Return, a double-click,
   Add to cut or Add at playhead: one after another they stand in that order, in
   both placement modes. It is the same code and the same way back (`goOn`).
-  Titles, sounds and drops leave the playhead alone.
+  Titles, sounds and drops leave the playhead alone. While the film plays, each
+  goes in where the running playhead is, so one may split the one before it.
 - Volume and fades are shaped on the clip: a line over the sound, a handle at
   each end, both through `clip.setAudio`. They show on the clip under the mouse
   and on selected ones. At 44–64 points across, selecting a sound puts its
@@ -1225,6 +1226,10 @@ window, or when the person allowed it.
   Escape closes each of them from any field (`Sheets.escaping`), as a text field
   keeps the key from the Cancel button.
   An unsent comment is kept for its moment until it is sent or emptied.
+- **One sound at a time.** The film and the viewer in Footage have a player each.
+  Whichever starts pauses the other, and the viewer pauses when its window is
+  minimized or hidden. Another file put in the place of the one it shows is
+  opened instead, as that is what Return adds by then.
 - **Clicking a control leaves playback keys with the film.** In places with
   a player, Space plays and arrows step. Text, lists, the picture, the footage
   grid and the plan board and take strip keep their own keys after a click
@@ -1427,11 +1432,19 @@ The palette sends text editing shortcuts to its search field.
   The camera groups on the filming list do not change story order.
 - `plan.addShots` puts the filmed shots into the cut: the first accepted take of
   each card with no clip there, in plan order, at the end of the main track. The
-  command only knows the project. Which files are on this Mac is asked by
-  `plan.addToCut`, the tool around it, and by the button, which leave the others
-  out and name them. A missing first take leaves its card out: another take
-  would be a choice nobody made.
-- Files dropped between shots make a shot each, in one undo step. Find footage
+  command only knows the project, and carries each card with its take: one that
+  goes in with another take by now is refused. Which files are on this Mac is
+  asked first by `ShotsToCut`, for the tool `plan.addToCut` and the button alike.
+  It belongs to one project, holds no edit up while a disk answers, and looks
+  again when a take changed. Shots without a file, a picture or a whole frame are
+  left out and named. A missing first take leaves its card out: another take
+  would be a choice nobody made, so the shot's menu names the one it offers.
+- What a person does belongs to the project they see. An edit that waits for its
+  turn holds on to that session, and `EditContext.session` does the same for a
+  tool: with another project open by then, neither changes anything.
+- Files dropped between shots, or on an empty plan, make a shot each, in one undo
+  step. The gap is remembered by the shots around it, as reading a file takes a
+  moment and the plan may change meanwhile. Find footage
   with a card open imports only what is checked, and attaches it: two steps, so
   undoing the attachment keeps the import.
 - Find footage carries the shot id for the open session. Add at playhead

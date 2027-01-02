@@ -282,15 +282,14 @@ extension MainWindowController {
 
     /// The board and strip share the same source marks. New files come in whole.
     func attach(_ files: MediaPoolPanel.Drop, to card: EntityID) {
-        let session = openSession
+        guard let session = openSession else { return }
         Task {
-            guard openSession === session else { return }
             switch files {
             case .library(let assets):
                 _ = await perform(assets.map { $0.attach(to: card) }, in: session)
             case .files(let urls, let layers):
                 var ids = layers
-                if !urls.isEmpty, let r = await callTool("media.import", .object(["paths": .array(urls.map { .string($0.path) })])) {
+                if !urls.isEmpty, let r = await callTool("media.import", in: session, .object(["paths": .array(urls.map { .string($0.path) })])) {
                     let files = (r["added"]?.arrayValue ?? []) + (r["alreadyInPool"]?.arrayValue ?? [])
                     ids += files.compactMap { $0["id"]?.stringValue }.map { EntityID($0) }
                 }

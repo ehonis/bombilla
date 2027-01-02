@@ -16,6 +16,13 @@ extension MediaPoolPanel {
     enum Drop {
         case library([MediaAsset])
         case files([URL], [EntityID])
+
+        var count: Int {
+            switch self {
+            case .library(let assets): assets.count
+            case .files(let urls, let layers): urls.count + layers.count
+            }
+        }
     }
 
     static func drop(_ board: NSPasteboard, in p: Project) -> Drop? {
@@ -36,6 +43,9 @@ extension MediaPoolPanel {
 }
 
 extension MediaAsset {
+    /// The same file in the same place. Marks and a name may differ.
+    func isFile(of other: MediaAsset) -> Bool { path == other.path && fingerprint == other.fingerprint && layer == other.layer }
+
     func attach(to card: EntityID) -> AttachToCard {
         AttachToCard(card: card, media: id, from: marks?.start, to: marks?.end)
     }

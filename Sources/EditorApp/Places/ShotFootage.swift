@@ -90,9 +90,9 @@ final class ShotFootage: NSStackView {
 extension ShotFootage {
     /// Files just imported for `shot`. Back to it when they are `done`. An import can take minutes:
     /// with the shot let go or another one in hand by then, the files are only in the project.
-    func attach(imported files: [MediaAsset], to shot: EntityID?, done: Bool) async {
-        guard let owner, let shot, shot == self.shot, let session = owner.openSession, !files.isEmpty,
-              await owner.perform(files.map { $0.attach(to: shot) }, in: session), self.shot == shot, done else { return }
+    func attach(imported files: [MediaAsset], to shot: EntityID?, in session: EditorSession, done: Bool) async {
+        guard let owner, let shot, shot == self.shot, self.session === session, !files.isEmpty,
+              await owner.perform(files.map { $0.attach(to: shot) }, in: session), self.shot == shot, self.session === session, done else { return }
         back()
     }
 }
@@ -106,6 +106,16 @@ extension MainWindowController {
         let item = Landing.Item(asset, clip: clip, range: take.range(of: asset))
         guard item.length(in: p) > .zero else { throw EditorError.invalid("Mark at least one frame of this take.") }
         return item
+    }
+
+    /// Whether a take can go in at all.
+    func fits(_ take: PlanCard.Take) -> Bool { unfit(take) == nil }
+
+    /// Why it can't, for a person.
+    func unfit(_ take: PlanCard.Take) -> String? {
+        guard let p = project else { return "No project is open." }
+        do { _ = try takeItem(take, in: p) } catch { return (error as? EditorError)?.message ?? "This take can’t be added." }
+        return nil
     }
 
     /// Naming the card resolves two overlapping takes of the same file.

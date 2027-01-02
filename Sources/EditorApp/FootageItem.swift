@@ -21,6 +21,8 @@ struct FootageItem: Equatable {
     var sound: Bool { asset.info.video == nil }
     var canMark: Bool { source == nil && asset.kind == .file && length > 0 }
     var missing: Bool { place != .here }
+    /// There is a file to open large.
+    var plays: Bool { source?.problem == nil && place != .missing }
     var recordedTime: String {
         guard recorded > 0 else { return "Recording time unknown" }
         return Date(timeIntervalSince1970: recorded).formatted(date: .abbreviated, time: .shortened)
