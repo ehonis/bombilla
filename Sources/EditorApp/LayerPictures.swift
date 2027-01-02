@@ -58,6 +58,7 @@ final class LayerPictures {
         for id in before.keys where now[id] == nil {
             looking.removeValue(forKey: id)?.cancel()
             due.remove(id)
+            begun[id] = nil
             put(nil, for: id)
         }
         let changed = (p?.media ?? []).map(\.id).filter { now[$0] != nil && now[$0] != before[$0] }

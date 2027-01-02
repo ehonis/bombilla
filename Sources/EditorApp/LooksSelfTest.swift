@@ -44,28 +44,30 @@ extension MainWindowController {
         for (name, w, table, field) in [("Settings › Keys", s.window, s.keysTable as NSTableView, s.keyFilter), ("Keyboard Shortcuts", shortcuts.window, shortcuts.table, shortcuts.filter), ("Add", add.panel, add.table, add.search)] {
             guard await front(w), table.numberOfRows > 2 else { check("a list in \(name)", false, "\(table.numberOfRows) rows"); continue }
             table.selectRowIndexes([1], byExtendingSelection: false)
-            /// The chosen row as it is drawn: how much of it is the system's blue, our amber, and a dark gray. Which
-            /// gray depends on the screen's colors. Around the row there is nothing.
-            func row() -> (blue: Int, amber: Int, fill: Int) {
+            /// A row as it is drawn: how much of it is the system's blue and our amber, and the gray there is most
+            /// of, which is what its words and badges stand on. Which gray that is depends on the screen's colors, and
+            /// a row that is not chosen has the list's own: only the two beside each other say which one is chosen.
+            func row(_ i: Int) -> (blue: Int, amber: Int, ground: Double) {
                 w?.contentView?.layoutSubtreeIfNeeded()
-                guard let v = table.rowView(atRow: 1, makeIfNecessary: true), let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return (-1, -1, -1) }
+                guard let v = table.rowView(atRow: i, makeIfNecessary: true), let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return (-1, -1, -1) }
                 v.cacheDisplay(in: v.bounds, to: rep)
-                var n = (blue: 0, amber: 0, fill: 0)
+                var n = (blue: 0, amber: 0), grays: [Int: Int] = [:]
                 for y in 0..<rep.pixelsHigh { for x in stride(from: 0, to: rep.pixelsWide, by: 3) {
                     guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.5 else { continue }
                     let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
-                    if b > r + 0.3, b > 0.5 { n.blue += 1 } else if r > b + 0.3, r > 0.6 { n.amber += 1 } else if abs(r - g) < 0.05, abs(g - b) < 0.05, r > 0.05, r < 0.5 { n.fill += 1 }
+                    if b > r + 0.3, b > 0.5 { n.blue += 1 } else if r > b + 0.3, r > 0.6 { n.amber += 1 } else if abs(r - g) < 0.05, abs(g - b) < 0.05 { grays[Int((g * 255).rounded()), default: 0] += 1 }
                 } }
-                return n
+                return (n.blue, n.amber, grays.max { $0.value < $1.value }.map { Double($0.key) / 255 } ?? -1)
             }
             w?.makeFirstResponder(table)
             _ = await until { table.rowView(atRow: 1, makeIfNecessary: true)?.isEmphasized == true }
-            let here = row()
+            let here = row(1), hereNot = row(2)
             w?.makeFirstResponder(field)
             _ = await until { table.rowView(atRow: 1, makeIfNecessary: true)?.isEmphasized == false }
-            let away = row(), amber = field.layer?.borderColor == Theme.you.cgColor && field.layer?.borderWidth == FocusRing.width
+            let away = row(1), awayNot = row(2), amber = field.layer?.borderColor == Theme.you.cgColor && field.layer?.borderWidth == FocusRing.width
             check("the chosen row in \(name) is a quiet one, with the amber ring only while the list has the keyboard",
-                  here.blue == 0 && away.blue == 0 && here.fill > 500 && away.fill > 500 && here.amber > away.amber + 200, "with the keyboard \(here), without \(away)")
+                  here.blue == 0 && away.blue == 0 && hereNot.ground >= 0 && awayNot.ground >= 0 && here.ground > hereNot.ground + 0.03 && away.ground > awayNot.ground + 0.03 && here.amber > away.amber + 200,
+                  "with the keyboard \(here) beside \(hereNot), without \(away) beside \(awayNot)")
             check("  and its search field has the amber ring then", amber, "\(field.layer?.borderWidth ?? 0)")
             try await ringOnlyInFront(field, in: w, name, check)
             w?.makeFirstResponder(table)
