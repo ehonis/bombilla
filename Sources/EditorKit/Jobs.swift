@@ -17,6 +17,8 @@ public actor JobCenter {
         public var finished: Date?
         public var result: JSONValue?
         public var error: String?
+        /// Of an error that has one, so a caller need not read the words.
+        public var code: EditorError.Code?
     }
 
     /// Handed to the work so it can report and notice cancellation.
@@ -36,6 +38,11 @@ public actor JobCenter {
     private var tasks: [String: Task<Void, Never>] = [:]
     private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
+    /// Told the id of a job the moment it starts, for whoever called the tool
+    /// that starts it: a tool may wait a while for its own job before it
+    /// answers, and by its kind alone it could be someone else's.
+    @TaskLocal public static var onStart: (@Sendable (String) -> Void)?
+
     public init() {}
 
     /// Starts work and returns its id at once.
@@ -44,6 +51,7 @@ public actor JobCenter {
         jobs[id] = Info(id: id, kind: kind, state: .running, progress: 0, message: "", started: Date())
         order.append(id)
         if order.count > 200 { let old = order.removeFirst(); jobs[old] = nil }
+        Self.onStart?(id)
         let ctx = Context(id: id, center: self)
         tasks[id] = Task {
             do {
@@ -52,7 +60,7 @@ public actor JobCenter {
             } catch is CancellationError {
                 self.finish(id, state: .cancelled, result: nil, error: "cancelled")
             } catch {
-                self.finish(id, state: Task.isCancelled ? .cancelled : .failed, result: nil, error: "\(error)")
+                self.finish(id, state: Task.isCancelled ? .cancelled : .failed, result: nil, error: "\(error)", code: (error as? EditorError)?.code)
             }
         }
         return id
@@ -94,11 +102,12 @@ public actor JobCenter {
         if !message.isEmpty { jobs[id]?.message = message }
     }
 
-    private func finish(_ id: String, state: State, result: JSONValue?, error: String?) {
+    private func finish(_ id: String, state: State, result: JSONValue?, error: String?, code: EditorError.Code? = nil) {
         jobs[id]?.state = state
         jobs[id]?.finished = Date()
         jobs[id]?.result = result
         jobs[id]?.error = error
+        jobs[id]?.code = code
         if state == .done { jobs[id]?.progress = 1 }
         tasks[id] = nil
         for w in waiters.removeValue(forKey: id) ?? [] { w.resume() }

@@ -107,7 +107,7 @@ extension ClipInspectorView {
     }
 
     private func checkFaces() {
-        ask("face.check", [:], from: "cover.check", track: true, "Looking for faces") { r in
+        ask("face.check", [:], from: "cover.check", about: .film, "Looking for faces") { r in
             let open = r["uncovered"]?.arrayValue ?? []
             return open.isEmpty ? "No face shows in the film." : "A face shows \(Self.places(open))."
         }

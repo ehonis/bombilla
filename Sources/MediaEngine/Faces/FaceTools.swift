@@ -122,7 +122,7 @@ public enum FaceTools {
             switch j.state {
             case .running: return .object(["jobId": .string(id), "note": .string("still looking at the frames; job_wait returns the result")])
             case .done: return j.result ?? .null
-            default: throw EditorError(.io, j.error ?? "stopped")
+            default: throw EditorError(j.code ?? .io, j.error ?? "stopped")
             }
         }
         @Sendable func clip(_ args: Args, _ p: Project) throws -> (Clip, MediaAsset) {

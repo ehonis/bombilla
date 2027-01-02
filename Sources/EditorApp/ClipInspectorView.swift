@@ -60,7 +60,7 @@ final class ClipInspectorView: ControlPanel {
         return all.contains { $0 != all[0] }
     }
 
-    private var track: Track? {
+    var track: Track? {
         guard let p = project, let id = selection.first, let (t, _) = try? p.locate(clip: id) else { return nil }
         return p.tracks[t]
     }
@@ -306,7 +306,7 @@ final class ClipInspectorView: ControlPanel {
         guard let asset else { return }
         ask("matte.status", ["id": .string(asset.id.raw)], from: Self.key(b), "Looking how far it is") { r in
             let files = r["mattes"]?.arrayValue ?? []
-            if let problem = files.compactMap({ $0["problem"]?.stringValue }).first { return problem.capitalizedFirst }
+            if files.contains(where: { $0["problem"] != nil }) { return Self.noMasks }
             return Self.progress(files.flatMap { $0["chunks"]?.arrayValue ?? [] }, what: "The cut-out", button: "Make")
         }
     }
@@ -334,9 +334,8 @@ final class ClipInspectorView: ControlPanel {
     @objc private func hfCheck(_ b: NSButton) {
         guard let asset else { return }
         ask("hf.check", ["id": .string(asset.id.raw)], from: Self.key(b), "Checking the page") { r in
-            if r["ok"]?.boolValue == true { return "No problems found." }
-            let out = (r["output"]?.stringValue ?? "").split(separator: "\n").suffix(6).joined(separator: "\n")
-            return "There are problems. Your agent can fix them." + (out.isEmpty ? "" : "\n" + out)
+            // What the checker wrote is for the agent: it runs the same check.
+            r["ok"]?.boolValue == true ? "No problems found." : "The page has problems. Ask your agent to check it and fix them."
         }
     }
 
@@ -347,27 +346,27 @@ final class ClipInspectorView: ControlPanel {
     }
 
     @objc private func findSilence(_ b: NSButton) {
-        ask("audio.findSilence", trackArg, from: Self.key(b), track: true, "Looking for pauses") { r in
+        ask("audio.findSilence", trackArg, from: Self.key(b), about: .track, "Looking for pauses") { r in
             Self.pauses(r).map { "Found \($0). Remove pauses cuts them out." } ?? "No pauses found."
         }
     }
 
     @objc private func applySilence(_ b: NSButton) {
-        ask("audio.applySilenceCuts", trackArg, from: Self.key(b), track: true, "Cutting the pauses out") { r in
+        ask("audio.applySilenceCuts", trackArg, from: Self.key(b), about: .track, "Cutting the pauses out") { r in
             guard let cut = Self.pauses(r) else { return "No pauses found." }
             return "Removed \(cut)." + ((NSApp.delegate as? AppDelegate)?.glyphs(tool: "history.undo", args: .object(["whole": .bool(true)])).map { " \($0) brings them back." } ?? "")
         }
     }
 
     @objc private func normalize(_ b: NSButton) {
-        ask("audio.normalize", trackArg, from: Self.key(b), track: true, "Evening out the loudness") { r in
+        ask("audio.normalize", trackArg, from: Self.key(b), about: .track, "Evening out the loudness") { r in
             String(format: "Volume changed by %+.1f dB. The loudness is %.1f LUFS now, the loudest moment %.1f dB.", r["gainDB"]?.doubleValue ?? 0,
                    r["expectedLUFS"]?.doubleValue ?? .nan, r["expectedPeakDBFS"]?.doubleValue ?? .nan)
         }
     }
 
     @objc private func loudness(_ b: NSButton) {
-        ask("audio.loudness", [:], from: Self.key(b), track: true, "Measuring the film") { r in
+        ask("audio.loudness", [:], from: Self.key(b), about: .film, "Measuring the film") { r in
             String(format: "The film’s loudness is %.1f LUFS, its loudest moment %.1f dB.", r["integratedLUFS"]?.doubleValue ?? .nan,
                    r["samplePeakDBFS"]?.doubleValue ?? .nan)
         }
