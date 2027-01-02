@@ -13,8 +13,7 @@ extension MainWindowController {
             if editPlace.showsInspector != inspector { editPlace.show(inspector: inspector) }
         }
         go(to: .edit, tab: "Effects")
-        // With Media open in a narrow window the inspector drawer covers
-        // the picture's corner. A press there folds Move and scale instead.
+        // At narrow widths Media and the inspector share one place beside the picture.
         if editPlace.columns.drawer && library { editPlace.show(library: false) }
         guard let film = try await stage(asset), let a = clip(film.start, film.a), let b = clip(film.start, film.b) else {
             return check("Clips for inspector checks", false, "")
