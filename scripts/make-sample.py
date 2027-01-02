@@ -143,13 +143,13 @@ if __name__ == "__main__":
     graphics = edit("track_add", kind="overlay", name="Titles")["applied"][0]["args"]["id"]
     edit("layer_create", engine="html", name="Title", files={"index.html": source("title.html")}, duration=2.8, start=0.2, track=graphics, params=[
         {"name": "headline", "kind": "text", "value": "Three days on the ridge"},
-        {"name": "color", "value": "#FFFFFF"}, {"name": "accent", "value": "#FFB36B"}])
+        {"name": "color", "value": "#FFFFFF"}, {"name": "accent", "value": "#E8553D"}])
     counter = edit("layer_create", engine="html", name="Counter", files={"index.html": source("counter.html")}, duration=2.6, start=3.2, track=graphics, params=[
         {"name": "from", "value": 0, "min": 0, "max": 5000}, {"name": "to", "value": 1840, "min": 0, "max": 5000},
         {"name": "unit", "value": "meters up"}, {"name": "lands", "kind": "time", "value": 1.2, "min": 0.1}])["layer"]
     wipe = edit("track_add", kind="overlay", name="Wipes")["applied"][0]["args"]["id"]
     edit("layer_create", engine="html", name="Wipe", files={"index.html": source("wipe.html")}, duration=0.9, start=5.6, track=wipe, params=[
-        {"name": "color", "value": "#FFB36B"}, {"name": "covers", "kind": "time", "value": 0.4, "min": 0.1, "max": 0.8}])
+        {"name": "accent", "value": "#E8553D"}, {"name": "covers", "kind": "time", "value": 0.4, "min": 0.1, "max": 0.8}])
     tap = edit("layer_create", engine="script", name="Tap", output="audio", files={"tap.py": source("tap.py")}, command=["python3", "tap.py", "{out}", "{params}"],
                duration=0.35, start=4.4, params=[{"name": "pitch", "value": 190, "min": 60, "max": 800}, {"name": "click", "value": 0.5, "min": 0, "max": 1}])["layer"]
     # The tap and the counter's landing stay on one marker.

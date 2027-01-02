@@ -301,6 +301,7 @@ extension AppDelegate: NSMenuItemValidation {
             return (window.project?.versions.count ?? 0) >= 2 && window.takesCommands(whileTyping: true)
         case #selector(runEntry(_:)):
             guard let e = item.representedObject as? Entry else { return false }
+            if ["ui.copyGrade", "ui.pasteGrade"].contains(e.tool) { item.toolTip = window.gradeProblem(paste: e.tool == "ui.pasteGrade") }
             return window.takesCommands(whileTyping: e.whileTyping) && window.works(e.tool, e.args)
         default:
             return true
@@ -373,6 +374,7 @@ extension MainWindowController: NSMenuItemValidation {
             guard let board = clipboard, board.project == project.id, !board.clips.isEmpty else { return false }
             let locked = Set(project.tracks.filter(\.locked).map(\.id))
             return !board.clips.contains { locked.contains($0.track) }
+        case "ui.copyGrade", "ui.pasteGrade": return gradeProblem(paste: tool == "ui.pasteGrade") == nil
         case "ui.mark": return args?["clear"] == .bool(true) ? timeline.markedRange != nil : hasClips
         case "clip.nudge": return project.takes("ui.nudge", clips: timeline.selection, args)
         case "ui.duplicate": return project.takes("clip.duplicate", clips: timeline.selection)

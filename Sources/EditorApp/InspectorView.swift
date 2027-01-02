@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 final class InspectorView: NSView, HoldsControls {
     weak var owner: MainWindowController?
 
-    private let lookPopup = SoftPopUp(frame: .zero, pullsDown: false)
+    let lookPopup = SoftPopUp(frame: .zero, pullsDown: false)
     /// Saved looks as pictures of the frame; the last one used is remembered.
     let gallery = LookGallery()
     private var presetsLoaded = false
@@ -29,10 +29,16 @@ final class InspectorView: NSView, HoldsControls {
     private var rangeRow: ParameterRow!
     private let emptyNote = NSTextField(wrappingLabelWithString: "")
     private lazy var reset = button("Reset grade", #selector(resetLook))
-    private lazy var sharing = button("", #selector(revealSource))
+    private lazy var save = button("Save…", #selector(saveProfile))
+    private lazy var resetChannel = button("Reset channel", #selector(resetCurve))
+    /// Who else changes with this clip, and the way out of it.
+    let sharing = SharingMenu()
+    /// The film without its grades for as long as it is held.
+    let hold = HoldButton(image: Theme.symbol("square.split.2x1", 11, .medium, "See the original") ?? NSImage(), target: nil, action: nil)
+    let waveform = WaveformView()
     private var pendingSample: (look: String, color: EntityID)?
     private let shareNote = NSTextField(wrappingLabelWithString: "")
-    private let mixedNote = NSTextField(wrappingLabelWithString: "The clips selected have different looks. This is the first one's, and changes go to it.")
+    private let mixedNote = NSTextField(wrappingLabelWithString: "")
     private let content = NSStackView()
     private let gradingContainer = NSStackView()
     /// How the clip's file records color, for flat (log) footage.
@@ -74,7 +80,6 @@ final class InspectorView: NSView, HoldsControls {
         lookPopup.action = #selector(lookChosen)
         enabled.target = self
         enabled.action = #selector(enabledChanged)
-        enabled.toolTip = "Show the clip with or without its color"
         enabled.setAccessibilityLabel("Enable color look")
 
         gallery.onPick = { [weak self] in self?.pick($0) }
@@ -90,18 +95,19 @@ final class InspectorView: NSView, HoldsControls {
         galleryModeButton.action = #selector(toggleGalleryMode)
         galleryModeButton.toolTip = "Switch between strip and grid"
 
-        sharing.look = .bare
-        sharing.allowsTab = true
-        sharing.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sharing.toolTip = "Show the shared look in Source"
-        let headerRight = NSStackView(views: [sharing, galleryModeButton, enabled])
+        sharing.onSeparate = { [weak self] in self?.separate() }
+        sharing.onReveal = { [weak self] in self?.revealSource() }
+        hold.look = .bare
+        hold.side = 22
+        hold.setAccessibilityLabel("See the original")
+        hold.onHold = { [weak self] in self?.owner?.look(without: $0) }
+        let headerRight = NSStackView(views: [sharing, hold, galleryModeButton, enabled])
         headerRight.spacing = 6
         headerRight.alignment = .centerY
 
         looksSection = FoldingSection(key: "color.looks", title: "Looks", defaultOpen: true, showDivider: false, trailing: headerRight) { [weak self] in
             self?.resetLook()
         }
-        let save = button("Save…", #selector(saveProfile))
         let keep = NSStackView(views: [save, reset])
         keep.spacing = 6
         looksSection.add(gallery)
@@ -123,8 +129,8 @@ final class InspectorView: NSView, HoldsControls {
 
         // Adjust: split visually into Tone and Color sub-groups
         let adjustPage = makePage()
-        let toneCard = groupCard("Tone", sliders: ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"], spacing: 4)
-        let colorCard = groupCard("Color & detail", sliders: ["saturation", "vibrance", "clarity", "brightness"], spacing: 4)
+        let toneCard = groupCard("Tone", sliders: ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"])
+        let colorCard = groupCard("Color & detail", sliders: ["saturation", "vibrance", "clarity", "brightness"])
         adjustPage.addArrangedSubview(toneCard)
         adjustPage.addArrangedSubview(colorCard)
         adjustPage.setCustomSpacing(10, after: toneCard)
@@ -134,12 +140,9 @@ final class InspectorView: NSView, HoldsControls {
 
         // White balance: prominent color-ramp tracks
         let whitePage = makePage()
-        whitePage.spacing = 10
-        for name in ["temperature", "tint"] {
-            let r = sliderRow(name, -100...100, store: &sliders)
-            whitePage.addArrangedSubview(r)
-            r.widthAnchor.constraint(equalTo: whitePage.widthAnchor).isActive = true
-        }
+        let whiteCard = groupCard(nil, sliders: ["temperature", "tint"])
+        whitePage.addArrangedSubview(whiteCard)
+        whiteCard.widthAnchor.constraint(equalTo: whitePage.widthAnchor).isActive = true
         pages["White"] = whitePage
 
         // HSL: 8-dot palette picker + live gradient sliders
@@ -148,13 +151,13 @@ final class InspectorView: NSView, HoldsControls {
         bandPicker.onSelect = { [weak self] _ in self?.refreshHSL() }
         bandPicker.onPickFromScreen = { [weak self] in self?.pickColor() }
         bandPicker.onRemovePicked = { [weak self] id in self?.removePicked(id: id) }
-        let paletteWell = ControlPanel.card(bandPicker, inset: 8)
+        let paletteWell = ControlPanel.card(bandPicker, inset: 8), hslRows = Self.cardStack()
         hslPage.addArrangedSubview(paletteWell)
         paletteWell.widthAnchor.constraint(equalTo: hslPage.widthAnchor).isActive = true
         for n in ["hue", "saturation", "luminance"] {
             let r = sliderRow(n, -100...100, hsl: true, store: &hslSliders)
-            hslPage.addArrangedSubview(r)
-            r.widthAnchor.constraint(equalTo: hslPage.widthAnchor).isActive = true
+            hslRows.addArrangedSubview(r)
+            r.widthAnchor.constraint(equalTo: hslRows.widthAnchor).isActive = true
         }
         rangeSlider.style = .unipolar
         rangeSlider.origin = 25
@@ -170,17 +173,18 @@ final class InspectorView: NSView, HoldsControls {
             self.rangeSlider.doubleValue = 25
             self.hslChanged(self.rangeSlider)
         }
-        hslPage.addArrangedSubview(rangeRow)
-        rangeRow.widthAnchor.constraint(equalTo: hslPage.widthAnchor).isActive = true
+        hslRows.addArrangedSubview(rangeRow)
+        rangeRow.widthAnchor.constraint(equalTo: hslRows.widthAnchor).isActive = true
+        let hslCard = ControlPanel.card(hslRows)
+        hslPage.addArrangedSubview(hslCard)
+        hslCard.widthAnchor.constraint(equalTo: hslPage.widthAnchor).isActive = true
         pages["HSL"] = hslPage
 
         // Style
         let stylePage = makePage()
-        for s in Look.sliders where s.tab == "Style" {
-            let r = sliderRow(s.name, s.range, store: &sliders)
-            stylePage.addArrangedSubview(r)
-            r.widthAnchor.constraint(equalTo: stylePage.widthAnchor).isActive = true
-        }
+        let styleCard = groupCard(nil, sliders: Look.sliders.filter { $0.tab == "Style" }.map(\.name))
+        stylePage.addArrangedSubview(styleCard)
+        styleCard.widthAnchor.constraint(equalTo: stylePage.widthAnchor).isActive = true
         pages["Style"] = stylePage
 
         // Film: Grain card + Glow card
@@ -188,7 +192,7 @@ final class InspectorView: NSView, HoldsControls {
         let grainCard = groupCard("Grain", sliders: ["grain", "grainSize", "grainColor"])
         let glowCard = groupCard("Glow", sliders: ["glow", "glowThreshold", "glowSize"])
         glowTint.onChange = { [weak self] hex, final in self?.tintChanged(hex, final: final) }
-        glowTintRow = ParameterRow(label: "Glow color", labelWidth: 102, control: glowTint) { [weak self] in
+        glowTintRow = ParameterRow(label: "Color", name: "Glow color", labelWidth: 102, control: glowTint) { [weak self] in
             self?.tintChanged(Look.neutral.glowTint, final: true)
         }
         if let stack = glowCard.subviews.first as? NSStackView {
@@ -233,12 +237,17 @@ final class InspectorView: NSView, HoldsControls {
         gradingContainer.spacing = 10
         mixedNote.font = Theme.small
         mixedNote.textColor = Theme.quiet
-        let gradingViews: [NSView] = [mixedNote, looksSection, tabs] + Self.tabLabels.compactMap { pages[$0] } + [sourceSection]
+        // Folded away is hidden, and stays so.
+        let brightness = FoldingSection(key: "color.waveform", title: "Levels", defaultOpen: true, showDivider: false)
+        brightness.addFull(waveform)
+        waveform.onWant = { [weak self] in self?.owner?.runtime.player.redrawFrame() }
+        waveform.standsAt = { [weak self] in self?.owner.flatMap { $0.runtime.player.isPlaying ? nil : $0.runtime.player.currentTime } }
+        let gradingViews: [NSView] = [mixedNote, looksSection, brightness, tabs] + Self.tabLabels.compactMap { pages[$0] } + [sourceSection]
         for v in gradingViews {
             gradingContainer.addArrangedSubview(v)
             v.widthAnchor.constraint(equalTo: gradingContainer.widthAnchor).isActive = true
         }
-        gradingContainer.setCustomSpacing(14, after: looksSection)
+        gradingContainer.setCustomSpacing(14, after: brightness)
         gradingContainer.setCustomSpacing(12, after: tabs)
 
         emptyNote.textColor = Theme.quiet
@@ -273,15 +282,23 @@ final class InspectorView: NSView, HoldsControls {
         refresh()
     }
 
-    private func groupCard(_ heading: String, sliders names: [String], spacing: CGFloat = 6) -> NSView {
+    /// Rows of sliders, 32 pt from one to the next in every tab.
+    private static func cardStack() -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = spacing
-        let h = NSTextField(labelWithString: heading)
-        h.font = Theme.font(11, .semibold)
-        h.textColor = Theme.cardCaption
-        stack.addArrangedSubview(h)
+        stack.spacing = 6
+        return stack
+    }
+
+    private func groupCard(_ heading: String?, sliders names: [String]) -> NSView {
+        let stack = Self.cardStack()
+        if let heading {
+            let h = NSTextField(labelWithString: heading)
+            h.font = Theme.font(11, .semibold)
+            h.textColor = Theme.cardCaption
+            stack.addArrangedSubview(h)
+        }
         for name in names {
             guard let spec = Look.sliders.first(where: { $0.name == name }) else { continue }
             let r = sliderRow(spec.name, spec.range, store: &sliders)
@@ -306,13 +323,14 @@ final class InspectorView: NSView, HoldsControls {
         curveChannel.onSelect = { [weak self] idx in
             guard let self, Self.channels.indices.contains(idx) else { return }
             self.curveEditor.channel = Self.channels[idx]
+            self.showReset()
         }
         curvePresetPopup.addItem(withTitle: "Presets")
         for title in ["Linear", "S-curve", "Faded film"] { curvePresetPopup.addItem(withTitle: title) }
         curvePresetPopup.target = self
         curvePresetPopup.action = #selector(curvePresetChosen)
 
-        let topBar = NSStackView(views: [curveChannel, curvePresetPopup, button("Reset channel", #selector(resetCurve))])
+        let topBar = NSStackView(views: [curveChannel, curvePresetPopup, resetChannel])
         topBar.spacing = 6
         topBar.alignment = .centerY
         stack.addArrangedSubview(topBar)
@@ -340,7 +358,7 @@ final class InspectorView: NSView, HoldsControls {
         let lutStack = NSStackView(views: [lutTop])
         lutStack.orientation = .vertical
         lutStack.alignment = .leading
-        lutStack.spacing = 8
+        lutStack.spacing = 6
         if let spec = Look.sliders.first(where: { $0.name == "lutAmount" }) {
             let r = sliderRow(spec.name, spec.range, unit: "%", store: &sliders)
             lutStack.addArrangedSubview(r)
@@ -374,8 +392,9 @@ final class InspectorView: NSView, HoldsControls {
         field.setAccessibilityLabel("\(Self.display(name)) value")
 
         let symbols = ["exposure": "plusminus.circle", "contrast": "circle.lefthalf.filled",
-                       "highlights": "sun.max", "shadows": "moon.fill", "whites": "circle.fill", "blacks": "circle"]
-        let row = ParameterRow(label: Self.display(name), labelWidth: 102, symbol: symbols[name], control: s, number: field) { [weak self] in
+                       "highlights": "sun.max", "shadows": "moon.fill", "whites": "circle.fill", "blacks": "circle",
+                       "saturation": "drop.fill", "vibrance": "drop.halffull", "clarity": "aqi.medium", "brightness": "sun.min"]
+        let row = ParameterRow(label: Self.inCard[name] ?? Self.display(name), name: Self.display(name), labelWidth: 102, symbol: hsl ? nil : symbols[name], control: s, number: field) { [weak self] in
             guard let self else { return }
             s.doubleValue = start
             field.value = start
@@ -398,15 +417,10 @@ final class InspectorView: NSView, HoldsControls {
         case "exposure":
             return .gradient([NSColor(white: 0.18, alpha: 1), NSColor(white: 0.44, alpha: 1), NSColor(white: 0.86, alpha: 1)])
         case "saturation":
-            return .gradient([NSColor(white: 0.42, alpha: 1),
-                              NSColor(srgbRed: 0.92, green: 0.42, blue: 0.46, alpha: 1),
-                              NSColor(srgbRed: 0.96, green: 0.74, blue: 0.28, alpha: 1),
-                              NSColor(srgbRed: 0.32, green: 0.78, blue: 0.52, alpha: 1),
-                              NSColor(srgbRed: 0.34, green: 0.62, blue: 0.96, alpha: 1)])
+            // From none to one color: more color, not another one.
+            return .gradient([NSColor(white: 0.42, alpha: 1), NSColor(srgbRed: 0.90, green: 0.36, blue: 0.32, alpha: 1)])
         case "vibrance":
-            return .gradient([NSColor(white: 0.42, alpha: 1),
-                              NSColor(srgbRed: 0.42, green: 0.66, blue: 0.96, alpha: 1),
-                              NSColor(srgbRed: 0.98, green: 0.67, blue: 0.34, alpha: 1)])
+            return .gradient([NSColor(white: 0.42, alpha: 1), NSColor(srgbRed: 0.44, green: 0.58, blue: 0.80, alpha: 1)])
         case "fade":
             return .gradient([NSColor(white: 0.12, alpha: 1), NSColor(white: 0.54, alpha: 1)])
         case "grainColor":
@@ -424,6 +438,10 @@ final class InspectorView: NSView, HoldsControls {
         }
     }
 
+    /// The short names under a card's own heading.
+    private static let inCard = ["grain": "Amount", "grainSize": "Size", "grainColor": "Color", "glow": "Amount", "glowThreshold": "From", "glowSize": "Size"]
+
+    /// The full name, for VoiceOver and where there is no heading.
     static func display(_ name: String) -> String {
         ["noiseReduction": "Denoise", "grainSize": "Grain size", "grainColor": "Grain color", "glowThreshold": "Glow from",
          "glowSize": "Glow size", "lutAmount": "LUT amount"][name] ?? name.prefix(1).uppercased() + name.dropFirst()
@@ -449,6 +467,23 @@ final class InspectorView: NSView, HoldsControls {
         guard t != playhead else { return }
         playhead = t
         histogramSoon()
+        lightSoon()
+    }
+
+    private var light: Task<Void, Never>?
+    private func lightSoon() {
+        light?.cancel()
+        light = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self, let owner, !owner.runtime.player.isPlaying, let p = project else { return }
+            waveform.rest(at: playhead, frame: p.settings.frameRate.frameDuration.seconds)
+        }
+    }
+
+    override func layout() {
+        // All the words need the room of a panel that was made wider.
+        sharing.isShort = bounds.width < 372
+        super.layout()
     }
 
     /// Reads the frame at the playhead once it has stood still for a moment.
@@ -467,6 +502,8 @@ final class InspectorView: NSView, HoldsControls {
     func update(project p: Project?, selection: [EntityID]) {
         if selection != self.selection || p?.id != project?.id {
             pendingSample = nil
+            // What was held was this clip's original.
+            owner?.look(without: false)
             // These controls stay when the clip changes: a drag or a number
             // half typed was for the clip before.
             if PanelFocus.dropDrags(in: self) { InspectorEdits.cancelPreview(in: owner) }
@@ -485,7 +522,8 @@ final class InspectorView: NSView, HoldsControls {
         DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
     }
 
-    /// True when the first selected clip is a visual clip (not audio-only).
+    /// True when the active clip is a visual clip (not audio-only). It is the
+    /// first of the selection, always (see `Project.activeFirst`).
     private var selectedHasVideo: Bool {
         guard let p = project, let first = selection.first, let (t, c) = try? p.locate(clip: first) else { return false }
         let clip = p.tracks[t].clips[c]
@@ -493,15 +531,10 @@ final class InspectorView: NSView, HoldsControls {
         return a.info.video != nil
     }
 
-    /// The look of the first selected clip (its own, else its track's).
+    /// The look of the active clip (its own, else its track's).
     private func currentLook() -> Look? { project.flatMap { look(in: $0, of: selection) } }
 
-    private func look(in p: Project, of clips: [EntityID]) -> Look? {
-        guard let first = clips.first, let (t, c) = try? p.locate(clip: first) else { return nil }
-        let clip = p.tracks[t].clips[c]
-        guard let id = clip.look ?? p.tracks[t].look else { return nil }
-        return p.looks.first { $0.id == id }
-    }
+    private func look(in p: Project, of clips: [EntityID]) -> Look? { clips.first.flatMap { p.wornLook($0) } }
 
     private func refresh() {
         look = currentLook()
@@ -517,23 +550,36 @@ final class InspectorView: NSView, HoldsControls {
                 : !hasClip
                     ? "Select a video clip to adjust its color and light."
                     : "Audio clips don't have color settings."
-            gallery.show(on: nil, chosen: nil)
+            owner?.look(without: false)
+            gallery.show(on: nil, look: nil)
             return
         }
 
-        let own = selection.map { id in project.flatMap { look(in: $0, of: [id])?.id } }
-        mixedNote.isHidden = !own.contains { $0 != own[0] }
-        let sharers = project?.tracks.reduce(0) { n, t in n + t.clips.filter { look != nil && ($0.look ?? t.look) == look?.id }.count } ?? 0
+        // Someone took the grade away while the original was held: nothing to come back from.
+        if look == nil { owner?.look(without: false) }
+        mixedNote.stringValue = project.flatMap { mixedWords(in: $0) } ?? ""
+        mixedNote.isHidden = mixedNote.stringValue.isEmpty
+        let users = look.flatMap { l in project.map { Self.users(of: l.id, in: $0) } } ?? [], sharers = users.count
         lookPopup.removeAllItems()
         lookPopup.addItem(withTitle: "None")
-        for l in project?.looks ?? [] {
-            lookPopup.addItem(withTitle: l.name)
+        let looks = project?.looks ?? []
+        for l in looks {
+            // A copy keeps the name of its look. addItem would throw the first one out.
+            let users = looks.contains { $0.id != l.id && $0.name == l.name } ? project.map { Self.users(of: l.id, in: $0).count } : nil
+            lookPopup.menu?.addItem(withTitle: l.name + (users.map { " · \($0 == 1 ? "1 clip" : "\($0) clips")" } ?? ""), action: nil, keyEquivalent: "")
             lookPopup.lastItem?.representedObject = l.id.raw
         }
-        lookPopup.addItem(withTitle: "New look")
+        lookPopup.menu?.addItem(withTitle: Self.newLook, action: nil, keyEquivalent: "")
         if let look, let i = (project?.looks.firstIndex { $0.id == look.id }) { lookPopup.selectItem(at: i + 1) }
         else { lookPopup.selectItem(at: 0) }
-        enabled.state = (look?.enabled ?? true) ? .on : .off
+        // Without a look there is nothing to switch, to save or to compare.
+        enabled.state = look?.enabled == true ? .on : .off
+        enabled.isEnabled = look != nil
+        enabled.toolTip = look == nil ? Self.noGrade : "Show the clip with or without its color"
+        save.isEnabled = look != nil
+        save.toolTip = look == nil ? Self.noGrade : "Keep this grade as a look for any film"
+        hold.isEnabled = look != nil
+        hold.toolTip = look == nil ? Self.noGrade : "Hold to see the original (\\)"
 
         for (name, (s, field, row)) in sliders where TrackSlider.isFinal(s) {
             let value = look?[slider: name] ?? Look.start(name)
@@ -572,8 +618,7 @@ final class InspectorView: NSView, HoldsControls {
         if input?.kind == .lut { inputPopup.addItem(withTitle: "LUT: \(input?.lut?.name ?? "")") }
         inputPopup.selectItem(at: input == nil ? 0 : input?.kind == .dlogm ? 1 : 3)
         inputRow.isHidden = clipFile == nil
-        sharing.isHidden = sharers < 2
-        sharing.title = "Changes affect \(sharers) clips"
+        sharing.show(sharers, here: users.filter(selection.contains).count, locked: project.flatMap { $0.lockedTrack(of: users.filter(selection.contains)) })
         shareNote.stringValue = sharers > 1 ? "\(sharers) clips share this look and change together." : ""
         shareNote.isHidden = shareNote.stringValue.isEmpty
         sourceSection.isDirty = input != nil || sharers > 1
@@ -591,7 +636,27 @@ final class InspectorView: NSView, HoldsControls {
         refreshHSL()
 
         updateTabDirtyDots()
-        gallery.show(on: frameForLooks, chosen: look?.name)
+        showReset()
+        gallery.show(on: frameForLooks, look: look)
+    }
+
+    /// With different grades picked: whose is shown and changed. The others keep theirs.
+    private func mixedWords(in p: Project) -> String? {
+        guard p.needsWordsOnGrades(selection), let id = selection.first, let (t, c) = try? p.locate(clip: id) else { return nil }
+        let clip = p.tracks[t].clips[c], name = (try? p.asset(clip.asset)).map { ($0.name as NSString).deletingPathExtension } ?? "this clip"
+        let whose = "“\(name)” at \(MainWindowController.format(clip.start))"
+        return "These clips have different grades. " + (look == nil ? "\(whose) has none yet, and a change here gives one to it alone." : "You see and change the one of \(whose).")
+    }
+
+    static let newLook = "New empty look", noGrade = "No grade on this clip yet"
+
+    /// The clips a look is on, their track's look included.
+    static func users(of look: EntityID, in p: Project) -> [EntityID] {
+        p.tracks.flatMap { t in t.clips.filter { ($0.look ?? t.look) == look }.map(\.id) }
+    }
+
+    private func showReset() {
+        resetChannel.isEnabled = !(look?.curves[curveEditor.channel.rawValue] ?? []).isEmpty
     }
 
     private func updateTabDirtyDots() {
@@ -666,7 +731,7 @@ final class InspectorView: NSView, HoldsControls {
     private func ensureLook(_ target: Target) async -> String? {
         guard let owner, let session = target.session, session === owner.openSession else { return nil }
         if let id = target.look { return id }
-        return await makeLook(target.clips)
+        return await makeLook(target.clips, in: session)
     }
 
     /// Changes the look, as one undo step also when the clip has none yet.
@@ -683,7 +748,7 @@ final class InspectorView: NSView, HoldsControls {
             guard var args = make(Look(id: "look_new", name: "")) else { return nil }
             let id = JSONValue.string("look_" + IDGenerator.newSeed())
             args["id"] = id
-            let steps: [(String, [String: JSONValue])] = [("look.create", ["id": id]), ("look.assign", ["look": id, "clips": .array(clips.map { .string($0.raw) })]),
+            let steps: [(String, [String: JSONValue])] = [("look.create", ["id": id]), ("look.assign", ["look": id, "clips": Self.ids(p.takingNewGrade(clips))]),
                                                           ("look.update", args)]
             return ("batch.apply", ["commands": .array(steps.map { .object(["name": .string($0.0), "args": .object($0.1)]) })])
         }
@@ -699,14 +764,17 @@ final class InspectorView: NSView, HoldsControls {
         return s.fineDrag ? (s.doubleValue * 10).rounded() / 10 : s.doubleValue.rounded()
     }
 
-    private func makeLook(_ selection: [EntityID]) async -> String? {
-        guard let owner, !selection.isEmpty else { return nil }
+    private static func ids(_ clips: [EntityID]) -> JSONValue { .array(clips.map { .string($0.raw) }) }
+
+    /// A new look on the clips, and its id, or nil when it was refused.
+    private func makeLook(_ selection: [EntityID], in session: EditorSession) async -> String? {
+        guard let owner, let p = project, !selection.isEmpty else { return nil }
         let id = "look_" + IDGenerator.newSeed()
-        await owner.runTool("batch.apply", .object(["commands": .array([
+        let made = await owner.callTool("batch.apply", in: session, .object(["commands": .array([
             .object(["name": .string("look.create"), "args": .object(["id": .string(id)])]),
-            .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": .array(selection.map { .string($0.raw) })])]),
+            .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": Self.ids(p.takingNewGrade(selection))])]),
         ])]))
-        return id
+        return made == nil ? nil : id
     }
 
     private func previewProject(_ change: (inout Look) -> Void) -> Project? {
@@ -717,7 +785,7 @@ final class InspectorView: NSView, HoldsControls {
             var l = Look(id: "look_preview", name: "preview")
             change(&l)
             p.looks.append(l)
-            for id in selection { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = l.id } }
+            for id in p.takingNewGrade(selection) { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = l.id } }
         }
         return p
     }
@@ -731,7 +799,7 @@ final class InspectorView: NSView, HoldsControls {
         commit { $0[slider: name] == value ? nil : [name: .number(value)] }
     }
 
-    /// The file of the first selected clip, when it is footage.
+    /// The file of the active clip, when it is footage.
     private var clipFile: MediaAsset? {
         guard let p = project, let first = selection.first, let (t, c) = try? p.locate(clip: first),
               let a = p.media.first(where: { $0.id == p.tracks[t].clips[c].asset }), a.info.video != nil, a.layer == nil, !a.isHyperFrames else { return nil }
@@ -739,21 +807,28 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     @objc private func inputChosen() {
-        guard let p = project else { return }
+        guard let owner, let session = owner.openSession, let p = project else { return }
         let files = Set(selection.compactMap { id in (try? p.locate(clip: id)).map { p.tracks[$0.track].clips[$0.clip].asset } })
         let media = JSONValue.array(p.media.filter { files.contains($0.id) && $0.info.video != nil }.map { .string($0.id.raw) })
+        // For the files of this project: another one can be open by the time a LUT is chosen.
+        func set(_ input: [String: JSONValue]) async {
+            if await owner.callTool("media.setInput", in: session, .object(input.merging(["media": media]) { $1 })) == nil { refresh() }
+        }
         switch inputPopup.indexOfSelectedItem {
-        case 0: Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("normal")])) }
-        case 1: Task { await owner?.runTool("media.setInput", .object(["media": media, "input": .string("dlogm")])) }
+        case 0: owner.start { await set(["input": .string("normal")]) }
+        case 1: owner.start { await set(["input": .string("dlogm")]) }
         case 2:
-            Task {
+            owner.start { [self] in
                 defer { refresh() }
-                guard let path = await chooseCube("Choose the LUT made for the camera") else { return }
-                await owner?.runTool("media.setInput", .object(["media": media, "input": .string("lut"), "path": .string(path)]))
+                guard let path = await cameraCube() else { return }
+                await set(["input": .string("lut"), "path": .string(path)])
             }
         default: break
         }
     }
+
+    /// Asks for the camera's LUT. The self-test answers in the person's place.
+    lazy var cameraCube: () async -> String? = { [unowned self] in await chooseCube("Choose the LUT made for the camera") }
 
     private func chooseCube(_ message: String) async -> String? {
         let panel = NSOpenPanel()
@@ -849,16 +924,14 @@ final class InspectorView: NSView, HoldsControls {
     }
 
     @objc private func lookChosen() {
-        guard let owner, !selection.isEmpty else { return }
-        let ids = JSONValue.array(selection.map { .string($0.raw) })
-        if lookPopup.indexOfSelectedItem == 0 {
-            Task { await owner.runTool("look.assign", .object(["clips": ids])) }
-        } else if lookPopup.titleOfSelectedItem == "New look" {
-            look = nil
-            let target = targetLook
-            Task { _ = await ensureLook(target) }
-        } else if let id = lookPopup.selectedItem?.representedObject as? String {
-            Task { await owner.runTool("look.assign", .object(["look": .string(id), "clips": ids])) }
+        guard let owner, let session = owner.openSession, !selection.isEmpty else { return }
+        let clips = selection, isNew = lookPopup.indexOfSelectedItem == lookPopup.numberOfItems - 1
+        var args = ["clips": Self.ids(project?.withPicture(clips) ?? clips)]
+        args["look"] = (lookPopup.selectedItem?.representedObject as? String).map { .string($0) }
+        owner.start { [self] in
+            let done = isNew ? await makeLook(clips, in: session) != nil : await owner.callTool("look.assign", in: session, .object(args)) != nil
+            // Refused: the menu goes back to the look the clip still wears.
+            if !done { refresh() }
         }
     }
 
@@ -877,7 +950,15 @@ final class InspectorView: NSView, HoldsControls {
         InspectorEdits.commit("look.reset", args, in: owner)
     }
 
-    @objc private func revealSource() {
+    /// The selected clips go on with a look of their own; the others keep this one.
+    private func separate() {
+        guard let owner, let look, let project else { return }
+        let here = Self.users(of: look.id, in: project).filter(selection.contains)
+        guard !here.isEmpty else { return }
+        owner.start { _ = await InspectorEdits.commit("look.duplicate", ["look": .string(look.id.raw), "clips": Self.ids(here)], in: owner).value }
+    }
+
+    private func revealSource() {
         sourceSection.isOpen = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -917,7 +998,7 @@ final class InspectorView: NSView, HoldsControls {
             if current != nil { return ("look.addPickedColor", args) }
             return ("batch.apply", ["commands": .array([
                 .object(["name": .string("look.create"), "args": .object(["id": .string(id)])]),
-                .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": .array(target.clips.map { .string($0.raw) })])]),
+                .object(["name": .string("look.assign"), "args": .object(["look": .string(id), "clips": Self.ids(p.takingNewGrade(target.clips))])]),
                 .object(["name": .string("look.addPickedColor"), "args": .object(args)]),
             ])])
         }
@@ -959,14 +1040,15 @@ final class InspectorView: NSView, HoldsControls {
         var shown = l
         shown.id = "look_tried"
         p.looks.append(shown)
-        for id in selection { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = shown.id } }
+        for id in p.withPicture(selection) { if let (t, c) = try? p.locate(clip: id) { p.tracks[t].clips[c].look = shown.id } }
         owner.preview(p)
     }
 
     private func pick(_ name: String?) {
         guard let owner, !selection.isEmpty else { return }
         owner.endPreview()
-        let ids = JSONValue.array(selection.map { .string($0.raw) })
+        // A look picked by name is for every clip picked, like Paste Grade.
+        let ids = Self.ids(project?.withPicture(selection) ?? selection)
         guard let name else { Task { await owner.runTool("look.assign", .object(["clips": ids])) }; return }
         if let saved = gallery.look(name), saved.lut == nil, let same = project?.looks.first(where: { l in
             var l = l
@@ -1034,8 +1116,8 @@ final class InspectorView: NSView, HoldsControls {
 
     @objc func loadProfile() {
         guard let owner, let name = selectedPreset else { owner?.show("no saved looks yet"); return }
-        guard !selection.isEmpty else { owner.show("select a clip first"); return }
-        let ids = JSONValue.array(selection.map { .string($0.raw) })
+        guard !selection.isEmpty else { owner.show("Select a clip first"); return }
+        let ids = Self.ids(project?.withPicture(selection) ?? selection)
         remember(name)
         Task { await owner.runTool("look.loadProfile", .object(["name": .string(name), "clips": ids])) }
     }

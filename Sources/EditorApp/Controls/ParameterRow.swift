@@ -44,7 +44,8 @@ final class ParameterRow: NSView, Hovering {
         didSet { resetDot.onReset = onReset }
     }
 
-    init(label: String, labelWidth: CGFloat = 88, symbol: String? = nil,
+    /// `name` is the whole name where the label leaves out what the heading above it says.
+    init(label: String, name: String? = nil, labelWidth: CGFloat = 88, symbol: String? = nil,
          control: NSView, number: ScrubNumberField? = nil, keyframe: KeyframeButton? = nil,
          onReset: (() -> Void)? = nil) {
         self.primaryControl = control
@@ -61,8 +62,8 @@ final class ParameterRow: NSView, Hovering {
 
         super.init(frame: .zero)
         resetDot.onReset = onReset
-        resetDot.toolTip = "Reset \(label.lowercased())"
-        resetDot.setAccessibilityLabel("Reset \(label)")
+        resetDot.toolTip = "Reset \((name ?? label).lowercased())"
+        resetDot.setAccessibilityLabel("Reset \(name ?? label)")
 
         // Fixed-width label container so every slider/control starts on the same
         // vertical column and the label column can never steal width from sliders.

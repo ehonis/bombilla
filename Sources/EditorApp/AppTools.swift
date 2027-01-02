@@ -1059,7 +1059,7 @@ extension MainWindowController {
                   "\(message?.0 ?? "") frames \(verified?["frames"]?.doubleValue ?? 0)")
             // The Accent panel: pick a color and save.
             if let swatch = accentPanel.colorFields.first,
-               let save = accentPanel.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Save pick" }) {
+               let save = accentPanel.allSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Use in film" }) {
                 swatch.hex = "#12AB34"
                 swatch.onChange?("#12AB34", true)
                 save.performClick(nil)
@@ -1071,6 +1071,7 @@ extension MainWindowController {
             try await testPicture { check($0, $1, $2) }
             try await testColor { check($0, $1, $2) }
             try await testControls { check($0, $1, $2) }
+            try await testTravel { check($0, $1, $2) }
             if let film = await currentProject()?.media.first(where: { $0.info.video != nil && !$0.isImage && $0.info.duration.seconds >= 34 }) {
                 try await testShots(film.id) { check($0, $1, $2) }
             } else { check("a film for the shots", false, "") }

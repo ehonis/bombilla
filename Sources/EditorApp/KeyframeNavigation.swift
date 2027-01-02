@@ -16,6 +16,11 @@ struct KeyframeNavigation {
     var previous: Time?
     var next: Time?
     var here: [Hit] = []
+    /// The same by clip and property: with many clips selected every one of them asks.
+    private struct Spot: Hashable {
+        let clip: EntityID, property: KeyframeProperty
+    }
+    private var found: [Spot: Keyframe] = [:]
 
     init(_ clips: [Clip], at playhead: Time, rate: FrameRate) {
         self.rate = rate
@@ -33,6 +38,8 @@ struct KeyframeNavigation {
                     // frame only when that frame has no key of its own.
                     if t == frame, snapped == t || !matched {
                         here.append(Hit(clip: clip.id, property: property, key: key))
+                        let spot = Spot(clip: clip.id, property: property)
+                        if found[spot] == nil { found[spot] = key }
                         matched = true
                     }
                     if t < head {
@@ -57,7 +64,7 @@ struct KeyframeNavigation {
     }
 
     func key(_ property: KeyframeProperty, of clip: Clip) -> Keyframe? {
-        here.first { $0.clip == clip.id && $0.property == property }?.key
+        found[Spot(clip: clip.id, property: property)]
     }
 
     /// An end key can differ from the last frame drawn. Show and edit the key itself.

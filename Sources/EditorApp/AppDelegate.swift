@@ -584,6 +584,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tool("Nudge Left One Frame", "clip.nudge", ["ids": sel, "frames": .number(-1)]),
             tool("Nudge Right One Frame", "clip.nudge", ["ids": sel, "frames": .number(1)]),
             .separator(),
+            tool("Copy Grade", "ui.copyGrade"),
+            tool("Paste Grade", "ui.pasteGrade"),
+            .separator(),
             sub("Speed", [0.5, 1, 1.22, 1.5, 2].map { v in
                 tool(v == 1 ? "Normal (1×)" : "\(EffectsInspectorView.format(v))×", "clip.setSpeed", ["ids": sel, "speed": .number(v)])
             }),

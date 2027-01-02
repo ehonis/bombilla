@@ -166,4 +166,28 @@ import Testing
         #expect(await again.project == before)
         try await again.close()
     }
+
+    /// A copy of a project has the same ids, so what is meant for the first would fit it.
+    @Test func whatIsMeantForOneProjectNeverGoesIntoAnother() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let editor = Editor(settings: try UserSettingsStore(directory: dir.appendingPathComponent("home")), prober: NoProbe())
+        let first = try EditorSession.create(at: dir.appendingPathComponent("first.bombilla"), project: seededProject())
+        let copy = try EditorSession.create(at: dir.appendingPathComponent("copy.bombilla"), project: seededProject())
+        let tool = try #require(ToolCatalog.named("look.create")), args = JSONValue.object(["name": .string("Morning")])
+        var context = EditContext(author: .person)
+        context.session = first
+        await editor.adoptForTesting(copy)
+        await #expect(throws: EditorError.self) { try await EditContext.$current.withValue(context) { try await tool.call(editor, arguments: args) } }
+        let untouched = (await copy.revision, await first.revision)
+        #expect(untouched == (0, 0))
+        await editor.adoptForTesting(first)
+        _ = try await EditContext.$current.withValue(context) { try await tool.call(editor, arguments: args) }
+        let after = (await copy.revision, await first.revision)
+        #expect(after == (0, 1))
+    }
+}
+
+private struct NoProbe: MediaProber {
+    func probe(_ url: URL) async throws -> MediaInfo { throw EditorError.invalid("no media here") }
 }

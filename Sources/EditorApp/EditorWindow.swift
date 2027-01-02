@@ -128,7 +128,8 @@ extension MainWindowController {
     func takesCommands(whileTyping: Bool = false) -> Bool {
         guard let window = window as? EditorWindow, (NSApp.keyWindow ?? window) === window,
               palette == nil, fullPicture == nil, window.attachedSheet == nil,
-              !CommentPopover.isShown, !projectPopup.isShown, !historyPopup.isShown, !agentPopup.isShown else { return false }
+              !CommentPopover.isShown, !projectPopup.isShown, !historyPopup.isShown, !agentPopup.isShown,
+              !clipPanel.answerLine.popup.isShown else { return false }
         return whileTyping || !window.typing
     }
 

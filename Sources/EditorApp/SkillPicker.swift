@@ -193,7 +193,7 @@ final class SkillPickerView: NSView, WKScriptMessageHandlerWithReply, WKNavigati
             files["/picker.html"] = (Data(template.replacingOccurrences(of: Self.slot, with: json).utf8), "text/html; charset=utf-8")
             self.scheme.files = files
             let when = modified.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? "?"
-            self.note.stringValue = "HyperFrames picker, \((path as NSString).lastPathComponent) of \(when), read from the skill. Save sets the project's accent."
+            self.note.stringValue = "HyperFrames picker, \((path as NSString).lastPathComponent) of \(when), read from the skill. Save sets the project's accent and gives it to the layers that use it."
             self.web.load(URLRequest(url: URL(string: "\(PickerScheme.name)://picker/picker.html")!))
         }
     }
@@ -238,7 +238,7 @@ final class SkillPickerView: NSView, WKScriptMessageHandlerWithReply, WKNavigati
         do {
             let a = try HyperFramesTools.accent(fromSkillPick: body)
             var args: [String: JSONValue] = ["mode": .string(a.mode.rawValue), "stops": .array(a.used.map { .string($0) }),
-                                             "angle": .number(a.angle)]
+                                             "angle": .number(a.angle), "recolor": .bool(true)]
             if let h = a.hiColor { args["hiColor"] = .string(h) } else { args["hiColor"] = .string("auto"); args["hiPercent"] = .number(a.hiPercent) }
             guard await owner.callTool("project.setAccent", .object(args)) != nil else { return (["ok": false], nil) }
             // The page now shows this accent: no reload for it.

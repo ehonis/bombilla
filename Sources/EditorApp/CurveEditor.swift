@@ -21,6 +21,8 @@ final class CurveEditor: NSView, DragControl, TakesKeys {
     private var hoveredPoint: Int? { didSet { if hoveredPoint != oldValue { needsDisplay = true } } }
     private var before: [[Double]] = []
     private var lastMouse = NSPoint.zero
+    /// The last move was a fine one.
+    private var fine = false
     /// From the point to the pointer when it was taken, so taking it does not move it.
     private var grab = CGSize.zero
     private var deletingOutside = false
@@ -232,6 +234,7 @@ final class CurveEditor: NSView, DragControl, TakesKeys {
         let q = convert(e.locationInWindow, from: nil)
         lastMouse = q
         deletingOutside = false
+        fine = false
         before = shown
         points = before
         let near = points.indices.min { hypot(place(points[$0]).x - q.x, place(points[$0]).y - q.y) < hypot(place(points[$1]).x - q.x, place(points[$1]).y - q.y) }
@@ -262,6 +265,15 @@ final class CurveEditor: NSView, DragControl, TakesKeys {
         guard held != nil else { return }
         let q = convert(e.locationInWindow, from: nil)
         deletingOutside = points.count > 2 && !bounds.insetBy(dx: -24, dy: -24).contains(q)
+        let option = e.modifierFlags.contains(.option)
+        // As on a slider: letting go of Option can move the hand a little before the mouse is up.
+        if fine, !option, hypot(q.x - lastMouse.x, q.y - lastMouse.y) <= 3 { return }
+        if fine, !option, let i = held {
+            // From here on the point goes with the pointer again, from where it is.
+            let at = place(points[i])
+            grab = CGSize(width: lastMouse.x - at.x, height: lastMouse.y - at.y)
+        }
+        fine = option
         move(q, mods: e.modifierFlags)
         lastMouse = q
     }

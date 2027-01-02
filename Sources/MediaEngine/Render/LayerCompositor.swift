@@ -196,7 +196,7 @@ final class LayerCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             LateFrames.mark(out.value, late: wrong)
             request.finish(withComposedVideoFrame: out.value)
             Self.count()
-            if wrong { instruction.late.drew(now) }
+            if wrong { instruction.late.drew(now) } else if instruction.late.isPlayers { ShownLight.shared.drew(out.value, at: now) }
         }
     }
 

@@ -1316,6 +1316,8 @@ final class TimelineView: NSView {
                 m.addItem(top)
             }
             m.addItem(.separator())
+            owner?.addGradeItems(to: m)
+            m.addItem(.separator())
             if (try? project?.asset(c.asset))?.info.audio != nil { item(c.muted ? "Unmute" : "Mute", #selector(menuBinding(_:)), c.muted ? "unmute" : "mute") }
             item("Extract Audio", #selector(menuBinding(_:)), "extractAudio")
             item("Freeze Frame at Playhead", #selector(menuBinding(_:)), "freeze")

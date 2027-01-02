@@ -501,9 +501,11 @@ final class PictureOverlay: NSView, TakesKeys {
             if tr.scale == 1, tr.x == 0.5, tr.y == 0.5, let (ti, _) = try? p.locate(clip: d.clip.id), p.tracks[ti].kind == .main { return nil }
             func moved(_ axis: KeyframeProperty, _ animated: Double, by delta: Double, across length: CGFloat) -> Double {
                 let start = d.keys.value(axis, of: d.clip, animated: animated)
-                guard delta != 0 else { return start }
+                guard v != d.from else { return start }
                 let value = start + delta
                 if !keys.contains(.command), abs(value - 0.5) * length < 6 { return 0.5 }
+                // Held straight: this axis stays where it was, to the last digit.
+                if delta == 0 { return start }
                 return short(value)
             }
             let x = moved(.x, tr.x, by: b.x - a.x, across: canvasRect.width)

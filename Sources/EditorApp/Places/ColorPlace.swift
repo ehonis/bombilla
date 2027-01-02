@@ -84,7 +84,7 @@ final class ColorPlace: Place {
 }
 
 /// The clips of the cut in their order, one picture each. A click picks the
-/// clip and goes to it.
+/// clip and goes to it; with ⌘ or ⇧ it picks several, for one grade.
 @MainActor
 final class ClipStrip: NSView, TakesKeys {
     static let height: CGFloat = 82
@@ -100,6 +100,8 @@ final class ClipStrip: NSView, TakesKeys {
     }
     private var clips: [Shot] = []
     private var cursor = 0 { didSet { needsDisplay = true } }
+    /// Where a ⇧-click counts from: the clip last picked without it.
+    private var anchor: String?
 
     init(_ owner: MainWindowController) {
         self.owner = owner
@@ -203,13 +205,48 @@ final class ClipStrip: NSView, TakesKeys {
 
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
-        guard let i = clips.firstIndex(where: { $0.rect.contains(p) }) else { return owner.timeline.select([]) }
-        choose(i, start: false)
+        let more = e.modifierFlags.intersection([.command, .shift])
+        guard let i = clips.firstIndex(where: { $0.rect.contains(p) }) else {
+            if more.isEmpty { owner.timeline.select([]) }
+            return
+        }
+        if more.isEmpty { choose(i, start: false) } else { add(i, range: more.contains(.shift)) }
+    }
+
+    /// The frame under inspection stays: only the selection grows or shrinks.
+    private func add(_ i: Int, range: Bool) {
+        cursor = i
+        let id = clips[i].id
+        var picked = was?.1 ?? []
+        if range, let from = clips.firstIndex(where: { $0.id == anchor }) ?? clips.firstIndex(where: { picked.contains($0.id) }) {
+            anchor = clips[from].id
+            picked = Set(clips[min(from, i)...max(from, i)].map(\.id))
+        } else {
+            picked.formSymmetricDifference([id])
+            anchor = picked.contains(id) ? id : nil
+        }
+        owner.timeline.select(picked.sorted().map { .init($0) })
+        moved()
+        NSAccessibility.post(element: self, notification: .selectedChildrenChanged)
+    }
+
+    override func menu(for e: NSEvent) -> NSMenu? {
+        let p = convert(e.locationInWindow, from: nil)
+        guard let i = clips.firstIndex(where: { $0.rect.contains(p) }) else { return nil }
+        // Like on the timeline: a clip of the selection keeps it.
+        if was?.1.contains(clips[i].id) != true {
+            (cursor, anchor) = (i, clips[i].id)
+            owner.timeline.select([.init(clips[i].id)])
+            moved()
+        }
+        let m = NSMenu()
+        owner.addGradeItems(to: m)
+        return m
     }
 
     private func choose(_ i: Int, start: Bool) {
         guard clips.indices.contains(i) else { return }
-        cursor = i
+        (cursor, anchor) = (i, clips[i].id)
         scrollToVisible(clips[i].rect)
         let c = clips[i], t = owner.timeline.playhead.seconds
         owner.timeline.select([.init(c.id)])
