@@ -176,6 +176,7 @@ extension MainWindowController {
     /// Which files are here was looked up anew: what is said about them outside the list follows.
     func footageChecked() {
         planPanel.updateTakeAvailability()
+        planPlace.updateToCut()
         footagePlace.update()
         sharePlace.form.refresh()
     }
