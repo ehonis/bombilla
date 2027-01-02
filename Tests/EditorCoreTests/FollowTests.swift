@@ -160,6 +160,18 @@ import Testing
         #expect(q.tracks[1].clips.first { $0.id == "t2" }?.start == s(5))
     }
 
+    @Test func theRestOfAShotIsNotTakenForItsTwinBeforeIt() throws {
+        var p = try project()
+        // b shows what a shows, right behind it. Q and then W on b: what stays of it has a new id.
+        try run(&p, RemoveClips(ids: ["b"], ripple: false))
+        try run(&p, AddClip(track: "main", asset: "cam", start: s(4), sourceStart: s(5), sourceDuration: s(4), id: "twin"))
+        #expect(starts(try follow(p, DeleteToClipEdge(time: s(4.5), side: .left)), "over") == ["t1 1.0", "t2 4.5", "t3 8.5"])
+        #expect(starts(try follow(p, DeleteToClipEdge(time: s(7.5), side: .right)), "over") == ["t1 1.0", "t2 5.0", "t3 8.5"])
+        // An insert that splits it: its title is behind the cut.
+        let q = try follow(p, AddClip(track: "main", asset: "cam", start: s(4.5), sourceStart: s(30), sourceDuration: s(3), mode: .insert, id: "new"))
+        #expect(starts(q, "over") == ["t1 1.0", "t2 8.0", "t3 12.0"])
+    }
+
     @Test func speedKeepsTheMoment() throws {
         let p = try project()
         let q = try follow(p, SetClipSpeed(ids: ["b"], speed: 2))

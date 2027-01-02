@@ -185,12 +185,14 @@ extension Follow {
             let index = Dictionary(film.clips.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
             for t in new.tracks { for c in t.clips where index[c.id] != nil { pieces[c.id, default: []].append((c, t.id)) } }
             // The right half of a cut has a new id, and ends where its shot did.
-            // The same footage can be there twice: it comes after what is left of its neighbors.
+            // The same footage can be there twice: it comes after what is left of its
+            // neighbors, and is not from a shot that still has that part itself.
             var last = 0
             for c in now.clips {
                 if let i = index[c.id] { if !own.contains(c.id) { last = i }; continue }
-                guard !own.contains(c.id), let shot = film.clips[last...].first(where: {
-                    $0.asset == c.asset && c.sourceStart >= $0.sourceStart && abs((c.sourceEnd - $0.sourceEnd).ticks) <= 1 && abs(c.speed / $0.speed - 1) < 0.001
+                guard !own.contains(c.id), let shot = film.clips[last...].first(where: { shot in
+                    !(pieces[shot.id] ?? []).contains { $0.clip.sourceStart + Time(ticks: 1) < c.sourceEnd && c.sourceStart + Time(ticks: 1) < $0.clip.sourceEnd }
+                        && shot.asset == c.asset && c.sourceStart >= shot.sourceStart && abs((c.sourceEnd - shot.sourceEnd).ticks) <= 1 && abs(c.speed / shot.speed - 1) < 0.001
                 }) else { continue }
                 pieces[shot.id, default: []].append((c, now.id))
             }
