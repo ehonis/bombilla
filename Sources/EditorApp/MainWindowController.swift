@@ -427,15 +427,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private(set) var lastPanelTarget: [EntityID] = []
     var clipboard: Clipboard?
+    var copiedGrade: CopiedGrade?
     /// Pastes that moved the playhead, and the edit by key that runs now: the next one waits for it.
     var pastes: [Pasted] = [], turn: Task<Void, Never>?
     /// Up to where `followPastes` has looked through the history.
     var followed: (session: UUID, revision: Int)?
     /// The app's own tools (ui.*), for shortcuts and the MCP server.
     private(set) lazy var uiTools: [Tool] = {
-        var all = appTools() + timelineTools() + editTools() + fineTools() + [followTool(), perfTool()]
+        var all = appTools() + timelineTools() + editTools() + gradeTools() + fineTools() + [followTool(), perfTool()]
         #if DEBUG
-        all += [dragTool(), handTool(), shotsTool()] + debugStageTools()
+        all += [dragTool(), handTool(), shotsTool(), travelTool()] + debugStageTools()
         #endif
         return all.map(Self.startsLooksOver)
     }()
@@ -460,7 +461,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// What the color and effects panels act on: the selected clips, or with
     /// nothing selected the footage clip under the playhead on the topmost
     /// visible picture track, so the sliders are never dead.
-    private func inspectorTarget() -> [EntityID] {
+    func inspectorTarget() -> [EntityID] {
         let selected = timeline.selection.sorted()
         guard selected.isEmpty, let p = project else { return selected }
         for t in p.tracks.reversed() where t.kind != .audio && !t.hidden {

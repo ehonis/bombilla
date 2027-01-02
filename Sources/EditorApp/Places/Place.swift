@@ -24,7 +24,7 @@ enum Keys {
     case window
     /// Plays the film or moves the playhead.
     case play
-    /// Picks clips, copies them, or changes what the timeline shows of them.
+    /// Picks clips, copies them or their grade, or changes what the timeline shows of them.
     case pick
     /// Changes the film: cuts, removes, moves, marks.
     case cut
@@ -33,7 +33,7 @@ enum Keys {
     init(tool t: String) {
         self = if t.hasPrefix("history.") || ["ui.place", "ui.panel", "ui.window", "ui.footage", "ui.post"].contains(t) { .window }
         else if t.hasPrefix("player.") || ["ui.loop", "ui.fullPicture", "ui.followPlayhead"].contains(t) { .play }
-        else if ["ui.select", "ui.copy", "ui.zoom", "ui.comment"].contains(t) { .pick }
+        else if ["ui.select", "ui.copy", "ui.copyGrade", "ui.pasteGrade", "ui.zoom", "ui.comment"].contains(t) { .pick }
         else { .cut }
     }
 }

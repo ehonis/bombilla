@@ -373,6 +373,7 @@ extension MainWindowController: NSMenuItemValidation {
             guard let board = clipboard, board.project == project.id, !board.clips.isEmpty else { return false }
             let locked = Set(project.tracks.filter(\.locked).map(\.id))
             return !board.clips.contains { locked.contains($0.track) }
+        case "ui.copyGrade", "ui.pasteGrade": return gradeWorks(paste: tool == "ui.pasteGrade")
         case "ui.mark": return args?["clear"] == .bool(true) ? timeline.markedRange != nil : hasClips
         case "clip.nudge": return project.takes("ui.nudge", clips: timeline.selection, args)
         case "ui.duplicate": return project.takes("clip.duplicate", clips: timeline.selection)
