@@ -116,8 +116,8 @@ final class FullPicture: NSWindow {
             return true
         }
         if owner.shuttle.take(b, code: code, held: held) { return true }
-        guard let b, b.tool.hasPrefix("player.") else { return true }
-        if !held || b.tool != "player.toggle" { owner.runBinding(tool: b.tool, args: b.args) }
+        guard let b, b.tool.hasPrefix("player.") || owner.keyTool(b.tool) == nil else { return true }
+        if !held || b.tool != "player.toggle" { owner.runKey(b) }
         return true
     }
 

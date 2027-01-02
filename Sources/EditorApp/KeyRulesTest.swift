@@ -31,6 +31,41 @@ extension MainWindowController {
         }
         check("a key runs the same tools whoever sets it, and none that post or change the keys", wrong.isEmpty, wrong.joined(separator: ", "))
 
+        // A keymap written by hand can name anything. No tool that posts is run, not even here.
+        var byHand = Keymap.capcut
+        byHand.bindings += [.init("ctrl+j", "keymap.reset"), .init("ctrl+k", "keymap_reset")]
+        runtime.keymap.lend(byHand)
+        _ = await front(window)
+        go(to: .edit)
+        window?.makeFirstResponder(timeline)
+        func stands() -> Bool { runtime.keymap.current.bindings.contains { $0.tool == "keymap.reset" } }
+        var ran: [String] = []
+        for key in ["ctrl+j", "ctrl+k"] {
+            show("-")
+            await Hands.press(key)
+            await pause(0.2)
+            if !stands() || message?.0 != Self.noKey { ran.append("\(key): \(message?.0 ?? "")") }
+            runtime.keymap.lend(byHand)
+        }
+        show("-")
+        let row = paletteChoices().first { $0.title.hasPrefix("keymap.reset") }
+        row?.run()
+        await pause(0.2)
+        if !stands() || message?.0 != Self.noKey || row?.why != Self.noKey { ran.append("palette: \(row?.why ?? "no row"), \(message?.0 ?? "")") }
+        runtime.keymap.lend(byHand)
+        await Hands.press("shift+cmd+f")
+        let full = await until(3) { self.fullPicture?.isVisible == true }
+        show("-")
+        await Hands.press("ctrl+j")
+        await pause(0.2)
+        if !full || !stands() || message?.0 != Self.noKey { ran.append("full picture \(full): \(message?.0 ?? "")") }
+        await Hands.press("escape")
+        _ = await until(3) { self.fullPicture == nil }
+        show("")
+        check("a key in a hand-written keymap runs no more than one that was added", ran.isEmpty, ran.joined(separator: ", "))
+        let stuck = Keymap.capcut.bindings.filter { keyTool($0.tool) == nil }.map { "\($0.key) \($0.tool)" }
+        check("every key of CapCut's is one that may run", stuck.isEmpty, stuck.joined(separator: ", "))
+
         // Two actions without words of their own.
         runtime.keymap.lend(.capcut)
         _ = try await call("keymap.set", ["key": .string("ctrl+j"), "tool": .string("marker.add"), "args": .object(["time": .number(3)])])
@@ -80,13 +115,15 @@ extension MainWindowController {
         await closeAdd()
         advanced?.performClick(nil)
         s.showKeys(select: "ctrl+j")
+        let picked = s.pickedBinding?.key ?? "none"
         button("Change key…")?.performClick(nil)
+        let listens = s.recorder.isListening
         await Hands.press("ctrl+d")
         let moved = await until { self.runtime.keymap.current.binding(key: "ctrl+d")?.tool == "marker.add" && s.pickedBinding?.key == "ctrl+d" }
         button("Remove")?.performClick(nil)
         if await until(0.4, { w.attachedSheet != nil }), let sheet = w.attachedSheet { w.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
         let gone = await until { self.runtime.keymap.current.binding(key: "ctrl+d") == nil }
-        check("Change and Remove work on a custom action", moved && gone, "moved \(moved), removed \(gone)")
+        check("Change and Remove work on a custom action", moved && gone, "picked \(picked), listening \(listens), moved \(moved), removed \(gone), active \(NSApp.isActive), key \(NSApp.keyWindow?.title ?? "none")")
     }
 
     func testHeldAndToggled(_ app: AppDelegate, _ check: (String, Bool, String) -> Void) async throws {
@@ -108,6 +145,25 @@ extension MainWindowController {
             }
             check("\(key) changes between Make Room and Overwrite each time it is pressed", zip(seen, seen.dropFirst()).allSatisfy { $0 != $1 }, seen.map(\.rawValue).joined(separator: ", "))
         }
+        // The menu is brought up to date a moment later: here the key is faster.
+        func ready() -> NSMenuItem? { app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.landing" && $0.keyEquivalent == "j" } }
+        func pressed() -> Bool {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
+                             context: nil, characters: "J", charactersIgnoringModifiers: "J", isARepeat: false, keyCode: 38).map { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false } ?? false
+        }
+        runtime.keymap.lend(.capcut)
+        try runtime.keymap.replace(.init("g", "ui.landing"), with: "shift+cmd+j")
+        _ = try await call("ui.landing", ["mode": .string("makeRoom")])
+        let set = await until { ready() != nil && self.timelineSettings.landing == .makeRoom }
+        try runtime.editor.settings.update { $0.timeline.landing = .overwrite }
+        let took = pressed(), turned = await until { self.timelineSettings.landing == .makeRoom }
+        _ = await until { ready() != nil }
+        // The key was given up, and the menu still shows it.
+        runtime.keymap.lend(.capcut)
+        let shown = ready() != nil, none = !pressed()
+        await pause(0.3)
+        check("a key pressed before the menu is up to date does what it means by then", set && took && turned && shown && none && timelineSettings.landing == .makeRoom,
+              "set \(set), took \(took), turned \(turned), shown \(shown), nothing \(none), \(timelineSettings.landing.rawValue)")
         _ = try await call("ui.landing", ["mode": .string(landing.rawValue)])
 
         runtime.keymap.lend(.capcut)

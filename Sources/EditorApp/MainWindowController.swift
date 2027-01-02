@@ -692,10 +692,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func handleKey(_ key: String) -> Bool {
         if here == .edit, timeline.takeOverwriteKey(key) { return true }
-        guard let b = binding(key), keyCounts(b.tool), b.tool != "ui.place" || placeAvailable(b.args) else { return false }
+        guard let b = binding(key) else { return false }
+        guard let tool = keyTool(b.tool)?.name else { runKey(b); return true }
+        guard keyCounts(tool), tool != "ui.place" || placeAvailable(b.args) else { return false }
         // Escape: the selection first, then the marks, where they can be seen.
-        if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty, timeline.pickedGap == nil { timeline.markedRange = nil }
-        runBinding(tool: b.tool, args: b.args)
+        if here == .edit, tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty, timeline.pickedGap == nil { timeline.markedRange = nil }
+        runKey(b)
         return true
     }
 

@@ -240,4 +240,13 @@ extension MainWindowController {
         guard let name = Keymap.tool(written, among: runtime.keyTools) else { return nil }
         return runtime.tool(name) ?? uiTools.first { $0.name == name }
     }
+
+    static let noKey = "This action can’t have a key"
+
+    /// Runs what a key is bound to, from wherever it is asked. A keymap written by hand
+    /// can name any tool; the rule that Add and `keymap.set` follow holds here too.
+    func runKey(_ b: Keymap.Binding) {
+        guard let tool = keyTool(b.tool) else { return show(Self.noKey) }
+        runBinding(tool: tool.name, args: b.args)
+    }
 }

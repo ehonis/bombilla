@@ -66,6 +66,7 @@ extension MainWindowController {
         let paste = copiedClips.isEmpty ? "Copy a clip first" : nil
 
         func reason(_ tool: String, _ args: JSONValue?) -> String? {
+            if keyTool(tool) == nil { return Self.noKey }
             if tool == "ui.place", args?["library"] == nil && args?["inspector"] == nil { return placeAvailable(args) ? nil : needProject }
             if let needProject { return needProject }
             if !keyCounts(tool) {
@@ -129,7 +130,7 @@ extension MainWindowController {
                 }, id)
             } else {
                 let keys = matches.map { AppDelegate.glyphs($0.key) }.joined(separator: "  ")
-                command(.init(name, group, keys, why: reason(tool, args)) { [weak self] in self?.runBinding(tool: tool, args: args) }, id)
+                command(.init(name, group, keys, why: reason(tool, args)) { [weak self] in self?.runKey(.init("", tool, args)) }, id)
             }
         }
 

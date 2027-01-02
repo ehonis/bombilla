@@ -23,8 +23,10 @@ final class MenuBar: NSMenu {
         // AppKit gives ⇧⌘F from a program that leaves the letter small to ⌘F.
         guard e.modifierFlags.contains(.shift), let (menu, _) = exact(e, in: self) else { return super.performKeyEquivalent(with: e) }
         // Bringing it up to date can move the key to another item.
+        nonisolated(unsafe) let found = menu
+        MainActor.assumeIsolated { found.delegate?.menuNeedsUpdate?(found) }
         menu.update()
-        guard let (menu, i) = exact(e, in: self), menu.items[i].isEnabled else { return false }
+        guard let (menu, i) = exact(e, in: menu), menu.items[i].isEnabled else { return false }
         menu.performActionForItem(at: i)
         return true
     }
@@ -120,7 +122,7 @@ extension MainWindowController {
         if text.isFieldEditor {
             guard let field = text.delegate as? NSTextField, !(field is NSSearchField) else { return true }
             if let rename = InlineRename.current, rename.field === field { rename.commit(); return true }
-            if let adds = (field as? ParamField)?.adds {
+            if let adds = (field as? AddField)?.adds {
                 guard !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
                 show("Your \(adds) isn’t added yet. Return adds it")
                 return false
@@ -128,7 +130,8 @@ extension MainWindowController {
             let said = message?.1
             if (field as? SoftField)?.refusesTyped == true {
                 // Some fields say what they take.
-                if message?.1 == said { show("“\(text.string)” doesn’t fit here, so it isn’t set") }
+                let empty = text.string.trimmingCharacters(in: .whitespaces).isEmpty
+                if message?.1 == said { show(empty ? "Type a value, or press Escape to keep the old one" : "“\(text.string)” doesn’t fit here, so it isn’t set") }
                 NSSound.beep()
                 return false
             }
