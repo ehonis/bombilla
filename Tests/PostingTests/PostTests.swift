@@ -741,8 +741,8 @@ private actor Films {
         let d = try Desk()
         let known = Post(title: "A", caption: "a", parts: [Part(platform: .youtube, account: "y", file: "/a"), Part(platform: .instagram, account: "i", file: "/a"), Part(platform: .tiktok, account: "t", file: "/a")])
         /// What is stored after `they` and then `I` changed the same draft, each from `known`.
-        func both(_ they: (inout Post) -> Void, _ I: (inout Post) -> Void) throws -> (now: Post, met: Post.Met) {
-            var mine = known, met = Post.Met.nothing
+        func both(_ they: (inout Post) -> Void, _ I: (inout Post) -> Void) throws -> (now: Post, met: Post.Met?) {
+            var mine = known, met: Post.Met? = .nothing
             try d.posts.save(draft: known)
             try d.posts.edit(draft: known.id, they)
             I(&mine)
@@ -758,16 +758,16 @@ private actor Films {
         #expect(r.now.caption == "mine" && r.met == .another)
         r = try both({ $0.caption = "same" }, { $0.caption = "same" })
         #expect(r.met == .nothing)
-        // A part that was removed stays out, also one that was written in, and that is told.
+        // A part that was removed stays out.
         r = try both({ $0.parts.remove(at: 1) }, { $0.caption = "mine" })
         #expect(r.now.parts.map(\.id) == [known.parts[0].id, known.parts[2].id] && r.met == .nothing)
-        r = try both({ $0.parts.remove(at: 1) }, { $0.parts[1].caption = "mine" })
-        #expect(r.now.parts.count == 2 && r.met == .gone)
+        r = try both({ $0.parts.remove(at: 1) }, { $0.parts.remove(at: 1) })
+        #expect(r.now.parts.count == 2 && r.met == .nothing)
         r = try both({ $0.title = "theirs" }, { $0.parts.remove(at: 0) })
         #expect(r.now.parts.map(\.platform) == [.instagram, .tiktok] && r.now.title == "theirs")
-        // An agent prepared it again, with parts of its own.
-        r = try both({ $0.parts = [Part(platform: .youtube, account: "y", file: "/b")] }, { $0.parts[0].title = "mine"; $0.parts.append(Part(platform: .youtube, account: "y2", file: "/a")) })
-        #expect(r.now.parts.count == 2 && r.now.parts[0].title == "mine" && r.now.parts[0].file == "/b" && r.now.parts[1].account == "y2" && r.met == .nothing)
+        // An agent prepared it again, with parts of its own. What is written for all of them stays, and so does a part that was added.
+        r = try both({ $0.parts = [Part(platform: .youtube, account: "y", file: "/b")] }, { $0.caption = "mine"; $0.parts.append(Part(platform: .youtube, account: "y2", file: "/a")) })
+        #expect(r.now.parts.count == 2 && r.now.caption == "mine" && r.now.parts[0].file == "/b" && r.now.parts[1].account == "y2" && r.met == .nothing)
         // Both added the same account: it gets the film once.
         r = try both({ $0.parts.append(Part(platform: .instagram, account: "i2", file: "/a")) }, { $0.parts.append(Part(platform: .instagram, account: "i2", file: "/a")) })
         #expect(r.now.parts.count == 4)
@@ -780,6 +780,44 @@ private actor Films {
         let day = Date(timeIntervalSince1970: 2_000_000_000)
         r = try both({ $0.show(known.parts[0].id, to: .public, from: day) }, { $0.show(known.parts[0].id, to: .unlisted, from: nil) })
         #expect(r.now.parts[0].privacy == .unlisted && r.now.parts[0].publishAt == nil && r.met == .another)
+    }
+
+    /// B5d: the words of a part go to that part or nowhere, and then nothing at all is put on.
+    @Test func wordsOfAPartNeverGoToAnotherOne() throws {
+        var known = Post(title: "A", caption: "a", parts: [Part(platform: .youtube, account: "y", file: "/short"), Part(platform: .youtube, account: "y", file: "/long"), Part(platform: .instagram, account: "i", file: "")])
+        known.parts[1].caption = "of the long one"
+        func again(_ parts: Int...) -> Post {
+            var p = known
+            for i in parts { p.parts[i] = Part(platform: p.parts[i].platform, account: p.parts[i].account, file: p.parts[i].file) }
+            p.title = "theirs"
+            return p
+        }
+        var removed = known
+        removed.parts.remove(at: 1)
+        func loses(_ there: Post, _ I: (inout Post) -> Void) -> Bool {
+            var mine = known, now = there
+            (mine.title, mine.caption) = ("mine", "mine")
+            I(&mine)
+            return now.take(mine, since: known) == nil && now == there
+        }
+        #expect(loses(again(0, 1), { $0.parts[1].caption = "mine" }))
+        #expect(loses(again(1), { $0.parts[1].caption = "mine" }))
+        #expect(!loses(again(0), { $0.parts[1].caption = "mine" }))
+        #expect(loses(removed, { $0.parts[1].caption = "mine" }))
+        #expect(loses(again(1), { $0.parts[1].title = "mine" }))
+        #expect(loses(again(1), { $0.parts[1].account = "y2" }))
+        #expect(loses(again(1), { $0.show(known.parts[1].id, to: .unlisted, from: nil) }))
+        #expect(loses(again(1), { ($0.parts[1].file, $0.parts[1].fingerprint) = ("/other", "o") }))
+        // What the app puts in when a draft is opened is no change of theirs, and a choice of theirs is one.
+        var opened = known
+        for i in opened.parts.indices { opened.parts[i].fingerprint = "seen" }
+        opened.parts[2].file = "/short"
+        var now = again(0, 1, 2)
+        let there = now
+        #expect(now.take(opened, since: known) == .nothing && now == there)
+        #expect(now.take(opened, since: known, chosen: [known.parts[2].id]) == nil && now == there)
+        now = again(0, 1)
+        #expect(now.take(opened, since: known) == .nothing && now.parts[2].file == "/short" && now.title == "theirs")
     }
 
     /// B5b: nothing that changes a draft brings back one that was discarded.
@@ -938,6 +976,39 @@ private actor Films {
         #expect(try await agent.call("post_prepare", ["id": .string(id), "title": .string("x"), "platforms": platforms(file)]).failed)
         #expect(try await agent.call("post_discard", ["id": .string(id)]).failed)
         #expect(try await agent.call("post_get", ["id": .string(id)]).value["platforms"]?.arrayValue?.first?["link"]?.stringValue == "https://www.youtube.com/watch?v=yt1")
+    }
+
+    /// B5e: what is written in a draft while an agent's files are checked is there afterwards, and the agent is told.
+    @Test(arguments: [false, true]) func aDraftThatChangesMeanwhileIsNotReplaced(queue: Bool) async throws {
+        let d = try Desk()
+        try await d.connect(.youtube)
+        let agent = try await Agent(d), file = try await d.film()
+        // Enough of them that somebody can write in between.
+        let list = try (0..<12).map { i -> JSONValue in
+            let to = d.folder.appendingPathComponent("film \(i).mp4")
+            try FileManager.default.copyItem(atPath: file, toPath: to.path)
+            return .object(["platform": .string("youtube"), "file": .string(to.path)])
+        }
+        let id = try #require(try await agent.call("post_prepare", ["title": .string("Harbor"), "platforms": platforms(file)]).value["id"]?.stringValue)
+        let again: [String: JSONValue] = ["id": .string(id), "title": .string("Prepared again"), "platforms": .array(list)]
+        let writer = Task {
+            var n = 0
+            while !Task.isCancelled {
+                n += 1
+                try d.posts.edit(draft: id) { if queue { $0.queue = n } else { $0.caption = "typed \(n)" } }
+                try? await Task.sleep(for: .milliseconds(3))
+            }
+            return n
+        }
+        let r = try await agent.call("post_prepare", again)
+        writer.cancel()
+        let n = try await writer.value, now = try d.posts.post(id)
+        #expect(r.failed && r.text.contains("post_get") && r.text.contains("prepare it again"), "\(n) \(r.text)")
+        #expect(now.title == "Harbor" && now.parts.count == 1 && (queue ? now.queue == n : now.caption == "typed \(n)"), "\(n) \(now)")
+        // Undisturbed it is replaced as ever, and keeps its place.
+        #expect(try await !agent.call("post_prepare", again).failed)
+        let then = try d.posts.post(id)
+        #expect(then.title == "Prepared again" && then.parts.count == 12 && then.queue == now.queue && then.created == now.created)
     }
 
     @Test func noKeyShowsAnywhereWhilePosting() async throws {

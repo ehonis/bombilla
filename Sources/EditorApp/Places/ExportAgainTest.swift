@@ -295,6 +295,7 @@ extension MainWindowController {
             check("S10 another \(what) by the time the export takes the cut stops it, and that is said", same && told, "\(desk.started.count - n) \(stored(d.id)?.file ?? "none") \(told)")
         }
         try await others(check, film, folder)
+        try await replaced(check, film, folder)
         try await silent(check, film, folder)
         await sheets(check, film)
         try await connecting(check, film, folder)

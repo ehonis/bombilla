@@ -173,6 +173,30 @@ import Testing
         #expect(try right(p) && alone.isShown(in: p))
     }
 
+    /// B7a: an id that reads as the one of the first version would make another version's film this one's. A journal
+    /// from before that holds one opens as it was.
+    @Test func anIdThatReadsAsTheFirstVersionsIsRefused() async throws {
+        var p = film()
+        let before = p
+        #expect { try run(AddVersion(id: "cut_before"), &p) } throws: { ($0 as? EditorError)?.message.contains("choose another or leave it out") == true }
+        #expect(p == before)
+        try run(AddVersion(id: "before_cut"), &p)
+        #expect(p.versions.map(\.id) == ["before_cut_before", "before_cut"])
+
+        let dir = tempDir(), url = dir.appendingPathComponent("p.bombilla"), journal = url.appendingPathComponent("journal.jsonl")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try EditorSession.create(at: url, project: before)
+        try await s.apply([AddVersion(id: "cut_earlier")])
+        await s.abandonForTesting()
+        let text = try String(contentsOf: journal, encoding: .utf8)
+        #expect(text.contains("cut_earlier"))
+        try text.replacingOccurrences(of: "cut_earlier", with: "cut_before").write(to: journal, atomically: true, encoding: .utf8)
+        let old = try await EditorSession.open(at: url)
+        #expect(await old.project.versions.map(\.id) == ["cut_before_before", "cut_before"])
+        #expect(await old.project.version == "cut_before")
+        try await old.close()
+    }
+
     @Test func aCopyOfTheProjectIsNotTheProject() throws {
         let dir = tempDir(), fm = FileManager.default, p = film()
         defer { try? fm.removeItem(at: dir) }

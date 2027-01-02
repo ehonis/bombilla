@@ -99,7 +99,7 @@ Everything you sent stays in the list on the left, with its links.
 ## What an agent can do
 
 An agent can stage a post (`post_prepare`), show it to you (`ui_post`) and read what
-became of it. If it changes a draft you have open, the window says so, and what you wrote stays. If it discards one while you write in it, **Keep as a new draft** keeps your text. Staging never posts.
+became of it. If it changes a draft you have open, the window says so, and what you wrote stays. If it discards one while you write in it, prepares it again or removes the destination you are writing in, **Keep as a new draft** keeps your text. Staging never posts.
 
 Whether it can also post is up to you, for each account, under **Bombilla › Accounts**:
 

@@ -56,46 +56,38 @@ public struct Post: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// What one writer's changes met in the draft as it is now.
-    public enum Met: Sendable { case nothing, another, gone }
+    public enum Met: Sendable { case nothing, another }
 
     /// Puts on what one writer changed since the draft was as in `known`. All else stays as it is
-    /// here, whoever wrote it. What both changed is the writer's (`another`), and what was written
-    /// in a part that somebody removed goes with it (`gone`).
-    public mutating func take(_ mine: Post, since known: Post) -> Met {
+    /// here, whoever wrote it, and what both changed is the writer's (`another`). Nil, with nothing
+    /// put on, when a part they changed is not here any more: nobody can say which one is it now.
+    /// A mark is no change of theirs, nor is the video an empty part gets from another one, unless they chose it (`chosen`).
+    public mutating func take(_ mine: Post, since known: Post, chosen: Set<String> = []) -> Met? {
+        let before = Set(known.parts.map(\.id)), there = parts
+        for var was in known.parts where !there.contains(where: { $0.id == was.id }) {
+            guard let p = mine.parts.first(where: { $0.id == was.id }) else { continue }
+            was.fingerprint = p.fingerprint
+            if was.file.isEmpty, !chosen.contains(p.id), known.parts.contains(where: { $0.file == p.file }) { was.file = p.file }
+            if p != was { return nil }
+        }
         var met = Met.nothing
         func put<R, V: Equatable>(_ key: WritableKeyPath<R, V>, on now: inout R, _ mine: R, _ known: R) {
             let new = mine[keyPath: key], was = known[keyPath: key], there = now[keyPath: key]
             guard new != was, new != there else { return }
-            if there != was, met == .nothing { met = .another }
+            if there != was { met = .another }
             now[keyPath: key] = new
         }
         put(\.title, on: &self, mine, known)
         put(\.caption, on: &self, mine, known)
         put(\.queue, on: &self, mine, known)
-        let before = Set(known.parts.map(\.id)), own = Set(mine.parts.map(\.id)), there = parts
-        /// An agent that prepares a draft again makes its parts anew: then it is the one for the same account.
-        func place(of p: Part) -> Int? {
-            if let i = parts.firstIndex(where: { $0.id == p.id }) { return i }
-            let new = parts.indices.filter { !before.contains(parts[$0].id) && !own.contains(parts[$0].id) && parts[$0].platform == p.platform && parts[$0].account == p.account }
-            return new.count == 1 ? new[0] : nil
-        }
         for was in known.parts {
-            let at = place(of: was)
-            guard let p = mine.parts.first(where: { $0.id == was.id }) else {
-                if let at { parts.remove(at: at) }
-                continue
-            }
-            guard p != was else { continue }
-            guard let at else { met = .gone; continue }
-            var now = parts[at]
-            put(\.account, on: &now, p, was)
-            put(\.title, on: &now, p, was)
-            put(\.caption, on: &now, p, was)
-            put(\.audience, on: &now, p, was)
-            if p.file != was.file { put(\.video, on: &now, p, was) }
+            guard let at = parts.firstIndex(where: { $0.id == was.id }) else { continue }
+            guard let p = mine.parts.first(where: { $0.id == was.id }) else { parts.remove(at: at); continue }
+            for key in [\Part.account, \Part.title, \Part.caption] { put(key, on: &parts[at], p, was) }
+            put(\.audience, on: &parts[at], p, was)
+            if p.file != was.file { put(\.video, on: &parts[at], p, was) }
             // The mark is the video's: of another one by now it says nothing.
-            else if p.fingerprint != was.fingerprint, now.file == p.file { now.fingerprint = p.fingerprint }
-            parts[at] = now
+            else if p.fingerprint != was.fingerprint, parts[at].file == p.file { parts[at].fingerprint = p.fingerprint }
         }
         for p in mine.parts where !before.contains(p.id) {
             // Somebody else added the same meanwhile.
@@ -276,14 +268,14 @@ public final class PostBook: Sendable {
     public var end: Int { (queue().last?.queue ?? 0) + 1 }
 
     /// Changes a draft as it is on disk now, and returns it as it is there then. One that was
-    /// discarded stays so.
+    /// discarded stays so, and when `edit` throws nothing is written.
     @discardableResult
-    public func edit(draft id: String, _ edit: (inout Post) -> Void) throws -> Post {
+    public func edit(draft id: String, _ edit: (inout Post) throws -> Void) throws -> Post {
         try locked {
             var p = try post(id)
             guard p.isDraft else { throw EditorError(.conflict, "\(id) was sent already; prepare a new post") }
             let was = p
-            edit(&p)
+            try edit(&p)
             if p != was { try write(p) }
             return p
         }

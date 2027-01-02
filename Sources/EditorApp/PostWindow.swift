@@ -110,10 +110,13 @@ final class PostModel {
     private var blank: Post?
     private var isStored: Bool { draft != nil && draft == (saved ?? blank) }
     private var saving: Task<Void, Never>?
-    /// The open draft that somebody discarded.
-    private var goneID: String?
+    /// The open draft that somebody discarded, or prepared again (`by`) without a part that is written in.
+    private var gone: (id: String, by: String?)?
     /// What is written in it stays on the page, and is stored only as another draft.
-    var isGone: Bool { draft != nil && draft?.id == goneID }
+    var isGone: Bool { draft != nil && draft?.id == gone?.id }
+    var goneText: String {
+        (gone?.by.map { "\($0) prepared this draft again, or removed a destination you were writing in." } ?? "This draft was discarded meanwhile.").capitalizedFirst + " What you wrote is still here."
+    }
     /// Whether posts are what the person has before them. With their page away only what is stored changes.
     @ObservationIgnored var isUp: () -> Bool = { true }
     /// The open draft's videos are read once its page is there.
@@ -230,10 +233,10 @@ final class PostModel {
         if let wait, !posts.contains(where: { $0.id == wait.draft && $0.isDraft && !$0.isQueued }) { stopWaiting() }
         guard let id = draft?.id else { return }
         guard let there = posts.first(where: { $0.id == id }) else {
-            if saved != nil, isMissing(id) { goneID = id }
+            if saved != nil, isMissing(id) { gone = (id, nil) }
             return
         }
-        if !there.isDraft { if saving == nil { (draft, notice, problem) = (nil, nil, nil) } }
+        if !there.isDraft { if saving == nil, !isGone { (draft, notice, problem) = (nil, nil, nil) } }
         // What is being written waits for its turn to be stored, which puts the two together.
         else if isStored, there != saved { notice = Self.changed(there, .nothing); show(there, looked: false) }
     }
@@ -244,13 +247,7 @@ final class PostModel {
     }
 
     private static func changed(_ p: Post, _ met: Post.Met) -> String {
-        let who = p.by ?? "an agent"
-        let what = switch met {
-        case .nothing: "\(who) changed this draft. Look at it again."
-        case .another: "\(who) changed this draft while you were in it. Yours was kept."
-        case .gone: "\(who) removed a destination you were writing in. Look at the draft again."
-        }
-        return what.capitalizedFirst
+        ((p.by ?? "an agent") + " changed this draft" + (met == .nothing ? ". Look at it again." : " while you were in it. Yours was kept.")).capitalizedFirst
     }
 
     // MARK: choosing
@@ -301,7 +298,7 @@ final class PostModel {
         shown = p.id
         changedByTool()
         guard p.isDraft else { draft = nil; return }
-        (saved, draft, files) = (p, p, [])
+        (saved, draft, files, gone) = (p, p, [], nil)
         readVideos(looked: looked)
     }
 
@@ -318,7 +315,7 @@ final class PostModel {
         }
     }
 
-    /// What is written in a draft that somebody discarded, as a draft of its own.
+    /// What is written in a draft that is gone, as a draft of its own.
     func keep() { if isGone, let draft { again(draft) } }
 
     /// A new draft with everything of another post.
@@ -339,9 +336,14 @@ final class PostModel {
     func discard() {
         saving?.cancel()
         saving = nil
-        if waits(draft?.id) { stopWaiting() }
-        if let draft { exportFailures[draft.id] = nil }
-        if let d = draft { try? book.discard(d.id); accounts.accounts.forgetSeen(d.id); showsQueue = d.isQueued }
+        if let d = draft { showsQueue = d.isQueued }
+        // Prepared again it is not what is written here: that stays, and only the page goes.
+        if let d = draft, !isGone || gone?.by == nil {
+            if waits(d.id) { stopWaiting() }
+            exportFailures[d.id] = nil
+            try? book.discard(d.id)
+            accounts.accounts.forgetSeen(d.id)
+        }
         (draft, saved, shown, files, notice, problem) = (nil, nil, nil, [], nil, nil)
         reload()
     }
@@ -363,7 +365,7 @@ final class PostModel {
         guard let d = draft, !isStored, !isGone else { return }
         do { try write(d.id) } catch {
             switch (error as? EditorError)?.code {
-            case .notFound: (goneID, problem) = (d.id, nil)
+            case .notFound: (gone, problem) = ((d.id, nil), nil)
             // It was sent, and the page closes.
             case .conflict: break
             default:
@@ -378,8 +380,8 @@ final class PostModel {
     /// goes onto the draft as it is stored now, then `more`. Only what was really written is taken
     /// for stored; when it could not be, all stays as it was and `write` says why.
     private func write(_ id: String, _ more: (inout Post) -> Void = { _ in }) throws {
-        let mine = draft?.id == id ? draft : nil, known = saved
-        var was: Post?, met = Post.Met.nothing, now: Post
+        let mine = draft?.id == id && !isGone ? draft : nil, known = saved
+        var was: Post?, met: Post.Met? = .nothing, now: Post
         if let mine, known == nil {
             now = mine
             more(&now)
@@ -387,15 +389,18 @@ final class PostModel {
         } else {
             now = try book.edit(draft: id) { d in
                 was = d
-                if let mine, let known { met = d.take(mine, since: known) }
+                if let mine, let known { met = d.take(mine, since: known, chosen: picked) }
+                if met == nil { gone = (id, d.by ?? "an agent") }
                 more(&d)
             }
         }
         guard mine != nil else { return }
         saving?.cancel()
         saving = nil
-        if let was, was != known {
+        if isGone { (notice, problem) = (nil, nil); return changedByTool() }
+        if let was, let known, let met, was != known {
             notice = Self.changed(was, met)
+            files.removeAll { f in known.parts.contains { $0.file == f.path } && !now.parts.contains { $0.file == f.path } }
             unread = true
             changedByTool()
         }
@@ -563,7 +568,7 @@ final class PostModel {
                         if !queued { d.parts[i].fingerprint = file.fingerprint }
                     }
                 } else if queued { return }
-                else if let all, d.parts.allSatisfy({ p in p.file.isEmpty || all.contains { $0.path == p.file } }) { assign(&d, all, choose: true) }
+                else if let all, !isGone, d.parts.allSatisfy({ p in p.file.isEmpty || all.contains { $0.path == p.file } }) { assign(&d, all, choose: true) }
                 else { for i in d.parts.indices where d.parts[i].file.isEmpty { (d.parts[i].file, d.parts[i].fingerprint) = (file.path, file.fingerprint) } }
                 has = d.parts.contains { $0.file == file.path }
             }
@@ -576,7 +581,7 @@ final class PostModel {
         }
         if has {
             if queued { renewed[w.draft] = file.path }
-            if open {
+            if open, !isGone {
                 if let i = files.firstIndex(where: { $0.path == w.old }) { files[i] = file } else { include(file) }
                 changedByTool()
             }
@@ -645,7 +650,7 @@ final class PostModel {
     /// The first thing in the way. Its card can be out of sight, so it is said beside the button too.
     var hurdle: String? {
         guard let d = draft, !d.parts.isEmpty else { return "Choose where it goes" }
-        if isGone { return "This draft was discarded" }
+        if isGone { return goneText }
         if d.parts.allSatisfy(\.file.isEmpty) { return "Choose a video" }
         if isBeingMade(d.id) { return "Waiting for the export" }
         return d.parts.compactMap { p in self.checks(p).first(where: \.stops).map { p.platform.says($0.text) } }.first
@@ -972,7 +977,7 @@ private struct DraftView: View {
                 }
             }
         }
-        .confirmationDialog("Discard this draft?", isPresented: $discarding) { Button("Discard", role: .destructive) { model.discard() } }
+        .confirmationDialog(model.isGone ? "Discard what you wrote here?" : "Discard this draft?", isPresented: $discarding) { Button("Discard", role: .destructive) { model.discard() } }
     }
 
     private func editor(large: VideoFile?) -> some View {
@@ -1014,7 +1019,7 @@ private struct DraftView: View {
             }
             if model.isGone {
                 HStack(spacing: 10) {
-                    Text("This draft was discarded meanwhile. What you wrote is still here.").fixedSize(horizontal: false, vertical: true)
+                    Text(model.goneText).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Button("Keep as a new draft") { model.keep() }.soft(.main).fixedSize()
                 }

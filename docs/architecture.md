@@ -427,8 +427,12 @@ settings folder, a draft first and the history afterwards.
   takes the cut (`EditContext.check`), so nothing can change between the click and the film.
 - **What is stored wins.** The window, its exports and its accounts write a draft in one place (`PostModel.write`): under the lock of the
   posts it takes the draft as it is on disk, puts on it what this window changed since it last saw it (`Post.take`), and shows as
-  stored only what was written. Where two changed the same words the person's stay, and the page says so. A draft that was
-  discarded is never written again: what was typed stays on its page and can be kept as a new draft. While the posts cannot be written
+  stored only what was written. Where two changed the same words the person's stay, and the page says so. A part is known by its id
+  alone. When one the person changed is gone, because an agent prepared the draft again or removed it, nobody guesses which part
+  takes its words: nothing of theirs is written, and the page comes off the draft. So it does when the draft was
+  discarded, which is never written again. What was typed stays on that page and can be kept as a new draft; the stored one goes on
+  without it, with its place in the queue and the film it waits for. What the app puts in by itself at the opening is no change of
+  theirs. An agent's `post.prepare` is refused when the draft changed while its files were read. While the posts cannot be written
   the text stays too, and is tried again every two seconds. With the page out of sight only what is stored changes.
 - **What is shown is what is used.** A finished file is kept as a `ShownFile`, its path and its mark. Opening, sharing,
   dragging, playing and posting it check that mark first. A draft's own player does too. The check is made off the main

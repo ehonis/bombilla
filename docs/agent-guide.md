@@ -453,7 +453,8 @@ say that something is posted before `post_get` does.
    its own `caption`. It answers with `stops` (what has to change first) and `notes`.
    Only YouTube has a `privacy`: an Instagram post is public at once, and TikTok gets
    a draft that the person posts on the phone.
-   To change the draft, call it again with its `id`.
+   To change the draft, call it again with its `id`. If the person changed it in the meantime you are told:
+   read it with `post_get` and prepare it again.
    A Short and a long video go in one post as two entries for `youtube`, each with its `file` and
    if needed its own `title`. `publishAt` (`"2027-01-31T18:00:00Z"`) keeps a YouTube video
    private until then.

@@ -278,7 +278,11 @@ final class ExportModel {
                 if let wait {
                     // The job says which file it made, of which cut. Another one at its place is not
                     // used for it, and neither is one that the list knows as another cut.
-                    let isIt = await PatientReads.shared.ask(file: path) { made.file.isItself && book.record(of: path).map { $0.digest == made.digest } ?? true }
+                    let isIt = await PatientReads.shared.ask(file: path) { () -> Bool in
+                        guard made.file.isItself else { return false }
+                        guard let listed = book.record(of: path) else { return true }
+                        return listed.digest == made.digest
+                    }
                     let added = isIt == true ? await posting?.exported(made.file, for: wait) ?? false : false
                     posting?.ended(wait)
                     if !added { owner.show("\(made.file.name) is in \(made.file.url.deletingLastPathComponent().lastPathComponent). The draft it was for did not take it") }
@@ -408,9 +412,9 @@ final class ExportModel {
     /// made it before. A disk that is silent holds up nobody: after two seconds it is said.
     private func way(to r: ExportRecord, _ p: Project, in package: URL, over old: String) async throws -> (URL, String?) {
         let book = book
-        let found = await PatientReads.shared.ask("for \(r.id)") {
-            (isCopy: r.isCopy(package), away: p.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: package) == nil }.map(\.name),
-             to: book.free(beside: URL(fileURLWithPath: old), of: r.project))
+        let found = await PatientReads.shared.ask("for \(r.id)") { () -> (isCopy: Bool, away: [String], to: URL) in
+            let away = p.mediaOnTimeline.filter { Previews.fits($0) && $0.original(package: package) == nil }
+            return (r.isCopy(package), away.map(\.name), book.free(beside: URL(fileURLWithPath: old), of: r.project))
         }
         guard let (isCopy, away, to) = found else { throw EditorError(.io, "The disk with the film or its footage doesn’t answer, so nothing was started. Reconnect it and try again.") }
         if isCopy { throw EditorError(.conflict, "This is a copy of the project it was made from. Open \((r.package! as NSString).lastPathComponent) in its own folder to export it again.") }

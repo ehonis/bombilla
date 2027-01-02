@@ -132,6 +132,106 @@ extension MainWindowController {
         posting.discard()
     }
 
+    /// B5d: an agent prepares a draft again, or takes a destination out of it, while the person writes in it.
+    func replaced(_ check: (String, Bool, String) -> Void, _ film: URL, _ folder: URL) async throws {
+        guard let posting = drafts else { return }
+        let book = posting.poster.book, short = try another(film, "Short", in: folder), long = try another(film, "Long", in: folder)
+        func now(_ p: Post) -> Post? { try? book.post(p.id) }
+        func bytes(_ p: Post) -> Data? { try? Data(contentsOf: runtime.editor.settings.directory.appendingPathComponent("posts/\(p.id).json")) }
+        /// Open, with two films for one channel. The second has words of its own.
+        func opened(_ name: String, queue: Int? = nil) async throws -> Post {
+            var p = try draft(name, with: short, queue: queue)
+            p.parts[1] = Part(platform: .youtube, account: p.parts[0].account, file: long.path, caption: "of the long one")
+            p.parts[1].fingerprint = long.mark
+            try book.save(draft: p)
+            go(to: .share, tab: queue == nil ? "Post" : "Queue")
+            posting.open(p.id)
+            _ = await until(5) { posting.files.count == 2 && posting.draft == now(p) }
+            return p
+        }
+        /// As `post.prepare` does it: with parts of its own.
+        func again(_ p: Post, _ parts: [Int], file: ShownFile? = nil) throws {
+            try book.edit(draft: p.id) { d in
+                for i in parts { d.parts[i] = Part(platform: d.parts[i].platform, account: d.parts[i].account, file: file?.path ?? d.parts[i].file) }
+                (d.title, d.by) = ("theirs", "Claude")
+            }
+        }
+        func letGo() { if posting.isGone { posting.discard() }; posting.discard() }
+
+        var p = try await opened("Both again")
+        posting.draft?.parts[1].caption = "typed"
+        try again(p, [0, 1])
+        var theirs = now(p)
+        posting.flush()
+        posting.onlooker.pretendedInput = Date()
+        let offers = await until(5) { self.says("Claude prepared this draft again, or removed a destination you were writing in. What you wrote is still here.") && self.says("Keep as a new draft") }
+        try? await Task.sleep(for: .milliseconds(1500))
+        posting.queueDraft(true)
+        posting.askToSend()
+        _ = await until(5) { !posting.asking }
+        let stays = posting.draft?.parts[1].caption == "typed" && posting.draft?.title == "Both again"
+        let held = !posting.leave() && !posting.ready && posting.confirming == nil && theirs.map(posting.onlooker.has) == false
+        check("B5d words of one of two films for a channel stay on the page when both are prepared again, and go on no other film", offers && stays && held && now(p) == theirs, "offers \(offers) stays \(stays) held \(held) \(now(p)?.parts.map { $0.caption ?? "none" } ?? [])")
+        await press("Keep as a new draft") { posting.draft?.id != p.id }
+        _ = await until(5) { posting.leave() && posting.draft.flatMap(now) != nil }
+        let kept = posting.draft.flatMap(now)
+        check("B5d they go on as a new draft, each with its own film", kept?.parts.map(\.file) == [short.path, long.path] && kept?.parts[1].caption == "typed" && now(p) == theirs, "\(kept?.parts.map { $0.caption ?? "none" } ?? [])")
+        posting.discard()
+        try? book.discard(p.id)
+
+        p = try await opened("First again")
+        posting.draft?.parts[1].caption = "typed"
+        try again(p, [0])
+        posting.flush()
+        var s = now(p)
+        check("B5d words stay with their film when only the other one is prepared again", !posting.isGone && s?.title == "theirs" && s?.parts.map(\.caption) == [nil, "typed"] && s?.parts[1].file == long.path && posting.draft == s, "gone \(posting.isGone) \(s?.parts.map { $0.caption ?? "none" } ?? [])")
+        letGo()
+
+        p = try await opened("Taken out")
+        posting.draft?.parts[1].caption = "typed"
+        try book.edit(draft: p.id) { $0.parts.remove(at: 1) }
+        theirs = now(p)
+        posting.flush()
+        check("B5d words in a destination that was removed stay on the page", posting.isGone && !posting.leave() && posting.draft?.parts.last?.caption == "typed" && now(p) == theirs, "gone \(posting.isGone) \(posting.draft?.parts.count ?? -1)")
+        letGo()
+        try? book.discard(p.id)
+
+        // Opening puts in the marks, and the video of an empty destination. Nobody wrote anything.
+        p = try draft("Untouched", with: short)
+        (p.parts[0].fingerprint, p.parts[1].file, p.parts[1].fingerprint) = (nil, "", nil)
+        try book.save(draft: p)
+        go(to: .share, tab: "Post")
+        posting.open(p.id)
+        let filled = await until(5) { posting.draft?.parts.last?.file == short.path }, unsaved = posting.draft != now(p)
+        try again(p, [0, 1], file: long)
+        let shows = await until(6) { posting.draft == now(p) && posting.files.map(\.path) == [long.path] && posting.draft?.parts.allSatisfy { $0.fingerprint == long.mark } == true }
+        check("B5d a draft that was only opened shows what an agent prepared again, and asks nothing", filled && unsaved && shows && !posting.isGone && posting.leave() && posting.draft?.title == "theirs" && posting.notice != nil, "filled \(filled) unsaved \(unsaved) shows \(shows) gone \(posting.isGone) \(posting.files.map(\.name))")
+        letGo()
+
+        // The draft an agent prepared again is not the page's to throw away. It keeps its place and gets its film.
+        for open in [true, false] {
+            let new = try another(film, "Short new", in: folder)
+            p = try await opened("Waits", queue: 7)
+            guard posting.waitToReplace(short.path, in: p.id) else { check("B5d a film is on its way", false, ""); continue }
+            let wait = posting.exportStarts()
+            posting.draft?.parts[1].caption = "typed"
+            try again(p, [0, 1])
+            if !open {
+                posting.flush()
+                let was = bytes(p), gone = posting.isGone
+                posting.discard()
+                check("B5d Discard lets go of the page, and not of the draft an agent prepared again", gone && was != nil && bytes(p) == was && posting.draft == nil && posting.wait == wait && now(p)?.queue == 7, "gone \(gone) same \(bytes(p) == was) waits \(posting.wait == wait)")
+            }
+            let took = await posting.exported(new, for: wait)
+            posting.ended(wait)
+            s = now(p)
+            let page = open ? posting.isGone && posting.draft?.parts[1].caption == "typed" && posting.draft?.parts[0].file == short.path : posting.draft == nil
+            check("B5d its film reaches it \(open ? "while the page holds what was written" : "after the page was let go")", took && page && s?.parts.map(\.file) == [new.path, long.path] && s?.parts[1].caption == nil && s?.queue == 7, "\(took) \(page) \(s?.parts.map { ($0.file as NSString).lastPathComponent } ?? [])")
+            letGo()
+            try? book.discard(p.id)
+        }
+    }
+
     /// How long the window stood still at most while `work` was done.
     private func stillness(_ work: () async -> Void) async -> Double {
         var last = Date(), most = 0.0
@@ -258,9 +358,32 @@ extension MainWindowController {
         showExported(["path": film.path, "projectId": "project_other", "project": "Other film", "mark": ""])
         _ = await until(3) { window.attachedSheet != nil }
         let names = buttons().map(\.title)
-        check("S5 a file that nobody knows is not offered", names == ["Close"], "\(names)")
+        let text = window.attachedSheet.map { self.says("It is from “Other film”, which is not open now. It is in \(film.deletingLastPathComponent().lastPathComponent), but it couldn’t be checked.", in: $0) } == true
+        check("S5 a file that nobody knows is not offered, and its folder is named", names == ["Close"] && text, "\(names) \(text)")
         buttons().first { $0.title == "Close" }?.performClick(nil)
         _ = await until(3) { window.attachedSheet == nil }
+        // What is written on a page that can't be stored keeps the page there. The click still says where the film is.
+        for known in [true, false] {
+            guard let file = try? ShownFile(path: film.path, mark: Editor.mark(film)), let p = try? draft("Notice", with: file) else { break }
+            go(to: .share, tab: "Post")
+            posting.open(p.id)
+            _ = await until(5) { !posting.files.isEmpty }
+            posting.draft?.caption = "typed"
+            try? posting.poster.book.discard(p.id)
+            posting.flush()
+            show("")
+            let went = go(to: .share, tab: "Export"), lies = "It is in \(film.deletingLastPathComponent().lastPathComponent), but it couldn’t be checked"
+            showExported(["path": film.path, "projectId": id, "project": "This film", "mark": known ? file.mark : ""])
+            _ = await until(3) { self.message?.0.contains(film.lastPathComponent) == true }
+            let says = message?.0 ?? ""
+            check("S5 a click on a notice says where the film is when the page can't be left\(known ? "" : ", also of a film that couldn't be checked")", !went && sharePlace.tab == "Post" && posting.draft?.caption == "typed" && (known ? says.contains("Share › Export") : says.contains(lies) && !says.contains("›")), "went \(went) \(sharePlace.tab) \(says)")
+            posting.discard()
+            guard !known else { continue }
+            show("")
+            showExported(["path": film.path, "projectId": id, "project": "This film", "mark": ""])
+            let there = await until(3) { self.sharePlace.tab == "Export" }
+            check("S5 a film that couldn't be checked is not in the list, and the notice says so there too", there && message?.0.contains(lies) == true, "\(there) \(message?.0 ?? "no word")")
+        }
         posting.stopWaiting()
     }
 

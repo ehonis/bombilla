@@ -273,7 +273,11 @@ public struct AddVersion: EditorCommand {
     }
 
     public mutating func prepare(in p: Project) throws {
-        if let id { try requireUnusedID(id, in: p) } else { id = .random("version") }
+        if let id {
+            // Only asked here, so that a journal from before replays as it was.
+            guard !id.raw.hasSuffix("_before") else { throw EditorError.invalid("an id that ends in _before is kept for the version the edit so far becomes; choose another or leave it out", parameter: "id") }
+            try requireUnusedID(id, in: p)
+        } else { id = .random("version") }
         if p.versions.isEmpty, p.lastVersion == nil { try requireUnusedID(firstID(id!), in: p) }
     }
 

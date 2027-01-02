@@ -600,17 +600,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func goToExported(_ about: [String: String]) {
         guard let path = about["path"] else { return }
         let file = ShownFile(path: path, mark: about["mark"] ?? ""), done = about["mark"] != nil, known = !file.mark.isEmpty
+        // Without a mark it was never put in the list.
+        let lies = "It is in \(file.url.deletingLastPathComponent().lastPathComponent)" + (known ? "" : ", but it couldn’t be checked")
         if let id = about["projectId"], id == project?.id.raw {
             // A draft that cannot be saved keeps its page.
-            if !go(to: .share, tab: "Export") { show(done ? "\(file.name) is exported. It is in Share › Export" : "\(file.name) was not exported. Share › Export has more") }
+            let went = go(to: .share, tab: "Export")
+            if done, !known { show("\(file.name) is exported. \(lies)") }
+            else if !went { show(done ? "\(file.name) is exported. It is in Share › Export" : "\(file.name) was not exported. Share › Export has more") }
             return
         }
         guard let window else { return }
         let film = about["project"].map { "“\($0)”" } ?? "another project"
         let a = NSAlert()
         a.messageText = done ? "\(file.name) is exported" : "\(file.name) was not exported"
-        let more = !done ? " Open it to export it again." : known ? " The file is in \(file.url.deletingLastPathComponent().lastPathComponent)." : " Open it to see the film in Share."
-        a.informativeText = "It is from \(film), which is not open now." + more
+        a.informativeText = "It is from \(film), which is not open now. " + (done ? lies + "." : "Open it to export it again.")
         if known { a.addButton(withTitle: "Show in Finder") }
         a.addButton(withTitle: "Close").keyEquivalent = "\u{1b}"
         Task {
