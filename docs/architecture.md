@@ -1089,6 +1089,10 @@ window, or when the person allowed it.
   keyboard, and only then puts the blade away.
 - ⌘B cuts the selected clips under the playhead, else the clip under it on the
   main track, and says why when it cuts nothing (`Blade.atPlayhead`).
+- Q and W choose the same way (`Blade.toEdge`, `ui.deleteToEdge`): they take the
+  start or the end of the selected clips under the playhead, else of the one on the
+  main track. Only the main track closes up. What stays of a selected clip stays
+  selected, though cut from the front it is a new clip.
 - **⌥ when a clip is picked up drags a copy, ⌥ pressed later means exactly
   here.** The first is what Final Cut and Finder do. Letting ⌥ go and pressing it
   again during a copy also means exactly here, so nothing is lost.
@@ -1097,10 +1101,6 @@ window, or when the person allowed it.
   are gone and in another version. Effects, keyframes, masks, speed, sound and
   crop come along. The look comes along too, and is added to a version that
   lacks it. A link to a marker or a card of the plan stays only where that marker
-- Q and W choose the same way (`Blade.toEdge`, `ui.deleteToEdge`): they take the
-  start or the end of the selected clips under the playhead, else of the one on the
-  main track. Only the main track closes up. What stays of a selected clip stays
-  selected, though cut from the front it is a new clip.
   or card is. A layer is shared, not copied: its text changes in both places.
   Comments belong to a moment of the footage and are not copied. Each clip goes
   to the track it was on, or, when that is gone, to a free one of its kind or a
@@ -1192,6 +1192,12 @@ window, or when the person allowed it.
   have the same ids there, so the drop would land in the wrong one.
 - The ruler has two rows: times, which scrub, and a lane for markers and comments,
   so a name never covers a time. A name ends before the next thing in the lane.
+  Going somewhere on it keeps the selection, so a clip can be picked and then cut
+  at another moment; Escape and a click on empty track space clear it.
+- Amber on the timeline is what is picked, where a drag lands, and the playhead.
+  A switch that is on is a filled gray button, the zoom is gray, and a planned shot
+  without footage is a dashed gray box: with all of those amber too, the selection
+  did not stand out.
 - On a paused picture the covers of the clip in the Clip panel and the selected
   clip have an outline with corners (`PictureOverlay`). Dragging works like on
   the timeline: a copy of the project is changed and shown, letting go sends

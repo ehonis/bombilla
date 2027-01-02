@@ -131,6 +131,7 @@ final class TimelineBar: NSView, HoldsControls {
         zoomWidth.isActive = true
         zoom.widthAnchor.constraint(greaterThanOrEqualToConstant: 62).isActive = true
         zoom.toolTip = "How close the timeline is"
+        zoom.isView = true
         let stretch = NSView()
         stretch.setContentHuggingPriority(.init(1), for: .horizontal)
         landing.onChoose = { [weak self] m in self?.owner?.runBinding(tool: "ui.landing", args: .object(["mode": .string(m)])) }
@@ -238,10 +239,8 @@ final class TimelineBar: NSView, HoldsControls {
 
     func showFollow(_ on: Bool) {
         let state: NSControl.StateValue = on ? .on : .off
-        guard follow.state != state || (follow.contentTintColor != nil) != on else { return }
-        follow.state = state
-        follow.look = on ? .plain : .bare
-        follow.contentTintColor = on ? Theme.you : nil
+        if follow.state != state { follow.state = state }
+        light(follow, on)
     }
 
     @objc private func magnetPressed() { owner?.runBinding(tool: "ui.snap", args: .object(["on": .bool(magnet.state == .on)])) }
@@ -275,10 +274,9 @@ final class TimelineBar: NSView, HoldsControls {
         guard caught != snapping else { return }
         caught = snapping
         magnet.state = snapping ? .on : .off
-        // On, two ends meet at a line and the button is lit; off, they are apart.
+        // On, two ends meet at a line and the button is filled; off, they are apart.
         magnet.image = Theme.symbol(snapping ? "arrowtriangle.right.and.line.vertical.and.arrowtriangle.left" : "arrowtriangle.left.and.line.vertical.and.arrowtriangle.right", 13, .medium, "Snapping")
-        magnet.look = snapping ? .plain : .bare
-        magnet.contentTintColor = snapping ? Theme.you : nil
+        light(magnet, snapping)
     }
 
     // Each step of the slider zooms by the same factor.

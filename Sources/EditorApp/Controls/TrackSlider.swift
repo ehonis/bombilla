@@ -38,6 +38,9 @@ final class TrackSlider: NSSlider, InspectorControl, TakesKeys {
     var valueFormatter: ((Double) -> String)?
     var onReset: (() -> Void)?
 
+    /// It changes how something is looked at, not the film: nothing on it is amber.
+    var isView = false { didSet { needsDisplay = true } }
+
     /// The clips it is about have different values.
     var isMixed = false { didSet { if isMixed != oldValue { needsDisplay = true } } }
 
@@ -405,7 +408,7 @@ final class TrackSliderCell: NSSliderCell {
         let r = bar.height / 2
         let knob = knobRect(flipped: flipped)
         // Amber means the person changed it: a value at its default is gray.
-        let fill = (v.isDefault || v.isMixed ? Theme.faint : Theme.you).withAlphaComponent(alpha)
+        let fill = (v.isView ? Theme.quiet : v.isDefault || v.isMixed ? Theme.faint : Theme.you).withAlphaComponent(alpha)
         let inset = knob.width / 2
         func x(_ val: Double) -> CGFloat {
             bar.minX + inset + CGFloat(v.fraction(for: val)) * max(1, bar.width - 2 * inset)
@@ -521,7 +524,7 @@ final class TrackSliderCell: NSSliderCell {
             ring.stroke()
         }
         if active {
-            Theme.you.withAlphaComponent(0.75).setStroke()
+            (v?.isView == true ? Theme.quiet : Theme.you).withAlphaComponent(0.75).setStroke()
             let ring = NSBezierPath(ovalIn: knobRect.insetBy(dx: -0.5, dy: -0.5))
             ring.lineWidth = 1.25
             ring.stroke()
