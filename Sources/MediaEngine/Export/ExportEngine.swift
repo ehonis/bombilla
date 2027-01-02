@@ -35,6 +35,8 @@ public enum ExportEngine {
         public var warnings: [String]?
         /// The Mac it was rendered on, when not this one.
         public var on: String?
+        /// Tells the finished file from any other at its path (`Editor.mark`), as it was put there.
+        public var mark: String?
     }
 
     struct Segment: Sendable {

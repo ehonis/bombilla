@@ -102,6 +102,9 @@ public final class ExportBook: Sendable {
         let folder = file.deletingLastPathComponent(), known = Set(all(of: project).map(\.path))
         func at(_ name: String) -> URL { folder.appendingPathComponent(name).appendingPathExtension(file.pathExtension) }
         func taken(_ u: URL) -> Bool { known.contains(u.path) || FileManager.default.fileExists(atPath: u.path) }
+        #if DEBUG
+        SlowDisk.wait(file.path)
+        #endif
         var name = file.deletingPathExtension().lastPathComponent, n = 2
         // "Film 2" counts on only where there is a "Film": "Trip 2026" is a name.
         if let space = name.lastIndex(of: " "), let last = Int(name[name.index(after: space)...]), last > 1, last < 10_000, taken(at(String(name[..<space])))  {
@@ -157,7 +160,7 @@ public final class ExportBook: Sendable {
         /// The export a file is. At the place it was written its size and time tell; anywhere else its
         /// number has to fit too. nil: Bombilla did not make it, or it cannot be told for sure.
         func record(of file: String, mark: String) -> ExportRecord? {
-            let same = all[String(mark[..<(mark.lastIndex(of: "-") ?? mark.endIndex)])] ?? []
+            let same = all[Editor.fingerprint(of: mark)] ?? []
             return same.filter { $0.path == file }.max { $0.date < $1.date } ?? same.filter { $0.mark == mark }.max { $0.date < $1.date }
         }
     }

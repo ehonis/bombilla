@@ -71,3 +71,20 @@ public final class PatientReads: @unchecked Sendable {
         }
     }
 }
+
+#if DEBUG
+/// A disk that takes its time, for the tests: whoever reads a file in `folder` waits until then.
+public enum SlowDisk {
+    private final class Box: @unchecked Sendable {
+        let lock = NSLock()
+        var folder: String?, until = Date.distantPast
+    }
+    private static let box = Box()
+
+    public static func set(_ folder: String?, until: Date = .distantPast) { box.lock.withLock { (box.folder, box.until) = (folder, until) } }
+    static func wait(_ path: String) {
+        let until = box.lock.withLock { box.folder.map(path.hasPrefix) == true ? box.until : nil }
+        if let until, until > Date() { Thread.sleep(until: until) }
+    }
+}
+#endif

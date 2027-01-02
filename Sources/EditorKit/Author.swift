@@ -36,6 +36,8 @@ public struct EditContext: Sendable {
     public var follows = false
     /// The film the person saw when they made the edit. Nil: whichever is open.
     public var film: Film?
+    /// What has to hold for the cut and the preset that a tool is about to work with, as it takes them.
+    public var check: (@Sendable (Project, ExportPreset?) throws -> Void)?
 
     /// A film as it stands in the window: which project, and which version of
     /// it. Two versions, or two copies of a project, have clips of the same ids.

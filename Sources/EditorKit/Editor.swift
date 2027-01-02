@@ -115,6 +115,9 @@ public actor Editor {
 
     /// Size and modification time of a file, to notice when it changes.
     public static func fingerprint(_ url: URL) throws -> String {
+        #if DEBUG
+        SlowDisk.wait(url.path)
+        #endif
         let a = try FileManager.default.attributesOfItem(atPath: url.path)
         let size = (a[.size] as? NSNumber)?.int64Value ?? -1
         let mtime = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -127,6 +130,9 @@ public actor Editor {
         let n = try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber
         return "\(try fingerprint(url))-\(n?.uint64Value ?? 0)"
     }
+
+    /// The mark without that number.
+    public static func fingerprint(of mark: String) -> String { mark.lastIndex(of: "-").map { String(mark[..<$0]) } ?? mark }
 
     /// Whether the mark of a file is the one that was kept, which can be without the number.
     public static func fits(_ mark: String, _ kept: String) -> Bool { mark == kept || mark.hasPrefix(kept + "-") }

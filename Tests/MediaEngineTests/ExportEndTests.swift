@@ -58,9 +58,18 @@ struct ExportEndTests {
         #expect(r.path == out.path && r.preset == "reel" && r.digest == digest && r.fingerprint == mark)
         let whole = try Editor.mark(out)
         #expect(r.changed(at: cut) && book.record(of: out.path) == r && r.mark == whole)
+        // The job tells which file it placed, and of which cut.
+        #expect(done.result?["mark"]?.stringValue == whole && done.result?["renderDigest"]?.stringValue == digest)
         try await b.call("history.undo")
         let back = try await b.project
         #expect(!r.changed(at: back))
+        // S10: asked with the cut and the preset as the export takes them, and a no leaves nothing.
+        let jobs = await b.runtime.jobs.list().count, preset = b.editor.settings.current.exportPresets["reel"]
+        var asks = EditContext.current
+        asks.check = { cut, named in throw EditorError(.conflict, "\(cut == back) \(named == preset)") }
+        let other = b.dir.appendingPathComponent("other.mp4"), start = try #require(b.runtime.tool("export.start"))
+        await #expect { _ = try await EditContext.$current.withValue(asks) { try await start.call(b.editor, arguments: .object(["path": .string(other.path), "preset": .string("reel")])) } } throws: { "\($0)".contains("true true") }
+        #expect(await b.runtime.jobs.list().count == jobs && !FileManager.default.fileExists(atPath: other.path))
         // One that is stopped leaves no record, and lets the Mac sleep.
         let stopped = try #require(try await b.call("export.start", ["path": .string(out.path), "preset": .string("story"), "overwrite": .bool(true)])["jobId"]?.stringValue)
         try await b.runtime.jobs.cancel(stopped)

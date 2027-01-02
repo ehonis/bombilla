@@ -55,7 +55,7 @@ public enum HeadlessCommands {
             try? await runtime.editor.closeProject()
             throw error
         }
-        ExportTools.keep(out, project: p, package: url, preset: name, format: preset, digest: digest, settings: settings)
+        ExportTools.keep(report, project: p, package: url, preset: name, format: preset, digest: digest, settings: settings)
         try await runtime.editor.closeProject()
         return report
     }
