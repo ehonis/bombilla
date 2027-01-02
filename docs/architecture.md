@@ -1857,6 +1857,14 @@ timed many times longer than alone.
   is also how effect plug-ins load them.
 - `scripts/swift.sh` wraps `swift build` and `swift test` and adds the Swift
   Testing paths that the Command Line Tools need.
+- CI runs `ui.selfTest` in parts, each in a job with an app of its own, because
+  one run of all of it came close to its limit of 900 s. `SelfTestPart` is the
+  only list of them. Each part makes its own film, so none needs what another
+  left behind, and without a part the tool runs them one after the other. The
+  job `install` is green only when every part on that list ran once and passed
+  and no self-test function is left without a caller (`scripts/check-parts.py`).
+  Every check has the second it ended (`at`) in `selftest.json`: when one part
+  grows much longer, move a section to the other.
 - Apple Silicon, macOS 26 or later.
 - Not sandboxed, hardened runtime, signed for local use. The app needs to
   read media anywhere the person keeps it and to start the HyperFrames
