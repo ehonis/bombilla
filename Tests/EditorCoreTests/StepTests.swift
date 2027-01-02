@@ -238,6 +238,54 @@ import Testing
         #expect([start(r, "cue"), start(r, "vb"), start(r, "vc")] == [3, 3.5, 7.5])
     }
 
+    // MARK: no cut to go to
+
+    /// A shot and a cue six seconds before it, which stays as the music does: at 0 and at 4 s it would
+    /// start before the film, and at each later cut it comes down on something that stays.
+    private func far() throws -> Project {
+        var p = makeProject()
+        for (id, kind) in [("over", .overlay), ("fx", .audio), ("voice", .audio)] as [(EntityID, TrackKind)] { try run(&p, AddTrack(kind: kind, id: id)) }
+        for (id, at, from, length) in [("a", 0, 5, 4), ("b", 4, 15, 6), ("c", 10, 30, 1)] as [(EntityID, Double, Double, Double)] {
+            try run(&p, AddClip(track: "main", asset: "cam", start: s(at), sourceStart: s(from), sourceDuration: s(length), id: id))
+        }
+        try run(&p, AddClip(track: "over", asset: "cam", start: s(9), sourceDuration: s(1), id: "still"))
+        for (track, id, at, length) in [("music", "bed", 0, 11), ("fx", "cue", 4, 3), ("fx", "after", 7, 2), ("voice", "talk", 3, 6)] as [(EntityID, EntityID, Double, Double)] {
+            try run(&p, AddClip(track: track, asset: "song", start: s(at), sourceDuration: s(length), id: id))
+        }
+        try run(&p, AddMarker(time: s(1), name: "m", id: "m"))
+        try run(&p, SetClipAnchor(ids: ["bed", "cue", "after"], marker: "m"))
+        return p
+    }
+
+    /// Set down as near as it goes, the shot would be off the cut, with black before it.
+    @Test func withNoCutLeftNothingLands() throws {
+        let p = try far(), way = Landing.Way(pull: s(0.3), follows: true)
+        #expect(Set(["bed", "cue", "after", "talk"]).isSubset(of: p.staying(besides: []).clips))
+        func refused(_ m: Landing.Move, _ why: String, _ at: SourceLocation = #_sourceLocation) { #expect(m.commands.isEmpty && m.why == why, sourceLocation: at) }
+        // Moved by the sound, to a lane with a voice under the later cut, and by a picture that comes to the film.
+        refused(Landing.move("cue", held: ["c", "cue"], to: s(0), mouse: s(0), lane: .track("voice"), way, ids: .init(), in: p), "song would start before 0 s")
+        refused(Landing.move("still", held: ["still", "cue"], to: s(5), mouse: s(5.5), lane: .track("main"), way, ids: .init(), in: p), "song would start before 0 s")
+        // Copied by each of the two. The sound itself is in the way of its copy, and is named where the mouse points at a later cut.
+        for (lane, to, mouse, why) in [("fx", 0, 0, "song would start before 0 s"), ("main", 6, 6.5, "song would start before 0 s"), ("fx", 4, 4, "song stays where it is, and is in the way")] as [(EntityID, Double, Double, String)] {
+            let ids = Landing.IDs(), copies = Landing.copies(of: ["c", "cue"], ids: ids, in: p)
+            let lead = try #require(copies.first { $0.track == lane }).clip.id
+            refused(Landing.put(copies, lead: lead, to: s(to), mouse: s(mouse), lane: .track(lane), way, ids: ids, in: p), why)
+        }
+    }
+
+    @Test func anAgentIsToldThatNoCutIsLeft() throws {
+        let p = try far()
+        var m = MoveClip(id: "cue", start: s(0), track: "voice", mode: .push, along: ["c"], ripple: true)
+        var q = p
+        try run(&q, m)
+        // Without `follow` all else makes room, as it always did.
+        let film = try #require(q.tracks.first { $0.kind == .main }).clips
+        #expect(film[0].start == .zero && zip(film, film.dropFirst()).allSatisfy { $0.end == $1.start } && q.tracks.first { $0.id == "voice" }?.clips.contains { $0.id == "cue" } == true)
+        m.follow = Follow()
+        let e = #expect(throws: EditorError.self) { try m.prepare(in: p) }
+        #expect(e?.parameter == "along" && e?.message.contains("no place on the main track") == true)
+    }
+
     // MARK: what is said
 
     @Test func aPasteThatGoesElsewhereSaysWhy() throws {

@@ -293,7 +293,9 @@ public enum Landing {
             // The one in the hand stays there when another one came before it.
             if places.isEmpty, let lead = group.first(where: { $0.clip.id == id })?.clip, let was = arrivals.first(where: { $0.clip.id == id })?.clip { by = by - (lead.start - was.start) }
             guard let place = nearest(by, moving: group, among: others, main: main, pull: pull, staying: staying, home: copies == nil ? .zero : nil) else {
-                return Move(why: blocked(group.map { (p.tracks[$0.to].id, $0.clip.at($0.clip.start + by)) }, by: staying, in: p) ?? "They do not fit there")
+                // With a shot among them that is at the cut the mouse points at, which may be too early for the others.
+                let early = group.map(\.clip).min { $0.start < $1.start }.flatMap { $0.start + by < .zero ? "\(name($0, in: p)) would start before 0 s" : nil }
+                return Move(why: blocked(group.map { (p.tracks[$0.to].id, $0.clip.at($0.clip.start + by)) }, by: staying, in: p) ?? early ?? "They do not fit there")
             }
             by = place
         }

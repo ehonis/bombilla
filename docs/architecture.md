@@ -1059,7 +1059,9 @@ window, or when the person allowed it.
   that would start inside a clip goes to that clip's nearer side. A copy uses the
   same rule. Main takes a block side by side at a cut, from zero through the
   last clip's end. A drop at either end stays there. If no cut fits all tracks,
-  Main decides and the other tracks make room. They keep their distance to
+  Main decides and the other tracks make room. What stays (`follow`) makes none:
+  when it or the start of the film leaves no cut, nothing lands, and the label or
+  the error says why. Beside a cut it would leave black. They keep their distance to
   the clip in the hand if it lands on Main, otherwise to the first clip in
   the block. The label says when separated clips on Main will be packed
   together. For `clip.move` with `push` and `along`, `prepare` records the

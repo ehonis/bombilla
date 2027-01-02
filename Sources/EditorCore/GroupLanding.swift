@@ -21,7 +21,8 @@ extension Landing {
     /// place where it fits; with one only as far as that, and further away it
     /// stays at the mouse and what is in the way moves on. What is in `staying`
     /// does not: no held clip comes down on it, and when there is no place left
-    /// for that the answer is nil. Pushed off their place by it, clips don't go back to `home`:
+    /// for that the answer is nil. So it is when something of it goes on Main and no cut
+    /// works: beside a cut it would leave black. Pushed off their place by it, clips don't go back to `home`:
     /// that would look as if nothing could be done.
     static func nearest(_ wanted: Time, moving: [(clip: Clip, to: Int)], among others: [Track], main: Int?, pull: Time? = nil, staying: Set<EntityID> = [], home: Time? = nil) -> Time? {
         var spans: [Span] = []
@@ -89,7 +90,7 @@ extension Landing {
         }
         let fits = closest(mainOnly: false)
         if let pull, fits.map({ max($0, target) - min($0, target) > pull }) ?? true, let here = closest(mainOnly: false, pushing: true) { return here }
-        return fits ?? closest(mainOnly: true) ?? (blocked ? nil : target)
+        return fits ?? closest(mainOnly: true) ?? (blocked || film != nil ? nil : target)
     }
 }
 
