@@ -134,9 +134,10 @@ extension PlayerTests {
         r.player.readyToSeek = { ready.signal() }
         let newer = Task { try await Move.seek(10).run(r) }
         await ready.wait()
+        // Ready is said before the seek is applied. It lands while the rebuild is still held.
+        let last = try await newer.value
         #expect(!r.player.isPlaying)
         try #require(r.player.currentTime == f(10))
-        let last = try await newer.value
         #expect(r.player.seeksLanded == 1)
         let first = try await older.value
         #expect(first == f(10) && last == f(10))
@@ -216,11 +217,13 @@ extension PlayerTests {
         r.player.readyToSeek = { next.signal() }
         let second = Task { try await Move.seek(10).run(r) }
         await next.wait()
+        let sought = try await second.value
+        #expect(sought == f(10))
         try #require(r.player.currentTime == f(10))
         let last = try await Move.step.run(r)
         #expect(last == f(11))
         release.signal()
-        _ = try await (first.value, step.value, second.value)
+        _ = try await (first.value, step.value)
         #expect(r.player.currentTime == f(11))
         try await r.editor.closeProject()
     }
