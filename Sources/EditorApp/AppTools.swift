@@ -466,6 +466,7 @@ extension MainWindowController {
             if let project { try await testCardReaders(project, in: dir, check) }
             try await testPalette { check($0, $1, $2) }
             try await testShuttle { check($0, $1, $2) }
+            try await testPictureSwap { check($0, $1, $2) }
             timeline.pixelsPerSecond = 60
             timeline.scrollView?.contentView.scroll(to: .zero)
             let pps = Double(timeline.pixelsPerSecond)

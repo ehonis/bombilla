@@ -194,6 +194,7 @@ final class LayerCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         RenderGraph.shared.render(layers, mattes: mattes, into: output, hdr: instruction.hdr, sdrPreview: instruction.sdrPreview, seed: seed) { error in
             if let error { return request.finish(with: error) }
             LateFrames.mark(out.value, late: wrong)
+            instruction.late.sign(out.value)
             request.finish(withComposedVideoFrame: out.value)
             Self.count()
             if wrong { instruction.late.drew(now) } else if instruction.late.isPlayers { ShownLight.shared.drew(out.value, at: now) }

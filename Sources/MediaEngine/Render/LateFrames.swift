@@ -59,6 +59,18 @@ final class LateFrames: @unchecked Sendable {
     static func isMarked(_ picture: CVPixelBuffer) -> Bool { CVBufferCopyAttachment(picture, key, nil) != nil }
     private static var key: CFString { "bombilla.late" as CFString }
 
+    /// Writes on a picture which build of the film drew it: the player's layer can show one of the item
+    /// before for a while after an edit (see `FilmScreen`). On its surface, as what hangs on the buffer
+    /// does not reach the one the layer gives out (measured).
+    func sign(_ picture: CVPixelBuffer) {
+        if let s = CVPixelBufferGetIOSurface(picture)?.takeUnretainedValue() { IOSurfaceSetValue(s, Self.build, name) }
+    }
+    static func signature(of picture: CVPixelBuffer) -> String? {
+        CVPixelBufferGetIOSurface(picture).flatMap { IOSurfaceCopyValue($0.takeUnretainedValue(), build) as? String }
+    }
+    private static var build: CFString { "bombilla.build" as CFString }
+    private let name = UUID().uuidString as CFString
+
     /// Whether `frame` belongs to another moment than `t`: it starts after
     /// `t`, or its file has a newer one by then. A frame without a date, or
     /// an older one from a file that cannot be asked, passes.

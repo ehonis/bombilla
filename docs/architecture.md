@@ -1721,6 +1721,19 @@ When the player reopens its files, the old item is gone before the new
 one exists. Keep the frame rate and the latest requested time through
 that gap. The replacement item lands the seek using its own duration.
 
+An edit, or a layer that is done, gives the player a new item, and an
+`AVPlayerLayer` is empty from then until that item has its first picture:
+10 to 95 ms of black (measured). So each place that shows the film
+(`FilmScreen`, one in the window and one in the full-screen picture) lays the
+last picture over it for that long, in the swap itself, whatever caused it. It
+is an `AVSampleBufferDisplayLayer` with the buffer the player's layer was
+showing: the same colors in SDR and HLG, where a plain layer's contents came out
+up to 2 of 255 darker. The layer mostly says when it is empty and when it has
+the next picture, but can also go on showing the old item's and say nothing, so
+each picture's surface carries the name of the build that drew it. A picture is
+held only within one film: another project, no project and reopening the files
+clear it at once.
+
 Seeks are exact (zero tolerance) and one runs at a time: a seek asked for
 while another decodes does not cancel it; the running one goes on to the
 newest time once it lands (chase), and a long step through an open-GOP

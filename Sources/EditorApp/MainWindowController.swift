@@ -130,7 +130,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         layout()
         followOtherExports()
         Task { await pulse() }
-        playerView.player = runtime.player.player
+        playerView.player = runtime.player
         playerView.overlay.owner = self
         playerView.onMenu = { [weak self] in self?.pictureMenu() }
         playerView.onDrop = { [weak self] board in
@@ -1104,7 +1104,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 /// Shows the player's picture, letterboxed: HDR on displays that have it, an
 /// SDR preview on those that do not (see PlayerController.showsSDR).
 final class PlayerView: NSView {
-    private let playerLayer = AVPlayerLayer()
+    let screen = FilmScreen(background: Theme.stage.cgColor)
     /// A still frame shown over the player while paused where the player
     /// itself cannot show the exact frame (leading frames of open-GOP video;
     /// see DecodeStart in MediaEngine).
@@ -1140,9 +1140,9 @@ final class PlayerView: NSView {
         shade.path = path
     }
 
-    var player: AVPlayer? {
-        get { playerLayer.player }
-        set { playerLayer.player = newValue }
+    var player: PlayerController? {
+        get { screen.player }
+        set { screen.player = newValue }
     }
 
     override init(frame: NSRect) {
@@ -1150,9 +1150,7 @@ final class PlayerView: NSView {
         wantsLayer = true
         layer = CALayer()
         layer?.backgroundColor = Theme.stage.cgColor
-        playerLayer.videoGravity = .resizeAspect
-        playerLayer.backgroundColor = Theme.stage.cgColor
-        layer?.addSublayer(playerLayer)
+        layer?.addSublayer(screen.layer)
         still.contentsGravity = .resizeAspect
         still.isHidden = true
         layer?.addSublayer(still)
@@ -1215,7 +1213,7 @@ final class PlayerView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        playerLayer.frame = bounds
+        screen.frame = bounds
         still.frame = bounds
         shade.frame = bounds
         drawGuide()

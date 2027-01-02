@@ -10,7 +10,7 @@ extension MainWindowController {
     func selfTestPartTools() -> [Tool] {
         let w = AppBox(value: self)
         return [Tool("ui.selfTestPart", .manage, "Debug-only: run one part of ui.selfTest on the open project. It edits that project.", [
-            Parameter("part", .string, "keysComeBack, settings, refusedKey, messages, menus, keyRules, held, typed, people, drafts, otherFilm, compareFrame, filmDrop, escape, palette or shuttle; menuPicture:<menu, picture, clip or shapes>, picture:<state> and settingsPicture:<state> show one", required: true),
+            Parameter("part", .string, "keysComeBack, settings, refusedKey, messages, menus, keyRules, held, typed, people, drafts, otherFilm, compareFrame, filmDrop, escape, palette, shuttle or swap; menuPicture:<menu, picture, clip or shapes>, picture:<state> and settingsPicture:<state> show one", required: true),
         ]) { _, args in
             let part = try args.requiredString("part")
             return try await EditContext.$current.withValue(EditContext(author: .person)) { try await w.value.selfTest(part: part) }
@@ -48,6 +48,7 @@ extension MainWindowController {
         case "escape": try await testEscape(check)
         case "palette": try await testPalette(check)
         case "shuttle": try await testShuttle(check)
+        case "swap": try await testPictureSwap(check)
         case _ where part.hasPrefix("settingsPicture:"): await showSettings(app, as: String(part.dropFirst("settingsPicture:".count)))
         case _ where part.hasPrefix("menuPicture:"):
             let png = await menuPicture(app, String(part.dropFirst("menuPicture:".count)))

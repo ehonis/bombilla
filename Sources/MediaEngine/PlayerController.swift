@@ -16,6 +16,12 @@ public final class PlayerController {
     public var lastError: String? { playbackError.map { String(describing: $0) } }
     /// Called on the main actor after each rebuild.
     public var onRebuild: (() -> Void)?
+    /// Where it is shown. They keep the last picture while the item is replaced.
+    let screens = NSHashTable<FilmScreen>.weakObjects()
+    /// The session whose film the player has.
+    private var shown: UUID?
+    /// For the self-test: a new item, before the player gets it.
+    public var onItem: ((AVPlayerItem) -> Void)?
     /// An explicit step or jump, separate from scrubbing and playback.
     public var onNavigate: ((Time) -> Void)?
     #if DEBUG
@@ -58,6 +64,7 @@ public final class PlayerController {
             late = nil
             loopRate = 0
             ahead.removeAll()
+            letPictureGo()
             player.replaceCurrentItem(with: nil)
             built = nil
             frameRate = .fps60
@@ -74,6 +81,7 @@ public final class PlayerController {
             return
         }
         observedSession = id
+        letPictureGo()
         moves.changedSession(to: id)
         playbackError = nil
         forgetSeek()
@@ -125,6 +133,7 @@ public final class PlayerController {
         // As when replacing an item, keep the jump the old item will cancel.
         wanted = wanted ?? restartTime ?? rawTime
         restartTime = nil
+        letPictureGo()
         player.replaceCurrentItem(with: nil)
         built = nil
         await media.letGo()
@@ -185,6 +194,7 @@ public final class PlayerController {
     /// Installs a composition that may already be behind the latest edit.
     func install(_ built: BuiltComposition, from: Int) async {
         if let old = self.built, old.composition === built.composition, player.currentItem != nil {
+            shown = observedSession
             // The compositor already reads the new looks.
             if player.rate == 0 { redrawFrame() }
         } else {
@@ -193,7 +203,16 @@ public final class PlayerController {
         await settleEnd(from: from)
     }
 
+    private func letPictureGo() { for s in screens.allObjects { s.letGo() } }
+
     private func replaceItem(with built: BuiltComposition) async {
+        // Before anything is read: a move or a pause can come while it is laid down. Another film,
+        // or one that is empty by now, never gets a picture, so nothing would take the old one away.
+        let session = observedSession, views = screens.allObjects
+        if player.currentItem != nil, shown == session, built.videoComposition != nil {
+            for s in views { await s.hold() }
+            guard observedSession == session else { return letPictureGo() }
+        } else { letPictureGo() }
         let wasPlaying = player.rate != 0
         // A seek still on its way wins over where the old item stood:
         // replacing the item cancels it, and the owner (or an agent)
@@ -205,7 +224,10 @@ public final class PlayerController {
         item.videoComposition = built.videoComposition
         item.audioMix = built.audioMix
         item.audioTimePitchAlgorithm = .spectral
+        onItem?(item)
         player.replaceCurrentItem(with: item)
+        shown = session
+        for s in views { s.swapped() }
         self.built = built
         frameRate = built.frameRate
         late = nil
