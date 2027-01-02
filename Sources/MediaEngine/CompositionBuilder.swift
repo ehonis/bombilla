@@ -506,12 +506,17 @@ public actor CompositionBuilder {
             guard c.sourceDuration == c.duration, let src = sources[c.asset]?.audio else { return nil }
             return (src, c.sourceStart, c.duration)
         }
-        let made = try [1, 2].map { (channels: Int) -> AVMutableCompositionTrack? in try lay { c in
-            guard let place = places[c.id], place.run.channels == channels, let url = lease.files[place.run], let file = soundTracks[url.path] else { return nil }
-            return (file.track, place.offset, c.duration)
-        } }
-        let heard = ([asIs] + made).compactMap { $0 }
-        if !heard.isEmpty { return heard.map { ($0, true) } }
+        var heard: [(track: AVMutableCompositionTrack, heard: Bool)] = []
+        if let asIs { heard.append((asIs, true)) }
+        // A loop, not a map: Swift 6.2 takes `lay` in a closure for a data race.
+        for channels in [1, 2] {
+            let made = try lay { c in
+                guard let place = places[c.id], place.run.channels == channels, let url = lease.files[place.run], let file = soundTracks[url.path] else { return nil }
+                return (file.track, place.offset, c.duration)
+            }
+            if let made { heard.append((made, true)) }
+        }
+        if !heard.isEmpty { return heard }
         let held = try lay { c in sources[c.asset]?.audio.map { ($0, c.sourceStart, Time.min(c.sourceDuration, c.duration)) } }
         return held.map { [($0, false)] } ?? []
     }
