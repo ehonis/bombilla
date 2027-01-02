@@ -69,7 +69,7 @@ extension MainWindowController {
         check("Edit opens with the new clips selected, and the message says what is left",
               timeline.selection == Set(added.map(\.id)) && message?.0.contains("Summit.mov is missing") == true, message?.0 ?? "")
         go(to: .plan, tab: "Board")
-        check("with all of them in, the button leads to Edit", button.title == "Go to Edit" && button.isEnabled, button.title)
+        check("with all of them in, the button leads to Edit", await until { button.title == "Go to Edit" && button.isEnabled }, "\(button.title), \(button.isEnabled ? "on" : "off")")
         try await back(to: set)
         _ = await until { button.title == "Add 3 shots to the cut" }
 
