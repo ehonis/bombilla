@@ -19,7 +19,7 @@ extension Project {
         // The table of a look is a file in the project. Tables read once stay in
         // memory, so without it the film looks right until the next start.
         if let lut = (looks.first { $0.id == grade.look?.id } ?? grade.look)?.lut, (try? ProjectFiles(package: package).read(lut.file)) == nil {
-            throw EditorError(.io, "The LUT “\(lut.name)” of this grade is missing from the project, so nothing was pasted. Load its .cube file again under Curves, then copy the grade again")
+            throw EditorError(.io, "The LUT “\(lut.name)” is missing from the project, so nothing was pasted. Load it under Curves and copy the grade again")
         }
         var wanted = grade.look
         if wanted == nil, clips.contains(where: { (try? locate(clip: $0)).map { tracks[$0.0].look != nil } ?? false }) {
