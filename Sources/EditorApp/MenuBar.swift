@@ -12,7 +12,25 @@ final class MenuBar: NSMenu {
         return !mods.isDisjoint(with: [.command, .control, .option]) || mods.contains(.function) && e.specialKey == nil
     }
 
-    override func performKeyEquivalent(with e: NSEvent) -> Bool { Self.takes(e) && super.performKeyEquivalent(with: e) }
+    override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        guard Self.takes(e) else { return false }
+        // AppKit gives ⇧⌘F from a program that leaves the letter small to ⌘F.
+        guard e.modifierFlags.contains(.shift), let (menu, i) = exact(e, in: self) else { return super.performKeyEquivalent(with: e) }
+        menu.update()
+        guard menu.items.indices.contains(i), menu.items[i].isEnabled else { return false }
+        menu.performActionForItem(at: i)
+        return true
+    }
+
+    /// The item with this key and just these modifiers.
+    private func exact(_ e: NSEvent, in menu: NSMenu) -> (NSMenu, Int)? {
+        let mods = e.modifierFlags.intersection([.command, .control, .option, .shift]), key = e.charactersIgnoringModifiers?.lowercased() ?? ""
+        for (i, item) in menu.items.enumerated() {
+            if let sub = item.submenu { if let found = exact(e, in: sub) { return found } }
+            else if !key.isEmpty, !item.isHidden, item.keyEquivalent == key, item.keyEquivalentModifierMask == mods { return (menu, i) }
+        }
+        return nil
+    }
 }
 
 extension String {

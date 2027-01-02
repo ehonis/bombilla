@@ -92,6 +92,15 @@ extension MainWindowController {
         await Hands.press("escape")
         check("Escape ends the search, lists everything and gives the list the keyboard",
               none && mediaPanel.browser.search.stringValue.isEmpty && !mediaPanel.browser.grid.items.isEmpty && window?.firstResponder === mediaPanel.browser.grid, "found nothing \(none), \(who())")
+        window?.makeFirstResponder(timeline)
+        if let c = CGEvent(keyboardEventSource: nil, virtualKey: 3, keyDown: true) {
+            c.flags = [.maskCommand, .maskShift]
+            NSEvent(cgEvent: c).map(NSApp.sendEvent)
+        }
+        let full = await until(3) { self.fullPicture?.isVisible == true }
+        await Hands.press("escape")
+        let closed = await until(3) { self.fullPicture == nil }
+        check("⇧⌘F is still the full-screen picture", full && closed, "opened \(full), closed \(closed), \(who())")
         go(to: .footage)
         await Hands.press("cmd+f")
         check("⌘F in Footage goes to its search", focused() === footagePlace.card.browser.search, who())
