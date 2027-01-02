@@ -160,7 +160,7 @@ extension MainWindowController {
                     return .object(["ok": .bool(true)])
                 }
             },
-        ]
+        ] + selfTestPartTools()
         #else
         return []
         #endif

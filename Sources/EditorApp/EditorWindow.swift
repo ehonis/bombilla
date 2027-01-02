@@ -30,6 +30,20 @@ final class EditorWindow: NSWindow {
     @discardableResult
     func focusTimeline() -> Bool { super.makeFirstResponder(editor?.timeline.window === self ? editor?.timeline : nil) }
 
+    /// The rail had the keyboard when the window went behind another one: Tab had put it there.
+    private var railHadKeys = false
+
+    override func resignKey() {
+        railHadKeys = editor.map { firstResponder === $0.rail } ?? false
+        super.resignKey()
+    }
+
+    /// Nothing had the keyboard when the window went behind another one.
+    override func becomeKey() {
+        super.becomeKey()
+        if firstResponder === self { editor?.giveKeysToPlace() }
+    }
+
     override func sendEvent(_ e: NSEvent) {
         guard editor?.palette == nil, e.type == .leftMouseDown || e.type == .rightMouseDown || e.type == .otherMouseDown else {
             super.sendEvent(e)
@@ -78,6 +92,9 @@ final class EditorWindow: NSWindow {
 
     override func makeFirstResponder(_ r: NSResponder?) -> Bool {
         if clicking, let r, r !== focusedCurve, !(r is KeepsKeysAfterClick) { return focusTimeline() }
+        // On its way back to the screen AppKit gives the keyboard nobody had to
+        // the first view that takes it. Tab only works in the key window.
+        if !isKeyWindow, !railHadKeys, let editor, r === editor.rail { return super.makeFirstResponder(editor.placeKeys) }
         return super.makeFirstResponder(r)
     }
 
