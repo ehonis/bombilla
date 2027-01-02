@@ -10,7 +10,7 @@ final class FootageTile: NSView {
     var image: CGImage?
     var samples: [Float]?
     var fraction: Double? { didSet { needsDisplay = true } }
-    private let tick = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let tick = TickBox(checkboxWithTitle: "", target: nil, action: nil)
     private let locate = SoftButton(title: "Locate…", target: nil, action: nil)
     private var press: NSPoint?
     private var selectOnRelease = false
@@ -37,7 +37,9 @@ final class FootageTile: NSView {
     func refresh() {
         tick.isHidden = item.source == nil || item.source?.inProject == true || item.source?.problem != nil
         tick.state = grid?.ticked.contains(item.asset.path) == true ? .on : .off
-        tick.setAccessibilityLabel("Import " + item.name)
+        tick.isEnabled = grid?.canTick != false
+        // VoiceOver asks the cell, and that one doesn't say what its button was told.
+        for v in [tick, tick.cell] as [(any NSAccessibilityProtocol)?] { v?.setAccessibilityLabel("Import " + item.name) }
         locate.isHidden = item.place != .missing
         var label = [item.name, item.about]
         if item.length > 0 { label.append("length " + MainWindowController.format(item.asset.info.duration)) }
@@ -59,8 +61,8 @@ final class FootageTile: NSView {
 
     override func layout() {
         super.layout()
-        let box = tick.intrinsicContentSize
-        tick.frame = NSRect(origin: NSPoint(x: Self.inset, y: (top + 18 + 8 - box.height / 2).rounded()), size: box)
+        // The box itself stands under the first letter of the name; the room for its ring reaches past it.
+        tick.frame = NSRect(x: Self.inset - TickBox.room, y: (top + 26 - TickBox.side / 2).rounded(), width: TickBox.side, height: TickBox.side)
         let size = locate.intrinsicContentSize
         locate.frame = NSRect(origin: NSPoint(x: compact ? bounds.width - size.width - 5 : picture.midX - size.width / 2,
                                               y: compact ? (bounds.height - size.height) / 2 : picture.midY - size.height / 2), size: size)
@@ -157,7 +159,7 @@ final class FootageTile: NSView {
         let left = compact ? 72 : Self.inset
         text(item.name, left, top, Theme.font(12.5, .medium), Theme.text)
         // Under the pointer the time there, then the length of the marked part, otherwise the facts.
-        let under = tick.isHidden ? left : tick.frame.maxX + 5
+        let under = tick.isHidden ? left : tick.frame.maxX + 3
         if plays, let t = fraction.map({ Time(seconds: $0 * item.length) }) ?? item.asset.marks?.duration {
             text(MainWindowController.format(t) + (fraction == nil ? " marked" : ""), under, top + 18, Theme.digits(11), Theme.you)
         } else {

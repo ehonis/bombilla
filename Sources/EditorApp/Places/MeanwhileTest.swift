@@ -98,7 +98,7 @@ extension MainWindowController {
             return board.menu(for: mouse(.rightMouseDown, NSPoint(x: r.midX, y: r.midY), in: board))?.items.first
         }
         let names = ids.map { adds($0)?.title ?? "" }
-        check("the menu names a later take that goes in for a missing one", names[3] == "Add take 2 at playhead" && names[0] == "Add at playhead"
+        check("the menu names a later take that goes in for a missing one", names[3] == "Add Take 2 at Playhead" && names[0] == "Add at Playhead"
               && adds(ids[3])?.toolTip?.contains("Gone.mov is missing") == true, "\(names)")
 
         guard let set = project, let first = set.plan.first(where: { $0.id == ids[0] })?.takes.first?.id else { return }

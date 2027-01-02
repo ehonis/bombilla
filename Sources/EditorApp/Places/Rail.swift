@@ -131,7 +131,7 @@ final class RailItem: NSView, Hovering {
             (on ? Theme.control : Theme.pane).setFill()
             shape.fill()
         }
-        if ringed {
+        if ringed, window?.isKeyWindow == true {
             FocusRing.color.setStroke()
             shape.lineWidth = FocusRing.width
             shape.stroke()

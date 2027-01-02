@@ -1331,8 +1331,11 @@ window, or when the person allowed it.
   when it cannot be read as a word. The original waits behind Details whenever the line says less.
 - No system blue in lists and search fields of our own: the chosen row is a shade lighter (`QuietRow`),
   with the amber ring while its list has the keyboard, and every search is a `SoftSearchField`. That one
-  stays an `NSSearchField`, which ⌘F, Esc and VoiceOver ask for. A field's ring shows only while its
-  window has the keyboard (`FocusRing.isLit`).
+  stays an `NSSearchField`, which ⌘F, Esc and VoiceOver ask for. A ring shows only while its
+  window has the keyboard, on fields (`FocusRing.isLit`) and on everything we draw (`FocusRing.draw`), and comes
+  back with it: what has the keys is redrawn when any window gets or loses them, a sheet or popover too.
+- The box that checks a file for import is our own (`TickBox`): empty it is the ground with a line that is always there,
+  checked it is the accent. It can't be changed while an import runs. VoiceOver asks a button's cell, so its label is set there.
 - Sliders fill from their neutral value (0, or 1 for speed and scale, the
   center for position), blue toward higher values and red toward lower.
 - Color presets (look profiles) are saved, updated, renamed, deleted and
@@ -1437,7 +1440,8 @@ window, or when the person allowed it.
   "rendered", no revision number.
 - Clips show their pictures (`Filmstrips.swift`). They are read in the background
   at a few sizes, wait while the film plays, and a clip draws what is there: the
-  timeline never waits for one. A see-through layer is shown close up, cropped
+  timeline never waits for one. The two lists of footage, in Edit and in Footage, share what they read (`Shelf`), at most
+  700 pictures, and forget it when another film opens. A see-through layer is shown close up, cropped
   to what is drawn on it.
 - Looks are chosen by eye (`LookGallery.swift`): each is a small picture of the
   current frame with that look on it. Pointing at one tries it on the picture

@@ -38,14 +38,15 @@ enum Hands {
         try? await Task.sleep(for: .milliseconds(120 + repeats * 10))
     }
 
-    /// Clicks a view, in its middle unless told where; `held` is how long the button stays down.
-    static func click(_ view: NSView, at p: NSPoint? = nil, held: Duration = .zero) async {
+    /// Clicks a view, in its middle unless told where; `held` is how long the button stays down,
+    /// and `count` is 2 for the second click of a double-click.
+    static func click(_ view: NSView, at p: NSPoint? = nil, held: Duration = .zero, count: Int = 1) async {
         let place = p ?? NSPoint(x: view.bounds.midX, y: view.bounds.midY)
         view.scrollToVisible(NSRect(origin: place, size: .zero).insetBy(dx: -8, dy: -8))
         view.window?.layoutIfNeeded()
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let e = NSEvent.mouseEvent(with: type, location: view.convert(place, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+                                             windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: count, pressure: 1) else { return }
             // A button follows the mouse in a loop of its own, so the release has to be on its way already.
             if type == .leftMouseUp, held > .zero {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Double(held.components.attoseconds) / 1e18) { NSApp.postEvent(e, atStart: false) }

@@ -37,8 +37,8 @@ enum FocusRing {
     static var color: NSColor { Theme.you }
 
     static func isFocused(_ view: NSView) -> Bool {
-        guard let w = view.window, w.isVisible else { return false }
-        if let key = NSApp.keyWindow, key !== w { return false }
+        // While another window or another app is in front its keys go nowhere here.
+        guard let w = view.window, w.isKeyWindow else { return false }
         if let field = view as? NSTextField, let editor = field.currentEditor() {
             return w.firstResponder === editor
         }
@@ -92,10 +92,24 @@ enum FocusRing {
     /// Watches `window.firstResponder` so custom-drawn controls redraw their
     /// focus ring immediately whenever keyboard focus enters or leaves them.
     static func observe(_ window: NSWindow) -> NSKeyValueObservation {
-        window.observe(\.firstResponder, options: [.old, .new]) { _, change in
+        _ = front
+        return window.observe(\.firstResponder, options: [.old, .new]) { _, change in
             MainActor.assumeIsolated {
                 Self.redraw(change.oldValue ?? nil)
                 Self.redraw(change.newValue ?? nil)
+            }
+        }
+    }
+
+    /// The same whenever a window gets or loses the keyboard: any window, a popover and a sheet too.
+    /// What has the keys may leave its ring to a view in it, as a grid does to its tiles.
+    private static let front: [NSObjectProtocol] = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { n in
+            let window = n.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let view = window?.firstResponder as? NSView else { return }
+                redraw(view)
+                view.allSubviews.forEach { $0.needsDisplay = true }
             }
         }
     }

@@ -25,6 +25,7 @@ extension MainWindowController {
         press(49, " ", [])
         let restored = await until { card.ticked == before }
         check("Space toggles the highlighted group and skips unreadable files", cleared && restored, "\(card.ticked)")
+        await testTickBoxes(check)
     }
 
     func testMarkedFile(_ check: (String, Bool, String) -> Void) async throws {

@@ -24,7 +24,7 @@ private final class SearchCell: NSSearchFieldCell {
 /// A field to look for something: shaped like every other field here, amber
 /// while it is typed in. It stays an `NSSearchField`, so ⌘F, Escape, the clear
 /// button and VoiceOver work as on any Mac.
-final class SoftSearchField: NSSearchField, Hovering {
+final class SoftSearchField: NSSearchField, Hovering, EdgeInLayer {
     var hovered = false { didSet { restyle() } }
     private(set) var isEditingText = false { didSet { restyle() } }
 
@@ -57,7 +57,7 @@ final class SoftSearchField: NSSearchField, Hovering {
         set { placeholderAttributedString = newValue.map { NSAttributedString(string: $0, attributes: [.font: Theme.body, .foregroundColor: Theme.quiet]) } }
     }
 
-    @objc private func restyle() {
+    @objc func restyle() {
         let lit = FocusRing.isLit(self, typing: isEditingText)
         layer?.backgroundColor = (lit ? Theme.ground : hovered && isEnabled ? Theme.controlHover : Theme.control).cgColor
         layer?.borderWidth = lit ? FocusRing.width : Accessibility.hairlineWidth

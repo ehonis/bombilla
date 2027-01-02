@@ -102,11 +102,11 @@ extension MainWindowController {
             m.performActionForItem(at: i)
         }
         let items = menu(ids[0])?.items.map(\.title) ?? []
-        check("a shot's menu holds what can be done with it", ["Add at playhead", "Find footage…", "Must have", "Duplicate", "Remove"].allSatisfy(items.contains)
-              && items.contains { $0.hasPrefix("Move left") }, "\(items)")
-        check("only a shot with footage can be added from its menu", menu(ids[0])?.item(withTitle: "Add at playhead")?.isEnabled == false
-              && menu(ids[1])?.item(withTitle: "Add at playhead")?.isEnabled == true, "")
-        choose("Must have", ids[0])
+        check("a shot's menu holds what can be done with it", ["Add at Playhead", "Find Footage…", "Must Have", "Duplicate", "Remove"].allSatisfy(items.contains)
+              && items.contains { $0.hasPrefix("Move Left") }, "\(items)")
+        check("only a shot with footage can be added from its menu", menu(ids[0])?.item(withTitle: "Add at Playhead")?.isEnabled == false
+              && menu(ids[1])?.item(withTitle: "Add at Playhead")?.isEnabled == true, "")
+        choose("Must Have", ids[0])
         check("the menu marks a must have", await until { self.project?.plan.first { $0.id == ids[0] }?.mustHave == true }, "")
         choose("Duplicate", ids[0])
         let twice = await until { self.project?.plan.filter { $0.what == "Door" }.count == 2 }

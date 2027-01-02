@@ -125,7 +125,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         w.delegate = self
         focusObserver = FocusRing.observe(w)
         displayObserver = Accessibility.observeDisplayOptions {
-            for win in NSApp.windows { win.contentView?.needsDisplay = true; win.contentView?.allSubviews.forEach { $0.needsDisplay = true } }
+            for win in NSApp.windows { win.contentView?.needsDisplay = true; win.contentView?.allSubviews.forEach { $0.needsDisplay = true; ($0 as? any EdgeInLayer)?.restyle() } }
         }
         layout()
         followOtherExports()
