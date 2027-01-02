@@ -175,11 +175,17 @@ import Testing
         let covers = commands.contains { ($0 as? MoveClip)?.mode == .overwrite }
         if !covers, black(p) == 0, black(q) > 0 { out.append("black in the film") }
         // A sound in step with a shot that is still whole and at the same speed.
+        // One that begins in the second half of a shot that was cut in two is in step with that half.
+        let known = Set(p.tracks.flatMap(\.clips).map(\.id))
+        func rest(of shot: Clip, at t: Time) -> Clip? {
+            guard t >= shot.start, let (_, at) = moment(p, t) else { return nil }
+            return q.tracks[0].clips.first { !known.contains($0.id) && !held.contains($0.id) && $0.sourceEnd == shot.sourceEnd && abs($0.speed / shot.speed - 1) < 0.001 && $0.sourceStart.seconds <= at + 1e-5 }
+        }
         let sounds = p.inStep(besides: held)
         for t in p.tracks where t.kind == .audio && !t.locked {
             for c in t.clips where sounds.contains(c.id) && c.anchor == nil {
                 guard let now = find(c.id, q), now.sourceStart == c.sourceStart, let i = p.tracks[0].shot(of: c, frame: s(1.0 / 60)), case let shot = p.tracks[0].clips[i],
-                      let there = find(shot.id, q), abs(there.speed / shot.speed - 1) < 0.001, there.sourceStart == shot.sourceStart || there.sourceEnd == shot.sourceEnd else { continue }
+                      let there = rest(of: shot, at: c.start) ?? find(shot.id, q), abs(there.speed / shot.speed - 1) < 0.001, there.sourceStart == shot.sourceStart || there.sourceEnd == shot.sourceEnd else { continue }
                 let off = { (a: Clip, b: Clip) in (a.start - b.start).seconds - (a.sourceStart - b.sourceStart).seconds / b.speed }
                 if abs(off(now, there) - off(c, shot)) < 1.0 / 60 + 1e-6 { continue }
                 if now.start != c.start { out.append("\(c.id) is out of step, and went from \(c.start.seconds) to \(now.start.seconds)") }
