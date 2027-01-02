@@ -49,7 +49,6 @@ extension MainWindowController {
             func say(_ x: String) { FileHandle.standardError.write(Data("PROBE \(arm) \(Int((ProcessInfo.processInfo.systemUptime - t0) * 1000)) ms: \(x)\n".utf8)) }
             func state() -> String { "key \(w.isKeyWindow) active \(NSApp.isActive) seen \(w.occlusionState.contains(.visible)) number \(w.windowNumber) frame \(w.frame) control \(snap.control.convert(snap.control.bounds, to: nil)) in window \(snap.control.window === w)" }
             say(state())
-            if arm == "wait" { _ = await until { w.occlusionState.contains(.visible) }; say("waited: " + state()) }
             let eye = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { e in
                 let hit = e.window?.contentView?.superview?.hitTest(e.locationInWindow)
                 say("\(e.type == .leftMouseDown ? "down" : "up") at \(e.locationInWindow) window \(e.windowNumber) hit \(hit.map { "\(Swift.type(of: $0))" } ?? "nothing") same \(hit === snap.control); " + state())

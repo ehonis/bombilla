@@ -20,7 +20,7 @@ jobs:
       - run: scripts/install.sh
       - run: swift scripts/make-media.swift "$RUNNER_TEMP/test.mov" 36 540 960
       - run: |
-          for i in 1 2 3 4 5 6; do for arm in asis wait; do
+          for i in 1 2 3 4 5; do for arm in menus keys; do
             BOMBILLA_PROBE=$arm scripts/check-app.py /Applications/Bombilla.app "$RUNNER_TEMP/test.mov" "$RUNNER_TEMP/p/$arm-$i" --part hands > "$RUNNER_TEMP/out.txt" 2>&1 || true
-            echo "== $arm $i"; grep -E "self-test:|FAIL" "$RUNNER_TEMP/out.txt" | head -5; grep -h PROBE "$RUNNER_TEMP/p/$arm-$i/app.log" | head -12
+            echo "== $arm $i"; grep -E "self-test:|FAIL" "$RUNNER_TEMP/out.txt" | head -5; grep -h 'PROBE rest' "$RUNNER_TEMP/p/$arm-$i/app.log" | head -8; grep -h PROBE "$RUNNER_TEMP/p/$arm-$i/app.log" | grep -v rest | head -12
           done; done

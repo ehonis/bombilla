@@ -131,6 +131,9 @@ extension MainWindowController {
             try? await Task.sleep(for: .milliseconds(50))
             let took = ContinuousClock.now - t
             longest = max(longest, took)
+            if calm == 0 || took >= .milliseconds(120) || runtime.player.built?.duration != project?.duration {
+                FileHandle.standardError.write(Data("PROBE rest \(ContinuousClock.now - began): turn \(took) built \(String(describing: runtime.player.built?.duration.seconds)) film \(String(describing: project?.duration.seconds))\n".utf8))
+            }
             calm = took < .milliseconds(120) && runtime.player.built?.duration == project?.duration ? calm + 1 : 0
         }
         FileHandle.standardError.write(Data("self-test: at rest after \(ContinuousClock.now - began), longest wait for the window \(longest)\n".utf8))

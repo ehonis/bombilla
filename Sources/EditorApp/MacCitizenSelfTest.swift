@@ -68,6 +68,7 @@ extension MainWindowController {
         }
 
         try await testSettings(app, check)
+        if ProcessInfo.processInfo.environment["BOMBILLA_PROBE"] != nil { return }
         _ = await front(window)
         try await testKeysComeBack(check)
         try await testMessages(app, check)

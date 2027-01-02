@@ -1088,9 +1088,10 @@ extension MainWindowController {
         func check(_ name: String, _ ok: Bool, _ detail: String = "") { report(name, ok, detail) }
         do {
             let (asset, png, out) = try await scratchFilm(path, in: dir)
-            if ProcessInfo.processInfo.environment["BOMBILLA_PROBE"] != nil, let app = NSApp.delegate as? AppDelegate {
+            if let arm = ProcessInfo.processInfo.environment["BOMBILLA_PROBE"] {
+                if arm == "keys" { try await testKeys(asset: asset) { check($0, $1, $2) } }
                 go(to: .edit, tab: "Clip")
-                return try await testSettings(app, check)
+                return try await testMacCitizen { check($0, $1, $2) }
             }
             try await testPosts { check($0, $1, $2) }
             try await testFootage(out) { check($0, $1, $2) }
