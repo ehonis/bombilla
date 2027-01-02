@@ -122,6 +122,37 @@ public enum ExportTools {
         list.prefix(5).map(\.name).joined(separator: ", ") + (list.count > 5 ? " and \(list.count - 5) more" : "")
     }
 
+    /// Files and megabytes of each project in the export and sound caches.
+    private static func cacheInfo() -> JSONValue {
+        let fm = FileManager.default
+        var sizes: [String: (files: Int, bytes: Int)] = [:]
+        for root in [ExportEngine.cacheRoot, StretchedSounds.cacheRoot] {
+            let projects: [URL] = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            for d in projects where d.hasDirectoryPath {
+                let files = (fm.enumerator(at: d, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL]) ?? []
+                var all = sizes[d.lastPathComponent] ?? (0, 0)
+                all.files += files.count
+                for f in files { all.bytes += (try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
+                sizes[d.lastPathComponent] = all
+            }
+        }
+        var out: [String: JSONValue] = [:]
+        for (project, s) in sizes {
+            let megabytes = (Double(s.bytes) / 1e6).rounded()
+            out[project] = .object(["files": .number(Double(s.files)), "megabytes": .number(megabytes)])
+        }
+        return .object(["folder": .string(ExportEngine.cacheRoot.path), "projects": .object(out)])
+    }
+
+    private static func clearCache(_ project: String?, _ sounds: StretchedSounds) async throws -> JSONValue {
+        var target = ExportEngine.cacheRoot
+        if let project { target.appendPathComponent(project) }
+        let sound = try await sounds.clear(project: project)
+        guard FileManager.default.fileExists(atPath: target.path) else { return .object(["cleared": .bool(sound)]) }
+        try FileManager.default.trashItem(at: target, resultingItemURL: nil)
+        return .object(["cleared": .bool(true), "folder": .string(target.path)])
+    }
+
     public static func make(_ media: MediaContext, jobs: JobCenter) -> [Tool] {
         [
             Tool("export.listPresets", .read, "Export presets: shipped delivery formats and saved ones. Size, frame rate or dynamic range left out mean the project's own.") { editor, _ in
@@ -216,28 +247,10 @@ public enum ExportTools {
                 }
                 return .object(facts)
             },
-            Tool("export.cacheInfo", .read, "Size of the export cache, per project: rendered segments, and the sound made for clips at another speed.") { _, _ in
-                let root = ExportEngine.cacheRoot
-                let dirs = [root, StretchedSounds.cacheRoot].flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
-                var out: [String: JSONValue] = [:]
-                for d in dirs where d.hasDirectoryPath {
-                    let files = (FileManager.default.enumerator(at: d, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL]) ?? []
-                    let bytes = files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-                    let before = out[d.lastPathComponent]
-                    out[d.lastPathComponent] = .object(["files": .number(Double(files.count) + (before?["files"]?.doubleValue ?? 0)),
-                                                        "megabytes": .number((Double(bytes) / 1e6).rounded() + (before?["megabytes"]?.doubleValue ?? 0))])
-                }
-                return .object(["folder": .string(root.path), "projects": .object(out)])
-            },
+            Tool("export.cacheInfo", .read, "Size of the export cache, per project: rendered segments, and the sound made for clips at another speed.") { _, _ in cacheInfo() },
             Tool("export.clearCache", .manage, "Move cached export segments and the sound made for clips at another speed to the Trash, for one project or all. The next export renders everything again.", [
                 Parameter("project", .string, "Project id; default all projects"),
-            ]) { _, args in
-                let target = try args.string("project").map { ExportEngine.cacheRoot.appendingPathComponent($0) } ?? ExportEngine.cacheRoot
-                let sound = try await media.sounds.clear(project: try args.string("project"))
-                guard FileManager.default.fileExists(atPath: target.path) else { return .object(["cleared": .bool(sound)]) }
-                try FileManager.default.trashItem(at: target, resultingItemURL: nil)
-                return .object(["cleared": .bool(true), "folder": .string(target.path)])
-            },
+            ]) { _, args in try await clearCache(try args.string("project"), media.sounds) },
         ]
     }
 }

@@ -38,7 +38,7 @@ public final class EditorRuntime {
         Task { await m.mattes.setOnChange { await m.invalidate(); await MainActor.run { Task { await pl.value.rebuild() } } } }
         Task { await m.layers.setOnChange { await m.invalidate(); await MainActor.run { Task { await pl.value.rebuild() } } } }
         // Sound made for clips at another speed: the player has them from now on.
-        Task { await m.sounds.setOnChange { await MainActor.run { Task { await pl.value.rebuild() } } } }
+        Task { await m.sounds.setOnChange { await MainActor.run { _ = Task<Void, Never> { await pl.value.rebuild() } } } }
         Task { await m.followLayers { await MainActor.run { pl.value.currentTime } } }
         let withKeys = base + keymap.tools(validTools: { names })
         tools = withKeys + AgentTools.make(tools: withKeys)
