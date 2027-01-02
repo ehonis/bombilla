@@ -28,7 +28,10 @@ extension MainWindowController {
         try await testColorControls(ids, session, check)
         await testLevels(check)
         await back()
-        try await testAnswers(ids, check)
+        let still = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-still-\(UUID().uuidString).png")
+        try await testAnswers(ids, start, still, session, check)
+        await back()
+        try? FileManager.default.removeItem(at: still)
         try await testEffectMenu(ids, check)
         try await testTypedKeyframe(ids, session, check)
         try await testTrembling(ids, session, check)
@@ -255,7 +258,7 @@ extension MainWindowController {
 
     // MARK: the Clip panel
 
-    private func testAnswers(_ ids: [EntityID], _ check: (String, Bool, String) -> Void) async throws {
+    private func testAnswers(_ ids: [EntityID], _ film: Project, _ still: URL, _ session: EditorSession, _ check: (String, Bool, String) -> Void) async throws {
         go(to: .edit, tab: "Clip")
         let t = clip(project, ids[0])?.start ?? .zero
         _ = try await call("player.seek", ["time": .number(t.seconds + 0.2)])
@@ -275,7 +278,13 @@ extension MainWindowController {
             return column.arrangedSubviews.indices.contains(i + 1) && column.arrangedSubviews[i + 1] === clipPanel.answerLine
         }
         func button(_ title: String) -> NSButton? { clipPanel.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == title } }
+        var two = ids
         for (title, key, doing) in [("Find pauses", "clip.trackSound", "Looking for pauses…"), ("Check for faces", "clip.covers", "Looking for faces…")] {
+            if key == "clip.covers" {
+                two = try await stills(film, still, session)
+                await pick(Array(two.prefix(1)))
+                _ = await until { button(title) != nil }
+            }
             guard let sec = clipPanel.allSubviews.compactMap({ $0 as? FoldingSection }).first(where: { $0.storageKey == key }), let b = button(title) else { check("\(title) is there", false, ""); continue }
             let open = sec.isOpen
             sec.isOpen = true
@@ -284,11 +293,28 @@ extension MainWindowController {
             let done = await until(30) { self.clipPanel.answer?.isBusy == false }, words = clipPanel.answerLine.label.stringValue
             let now = button(title).map(under) ?? false
             check("\(title) answers under its own row, with a spinner while it looks", busy && said == doing && close && done && now && clipPanel.answerLine.spinner.isHidden, "“\(said)” then “\(words)”")
-            check("\(title) answers in plain words", !words.isEmpty && !["job", "chunk", "overlap", "audio.", "face."].contains { words.contains($0) } && clipPanel.answer?.failed == false, words)
+            check("\(title) answers in plain words", !words.isEmpty && !["job", "chunk", "overlap", "audio.", "face."].contains { words.contains($0) } && done && clipPanel.answer?.failed == false, words)
             sec.isOpen = open
         }
-        await pick([ids[1]])
+        await pick(Array(two.suffix(1)))
         check("The answer goes when another clip is picked", clipPanel.answer == nil && clipPanel.answerLine.superview == nil, clipPanel.answer?.text ?? "")
+    }
+
+    /// Two still pictures in place of the film. Faces are looked for in ten
+    /// seconds of a video at a time, which takes CI a minute; a still is one look.
+    private func stills(_ film: Project, _ png: URL, _ session: EditorSession) async throws -> [EntityID] {
+        let gray = NSImage(size: NSSize(width: 320, height: 240), flipped: false) { r in NSColor.gray.setFill(); r.fill(); return true }
+        guard let data = gray.tiffRepresentation.flatMap({ NSBitmapImageRep(data: $0) })?.representation(using: .png, properties: [:]),
+              let main = film.tracks.first(where: { $0.kind == .main }) else { throw EditorError.invalid("No still picture could be made") }
+        try data.write(to: png)
+        let made = try await call("media.import", ["paths": .array([.string(png.path)])])
+        guard let id = made["added"]?.arrayValue?.first?["id"]?.stringValue else { throw EditorError.invalid("The still picture did not import") }
+        let clips: [EntityID] = ["travel_still_one", "travel_still_two"]
+        await perform([RemoveClips(ids: film.tracks.flatMap(\.clips).map(\.id))] as [any EditorCommand] + clips.enumerated().map { i, c in
+            AddClip(track: main.id, asset: EntityID(id), start: Time(seconds: Double(i)), sourceDuration: Time(seconds: 1), id: c)
+        }, in: session)
+        _ = await until { clips.allSatisfy { self.clip(self.project, $0) != nil } }
+        return clips
     }
 
     private func testEffectMenu(_ ids: [EntityID], _ check: (String, Bool, String) -> Void) async throws {
@@ -463,8 +489,11 @@ extension MainWindowController {
     }
 
     private func travelChecks() async throws -> JSONValue {
-        var out: [JSONValue] = []
-        func note(_ name: String, _ ok: Bool, _ says: String) { out.append(.string((ok ? "ok    " : "FAIL  ") + name + (says.isEmpty ? "" : ": " + says))) }
+        var out: [JSONValue] = [], last = Date()
+        func note(_ name: String, _ ok: Bool, _ says: String) {
+            out.append(.string((ok ? "ok    " : "FAIL  ") + String(format: "%.1f s  ", -last.timeIntervalSinceNow) + name + (says.isEmpty ? "" : ": " + says)))
+            last = Date()
+        }
         // What was checked before something threw still counts.
         do { try await testTravel(note) } catch { note("The checks came to their end", false, "\(error)") }
         return .object(["checks": .array(out)])
