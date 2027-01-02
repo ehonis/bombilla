@@ -34,6 +34,10 @@ extension MainWindowController {
         }
         try await travelling(in: session) { try await testKnownCauses(ids, session, check) }
         try await travelling(in: session) { try await testWhiteIsNoAccent(session, check) }
+        try await travelling(in: session) {
+            await perform(plain, in: session)
+            try await testOtherVersion(ids, session, check)
+        }
         try await testFaultIsPutBack(ids, session, check)
         // Last, as it closes the film and opens it again.
         try await testInputStaysHome(ids, session, check)

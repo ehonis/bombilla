@@ -71,6 +71,8 @@ extension MainWindowController {
     }
 
     private func pasteGrade(_ given: [EntityID]?) async throws -> JSONValue {
+        // Said first: the clips are not there in another film.
+        try openSession?.checkFilm(project)
         let (p, clips) = try gradeClips(given)
         guard let grade = copiedGrade else { throw EditorError.invalid("No grade was copied yet. Select a graded clip and choose Copy Grade") }
         guard grade.project == p.id else { throw EditorError.invalid("This grade is from another project. Save it as a look there, then pick it here") }
@@ -107,18 +109,25 @@ extension MainWindowController {
         return p.lockedTrack(of: clips).map { "\($0) is locked. Unlock it first" }
     }
 
-    /// From a key or a menu. Copied at once: the paste may be right behind it.
-    func gradeBinding(_ tool: String) -> Bool {
+    /// From a key or a menu, for the film the person saw and the clips that were
+    /// picked then, or the ones the key names. Copied at once: the paste may be right behind it.
+    func gradeBinding(_ tool: String, _ args: JSONValue, for seen: EditContext.Film? = nil) -> Bool {
         func say(_ error: Error) {
             show(EditorError.words(of: error))
             NSSound.beep()
         }
+        let ids = args["ids"]?.arrayValue?.compactMap { $0.stringValue.map { EntityID($0) } } ?? inspectorTarget()
         if tool == "ui.copyGrade" {
-            do { try copyGrade(nil) } catch { say(error) }
+            do {
+                // A menu can be open while the film changes under it.
+                guard seen == nil || seen == film else { throw EditorError.invalid("Another film is open now, so nothing was copied") }
+                try copyGrade(ids)
+            } catch { say(error) }
             return true
         }
-        guard tool == "ui.pasteGrade" else { return false }
-        Task { do { _ = try await pasteGrade(nil) } catch { say(error) } }
+        start(for: seen) { [self] in
+            do { _ = try await pasteGrade(ids) } catch { say(error) }
+        }
         return true
     }
 
@@ -126,17 +135,13 @@ extension MainWindowController {
     func addGradeItems(to m: NSMenu) {
         // Nobody asks again while it is open.
         m.autoenablesItems = false
+        // What the menu was opened for, whatever is open or selected when one is chosen.
+        let seen = film, clips = JSONValue.object(["ids": .array(inspectorTarget().map { .string($0.raw) })])
         for (title, tool) in [("Copy Grade", "ui.copyGrade"), ("Paste Grade", "ui.pasteGrade")] {
-            let i = NSMenuItem(title: title, action: #selector(runGradeItem(_:)), keyEquivalent: "")
-            i.target = self
-            i.representedObject = tool
+            let i = ShotAction(title) { [weak self] in _ = self?.gradeBinding(tool, clips, for: seen) }
             i.toolTip = gradeProblem(paste: tool == "ui.pasteGrade")
             i.isEnabled = i.toolTip == nil
             m.addItem(i)
         }
-    }
-
-    @objc private func runGradeItem(_ i: NSMenuItem) {
-        if let tool = i.representedObject as? String { runBinding(tool: tool, args: nil) }
     }
 }

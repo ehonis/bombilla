@@ -9,7 +9,7 @@ import EditorKit
 extension MainWindowController {
     /// Holds the window still while `work` is done, as when another program is
     /// quicker than what the window was about to do.
-    private func meanwhile(_ work: @escaping @Sendable () async -> Void) {
+    func meanwhile(_ work: @escaping @Sendable () async -> Void) {
         let done = DispatchSemaphore(value: 0)
         Task.detached { await work(); done.signal() }
         _ = done.wait(timeout: .now() + 10)

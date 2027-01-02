@@ -134,7 +134,7 @@ extension MainWindowController {
             // At once: ⌘V may be right behind it.
             do { try copyClips(nil) } catch { show((error as? EditorError)?.message ?? "\(error)") }
             return true
-        case "ui.copyGrade", "ui.pasteGrade": return gradeBinding(tool)
+        case "ui.copyGrade", "ui.pasteGrade": return gradeBinding(tool, given)
         default: return false
         }
         start { [self, given] in

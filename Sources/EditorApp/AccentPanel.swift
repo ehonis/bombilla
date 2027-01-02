@@ -442,7 +442,7 @@ final class AccentPanel: NSView, HoldsControls {
                                          "hiPercent": .number(accent.hiPercent), "hiColor": .string(accent.hiColor ?? "auto"), "recolor": .bool(true)]
         if accent.mode == .gradient { args["angle"] = .number(accent.angle) }
         let changed = project?.recolored(accent) ?? [], users = project?.accentLayers ?? [], film = project?.id
-        Task {
+        owner.start { [self] in
             // The answer is about this film, not about one opened in the meantime.
             guard await owner.callTool("project.setAccent", .object(args)) != nil, film == project?.id else { return }
             (said, saidOf) = (!changed.isEmpty ? "Changed \(Self.count(changed))." : users.isEmpty ? Self.onlyNew : nil, changed)
@@ -454,7 +454,7 @@ final class AccentPanel: NSView, HoldsControls {
     @objc private func clear() {
         guard let owner else { return }
         said = nil
-        Task { await owner.runTool("project.setAccent", .object(["mode": .string("none")])) }
+        owner.start { await owner.runTool("project.setAccent", .object(["mode": .string("none")])) }
     }
 
     @objc private func showMore(_ b: NSButton) {

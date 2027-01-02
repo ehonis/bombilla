@@ -133,7 +133,7 @@ extension ClipInspectorView {
             answerLine.show(answer!)
             if !busy { NSAccessibility.post(element: answerLine, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue]) }
         }
-        Task {
+        owner.start { [self] in
             // How far it is, from the job this press started and no other: an agent
             // may run the same tool on another clip. Until it has one, the spinner.
             let started = StartedJob(), jobs = owner.runtime.jobs, watch = Task {
@@ -146,7 +146,7 @@ extension ClipInspectorView {
             defer { watch.cancel() }
             do {
                 guard let run = owner.runtime.tool(tool) ?? owner.uiTools.first(where: { $0.name == tool }) else { throw EditorError.invalid("This is not possible here") }
-                var r = try await JobCenter.$onStart.withValue({ started.note($0) }) { try await run.call(owner.runtime.editor, arguments: .object(args)) }
+                var r = try await owner.byHand { try await JobCenter.$onStart.withValue({ started.note($0) }) { try await run.call(owner.runtime.editor, arguments: .object(args)) } }
                 if let id = r["jobId"]?.stringValue {
                     started.note(id)
                     var job = try await jobs.info(id)
@@ -159,15 +159,23 @@ extension ClipInspectorView {
                     r = job.result ?? r
                 }
                 watch.cancel()
+                owner.sayStayed(r)
                 tell(words(r), details: details(r))
             } catch {
                 watch.cancel()
                 let stopped = error is CancellationError || (error as? EditorError)?.message == "cancelled"
-                let beeps = isMine() && !stopped
-                tell(stopped ? "Stopped." : trouble(tool, error, about: scope), failed: !stopped)
+                let beeps = isMine() && !stopped, other = await otherFilm()
+                tell(stopped ? "Stopped." : other ?? trouble(tool, error, about: scope), failed: !stopped)
                 if beeps { NSSound.beep() }
             }
         }
+    }
+
+    /// What to say when the film the button was pressed for is not the open one any more: that is why, not the clip.
+    private func otherFilm() async -> String? {
+        guard let session = await owner?.runtime.editor.session else { return nil }
+        do { try session.checkFilm(await session.project) } catch { return EditorError.words(of: error) }
+        return nil
     }
 
     /// What a tool of this panel works on: footage, and what is made in the film.

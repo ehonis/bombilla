@@ -815,10 +815,10 @@ final class InspectorView: NSView, HoldsControls {
             if await owner.callTool("media.setInput", in: session, .object(input.merging(["media": media]) { $1 })) == nil { refresh() }
         }
         switch inputPopup.indexOfSelectedItem {
-        case 0: Task { await set(["input": .string("normal")]) }
-        case 1: Task { await set(["input": .string("dlogm")]) }
+        case 0: owner.start { await set(["input": .string("normal")]) }
+        case 1: owner.start { await set(["input": .string("dlogm")]) }
         case 2:
-            Task {
+            owner.start { [self] in
                 defer { refresh() }
                 guard let path = await cameraCube() else { return }
                 await set(["input": .string("lut"), "path": .string(path)])
@@ -928,7 +928,7 @@ final class InspectorView: NSView, HoldsControls {
         let clips = selection, isNew = lookPopup.indexOfSelectedItem == lookPopup.numberOfItems - 1
         var args = ["clips": Self.ids(project?.withPicture(clips) ?? clips)]
         args["look"] = (lookPopup.selectedItem?.representedObject as? String).map { .string($0) }
-        Task {
+        owner.start { [self] in
             let done = isNew ? await makeLook(clips, in: session) != nil : await owner.callTool("look.assign", in: session, .object(args)) != nil
             // Refused: the menu goes back to the look the clip still wears.
             if !done { refresh() }
@@ -952,10 +952,10 @@ final class InspectorView: NSView, HoldsControls {
 
     /// The selected clips go on with a look of their own; the others keep this one.
     private func separate() {
-        guard let look, let project else { return }
+        guard let owner, let look, let project else { return }
         let here = Self.users(of: look.id, in: project).filter(selection.contains)
         guard !here.isEmpty else { return }
-        InspectorEdits.commit("look.duplicate", ["look": .string(look.id.raw), "clips": .array(here.map { .string($0.raw) })], in: owner)
+        owner.start { _ = await InspectorEdits.commit("look.duplicate", ["look": .string(look.id.raw), "clips": Self.ids(here)], in: owner).value }
     }
 
     private func revealSource() {
