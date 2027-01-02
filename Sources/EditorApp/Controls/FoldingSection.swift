@@ -142,7 +142,7 @@ private final class FoldingHeaderView: NSView, Hovering, TakesKeys {
         if trailing != nil {
             // Reserve the disclosure, title and changed dot even while Reset is hidden.
             let icon = symbol.flatMap { Theme.symbol($0, 12, Theme.quiet, .medium) }.map { $0.size.width + 6 } ?? 0
-            let words = NSAttributedString(string: title, attributes: [.font: Theme.heading])
+            let words = NSAttributedString(string: title, attributes: [.font: Theme.section])
             right.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16 + icon + ceil(words.size().width) + 14).isActive = true
             resetButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
@@ -198,7 +198,7 @@ private final class FoldingHeaderView: NSView, Hovering, TakesKeys {
                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             x += img.size.width + 6
         }
-        let s = NSAttributedString(string: titleText, attributes: [.font: Theme.heading, .foregroundColor: Theme.text])
+        let s = NSAttributedString(string: titleText, attributes: [.font: Theme.section, .foregroundColor: Theme.text])
         let sz = s.size()
         s.draw(at: NSPoint(x: x, y: (bounds.midY - sz.height / 2).rounded()))
         x += ceil(sz.width) + 6

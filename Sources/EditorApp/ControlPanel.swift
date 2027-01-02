@@ -196,9 +196,9 @@ class ControlPanel: NSView, HoldsControls {
         settling = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in MainActor.assumeIsolated { f() } }
     }
 
-    func title(_ s: String) -> NSTextField {
+    func title(_ s: String, _ font: NSFont = Theme.heading) -> NSTextField {
         let l = NSTextField(labelWithString: s)
-        l.font = Theme.heading
+        l.font = font
         l.textColor = Theme.text
         l.lineBreakMode = .byTruncatingMiddle
         return l
@@ -207,7 +207,7 @@ class ControlPanel: NSView, HoldsControls {
     /// Starts a group of controls: its name, with room above it.
     func section(_ s: String) {
         if let last = content.arrangedSubviews.last { content.setCustomSpacing(22, after: last) }
-        content.addArrangedSubview(title(s))
+        content.addArrangedSubview(title(s, Theme.section))
     }
 
     func label(_ s: String) -> NSTextField {

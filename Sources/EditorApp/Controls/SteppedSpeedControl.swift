@@ -59,7 +59,9 @@ final class SteppedSpeedControl: NSView, InspectorControl {
 
         slider.style = .log2(center: 1)
         slider.origin = 1
+        // The buttons below name the usual speeds; marks for others beside them would disagree.
         slider.detents = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4]
+        slider.showsDetents = false
         slider.fineStep = 0.05
         slider.coarseStep = 0.25
         slider.identifier = .init("speed")

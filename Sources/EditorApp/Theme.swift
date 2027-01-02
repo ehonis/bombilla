@@ -60,6 +60,8 @@ enum Theme {
     static var body: NSFont { font(12) }
     static var small: NSFont { font(11) }
     static var heading: NSFont { font(15, .semibold) }
+    /// A part of a panel, under the name of what the panel is about.
+    static var section: NSFont { font(13, .semibold) }
     static var title: NSFont { font(22, .semibold) }
     /// The name at the top of a place.
     static var page: NSFont { font(26, .semibold) }

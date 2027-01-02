@@ -16,7 +16,7 @@ extension Hovering {
 /// A button. Its look says how much it matters: `.main` for the one thing a
 /// place is for, `.plain` for the rest, `.bare` for icons in a bar, `.onLit`
 /// for one on a row that is lit.
-final class SoftButton: NSButton, Hovering {
+class SoftButton: NSButton, Hovering {
     override init(frame: NSRect) {
         super.init(frame: frame)
         setButtonType(.momentaryPushIn)
@@ -145,7 +145,9 @@ final class Toggle: NSButton, Hovering {
 }
 
 /// A menu of choices, or (pulled down) of things to do.
-final class SoftPopUp: NSPopUpButton, Hovering {
+class SoftPopUp: NSPopUpButton, Hovering {
+    /// Words alone until the mouse is over it, for a line of quiet text.
+    var isBare = false { didSet { needsDisplay = true } }
     var hovered = false { didSet { needsDisplay = true } }
 
     override var wantsUpdateLayer: Bool { false }
@@ -157,10 +159,10 @@ final class SoftPopUp: NSPopUpButton, Hovering {
     override func mouseExited(with e: NSEvent) { hovered = false }
 
     /// Pulled down, the first item is its title and never a choice.
-    private var shown: (String, NSImage?) {
-        let i = pullsDown ? itemArray.first : selectedItem
-        return (i?.title ?? "", i?.image)
-    }
+    private var item: NSMenuItem? { pullsDown ? itemArray.first : selectedItem }
+    private var shown: (String, NSImage?) { (words, item?.image) }
+    /// What is written on it.
+    var words: String { item?.title ?? "" }
 
     private func written(_ s: String) -> NSAttributedString {
         NSAttributedString(string: s, attributes: [.font: Theme.font(12, .medium), .foregroundColor: contentTintColor ?? (isEnabled ? Theme.text : Theme.faint)])
@@ -174,10 +176,10 @@ final class SoftPopUp: NSPopUpButton, Hovering {
     }
 
     override func draw(_ dirty: NSRect) {
-        (!isEnabled ? Theme.control.withAlphaComponent(0.5) : hovered ? Theme.controlHover : Theme.control).setFill()
+        (isBare ? (hovered ? Theme.control : .clear) : !isEnabled ? Theme.control.withAlphaComponent(0.5) : hovered ? Theme.controlHover : Theme.control).setFill()
         let shape = NSBezierPath(roundedRect: bounds, xRadius: Theme.controlRadius, yRadius: Theme.controlRadius)
         shape.fill()
-        Accessibility.strokeControl(shape)
+        if !isBare { Accessibility.strokeControl(shape) }
         let (title, image) = shown
         var x: CGFloat = 10
         if let image {
