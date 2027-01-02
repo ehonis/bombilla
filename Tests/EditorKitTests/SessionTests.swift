@@ -193,3 +193,55 @@ func manyClips(_ n: Int) -> [any EditorCommand] {
         #expect(open < .seconds(1))
     }
 }
+
+#if DEBUG
+extension SessionTests {
+    /// The checks of the window undo their steps also in a film closed under them.
+    @Test func aClosedProjectTakenUpAgainCanStillUndo() async throws {
+        let dir = tempDir(), url = dir.appendingPathComponent("p.bombilla")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try EditorSession.create(at: url, project: seededProject())
+        try await s.apply([AddClip(track: "main", asset: "cam", sourceDuration: Time(seconds: 3), id: "a")])
+        let before = await s.project
+        try await s.apply([CreateLook(name: "X", id: "look_x")])
+        #expect(await s.undoRevision == 2)
+        try await s.close()
+        try await s.reopen()
+        await #expect(throws: EditorError.self) { _ = try await EditorSession.open(at: url) }
+        try await s.undo()
+        #expect(await s.undoRevision == 1)
+        try await s.close()
+        let again = try await EditorSession.open(at: url)
+        #expect(await again.project == before)
+        // Somebody went on with it: not ours to take up.
+        try await again.apply([CreateLook(name: "Y", id: "look_y")])
+        try await again.close()
+        await #expect(throws: EditorError.self) { try await s.reopen() }
+    }
+}
+#endif
+
+@Suite struct JobTests {
+    /// Two of a kind at once: whoever started one is told that one's id, and
+    /// an error keeps its code.
+    @Test func whoStartsAJobIsToldItsId() async throws {
+        let jobs = JobCenter(), (told, say) = AsyncStream<String>.makeStream()
+        let other = await jobs.start("face.check") { _ in .null }
+        let mine = await JobCenter.$onStart.withValue({ say.yield($0) }) {
+            await jobs.start("face.check") { _ in throw EditorError(.notFound, "no face") }
+        }
+        _ = await jobs.start("face.check") { _ in .null }
+        say.finish()
+        var ids: [String] = []
+        for await id in told { ids.append(id) }
+        #expect(ids == [mine] && mine != other)
+        for _ in 0..<200 where await jobs.list().first(where: { $0.id == mine })?.state == .running { try await Task.sleep(nanoseconds: 10_000_000) }
+        let end = await jobs.list().first { $0.id == mine }
+        #expect(end?.state == .failed && end?.code == .notFound)
+    }
+
+    @Test func aFailureLosesItsToolName() {
+        #expect(EditorError.words(of: EditorError(.locked, "command 2 (look.assign): track “B-roll” is locked")) == "Track “B-roll” is locked")
+        #expect(EditorError.words(of: EditorError(.locked, "track “B-roll” is locked")) == "Track “B-roll” is locked")
+    }
+}

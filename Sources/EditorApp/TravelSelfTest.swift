@@ -11,46 +11,112 @@ extension MainWindowController {
         guard let start = await currentProject(), let main = start.tracks.first(where: { $0.kind == .main }), main.clips.count > 1, let session = openSession else {
             return check("Two clips for the grade checks", false, "")
         }
-        let was = (here, place.tab, timeline.playhead), ids = main.clips.prefix(3).map(\.id)
-        func back() async {
-            _ = await until(8) {
-                if await self.currentProject()?.sameFilm(as: start) == true { return true }
-                _ = try? await self.call("history.undo", [:])
-                return false
-            }
-            _ = await until { self.project?.sameFilm(as: start) == true }
-        }
+        let ids = main.clips.prefix(3).map(\.id)
         // Both clips without a grade, whatever earlier checks left on them.
-        await perform([AssignLook(look: nil, tracks: [main.id]), AssignLook(look: nil, clips: main.clips.map(\.id))], in: session)
-        try await testUngraded(ids, check)
-        try await testSharedGrade(ids, session, check)
-        try await testGradeClipboard(ids, session, check)
-        try await testColorControls(ids, session, check)
-        await testLevels(check)
-        await back()
+        let plain: [any EditorCommand] = [AssignLook(look: nil, tracks: [main.id]), AssignLook(look: nil, clips: main.clips.map(\.id))]
+        try await travelling(in: session) {
+            await perform(plain, in: session)
+            await pick([ids[0]])
+            try await testUngraded(ids, check)
+            try await testSharedGrade(ids, session, check)
+            try await testGradeClipboard(ids, session, check)
+            try await testColorControls(ids, session, check)
+            try await testLevels(check)
+        }
         let still = FileManager.default.temporaryDirectory.appendingPathComponent("bombilla-still-\(UUID().uuidString).png")
-        try await testAnswers(ids, start, still, session, check)
-        await back()
-        try? FileManager.default.removeItem(at: still)
-        try await testEffectMenu(ids, check)
-        try await testTypedKeyframe(ids, session, check)
-        try await testTrembling(ids, session, check)
-        await back()
-        try await testAccentInFilm(session, check)
-        await back()
+        defer { try? FileManager.default.removeItem(at: still) }
+        try await travelling(in: session) { try await testAnswers(ids, start, still, session, check) }
+        try await travelling(in: session) {
+            try await testEffectMenu(ids, check)
+            try await testTypedKeyframe(ids, session, check)
+            try await testTrembling(ids, session, check)
+        }
+        try await travelling(in: session) { try await testAccentInFilm(session, check) }
+        try await testTravelSafely(ids, plain, session, check)
         check("The checks leave the film as it was", project?.sameFilm(as: start) == true, "")
         timeline.select([])
-        go(to: was.0, tab: was.1.isEmpty ? nil : was.1)
-        _ = try await call("player.seek", ["time": .number(was.2.seconds)])
     }
+
+    /// Runs checks that change the film, and leaves it and the window as they
+    /// were, also when one of them throws or another project is opened in the
+    /// middle: then nothing more goes to that one, and this one is put back.
+    func travelling(in session: EditorSession, _ body: () async throws -> Void) async throws {
+        let from = await session.revision, was = (here, place.tab, timeline.playhead, runtime.player.isPlaying), picked = timeline.selection
+        let folds = FoldingSection.settings?.current.openSections
+        let sections = inspector.allSubviews.compactMap { $0 as? FoldingSection }.map { ($0, $0.isOpen) }
+        Self.travels = session
+        func back() async throws {
+            Self.travels = nil
+            if let (p, v) = Self.pressed { Self.pressed = nil; hand(.leftMouseUp, p, in: v) }
+            let here = await runtime.editor.session === session
+            // Closed by now: only the session itself still knows its steps.
+            // Opened again meanwhile, it is given up for a moment.
+            let again = !here && openSession?.url.standardizedFileURL == session.url.standardizedFileURL
+            if again { _ = try await call("project.close", [:]) }
+            if !here { try await session.reopen() }
+            let me = EditContext.current.author
+            while let top = await session.undoRevision, top > from, let step = await session.undoStep {
+                // Someone else's step on top of ours stays, and what is under it with it.
+                guard step.by == .person || (me.kind == .agent && step.agent == me.name) else { break }
+                _ = try await EditContext.recording { try await session.undo() }
+            }
+            let now = await session.project
+            for (s, open) in sections where s.isOpen != open { s.isOpen = open }
+            if let folds { try? FoldingSection.settings?.update { $0.openSections = folds } }
+            guard here else {
+                try await session.close()
+                if again { _ = try await call("project.open", ["path": .string(session.url.path)]) }
+                return
+            }
+            _ = await until { self.project == now }
+            timeline.select(Array(picked))
+            go(to: was.0, tab: was.1.isEmpty ? nil : was.1)
+            _ = try await call("player.seek", ["time": .number(was.2.seconds)])
+            if was.3 { runtime.player.play() } else { runtime.player.pause() }
+        }
+        do { try await body() } catch {
+            do { try await back() } catch let stuck { throw EditorError(.conflict, "\(error). The film could not be put back: \(stuck)") }
+            throw error
+        }
+        try await back()
+    }
+
+    /// The project the checks work on, while they do.
+    private static var travels: EditorSession?
+
+    private func still() throws {
+        guard let s = Self.travels, openSession === s else { throw EditorError(.conflict, "Another project was opened, so the checks stopped") }
+    }
+
+    /// `call`, `Hands.press` and `hand`, but never in another project.
+    func own(_ tool: String, _ args: [String: JSONValue]) async throws -> JSONValue {
+        try still()
+        guard await runtime.editor.session === Self.travels else { throw EditorError(.conflict, "Another project was opened, so the checks stopped") }
+        return try await call(tool, args)
+    }
+
+    func press(_ key: String) async throws {
+        try still()
+        await Hands.press(key)
+    }
+
+    func touch(_ type: NSEvent.EventType, _ p: NSPoint, in v: NSView, _ flags: NSEvent.ModifierFlags = []) throws {
+        // A release always arrives, or what is held stays held in the next project.
+        if type != .leftMouseUp { try still() }
+        if type == .leftMouseDown { Self.pressed = (p, v) } else if type == .leftMouseUp { Self.pressed = nil }
+        hand(type, p, in: v, flags)
+    }
+
+    /// Where the mouse is down, while it is.
+    private static var pressed: (NSPoint, NSView)?
 
     // MARK: the grade
 
-    private func panelButton(_ title: String) -> NSButton? { inspector.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == title && !($0 is NSPopUpButton) } }
+    func panelButton(_ title: String) -> NSButton? { inspector.allSubviews.compactMap { $0 as? NSButton }.first { $0.title == title && !($0 is NSPopUpButton) } }
 
-    private func look(of id: EntityID) -> Look? { project?.wornLook(id) }
+    func look(of id: EntityID) -> Look? { project?.wornLook(id) }
 
-    private func pick(_ ids: [EntityID]) async {
+    func pick(_ ids: [EntityID]) async {
         timeline.select(ids)
         _ = await until { Set(self.lastPanelTarget) == Set(ids) }
         window?.contentView?.layoutSubtreeIfNeeded()
@@ -84,9 +150,9 @@ extension MainWindowController {
         _ = await until { table() == LookUniforms(look) }
         var plain = look
         plain.enabled = false
-        hand(.leftMouseDown, p, in: hold)
+        try touch(.leftMouseDown, p, in: hold)
         let gone = await until { table() == LookUniforms(plain) }, lit = hold.contentTintColor == Theme.you
-        hand(.leftMouseUp, p, in: hold)
+        try touch(.leftMouseUp, p, in: hold)
         let again = await until { table() == LookUniforms(look) && !self.isWithoutLooks }, n = await steps() - before
         check("Holding the button shows the original and letting go the grade, with no edit", gone && lit && again && hold.contentTintColor == nil && n == 0,
               "original \(gone), lit \(lit), grade again \(again), \(n) steps")
@@ -97,10 +163,10 @@ extension MainWindowController {
         let copy = self.look(of: ids[0]), made = await steps() - before
         check("Change Only This Clip gives it a copy of the whole look in one step", apart && made == 1 && copy?.exposure == 20 && copy?.name == "Travel" && copy?.picked.first?.color == "#33AA66"
               && copy?.picked.first?.id != "color_travel", "\(made) steps, \(copy?.id.raw ?? "none")")
-        _ = try await call("look.update", ["id": .string(copy?.id.raw ?? ""), "exposure": .number(-40)])
+        _ = try await own("look.update", ["id": .string(copy?.id.raw ?? ""), "exposure": .number(-40)])
         let free = await until { self.look(of: ids[0])?.exposure == -40 }
         check("The others keep their grade when that clip changes", free && self.look(of: ids[1])?.exposure == 20, "")
-        for _ in 0..<2 { _ = try await call("history.undo", [:]) }
+        for _ in 0..<2 { _ = try await own("history.undo", [:]) }
         _ = await until { self.look(of: ids[0])?.id == id }
     }
 
@@ -108,31 +174,31 @@ extension MainWindowController {
         await perform([AssignLook(look: nil, clips: Array(ids.dropFirst()))], in: session)
         _ = await until { self.look(of: ids[1]) == nil }
         let strip = colorPlace.strip
-        func click(_ id: EntityID, _ keys: NSEvent.ModifierFlags = []) {
+        func click(_ id: EntityID, _ keys: NSEvent.ModifierFlags = []) throws {
             guard let p = strip.middle(of: id.raw) else { return }
             strip.scrollToVisible(NSRect(x: p.x - 60, y: 0, width: 120, height: 10))
-            hand(.leftMouseDown, p, in: strip, keys)
-            hand(.leftMouseUp, p, in: strip, keys)
+            try touch(.leftMouseDown, p, in: strip, keys)
+            try touch(.leftMouseUp, p, in: strip, keys)
         }
-        click(ids[0])
+        try click(ids[0])
         let at = await until { self.timeline.selection == [ids[0]] } ? timeline.playhead : .zero
-        click(ids[1], .command)
+        try click(ids[1], .command)
         let two = timeline.selection == [ids[0], ids[1]]
-        click(ids[1], .command)
+        try click(ids[1], .command)
         check("⌘-click in the strip adds a clip and takes it out again", two && timeline.selection == [ids[0]], "\(timeline.selection.count) picked")
-        click(ids[ids.count - 1], .shift)
+        try click(ids[ids.count - 1], .shift)
         await pause(0.2)
         check("⇧-click in the strip takes all up to there, and the frame stays", timeline.selection == Set(ids) && timeline.playhead == at, "\(timeline.selection.count) picked")
 
         // Copied with its key, pasted from the strip's own menu.
-        click(ids[0])
+        try click(ids[0])
         _ = await until { self.lastPanelTarget == [ids[0]] }
-        await Hands.press("alt+cmd+c")
+        try await press("alt+cmd+c")
         let copied = await until { self.copiedGrade?.look?.id == "look_travel" }
         check("⌥⌘C copies the grade of the clip", copied, toast.text)
         let before = await steps()
-        click(ids[1])
-        click(ids[ids.count - 1], .shift)
+        try click(ids[1])
+        try click(ids[ids.count - 1], .shift)
         func menu(_ id: EntityID) -> NSMenu? {
             guard let p = strip.middle(of: id.raw) else { return nil }
             return strip.menu(for: mouse(.rightMouseDown, p, in: strip))
@@ -141,19 +207,19 @@ extension MainWindowController {
         m?.performActionForItem(at: 1)
         let pasted = await until { rest.allSatisfy { self.look(of: $0)?.id == "look_travel" } }, n = await steps() - before
         check("Paste Grade in the strip's menu puts it on every clip picked, in one step", m?.items.map(\.title) == ["Copy Grade", "Paste Grade"] && pasted && n == 1, "\(n) steps")
-        _ = try await call("history.undo", [:])
+        _ = try await own("history.undo", [:])
         _ = await until { self.look(of: ids[1]) == nil }
 
         // And the other way: a clip without a grade gives the original back.
-        click(ids[1])
+        try click(ids[1])
         _ = await until { self.lastPanelTarget == [ids[1]] }
         menu(ids[1])?.performActionForItem(at: 0)
-        click(ids[0])
+        try click(ids[0])
         _ = await until { self.lastPanelTarget == [ids[0]] }
-        await Hands.press("alt+cmd+v")
+        try await press("alt+cmd+v")
         let original = await until { self.look(of: ids[0]) == nil }
         check("A clip without a grade copies as the original, and ⌥⌘V pastes it", copiedGrade != nil && copiedGrade?.look == nil && original, toast.text)
-        _ = try await call("history.undo", [:])
+        _ = try await own("history.undo", [:])
         _ = await until { self.look(of: ids[0]) != nil }
 
         go(to: .edit, tab: "Clip")
@@ -179,22 +245,22 @@ extension MainWindowController {
         // A fine drag, with Option let go before the mouse and after it.
         for (order, keys) in [("Option first", NSEvent.ModifierFlags()), ("the mouse first", .option)] {
             var p = curve.place([0.5, 0.5])
-            hand(.leftMouseDown, p, in: curve, .option)
+            try touch(.leftMouseDown, p, in: curve, .option)
             for _ in 0..<20 {
                 p.y += 2
-                hand(.leftMouseDragged, p, in: curve, .option)
+                try touch(.leftMouseDragged, p, in: curve, .option)
             }
             func table() -> LookUniforms? { runtime.player.built?.live.current("look_travel") }
             await pause(0.15)
             let held = table()
             // The hand moves by a point while the key comes up.
-            if keys.isEmpty { hand(.leftMouseDragged, NSPoint(x: p.x + 1, y: p.y + 1), in: curve) }
-            hand(.leftMouseUp, p, in: curve, keys)
+            if keys.isEmpty { try touch(.leftMouseDragged, NSPoint(x: p.x + 1, y: p.y + 1), in: curve) }
+            try touch(.leftMouseUp, p, in: curve, keys)
             let saved = await until { (self.inspector.shownLook?.curves["all"]?.count ?? 0) == 3 }
             let now = inspector.shownLook.map { LookUniforms($0) }
             check("A fine drag on the curve keeps what it showed, \(order) let go", saved && held != nil && now == held, "\(inspector.shownLook?.curves["all"] ?? [])")
             check("Reset channel is on once the curve bends, \(order)", await until { reset?.isEnabled == true }, "")
-            _ = try await call("history.undo", [:])
+            _ = try await own("history.undo", [:])
             _ = await until { self.inspector.shownLook?.curves["all"] == nil }
         }
 
@@ -216,13 +282,13 @@ extension MainWindowController {
 
         // The tile of a look that was changed has a dot; after a reset the original is lit.
         let gallery = inspector.gallery
-        _ = try await call("look.reset", ["id": .string("look_travel")])
+        _ = try await own("look.reset", ["id": .string("look_travel")])
         check("After a reset the original is lit", await until { self.look(of: ids[0])?.exposure == 0 && gallery.chosen == nil }, gallery.chosen ?? "none")
         if let name = gallery.names.first {
             await pick([ids[0]])
             gallery.onPick?(name)
             let picked = await until { gallery.chosen == name && !gallery.isChanged }
-            if let id = look(of: ids[0])?.id { _ = try await call("look.update", ["id": .string(id.raw), "exposure": .number(3.5)]) }
+            if let id = look(of: ids[0])?.id { _ = try await own("look.update", ["id": .string(id.raw), "exposure": .number(3.5)]) }
             let dotted = await until { gallery.chosen == name && gallery.isChanged }
             check("A look that was changed on the clip has a dot after its name", picked && dotted, "\(name), picked \(picked)")
         }
@@ -230,7 +296,7 @@ extension MainWindowController {
 
     // MARK: the levels
 
-    private func testLevels(_ check: (String, Bool, String) -> Void) async {
+    private func testLevels(_ check: (String, Bool, String) -> Void) async throws {
         guard let section = inspector.allSubviews.compactMap({ $0 as? FoldingSection }).first(where: { $0.storageKey == "color.waveform" }) else { return check("The levels", false, "") }
         let view = inspector.waveform, wasOpen = section.isOpen
         section.isOpen = true
@@ -242,6 +308,8 @@ extension MainWindowController {
         let n = ShownLight.shared.count, began = ProcessInfo.processInfo.systemUptime
         runtime.player.play()
         await pause(1.2)
+        // A busy computer takes a while to start the film.
+        _ = await until(3) { ShownLight.shared.count - n > 2 }
         runtime.player.pause()
         let read = ShownLight.shared.count - n, most = Int((ProcessInfo.processInfo.systemUptime - began) * 10) + 2
         check("While the film plays they follow, at most ten times a second", read > 2 && read <= most, "\(read) of \(most)")
@@ -261,7 +329,7 @@ extension MainWindowController {
     private func testAnswers(_ ids: [EntityID], _ film: Project, _ still: URL, _ session: EditorSession, _ check: (String, Bool, String) -> Void) async throws {
         go(to: .edit, tab: "Clip")
         let t = clip(project, ids[0])?.start ?? .zero
-        _ = try await call("player.seek", ["time": .number(t.seconds + 0.2)])
+        _ = try await own("player.seek", ["time": .number(t.seconds + 0.2)])
         timeline.select([])
         func line() -> String { clipPanel.allSubviews.compactMap { $0 as? NSTextField }.first { $0.identifier?.rawValue == "clip.kind" }?.stringValue ?? "" }
         check("With nothing selected the panel says it follows the playhead", await until { line().hasPrefix("Under the playhead · ") }, line())
@@ -302,12 +370,12 @@ extension MainWindowController {
 
     /// Two still pictures in place of the film. Faces are looked for in ten
     /// seconds of a video at a time, which takes CI a minute; a still is one look.
-    private func stills(_ film: Project, _ png: URL, _ session: EditorSession) async throws -> [EntityID] {
+    func stills(_ film: Project, _ png: URL, _ session: EditorSession) async throws -> [EntityID] {
         let gray = NSImage(size: NSSize(width: 320, height: 240), flipped: false) { r in NSColor.gray.setFill(); r.fill(); return true }
         guard let data = gray.tiffRepresentation.flatMap({ NSBitmapImageRep(data: $0) })?.representation(using: .png, properties: [:]),
               let main = film.tracks.first(where: { $0.kind == .main }) else { throw EditorError.invalid("No still picture could be made") }
         try data.write(to: png)
-        let made = try await call("media.import", ["paths": .array([.string(png.path)])])
+        let made = try await own("media.import", ["paths": .array([.string(png.path)])])
         guard let id = made["added"]?.arrayValue?.first?["id"]?.stringValue else { throw EditorError.invalid("The still picture did not import") }
         let clips: [EntityID] = ["travel_still_one", "travel_still_two"]
         await perform([RemoveClips(ids: film.tracks.flatMap(\.clips).map(\.id))] as [any EditorCommand] + clips.enumerated().map { i, c in
@@ -337,16 +405,16 @@ extension MainWindowController {
     private func testTypedKeyframe(_ ids: [EntityID], _ session: EditorSession, _ check: (String, Bool, String) -> Void) async throws {
         guard let c = clip(project, ids[0]) else { return }
         await perform([AssignLook(look: nil, clips: [c.id])], in: session)
-        _ = try await call("clip.removeKeyframes", ["clip": .string(c.id.raw)])
+        _ = try await own("clip.removeKeyframes", ["clip": .string(c.id.raw)])
         let t = (c.start + Time(seconds: c.duration.seconds / 2)).snapped(to: project?.settings.frameRate ?? .fps30)
-        _ = try await call("player.seek", ["time": .number(t.seconds)])
+        _ = try await own("player.seek", ["time": .number(t.seconds)])
         showTab("Effects")
         await pick([ids[0]])
         _ = await until { self.effectsPanel.playhead == t && self.effectsPanel.place?.keys[.scale]?.keyframeState == .off }
         guard let f = await steady({ self.effectsPanel.place?.fields[.scale] }), let key = effectsPanel.place?.keys[.scale] else { return check("A number and its diamond", false, "") }
         let p = NSPoint(x: f.bounds.midX, y: f.bounds.midY)
-        hand(.leftMouseDown, p, in: f)
-        hand(.leftMouseUp, p, in: f)
+        try touch(.leftMouseDown, p, in: f)
+        try touch(.leftMouseUp, p, in: f)
         if let editor = window?.firstResponder as? NSTextView, editor.delegate === f {
             editor.selectAll(nil)
             editor.insertText("137", replacementRange: editor.selectedRange())
@@ -365,8 +433,8 @@ extension MainWindowController {
     /// A clip a little above the middle, pulled sideways by a hand that is not quite steady.
     private func testTrembling(_ ids: [EntityID], _ session: EditorSession, _ check: (String, Bool, String) -> Void) async throws {
         guard let c = clip(project, ids[0]) else { return }
-        _ = try await call("clip.removeKeyframes", ["clip": .string(c.id.raw)])
-        _ = try await call("clip.setTransform", ["ids": .array([.string(c.id.raw)]), "x": .number(0.3), "y": .number(0.49), "scale": .number(0.5)])
+        _ = try await own("clip.removeKeyframes", ["clip": .string(c.id.raw)])
+        _ = try await own("clip.setTransform", ["ids": .array([.string(c.id.raw)]), "x": .number(0.3), "y": .number(0.49), "scale": .number(0.5)])
         await pick([ids[0]])
         let picture = playerView.overlay
         picture.mode = .transform
@@ -375,17 +443,17 @@ extension MainWindowController {
         guard let corners = picture.outlines.first(where: { $0.part == .clip })?.corners, corners.count == 4 else { return check("A clip to pull", false, "") }
         var p = NSPoint(x: corners.map(\.x).reduce(0, +) / 4, y: corners.map(\.y).reduce(0, +) / 4), seen: [Double] = []
         let level = p.y
-        hand(.leftMouseDown, p, in: picture)
+        try touch(.leftMouseDown, p, in: picture)
         for i in 0..<12 {
             p.x += 3
             p.y = level + (i % 2 == 0 ? 0 : 1)
-            hand(.leftMouseDragged, p, in: picture)
+            try touch(.leftMouseDragged, p, in: picture)
             guard let (_, args) = picture.drag?.command else { continue }
             let all = [args] + (args["commands"]?.arrayValue ?? []).compactMap { $0["args"]?.objectValue }
             seen += all.compactMap { $0["y"]?.doubleValue }
         }
         picture.putBack()
-        hand(.leftMouseUp, p, in: picture)
+        try touch(.leftMouseUp, p, in: picture)
         check("Near the middle the other axis does not flicker in a straight drag", seen.count > 9 && Set(seen).count == 1, "\(seen)")
     }
 
@@ -400,12 +468,12 @@ extension MainWindowController {
         var made: [EntityID] = []
         for i in 0..<2 {
             let id: EntityID = i == 0 ? "travel_one" : "travel_two"
-            _ = try await call("layer.create", ["engine": .string("text"), "id": .string(id.raw), "values": .object(["text": .string("Travel"), "color": .string("#E8553D")])])
+            _ = try await own("layer.create", ["engine": .string("text"), "id": .string(id.raw), "values": .object(["text": .string("Travel"), "color": .string("#E8553D")])])
             made.append(id)
         }
         await perform([SetAccent(mode: "solid", stops: ["#E8553D"])], in: session)
         _ = await until { self.project?.accent?.acc == "#E8553D" && self.project?.media.contains { $0.id == made[1] } == true }
-        let count = project?.accentLayers ?? 0, before = await steps()
+        let count = project?.accentLayers.count ?? 0, before = await steps()
         check("The accent panel starts from the film's color and counts who wears it",
               await until { self.accentPanel.colorFields[0].hex.uppercased() == "#E8553D" && says("Used by \(count) layers.") } && count >= 2, "\(count) layers, \(accentPanel.colorFields[0].hex)")
         func colors() -> [String] { project?.media.filter { made.contains($0.id) }.compactMap { $0.layer?.params.first { $0.name == "color" }?.value.string?.uppercased() } ?? [] }
@@ -416,14 +484,14 @@ extension MainWindowController {
         let said = await until { says("Changed \(count) layers.") }
         check("Use in film recolors the layers that wear the accent, in one step, and says so", changed && n == 1 && said, "\(colors()), \(n) steps")
         check("Clear is on once an accent is saved", button("Clear")?.isEnabled == true, "")
-        _ = try await call("history.undo", [:])
+        _ = try await own("history.undo", [:])
         check("One undo brings the accent and the layers back", await until { colors() == ["#E8553D", "#E8553D"] && self.project?.accent?.acc == "#E8553D" }, "\(colors())")
     }
 }
 
 extension Project {
     /// The same clips, looks and colors: what these checks change.
-    fileprivate func sameFilm(as o: Project) -> Bool { tracks == o.tracks && looks == o.looks && accent == o.accent && media == o.media }
+    func sameFilm(as o: Project) -> Bool { tracks == o.tracks && looks == o.looks && accent == o.accent && media == o.media }
 }
 
 #if DEBUG
@@ -434,8 +502,19 @@ extension MainWindowController {
         return Tool("ui.travelTest", .manage, "Run the self-test's checks of Color and the inspector on the open project. They undo what they change.", [
             Parameter("press", .string, "Only press the button with this title, for a picture"),
             Parameter("play", .number, "Only play this many seconds in Color, with the levels shown and folded in turns, and measure both"),
+            Parameter("job", .number, "Only start a job that stays at this part of the way, 0 to 1, until it is cancelled or a minute is over"),
         ]) { _, args in
-            if let seconds = try args.double("play") { return await w.value.levelsCost(seconds) }
+            if let seconds = try args.double("play") {
+                guard seconds >= 0.1, seconds <= 120 else { throw EditorError.invalid("play is a number of seconds from 0.1 to 120", parameter: "play") }
+                return try await w.value.levelsCost(seconds)
+            }
+            if let part = try args.double("job") {
+                return .object(["jobId": .string(await w.value.runtime.jobs.start("ui.travelTest") { job in
+                    await job.progress(part)
+                    try await Task.sleep(nanoseconds: 60_000_000_000)
+                    return .null
+                })])
+            }
             if let title = try args.string("press") {
                 return await MainActor.run {
                     let all = w.value.window?.contentView?.allSubviews.compactMap { $0 as? NSButton }.filter { $0.title == title } ?? []
@@ -455,14 +534,25 @@ extension MainWindowController {
 
     /// What the levels cost while the film plays: pictures made a second, how late
     /// the main thread comes back from a sleep of 4 ms, and the processor's time.
-    private func levelsCost(_ seconds: Double) async -> JSONValue {
+    private func levelsCost(_ seconds: Double) async throws -> JSONValue {
+        guard let session = openSession, runtime.player.duration > .zero else { throw EditorError.invalid("Open a project with a film first") }
+        var out: [JSONValue] = []
+        try await travelling(in: session) { out = try await levelsRounds(seconds) }
+        return .object(["rounds": .array(out)])
+    }
+
+    private func levelsRounds(_ seconds: Double) async throws -> [JSONValue] {
         go(to: .color, tab: "Grade")
-        guard let section = inspector.allSubviews.compactMap({ $0 as? FoldingSection }).first(where: { $0.storageKey == "color.waveform" }) else { return .null }
+        guard let section = inspector.allSubviews.compactMap({ $0 as? FoldingSection }).first(where: { $0.storageKey == "color.waveform" }) else { throw EditorError.invalid("The levels are not in the window") }
         let wasOpen = section.isOpen
+        defer {
+            section.isOpen = wasOpen
+            if (try? still()) != nil { runtime.player.pause() }
+        }
         var out: [JSONValue] = []
         for round in 0..<6 {
             section.isOpen = round % 2 == 1
-            _ = try? await call("player.seek", ["time": .number(0)])
+            _ = try await own("player.seek", ["time": .number(0)])
             await pause(0.5)
             runtime.player.play()
             await pause(0.5)
@@ -470,11 +560,13 @@ extension MainWindowController {
             let began = ProcessInfo.processInfo.systemUptime, used = clock()
             var late: [Double] = []
             while ProcessInfo.processInfo.systemUptime - began < seconds {
+                try still()
                 let t = ProcessInfo.processInfo.systemUptime
                 try? await Task.sleep(nanoseconds: 4_000_000)
                 late.append((ProcessInfo.processInfo.systemUptime - t) * 1000 - 4)
             }
             let took = ProcessInfo.processInfo.systemUptime - began
+            guard !late.isEmpty else { throw EditorError.invalid("Nothing was measured. Play longer", parameter: "play") }
             late.sort()
             func number(_ v: Double) -> JSONValue { .number((v * 100).rounded() / 100) }
             out.append(.object(["levels": .bool(section.isOpen), "picturesASecond": number(Double(PlayerController.picturesMade - made) / took),
@@ -484,8 +576,7 @@ extension MainWindowController {
                                 "mainLateMedianMs": number(late[late.count / 2]), "mainLateP99Ms": number(late[late.count * 99 / 100])]))
             runtime.player.pause()
         }
-        section.isOpen = wasOpen
-        return .object(["rounds": .array(out)])
+        return out
     }
 
     private func travelChecks() async throws -> JSONValue {
