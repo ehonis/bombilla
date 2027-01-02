@@ -1306,8 +1306,7 @@ window, or when the person allowed it.
   Only Return adds a comment or a reply (`CommentDrafts.swift`). One that is left, by a
   click or because an agent went to another place, waits in its field with an edge in the
   person's color. It is kept in the window, by film and by card or comment, until it is
-  added, dropped with Escape or its comment is gone. One about the cut belongs to its
-  version, as its comments do; one on a card is in every version. View lists the panels of the place in front, numbered
+  added, dropped with Escape or its comment is gone. View lists the panels of the place in front, numbered
   as they stand on screen (⌥⌘1, ⌥⌘2…). The card's items are in the File menu of Plan
   and Footage only.
 - Recent films are in Open Recent and the Dock menu, where macOS shows them even when

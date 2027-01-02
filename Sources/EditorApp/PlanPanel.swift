@@ -48,13 +48,11 @@ final class PlanPanel: ControlPanel {
     required init?(coder: NSCoder) { fatalError() }
 
     func update(project p: Project?, plan c: PlanComparison) {
-        let now = filmNow(p), same = now == film
-        // Every version has comments of its own.
-        let other = !same || side == .comments && p?.version != project?.version
+        let now = filmNow(p), other = now != film
         film = now
-        if let p { drafts.follow(p, now, before: same ? project : nil) }
-        // What is being typed belongs to the film or the version before.
-        if other, PanelFocus.take(from: content) != nil { owner?.giveKeysToPlace() }
+        if let p { drafts.follow(p, now) }
+        // What is being typed belongs to the film before.
+        if other { _ = PanelFocus.take(from: content) }
         guard other || p?.plan != project?.plan || p?.comments != project?.comments || p?.tracks != project?.tracks || p?.id != project?.id || p?.media != project?.media || c != plan else { project = p; return }
         let previous = project?.id == p?.id ? plan.rows.firstIndex { $0.card.id == open } : nil
         project = p

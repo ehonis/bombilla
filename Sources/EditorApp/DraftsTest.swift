@@ -126,50 +126,32 @@ extension MainWindowController {
         let what = project?.plan.first { $0.id == "card_drafts1" }?.shot ?? "", by = try await call("history.list", [:])["changes"]?.arrayValue?.last?["by"]?.stringValue ?? "nobody"
         check("what was typed on a card when an agent went elsewhere is the person's edit", what == "The harbor" && by == "person", "“\(what)” by \(by)")
 
-        try await testDraftsOfVersions(cut, shot, check)
+        try await testVersionWhileTyping(cut, check)
         _ = try await call("plan.remove", ["ids": .array([.string("card_drafts1"), .string("card_drafts2")])])
         go(to: .edit)
         window?.makeFirstResponder(timeline)
     }
 
-    /// Every version has comments of its own, so what is typed about the cut is about that version. The plan is shared.
-    private func testDraftsOfVersions(_ cut: String, _ shot: String, _ check: (String, Bool, String) -> Void) async throws {
-        // With versions already, the one that is open is the first here.
-        let had = project?.version, b = EntityID("version_drafts"), a = had ?? "version_drafts_before", start = allSaid, reply = "comment.reply.comment_drafts3"
-        _ = try await call("comment.add", ["text": .string("Is this the take?"), "time": .number(0), "id": .string("comment_drafts3")])
+    /// An agent makes a version while the person types a comment on the cut. The film may have versions already.
+    private func testVersionWhileTyping(_ cut: String, _ check: (String, Bool, String) -> Void) async throws {
+        let had = project?.version, start = allSaid
         go(to: .edit, tab: "Comments")
-        _ = await until { self.commentsPanel.controls[reply] != nil }
-        await type("The second", "Reply")
-        await type("Darker", cut)
-        /// What waits in the version that is open now.
-        func waiting(_ v: EntityID?) async -> String {
-            let there = await until { self.project?.version == v }
-            await pause(0.25)
-            return (there ? "" : "not there: ") + said(cut) + "/" + (commentsPanel.controls[reply]?.stringValue ?? "no field")
-        }
-        // The version is made while the comment is typed in.
-        _ = try await call("version.add", ["id": .string(b.raw)])
-        let new = await waiting(b), keys = window?.firstResponder === timeline
-        await type("Brighter", cut)
-        _ = try await call("version.switch", ["id": .string(a.raw)])
-        let first = await waiting(a)
-        _ = try await call("version.switch", ["id": .string(b.raw)])
-        let second = await waiting(b)
-        go(to: .plan, tab: "Board")
-        planPanel.show(card: "card_drafts2")
-        await pause(0.2)
-        let card = said(shot)
-        go(to: .edit, tab: "Comments")
-        check("an unfinished comment on the cut, or an answer, is in its own version only, and one on a card is in all", new == "/" && keys && first == "Darker/The second" && second == "Brighter/" && card == "Wider" && allSaid == start + 1,
-              "new “\(new)”, keys with the timeline \(keys), A “\(first)”, B “\(second)”, card “\(card)”, \(allSaid - start) instead of 1")
-        // One version left is a film without versions.
-        _ = try await call("version.switch", ["id": .string(a.raw)])
-        _ = try await call("version.remove", ["id": .string(b.raw)])
-        let left = await waiting(had)
-        check("and stays when the other version is gone, also when it is the only one left", left == "Darker/The second", "“\(left)”")
+        await type("Bol", cut)
+        func typing() -> Bool { draftField(cut)?.currentEditor().map { $0 === window?.firstResponder } == true }
+        try await asAgent("version.add", ["id": .string("version_drafts")])
+        let made = await until { self.project?.version == "version_drafts" }
+        await pause(0.25)
+        let keys = typing(), kept = said(cut)
+        // The next letter goes in too. No key of the film has it, should it go there.
+        await Hands.press("d")
+        let text = said(cut)
+        _ = try await call("history.undo", [:])
+        let gone = await until { self.project?.version == had }
+        await pause(0.25)
+        check("a comment being typed goes on when an agent makes a version, and when that is undone", made && keys && kept == "Bol" && text == "Bold" && gone && typing() && said(cut) == "Bold" && allSaid == start,
+              "made \(made), keys \(keys), “\(kept)”, then “\(text)”, undone \(gone), keys \(typing()), “\(said(cut))”, \(allSaid - start) added, versions before \(had != nil)")
         if let field = draftField(cut) { await Hands.click(field) }
         await Hands.press("escape")
-        _ = try await call("comment.remove", ["ids": .array([.string("comment_drafts3")])])
     }
 
     /// Opens another film beside the one at `url` and comes back.
