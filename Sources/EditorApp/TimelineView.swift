@@ -1322,6 +1322,7 @@ final class TimelineView: NSView {
             item("Extract Audio", #selector(menuBinding(_:)), "extractAudio")
             item("Freeze Frame at Playhead", #selector(menuBinding(_:)), "freeze")
             if abs(c.speed - 1) > 0.001 { item("Normal Speed", #selector(menuBinding(_:)), "speed1") }
+            addReveal(c, to: m)
             return m
         }
         if let g = gap(at: p) {

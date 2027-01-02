@@ -132,9 +132,11 @@ final class Welcome: NSView {
         }
     }
 
+    /// What is dragged is a film, not footage for a new one.
+    var opens = false
     var receiving = false {
         didSet {
-            drop.stringValue = receiving ? "Release to start a film" : "Drop footage anywhere to start a film"
+            drop.stringValue = receiving ? (opens ? "Release to open the film" : "Release to start a film") : "Drop footage anywhere to start a film"
             drop.textColor = receiving ? Theme.you : Theme.quiet
             needsDisplay = true
         }

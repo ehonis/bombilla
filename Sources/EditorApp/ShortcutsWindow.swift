@@ -76,7 +76,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
             return f < 0 ? "Back \(Int(-f)) frame\(f == -1 ? "" : "s")" : "Forward \(Int(f)) frame\(f == 1 ? "" : "s")"
         }
         if b.tool == "ui.zoom", let to = b.args?["to"]?.stringValue { return ["in": "Zoom in", "out": "Zoom out", "fit": "Zoom to fit"][to] ?? to }
-        if let own = ["ui.copy": "Copy", "ui.paste": "Paste at the playhead"][b.tool] { return own }
+        if let own = ["ui.copy": "Copy", "ui.paste": "Paste at the playhead", "ui.landing": "Switch Between Make Room and Overwrite"][b.tool] { return own }
         return b.tool
     }
 

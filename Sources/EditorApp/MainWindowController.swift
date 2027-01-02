@@ -132,6 +132,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         Task { await pulse() }
         playerView.player = runtime.player.player
         playerView.overlay.owner = self
+        playerView.onMenu = { [weak self] in self?.pictureMenu() }
         playerView.onDrop = { [weak self] board in
             guard let self, let project, let files = MediaPoolPanel.drop(board, in: project) else { return false }
             guard let session = openSession else { return false }
@@ -275,6 +276,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         revision = state.revision
         if let restore { go(to: restore) }
         window?.title = "\(p.name) — Bombilla"
+        if window?.representedURL != session.url { (NSApp.delegate as? AppDelegate)?.noteOpened(session.url) }
         window?.representedURL = session.url
         // The icon beside the title is the title bar's; ours has none.
         window?.standardWindowButton(.documentIconButton)?.isHidden = true
@@ -1163,6 +1165,10 @@ final class PlayerView: NSView {
         pair.autoresizingMask = [.width, .height]
         addSubview(pair)
     }
+
+    /// Asked for a right-click anywhere on the picture, its handles included.
+    var onMenu: (() -> NSMenu?)?
+    override func menu(for e: NSEvent) -> NSMenu? { onMenu?() }
 
     var onDrop: ((NSPasteboard) -> Bool)?
 

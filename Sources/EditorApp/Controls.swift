@@ -240,6 +240,26 @@ final class SoftTabs: NSSegmentedControl, TakesKeys {
         }
     }
 
+    /// The key of each part, said where the mouse rests on it.
+    private(set) var keys: [String?] = []
+    func label(_ keys: [String?]) {
+        guard keys != self.keys else { return }
+        self.keys = keys
+        updateTrackingAreas()
+    }
+
+    func tip(_ i: Int) -> String? { keys.indices.contains(i) ? keys[i].map { "\(label(forSegment: i) ?? "") (\($0))" } : nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        removeAllToolTips()
+        for (i, r) in places.enumerated() where tip(i) != nil { addToolTip(r, owner: self, userData: nil) }
+    }
+
+    @objc func view(_ v: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        places.firstIndex { $0.contains(point) }.flatMap(tip) ?? ""
+    }
+
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         guard isEnabled, let i = places.firstIndex(where: { p.x < $0.maxX }), i != selectedSegment else { return }

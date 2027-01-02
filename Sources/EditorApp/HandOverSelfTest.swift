@@ -193,28 +193,38 @@ extension MainWindowController {
     /// S16: Escape closes a sheet from every place the keyboard can be in it.
     func testEscape(_ check: (String, Bool, String) -> Void) async throws {
         guard let app = NSApp.delegate as? AppDelegate else { return }
-        for i in 0..<3 {
-            _ = await front(window)
+        // macOS closes a popover when another app comes to the front. Then, and only then, it is opened again.
+        var left = 0
+        let watch = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { left += 1 } }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        func open(_ i: Int) async -> (ok: Bool, field: String, said: String) {
+            let came = await front(window)
             app.projectSettings(nil)
-            guard await until(2, { self.projectPopup.isShown }),
-                  let popup = projectPopup.window,
-                  let panel = popup.contentView?.allSubviews.compactMap({ $0 as? ProjectPanel }).first else {
-                check("Project Settings opens from the project name", false, "")
-                projectPopup.close()
-                break
-            }
-            let field = [panel.name, panel.across, panel.down][i]
+            defer { projectPopup.close() }
+            guard await until(2, { self.projectPopup.isShown }), let popup = projectPopup.window,
+                  let panel = popup.contentView?.allSubviews.compactMap({ $0 as? ProjectPanel }).first else { return (false, "its first field", "did not open") }
+            let field = [panel.name, panel.across, panel.down][i], name = field.accessibilityLabel() ?? "field"
             let ready = await until { popup.isVisible && !popup.ignoresMouseEvents && field.window === popup }
+            // The cursor is in the name at once: nobody types into nothing.
+            let first = await until { panel.name.currentEditor() != nil }
             let hit = ready && Hands.clickInPopover(field)
             let typing = await until { field.currentEditor() != nil }
-            let key = NSApp.keyWindow === popup
+            let active = NSApp.isActive, shown = projectPopup.isShown
             await Hands.press("escape")
             let closed = await until { !self.projectPopup.isShown }
-            check("Escape closes Project Settings from \(field.accessibilityLabel() ?? "field")", hit && typing && closed,
-                  "ready \(ready), hit \(hit), typing \(typing), key window \(key), closed \(closed)")
-            projectPopup.close()
-            _ = await until { !self.projectPopup.isShown }
-            await pause(0.25)
+            return (first && hit && typing && shown && closed, name, "came \(came), active \(active), ready \(ready), cursor in the name \(first), hit \(hit), typing \(typing), shown \(shown), closed \(closed)")
+        }
+        for i in 0..<3 {
+            var tries: [String] = [], ok = false, name = ""
+            repeat {
+                left = 0
+                let r = await open(i)
+                (ok, name) = (r.ok, r.field)
+                tries.append(r.said)
+                _ = await until { !self.projectPopup.isShown }
+                await pause(0.25)
+            } while !ok && left > 0 && tries.count < 4
+            check("Escape closes Project Settings from \(name)", ok, tries.joined(separator: "; another app came to the front: "))
         }
         let sheets: [(String, () -> Void)] = [
             ("Save Export Preset", { app.saveExportPreset(nil) }), ("Other Macs", { app.otherMacs(nil) }),

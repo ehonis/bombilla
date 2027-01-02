@@ -23,7 +23,7 @@ extension MainWindowController {
             return item.state == (on ? .on : .off)
         }
         check("Playback, Timeline and View check the current switches when opened", marked, "")
-        // 1. Real key equivalents for ⌘/⌃/⌥ bindings; right-aligned hint for single keys.
+        // 1. Real key equivalents for ⌘/⌃/⌥ bindings; single keys are shown the same way.
         let splitItem = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "ui.split" }
         check(
             "menu: real keyEquivalent on ⌘B split item with clean title",
@@ -33,11 +33,10 @@ extension MainWindowController {
             "title=\(splitItem?.title ?? "nil"), key=\(splitItem?.keyEquivalent ?? "nil"), mods=\(String(describing: splitItem?.keyEquivalentModifierMask))"
         )
         let markerItem = app.entries.first { ($0.representedObject as? AppDelegate.Entry)?.tool == "marker.add" }
-        let markerAttr = markerItem?.attributedTitle?.string ?? ""
         check(
-            "menu: single-key shortcut uses right-aligned hint and empty keyEquivalent",
-            markerItem?.keyEquivalent == "" && markerAttr.contains("\tM"),
-            "keyEq='\(markerItem?.keyEquivalent ?? "nil")', attr='\(markerAttr)'"
+            "menu: a single key is the item's own, in the key column",
+            markerItem?.keyEquivalent == "m" && markerItem?.keyEquivalentModifierMask == [],
+            "keyEq='\(markerItem?.keyEquivalent ?? "nil")'"
         )
 
         // Live keymap change immediately updates menu equivalents and tooltips.
@@ -72,6 +71,7 @@ extension MainWindowController {
         _ = await front(window)
         try await testKeysComeBack(check)
         try await testMessages(app, check)
+        try await testMenus(app, check)
 
         // 2. Undo by name: person edit and agent run.
         _ = try await call("marker.add", ["time": .number(1.5), "name": .string("NamedUndo")])

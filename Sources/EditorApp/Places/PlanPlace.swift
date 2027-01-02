@@ -94,6 +94,11 @@ final class PlanPlace: Place {
         }
     }
 
+    func label(_ keys: [String?]) {
+        mode.label(Array(keys.prefix(2)))
+        inspector.label([nil] + keys.dropFirst(2))
+    }
+
     func willShow() {
         notes.reload()
         update()

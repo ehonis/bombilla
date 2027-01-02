@@ -87,7 +87,7 @@ extension MainWindowController {
 
     /// Makes a layer at the playhead and selects its clip, with its controls in front.
     func addLayer(_ engine: String, _ values: [String: JSONValue]) async {
-        guard project != nil else { return show("open or create a project first") }
+        guard project != nil else { return show("Open a project first") }
         let t = timeline.pendingSeek ?? runtime.player.currentTime
         guard let r = await callTool("layer.create", .object(["engine": .string(engine), "values": .object(values), "start": .number(t.seconds)])),
               let id = r["layer"]?["clips"]?.arrayValue?.first?["id"]?.stringValue else { return }
@@ -125,7 +125,9 @@ extension MainWindowController {
         guard let r = await callTool("version.compare", .object(["time": .number(t.seconds)])),
               let data = r["images"]?.arrayValue?.first?["data"]?.stringValue.flatMap({ Data(base64Encoded: $0) }), let image = NSImage(data: data) else { return }
         let names = r["versions"]?.arrayValue?.compactMap { $0["name"]?.stringValue } ?? []
+        compareWindow?.close()
         compareWindow = PictureWindow(image, title: "At \(Self.format(t)): " + names.joined(separator: "  ·  "))
+        if let w = compareWindow?.window { WindowState.attach(w, name: "Compare", directory: runtime.editor.settings.directory) }
         compareWindow?.showWindow(nil)
     }
 

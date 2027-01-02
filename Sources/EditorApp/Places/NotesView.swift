@@ -12,7 +12,7 @@ final class NotesView: Pane, NSTableViewDataSource, NSTableViewDelegate, NSSearc
     weak var owner: MainWindowController?
     private let table = NSTableView()
     let text = NSTextView()
-    private let search = NSSearchField()
+    let search = NSSearchField()
     private let info = NSTextField(labelWithString: "")
     private let goButton = SoftButton(title: "Go to its time", target: nil, action: nil)
     private let clipsButton = SoftButton(title: "Select its clips", target: nil, action: nil)

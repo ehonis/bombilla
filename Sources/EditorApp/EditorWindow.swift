@@ -183,6 +183,7 @@ extension MainWindowController {
         // Adding a card moves focus to its text. Swallow just that shortcut's
         // repeats here so a held Delete still reaches the field editor.
         if held, event.modifierFlags.contains(.command), keyCounts("ui.addCard"), binding(key)?.tool == "ui.addCard" { return true }
+        if escape, leaveSearch() { return true }
         if window.typing && !isPlaceKey(key) { return finishTyping(key, in: window) }
         if held, takesOnce(key) { return true }
         guard takesCommands(whileTyping: isPlaceKey(key)), key != "tab", key != "shift+tab" else { return false }

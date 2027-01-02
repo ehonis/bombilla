@@ -369,6 +369,7 @@ final class PictureOverlay: NSView, TakesKeys {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func menu(for e: NSEvent) -> NSMenu? { superview?.menu(for: e) }
 
     // MARK: mouse & keyboard
 

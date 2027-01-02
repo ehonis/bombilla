@@ -3,17 +3,13 @@ import EditorCore
 import EditorKit
 
 /// Translates normalized keymap chords ("cmd+shift+z", "q", "shift+left") into
-/// real AppKit menu key equivalents (for ⌘/⌃/⌥ bindings) or right-aligned hints
-/// (for single-key bindings that must not hijack typing in text fields).
+/// AppKit menu keys. `MenuBar` keeps single keys from being pressed there.
 @MainActor
 enum KeyChord {
     struct Parsed {
         let keyEquivalent: String
         let modifiers: NSEvent.ModifierFlags
 
-        var usesMenuModifier: Bool {
-            !modifiers.intersection([.command, .control, .option]).isEmpty
-        }
     }
 
     private static let specialKeys: [String: String] = [
@@ -50,21 +46,6 @@ enum KeyChord {
         return Parsed(keyEquivalent: eq, modifiers: mods)
     }
 
-    /// Formats a menu item with a clean title plus a right-aligned hint glyph
-    /// for single-key shortcuts (no ⌘/⌃/⌥).
-    static func hintAttributedTitle(_ title: String, hint: String, tabStop: CGFloat) -> NSAttributedString {
-        let para = NSMutableParagraphStyle()
-        para.tabStops = [NSTextTab(textAlignment: .right, location: tabStop)]
-        let font = NSFont.menuFont(ofSize: 0)
-        let out = NSMutableAttributedString(string: title, attributes: [.font: font, .paragraphStyle: para])
-        out.append(NSAttributedString(string: "\t" + hint, attributes: [
-            .font: font,
-            .foregroundColor: NSColor.secondaryLabelColor,
-            .paragraphStyle: para,
-        ]))
-        return out
-    }
-
     /// A menu item's key as the keymap writes it ("shift+cmd+e"), or nil without one.
     static func name(of item: NSMenuItem) -> String? {
         let key = item.keyEquivalent, mods = item.keyEquivalentModifierMask
@@ -83,26 +64,11 @@ enum KeyChord {
         name(of: item).map { (item.keyEquivalentModifierMask.contains(.function) ? "fn " : "") + AppDelegate.glyphs($0) }
     }
 
-    /// Applies a live keymap binding (or clears it) on a menu item.
-    static func apply(_ bindingKey: String?, baseTitle: String, to item: NSMenuItem, tabStop: CGFloat) {
-        if let key = bindingKey, let parsed = parse(key) {
-            if parsed.usesMenuModifier {
-                item.attributedTitle = nil
-                item.title = baseTitle
-                item.keyEquivalent = parsed.keyEquivalent
-                item.keyEquivalentModifierMask = parsed.modifiers
-            } else {
-                item.keyEquivalent = ""
-                item.keyEquivalentModifierMask = []
-                item.title = baseTitle
-                item.attributedTitle = hintAttributedTitle(baseTitle, hint: AppDelegate.glyphs(key), tabStop: tabStop)
-            }
-        } else {
-            item.keyEquivalent = ""
-            item.keyEquivalentModifierMask = []
-            item.attributedTitle = nil
-            item.title = baseTitle
-        }
+    /// Puts a key on a menu item, or none.
+    static func apply(_ bindingKey: String?, baseTitle: String, to item: NSMenuItem) {
+        let parsed = bindingKey.flatMap(parse)
+        item.title = baseTitle
+        (item.keyEquivalent, item.keyEquivalentModifierMask) = (parsed?.keyEquivalent ?? "", parsed?.modifiers ?? [])
     }
 }
 
@@ -118,19 +84,10 @@ extension AppDelegate: NSMenuItemValidation {
         }
     }
 
-    /// Puts the current binding of each entry onto its menu item: real key
-    /// equivalents when using ⌘/⌃/⌥, right-aligned hints for single keys. A
-    /// fixed item whose key the person gave to something else goes without.
+    /// Puts the current binding of each entry onto its menu item. A fixed
+    /// item whose key the person gave to something else goes without.
     func refreshMenuKeys() {
         let keymap = runtime.keymap.current
-        // Measure one tidy right-aligned tab stop per submenu so hints line up.
-        let font = NSFont.menuFont(ofSize: 0)
-        tabStops = [:]
-        for item in entries {
-            guard let menu = item.menu, let e = item.representedObject as? Entry else { continue }
-            let w = (e.title as NSString).size(withAttributes: [.font: font]).width
-            tabStops[ObjectIdentifier(menu)] = max(tabStops[ObjectIdentifier(menu)] ?? 180, ceil(w) + 56)
-        }
         for item in entries { if let e = item.representedObject as? Entry { title(item, e.title) } }
         refreshUndoMenuItems()
         let taken = Set(keymap.working.map { Keymap.normalize($0.key) })
@@ -149,22 +106,24 @@ extension AppDelegate: NSMenuItemValidation {
     /// key makes a card unless the person has given it to something else.
     func refreshPlanKeys() {
         guard let window, let projectItem = menuItem(for: #selector(newProject(_:))) else { return }
-        let plan = window.here == .plan && window.project != nil
+        let plan = window.here == .plan && window.project != nil, cards = plan || window.here == .footage && window.project != nil
         let keymap = runtime.keymap.current
         for item in entries {
             guard let e = item.representedObject as? Entry, e.tool == "ui.addCard" || e.tool == "ui.moveCard" else { continue }
-            if plan { title(item, e.title) } else { item.keyEquivalent = ""; item.attributedTitle = nil }
+            item.isHidden = !cards
+            if plan { title(item, e.title) } else { item.keyEquivalent = "" }
         }
         let tool = keymap.binding(key: "cmd+n")?.tool
         let free = tool == nil || (!plan && tool == "ui.addCard")
         projectItem.keyEquivalent = free ? "n" : ""
         projectItem.keyEquivalentModifierMask = free ? .command : []
+        refreshPanels()
     }
 
     /// Gives an entry's item its title and the key it has now.
     func title(_ item: NSMenuItem, _ title: String) {
         guard let e = item.representedObject as? Entry else { return }
-        KeyChord.apply(runtime.keymap.current.key(for: e.tool, e.args), baseTitle: title, to: item, tabStop: item.menu.flatMap { tabStops[ObjectIdentifier($0)] } ?? 220)
+        KeyChord.apply(key(of: e), baseTitle: title, to: item)
     }
 
     /// Updates Undo and Redo menu titles after an edit, undo, redo or close.
@@ -188,11 +147,6 @@ extension AppDelegate: NSMenuItemValidation {
         menuItem(for: menuAction).flatMap(KeyChord.glyphs).map { "\(label) (\($0))" } ?? label
     }
 
-    /// The same for a View › tab item (⌥⌘1…⌥⌘7).
-    func tooltip(_ label: String, tab: String) -> String {
-        menuItem(where: { $0.action == #selector(showTab(_:)) && ($0.representedObject as? String) == tab }).flatMap(KeyChord.glyphs).map { "\(label) (\($0))" } ?? label
-    }
-
     func menuItem(for action: Selector) -> NSMenuItem? {
         menuItem(where: { $0.action == action })
     }
@@ -210,12 +164,12 @@ extension AppDelegate: NSMenuItemValidation {
 
     /// True if any item in the main menu claims this key-down event via a real key equivalent.
     func menuClaimsKey(_ event: NSEvent) -> Bool {
-        guard !event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
+        guard MenuBar.takes(event) else { return false }
         let key = Keymap.normalize(MainWindowController.keyString(event))
         return menuItem(where: { !$0.isHidden && !$0.keyEquivalentModifierMask.contains(.function) && KeyChord.name(of: $0).map(Keymap.normalize) == key }) != nil
     }
 
-    /// Opens the project package in Finder (File › Reveal Project in Finder).
+    /// Opens the project package in Finder (File › Show Project in Finder).
     @objc func revealProject(_ sender: Any?) {
         guard let url = window.window?.representedURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -238,13 +192,7 @@ extension AppDelegate: NSMenuItemValidation {
         return (target as? NSMenuItemValidation)?.validateMenuItem(item) ?? true
     }
 
-    /// Single keys have a hint after a tab, never a real equivalent.
-    func menuWords(_ item: NSMenuItem) -> (title: String, hint: String?) {
-        guard let text = item.attributedTitle?.string, let tab = text.firstIndex(of: "\t") else { return (item.title, nil) }
-        return (String(text[..<tab]), String(text[text.index(after: tab)...]))
-    }
-
-    /// Every menu's titles, real key equivalents, hints and enabled state.
+    /// Every menu's titles, keys and enabled state.
     func menuSnapshot() -> [JSONValue] {
         func dump(_ menu: NSMenu) -> JSONValue {
             var rows: [JSONValue] = []
@@ -256,13 +204,12 @@ extension AppDelegate: NSMenuItemValidation {
                 }
                 let enabled = self.enabled(item)
                 let shortcut = KeyChord.glyphs(of: item)
-                let (cleanTitle, hint) = menuWords(item)
                 var obj: [String: JSONValue] = [
-                    "title": .string(cleanTitle),
+                    "title": .string(item.title),
                     "enabled": .bool(enabled),
                 ]
                 if let shortcut { obj["keyEquivalent"] = .string(shortcut) }
-                if let hint { obj["hint"] = .string(hint) }
+                if item.state == .on { obj["checked"] = .bool(true) }
                 rows.append(.object(obj))
             }
             return .array(rows)
@@ -290,9 +237,11 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(showHistory(_:)), #selector(showNotes(_:)):
             return hasProject
         case #selector(closeProject(_:)), #selector(projectSettings(_:)), #selector(importMedia(_:)), #selector(insertLayer(_:)),
-             #selector(verifyExport(_:)), #selector(showTab(_:)), #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomToFit(_:)):
+             #selector(verifyExport(_:)), #selector(saveProject(_:)), #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomToFit(_:)):
             // Text is a layer of its own, so ⌘T while typing would edit the film.
             return hasProject && window.takesCommands(whileTyping: item.action != #selector(insertLayer(_:)))
+        case #selector(showTab(_:)):
+            return (hasProject || !window.place.needsProject) && window.takesCommands(whileTyping: true)
         case #selector(makePreviews(_:)), #selector(copyFootage(_:)), #selector(findFootage(_:)):
             return window.project?.media.isEmpty == false && window.takesCommands(whileTyping: true)
         case #selector(exportFile(_:)), #selector(saveFrame(_:)):
@@ -348,6 +297,10 @@ extension MainWindowController: NSMenuItemValidation {
             return takesCommands() && works("clip.remove", .object(["ids": .string("$selection")]))
         case #selector(NSText.selectAll(_:)):
             return takesCommands() && keyCounts("ui.select") && hasClips
+        case #selector(MainWindowController.find(_:)):
+            return project != nil && takesCommands(whileTyping: true) && searchInFront != nil
+        case #selector(MainWindowController.cropOnPicture(_:)), #selector(MainWindowController.resetPosition(_:)):
+            return takesPicture(item.action)
         default:
             return true
         }

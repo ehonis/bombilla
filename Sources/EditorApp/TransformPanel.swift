@@ -245,7 +245,7 @@ extension EffectsInspectorView {
     }
 
     /// Back to the middle at full size, and no longer animated.
-    private func resetTransform() {
+    func resetTransform() {
         var a: [String: JSONValue] = ["ids": ids]
         for p in KeyframeProperty.allCases { a[p.rawValue] = .number(Self.first(p)) }
         batch(clips.filter { !$0.keyframes.isEmpty }.map { ("clip.removeKeyframes", ["clip": .string($0.id.raw)]) } + [("clip.setTransform", a)], final: true)

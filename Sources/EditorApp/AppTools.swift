@@ -256,7 +256,7 @@ extension MainWindowController {
                 try await Task.sleep(nanoseconds: 300_000_000)
                 return await MainActor.run { w.value.uiState() }
             },
-            Tool("ui.menus", .read, "The app's menu bar: every menu's titles, real key equivalents, single-key hints and whether each item is enabled right now.") { _, _ in
+            Tool("ui.menus", .read, "The app's menu bar: every menu's titles and keys, and whether each item is enabled and checked right now.") { _, _ in
                 await MainActor.run {
                     let menus = (NSApp.delegate as? AppDelegate)?.menuSnapshot() ?? []
                     return .object(["menus": .array(menus)])

@@ -209,10 +209,11 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         if obj.object as? NSSearchField === keyFilter { filterKeys() } else { applyFilter() }
     }
 
-    /// Return and Esc in the search field go on to what was found.
+    /// Return in the search field goes on to what was found, and Esc back to everything.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-        let leaves = command == #selector(NSResponder.cancelOperation(_:)) && control.stringValue.isEmpty
+        let leaves = command == #selector(NSResponder.cancelOperation(_:))
         guard leaves || command == #selector(NSResponder.insertNewline(_:)) else { return false }
+        if leaves { (control as? NSSearchField)?.clearSearch() }
         if control === keyFilter {
             if keysTable.selectedRow < 0, !visible.isEmpty { keysTable.selectRowIndexes([0], byExtendingSelection: false) }
             window?.makeFirstResponder(keysTable)
