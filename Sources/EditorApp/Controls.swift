@@ -240,6 +240,26 @@ final class SoftTabs: NSSegmentedControl, TakesKeys {
         }
     }
 
+    /// The key of each part, said where the mouse rests on it.
+    private(set) var keys: [String?] = []
+    func label(_ keys: [String?]) {
+        guard keys != self.keys else { return }
+        self.keys = keys
+        updateTrackingAreas()
+    }
+
+    func tip(_ i: Int) -> String? { keys.indices.contains(i) ? keys[i].map { "\(label(forSegment: i) ?? "") (\($0))" } : nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        removeAllToolTips()
+        for (i, r) in places.enumerated() where tip(i) != nil { addToolTip(r, owner: self, userData: nil) }
+    }
+
+    @objc func view(_ v: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        places.firstIndex { $0.contains(point) }.flatMap(tip) ?? ""
+    }
+
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         guard isEnabled, let i = places.firstIndex(where: { p.x < $0.maxX }), i != selectedSegment else { return }
@@ -368,6 +388,15 @@ class SoftField: NSTextField, Hovering {
     /// Return ends editing and starts it again at once, with the text selected.
     override func textDidEndEditing(_ n: Notification) { super.textDidEndEditing(n); isEditingText = currentEditor() != nil }
 
+    /// What is typed cannot be read as the kind of value it holds.
+    var refusesTyped: Bool { false }
+
+    /// Return and Escape in it are done with typing, and the timeline has the keyboard again.
+    var takesReturn: Bool { cell?.sendsActionOnEndEditing == true }
+
+    /// Escape while typing.
+    func giveUp() { abandon() }
+
     /// Stops typing without setting what was typed.
     func abandon() {
         abortEditing()
@@ -402,6 +431,8 @@ final class ValueField: SoftField {
         let t = s.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-").trimmingCharacters(in: .whitespaces)
         return Double(t.prefix { "+-.0123456789".contains($0) })
     }
+
+    override var refusesTyped: Bool { currentEditor().map { $0.string != before && read($0.string) == nil } ?? false }
 
     private var before = ""
     override func becomeFirstResponder() -> Bool {

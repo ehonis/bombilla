@@ -28,7 +28,8 @@ enum Sheets {
         let number = { [weak sheet] in sheet?.windowNumber }, composing = { [weak sheet] in (sheet?.firstResponder as? NSTextView)?.hasMarkedText() == true }
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             let ours = e.keyCode == 53 && MainActor.assumeIsolated { number() == e.windowNumber && !composing() }
-            if ours { MainActor.assumeIsolated { cancel() } }
+            // Held down it does one thing: Escape that ended something in the sheet does not close it too.
+            if ours, !e.isARepeat { MainActor.assumeIsolated { cancel() } }
             return ours ? nil : e
         }
         defer { if let monitor { NSEvent.removeMonitor(monitor) } }

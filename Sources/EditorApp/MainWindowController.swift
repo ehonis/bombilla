@@ -132,6 +132,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         Task { await pulse() }
         playerView.player = runtime.player.player
         playerView.overlay.owner = self
+        playerView.onMenu = { [weak self] in self?.pictureMenu() }
         playerView.onDrop = { [weak self] board in
             guard let self, let project, let files = MediaPoolPanel.drop(board, in: project) else { return false }
             guard let session = openSession else { return false }
@@ -178,7 +179,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         (NSApp.delegate as? AppDelegate)?.refreshPlanKeys()
         rail.show(project: project != nil, selected: project == nil && place.needsProject ? nil : here)
         stage.hasFilm = project != nil
-        host.subviews.first?.isHidden = project == nil && place.needsProject
+        if let places = host.subviews.first {
+            let hide = project == nil && place.needsProject
+            // Hidden with the keyboard in it, AppKit would hand that to the rail.
+            if hide, !places.isHidden, (window?.firstResponder as? NSView)?.isDescendant(of: places) == true { window?.makeFirstResponder(nil) }
+            places.isHidden = hide
+        }
         topRow.offers = project != nil || !place.needsProject
         guard project == nil, place.needsProject else { welcome.isHidden = true; return }
         Task { [weak self] in
@@ -275,6 +281,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         revision = state.revision
         if let restore { go(to: restore) }
         window?.title = "\(p.name) — Bombilla"
+        if window?.representedURL != session.url { (NSApp.delegate as? AppDelegate)?.noteOpened(session.url) }
         window?.representedURL = session.url
         // The icon beside the title is the title bar's; ours has none.
         window?.standardWindowButton(.documentIconButton)?.isHidden = true
@@ -368,8 +375,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             sayStayed(done.stayed)
             return true
         } catch {
-            show(EditorError.words(of: error))
-            NSSound.beep()
+            sayFailure(commands.first.map { type(of: $0).name } ?? "", error)
             return false
         }
     }
@@ -382,8 +388,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             try await edit(in: session, make)
             return true
         } catch {
-            show(EditorError.words(of: error))
-            NSSound.beep()
+            sayFailure("", error)
             return false
         }
     }
@@ -564,7 +569,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func cancelExport() {
-        guard let id = exportJob else { show("no export is running"); return }
+        guard let id = exportJob else { show("No export is running"); return }
         Task { try? await runtime.jobs.cancel(id) }
     }
 
@@ -572,7 +577,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a tool exactly as an agent would; errors show in the status bar.
     func runTool(_ name: String, _ args: JSONValue, byHand hand: Bool = true) async {
-        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return }
+        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { return sayFailure(name, EditorError(.notFound, "no tool \(name)")) }
         if name == "project.open" || name == "project.create" {
             if name == "project.open", let path = args["path"]?.stringValue,
                await runtime.editor.session?.url.standardizedFileURL == Editor.packageURL(path) { return }
@@ -585,8 +590,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if let before, let now = await currentProject() { sayWhere(name, from: before, to: now) }
         } catch {
             // A post that holds the window says why itself, where it stands.
-            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { show(EditorError.words(of: error)) }
-            NSSound.beep()
+            if name != "ui.place" || (NSApp.delegate as? AppDelegate)?.posting.trouble == nil { sayFailure(name, error, args) } else { NSSound.beep() }
         }
     }
 
@@ -603,15 +607,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Runs a tool and returns its result; errors show in the status bar and give nil.
     func callTool(_ name: String, _ args: JSONValue) async -> JSONValue? {
-        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { show("no tool \(name)"); return nil }
+        guard let tool = runtime.tool(name) ?? uiTools.first(where: { $0.name == name }) else { sayFailure(name, EditorError(.notFound, "no tool \(name)")); return nil }
         await beforeTool?()
         do {
             let done = try await byHand { try await tool.call(runtime.editor, arguments: args) }
             sayStayed(done)
             return done
         } catch {
-            show(EditorError.words(of: error))
-            NSSound.beep()
+            sayFailure(name, error, args)
             return nil
         }
     }
@@ -629,7 +632,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if tool == "clip.remove", plain, filled["ids"]?.arrayValue?.isEmpty ?? true, timeline.markedRange != nil { return cutMarked() }
         // Nothing to act on: a key that needs clips does nothing without them.
         if ["clip.remove", "clip.duplicate", "clip.nudge", "clip.copyTo", "clip.detachAudio"].contains(tool), filled["ids"]?.arrayValue?.isEmpty ?? true {
-            show("select clips first")
+            show("Click a clip in the timeline first")
             return
         }
         if tool == "clip.remove" { return removeClips(filled, Set((filled["ids"]?.arrayValue ?? []).compactMap { $0.stringValue.map { EntityID($0) } })) }
@@ -689,10 +692,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func handleKey(_ key: String) -> Bool {
         if here == .edit, timeline.takeOverwriteKey(key) { return true }
-        guard let b = binding(key), keyCounts(b.tool), b.tool != "ui.place" || placeAvailable(b.args) else { return false }
+        guard let b = binding(key) else { return false }
+        guard let tool = keyTool(b.tool)?.name else { runKey(b); return true }
+        guard keyCounts(tool), tool != "ui.place" || placeAvailable(b.args) else { return false }
         // Escape: the selection first, then the marks, where they can be seen.
-        if here == .edit, b.tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty, timeline.pickedGap == nil { timeline.markedRange = nil }
-        runBinding(tool: b.tool, args: b.args)
+        if here == .edit, tool == "ui.select", b.args?["ids"] == .array([]), timeline.selection.isEmpty, timeline.pickedGap == nil { timeline.markedRange = nil }
+        runKey(b)
         return true
     }
 
@@ -1166,6 +1171,10 @@ final class PlayerView: NSView {
         addSubview(pair)
     }
 
+    /// Asked for a right-click anywhere on the picture, its handles included.
+    var onMenu: (() -> NSMenu?)?
+    override func menu(for e: NSEvent) -> NSMenu? { onMenu?() }
+
     var onDrop: ((NSPasteboard) -> Bool)?
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -1217,5 +1226,9 @@ final class PlayerView: NSView {
 }
 
 extension String {
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    /// With a capital at the start, unless it starts with a name that has a spelling of its own: iMovie.mov, holiday.mov.
+    var capitalizedFirst: String {
+        let name = prefix { !$0.isWhitespace }.dropFirst()
+        return name.contains(where: \.isUppercase) || name.dropLast().contains(".") ? self : prefix(1).uppercased() + dropFirst()
+    }
 }

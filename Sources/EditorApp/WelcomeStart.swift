@@ -19,7 +19,7 @@ extension MainWindowController {
             do {
                 try await WelcomeReplace.prepare(at: url, settings: settings)
             } catch let error as EditorError where error.code == .invalid {
-                show(error.message)
+                sayFailure("project.create", error, .object(["path": .string(url.path)]))
                 return
             } catch {
                 show("Could not replace the film. Check the folder and free space, or choose another name.")
@@ -51,8 +51,17 @@ extension MainWindowController {
         ]) as? [URL] ?? []
     }
 
+    /// A film of ours among what is dragged: it opens, whatever else came along.
+    private func film(_ sender: NSDraggingInfo) -> URL? {
+        guard project == nil, !welcome.isHidden, window?.attachedSheet == nil else { return nil }
+        let all = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return all.first { $0.pathExtension == "bombilla" }
+    }
+
     @objc func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        welcome.receiving = !footage(sender).isEmpty
+        let film = film(sender)
+        welcome.opens = film != nil
+        welcome.receiving = film != nil || !footage(sender).isEmpty
         return welcome.receiving ? .copy : []
     }
 
@@ -60,6 +69,10 @@ extension MainWindowController {
 
     @objc func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         welcome.receiving = false
+        if let film = film(sender) {
+            (NSApp.delegate as? AppDelegate)?.run("project.open", ["path": .string(film.path)])
+            return true
+        }
         let files = footage(sender)
         guard !files.isEmpty else { return false }
         Task { @MainActor in

@@ -175,8 +175,8 @@ extension ClipInspectorView {
     /// Anything else that went wrong keeps its own reason, whatever is open by then.
     private func otherFilm(_ error: any Error) async -> String? {
         guard let session = await owner?.runtime.editor.session else { return nil }
-        let said = EditorError.words(of: error)
-        do { try session.checkFilm(await session.project) } catch { return EditorError.words(of: error) == said ? said : nil }
+        let said = PlainWords.sentence(error)
+        do { try session.checkFilm(await session.project) } catch { return PlainWords.sentence(error) == said ? said : nil }
         return nil
     }
 
@@ -202,7 +202,7 @@ extension ClipInspectorView {
     func trouble(_ tool: String, _ error: any Error, about scope: Scope) -> String {
         let code = (error as? EditorError)?.code, imported = asset?.matte == .imported, heard = assets(scope).filter { $0.info.audio != nil }
         switch (tool, code) {
-        case (_, .locked): return EditorError.words(of: error) + ". Unlock it first."
+        case (_, .locked): return (owner?.plain(tool, error).text ?? PlainWords.sentence(error)) + ". Unlock it first."
         case (_, .staleRevision): return "The film changed in the meantime. Try again."
         case ("face.track", .notFound): return "No face found. Use Box by hand."
         case ("face.track", .conflict): return "Every face found here is covered already. Use Box by hand for more."

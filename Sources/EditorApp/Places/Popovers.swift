@@ -205,7 +205,7 @@ final class ProjectPanel: NSView, NSTextFieldDelegate {
             }
         }
         if owner.project != nil {
-            rows += [rule(), act("Reveal in Finder", "magnifyingglass") { [weak owner] in
+            rows += [rule(), act("Show in Finder", "magnifyingglass") { [weak owner] in
                 if let u = owner?.window?.representedURL { NSWorkspace.shared.activateFileViewerSelecting([u]) }
             }, act("Close project", "xmark") { app?.closeProject(nil) }]
         }

@@ -36,7 +36,8 @@ final class Toast: NSView {
     private let label = NSTextField(labelWithString: "")
     private let press = SoftButton(title: "", target: nil, action: nil)
     /// Something to do about it.
-    var button: (String, () -> Void)? { didSet { press.title = button?.0 ?? ""; press.isHidden = button == nil } }
+    var button: (String, () -> Void)? { didSet { press.title = button?.0 ?? ""; press.isHidden = button == nil; row.edgeInsets.right = button == nil ? 14 : 10 } }
+    private let row = NSStackView()
 
     init() {
         super.init(frame: .zero)
@@ -47,20 +48,31 @@ final class Toast: NSView {
         label.font = Theme.font(12, .medium)
         label.textColor = Theme.text
         label.lineBreakMode = .byTruncatingTail
-        label.maximumNumberOfLines = 3
+        // The longest line of `PlainWords` beside a button, in the smallest window.
+        label.maximumNumberOfLines = 6
         label.cell?.wraps = true
         label.cell?.truncatesLastVisibleLine = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         press.isHidden = true
         press.target = self
         press.action = #selector(pressed)
-        let row = NSStackView(views: [label, press])
+        [label, press].forEach(row.addArrangedSubview)
         row.spacing = 12
-        cover(row, insets: .init(top: 8, left: 14, bottom: 8, right: 10))
+        row.edgeInsets = .init(top: 8, left: 14, bottom: 8, right: 14)
+        cover(row)
+        // A row does not keep its padding around what is taller than the button.
+        NSLayoutConstraint.activate([label.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 8), label.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8)])
         alphaValue = 0
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// All of the text can be read, with room around it.
+    var isWhole: Bool {
+        let needs = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: label.bounds.width, height: 10_000)).height ?? 0
+        let lines = label.attributedStringValue.boundingRect(with: NSSize(width: label.bounds.width - 4, height: 10_000), options: [.usesLineFragmentOrigin]).height
+        return max(needs, lines) <= label.frame.height + 1 && label.frame.minY >= 8 && label.frame.maxY <= bounds.height - 8
+    }
 
     /// Clicks go through to the picture, except on its button.
     override func hitTest(_ p: NSPoint) -> NSView? {

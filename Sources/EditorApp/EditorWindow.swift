@@ -30,6 +30,20 @@ final class EditorWindow: NSWindow {
     @discardableResult
     func focusTimeline() -> Bool { super.makeFirstResponder(editor?.timeline.window === self ? editor?.timeline : nil) }
 
+    /// The rail had the keyboard when the window went behind another one: Tab had put it there.
+    private var railHadKeys = false
+
+    override func resignKey() {
+        railHadKeys = editor.map { firstResponder === $0.rail } ?? false
+        super.resignKey()
+    }
+
+    /// Nothing had the keyboard when the window went behind another one.
+    override func becomeKey() {
+        super.becomeKey()
+        if firstResponder === self { editor?.giveKeysToPlace() }
+    }
+
     override func sendEvent(_ e: NSEvent) {
         guard editor?.palette == nil, e.type == .leftMouseDown || e.type == .rightMouseDown || e.type == .otherMouseDown else {
             super.sendEvent(e)
@@ -78,6 +92,9 @@ final class EditorWindow: NSWindow {
 
     override func makeFirstResponder(_ r: NSResponder?) -> Bool {
         if clicking, let r, r !== focusedCurve, !(r is KeepsKeysAfterClick) { return focusTimeline() }
+        // On its way back to the screen AppKit gives the keyboard nobody had to
+        // the first view that takes it. Tab only works in the key window.
+        if !isKeyWindow, !railHadKeys, let editor, r === editor.rail { return super.makeFirstResponder(editor.placeKeys) }
         return super.makeFirstResponder(r)
     }
 
@@ -166,6 +183,7 @@ extension MainWindowController {
         // Adding a card moves focus to its text. Swallow just that shortcut's
         // repeats here so a held Delete still reaches the field editor.
         if held, event.modifierFlags.contains(.command), keyCounts("ui.addCard"), binding(key)?.tool == "ui.addCard" { return true }
+        if escape, leaveSearch() { return true }
         if window.typing && !isPlaceKey(key) { return finishTyping(key, in: window) }
         if held, takesOnce(key) { return true }
         guard takesCommands(whileTyping: isPlaceKey(key)), key != "tab", key != "shift+tab" else { return false }
@@ -201,16 +219,18 @@ extension MainWindowController {
     /// has the keyboard again, so ⌘Z takes the value back.
     private func finishTyping(_ key: String, in window: EditorWindow) -> Bool {
         guard key == "return" || key == "escape", let text = window.firstResponder as? NSTextView, !text.hasMarkedText(),
-              let field = text.delegate as? SoftField, field.cell?.sendsActionOnEndEditing == true else { return false }
+              let field = text.delegate as? SoftField, field.takesReturn else { return false }
         // A standalone number selects itself again for the next entry. A
         // slider value is done on Return and Undo belongs to the project.
         if key == "return", let number = field as? ScrubNumberField, !number.followsSlider { return false }
         if key == "escape" {
-            field.abandon()
+            field.giveUp()
             // What was typed may already be on the picture.
             if let project { preview(project) }
             endPreview()
         }
-        return window.focusTimeline()
+        let done = window.focusTimeline()
+        if key == "return" { (field as? AddField)?.add() }
+        return done
     }
 }

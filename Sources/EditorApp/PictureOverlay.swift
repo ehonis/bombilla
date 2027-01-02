@@ -42,11 +42,11 @@ final class PictureOverlay: NSView, TakesKeys {
     var isEditingMask: Bool { mode == .mask }
 
     /// Why a mode cannot be entered now, or nil when it can.
-    func problem(_ m: Mode) -> String? {
+    func problem(_ m: Mode, of shown: EntityID? = nil) -> String? {
         guard m != .transform else { return nil }
         guard let owner, let p = owner.project else { return "Open a project first" }
-        guard let id = owner.timeline.selection.first, let (ti, ci) = try? p.locate(clip: id) else { return "Select the clip first" }
-        guard owner.timeline.selection.count == 1 else { return "Works on one clip at a time" }
+        guard let id = owner.timeline.selection.first ?? shown, let (ti, ci) = try? p.locate(clip: id) else { return "Select the clip first" }
+        guard owner.timeline.selection.count <= 1 else { return "Works on one clip at a time" }
         let track = p.tracks[ti], c = track.clips[ci], t = owner.timeline.playhead
         if track.locked { return "Its track is locked" }
         if track.hidden { return "Its track is hidden" }
@@ -369,6 +369,7 @@ final class PictureOverlay: NSView, TakesKeys {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func menu(for e: NSEvent) -> NSMenu? { superview?.menu(for: e) }
 
     // MARK: mouse & keyboard
 

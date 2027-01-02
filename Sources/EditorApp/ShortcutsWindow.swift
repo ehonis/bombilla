@@ -61,23 +61,30 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// What a binding does, for a list: one without words of its own is a custom action.
+    static func describe(_ b: Keymap.Binding, entries: [NSMenuItem]) -> String { words(b, entries: entries) ?? "Custom action" }
+
+    /// The tool and its arguments as they are written, for who asked for that.
+    static func written(_ b: Keymap.Binding) -> String { b.tool + (b.args.map { "  " + SettingsWindow.text($0) } ?? "") }
+
     /// What a binding does, in words: the menu title of the same tool and
-    /// arguments, else the tool's name.
-    static func describe(_ b: Keymap.Binding, entries: [NSMenuItem]) -> String {
+    /// arguments, or nil when it has none.
+    static func words(_ b: Keymap.Binding, entries: [NSMenuItem]) -> String? {
         for i in entries {
             guard let e = i.representedObject as? AppDelegate.Entry, e.tool == b.tool,
                   (e.args ?? .object([:])) == (b.args ?? .object([:])) else { continue }
             return e.title
         }
         if b.tool == "player.jump", let to = b.args?["to"]?.stringValue {
-            return ["previousEdge": "Previous edit (start of the clip)", "nextEdge": "Next edit (end of the clip)", "start": "Go to start", "end": "Go to end"][to] ?? to
+            return ["previousEdge": "Previous edit (start of the clip)", "nextEdge": "Next edit (end of the clip)", "start": "Go to start", "end": "Go to end"][to]
         }
         if b.tool == "player.step", let f = b.args?["frames"]?.doubleValue {
-            return f < 0 ? "Back \(Int(-f)) frame\(f == -1 ? "" : "s")" : "Forward \(Int(f)) frame\(f == 1 ? "" : "s")"
+            // A saved file can hold any number.
+            return "\(f < 0 ? "Back" : "Forward") \(SettingsWindow.text(.number(abs(f)))) frame\(abs(f) == 1 ? "" : "s")"
         }
-        if b.tool == "ui.zoom", let to = b.args?["to"]?.stringValue { return ["in": "Zoom in", "out": "Zoom out", "fit": "Zoom to fit"][to] ?? to }
-        if let own = ["ui.copy": "Copy", "ui.paste": "Paste at the playhead"][b.tool] { return own }
-        return b.tool
+        if b.tool == "ui.zoom", let to = b.args?["to"]?.stringValue { return ["in": "Zoom in", "out": "Zoom out", "fit": "Zoom to fit"][to] }
+        guard (b.args ?? .object([:])) == .object([:]) else { return nil }
+        return ["ui.copy": "Copy", "ui.paste": "Paste at the playhead", "ui.landing": "Switch Between Make Room and Overwrite"][b.tool]
     }
 
     static func keyName(_ key: String) -> String { spelled(AppDelegate.glyphs(key)) }
@@ -190,19 +197,7 @@ final class ShortcutsWindow: NSWindowController, NSTableViewDataSource, NSTableV
         case "key":
             let stack = NSStackView()
             stack.spacing = 5
-            stack.setViews(r.keys.map { key in
-                let cap = NSView()
-                cap.wantsLayer = true
-                cap.layer?.backgroundColor = Theme.controlHover.cgColor
-                cap.layer?.cornerRadius = 4
-                let label = NSTextField(labelWithString: key)
-                label.font = Theme.font(12, .medium)
-                label.textColor = Theme.text
-                label.alignment = .center
-                cap.cover(label, insets: .init(top: 1, left: 5, bottom: 1, right: 5))
-                cap.heightAnchor.constraint(equalToConstant: 18).isActive = true
-                return cap
-            }, in: .leading)
+            stack.setViews(r.keys.map(Keycap.init), in: .leading)
             stack.toolTip = r.keys.joined(separator: " or ")
             return stack
         default:

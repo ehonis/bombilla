@@ -94,6 +94,11 @@ final class PlanPlace: Place {
         }
     }
 
+    func label(_ keys: [String?]) {
+        mode.label(Array(keys.prefix(2)))
+        inspector.label([nil] + keys.dropFirst(2))
+    }
+
     func willShow() {
         notes.reload()
         update()
@@ -111,6 +116,7 @@ final class PlanPlace: Place {
     func resized() { board.fit(); board.revealSelection() }
 
     func update() {
+        notes.followFilm()
         let p = owner.project
         var plan = owner.planPanel.plan
         if let p, p.plan.isEmpty { plan = p.comparePlan() }

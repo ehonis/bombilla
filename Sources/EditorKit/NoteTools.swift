@@ -232,7 +232,7 @@ extension ToolCatalog {
                 if !n.body.isEmpty, !n.body.hasSuffix("\n") { n.body += "\n" }
                 n.body += content + (content.hasSuffix("\n") ? "" : "\n")
             case "section":
-                guard let s = try args.string("section") else { throw EditorError.invalid("mode section needs section", parameter: "section") }
+                guard let s = try args.string("section") else { throw EditorError.invalid("mode \"section\" needs section", parameter: "section") }
                 n.replaceSection(s, with: content)
             default:
                 n.body = content + (content.hasSuffix("\n") ? "" : "\n")

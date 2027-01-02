@@ -72,7 +72,7 @@ extension MainWindowController {
             await act()
             _ = await until(5) { self.message?.0 != "-" }
             let said = message?.0 ?? "", now = await currentProject()
-            check("\(name) that is refused says why, and no command's name", said.hasSuffix(why) && !said.contains("command ") && !said.contains("clip."), said)
+            check("\(name) that is refused says why, and no command's name", said.hasSuffix(why) && !said.localizedCaseInsensitiveContains("command ") && !said.contains("clip."), said)
             check("  and changes nothing", now?.tracks.map { $0.clips } == timeline.project?.tracks.map { $0.clips } && now?.tracks.first?.clips == start.tracks.first?.clips && now?.media == start.media, "")
         }
         await refused("a take") { [planStrip] in

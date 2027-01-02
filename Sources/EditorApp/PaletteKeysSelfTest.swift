@@ -142,10 +142,10 @@ extension MainWindowController {
 
         go(to: .edit)
         window?.makeFirstResponder(timeline)
-        let prior = await revisionNow()
+        let prior = await revisionNow(), marks = project?.markers
         press(46, "m", [])
         let marker = await undo("add marker", from: prior)
-        check("M followed immediately by ⌘K names and undoes one marker", marker && project?.markers.isEmpty == true, redoMenuTitle)
+        check("M followed immediately by ⌘K names and undoes one marker", marker && project?.markers == marks, redoMenuTitle)
 
         timeline.select([clip.id])
         press(40, "k", .command)
@@ -183,7 +183,7 @@ extension MainWindowController {
             _ = try await call("history.undo", [:])
             let undone = await until {
                 palette.matches.contains { $0.title == self.redoMenuTitle && $0.title.contains("Visitor") && $0.why == nil }
-                    && palette.matches.contains { $0.title == self.undoMenuTitle && $0.why == nil }
+                    && palette.matches.contains { $0.title == self.undoMenuTitle && ($0.why == nil) == self.canUndo }
             }
             check("an agent undo updates palette Redo without moving the query or choice",
                   undone && kept() && palette.selected == index, "Delete \(index) → \(palette.selected), \(redoMenuTitle)")

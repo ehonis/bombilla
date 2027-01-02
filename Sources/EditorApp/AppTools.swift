@@ -256,7 +256,7 @@ extension MainWindowController {
                 try await Task.sleep(nanoseconds: 300_000_000)
                 return await MainActor.run { w.value.uiState() }
             },
-            Tool("ui.menus", .read, "The app's menu bar: every menu's titles, real key equivalents, single-key hints and whether each item is enabled right now.") { _, _ in
+            Tool("ui.menus", .read, "The app's menu bar: every menu's titles and keys, and whether each item is enabled and checked right now.") { _, _ in
                 await MainActor.run {
                     let menus = (NSApp.delegate as? AppDelegate)?.menuSnapshot() ?? []
                     return .object(["menus": .array(menus)])
@@ -337,7 +337,7 @@ extension MainWindowController {
     /// call is no longer in the SDK (its successor needs the screen recording
     /// permission even for a program's own window), so it is looked up; nil
     /// when it is gone or the window is not on a display.
-    private func windowServerPicture(_ w: NSWindow?) -> CGImage? {
+    func windowServerPicture(_ w: NSWindow?) -> CGImage? {
         typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let w, w.isVisible, !w.isMiniaturized,
               let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
@@ -927,12 +927,11 @@ extension MainWindowController {
                 ok = await until(4) { (app.settingsWindow?.leaves.count ?? 0) > 10 && app.settingsWindow?.bindings.count == self.runtime.keymap.current.bindings.count }
                 check("Settings window lists settings and keys", ok, "\(app.settingsWindow?.leaves.count ?? 0) settings, \(app.settingsWindow?.bindings.count ?? 0) keys")
                 if let settings = app.settingsWindow {
-                    let table = settings.settingsTable
                     for query in ["cutRules.silence.minPause", "minimum pause"] {
                         settings.filter.stringValue = query
                         settings.applyFilter()
-                        let value = table.numberOfRows == 2 ? table.view(atColumn: 1, row: 1, makeIfNecessary: true) as? NSTextField : nil
-                        check("Settings finds \(query) under a heading and shows seconds", value?.stringValue.hasSuffix(" s") == true, "\(table.numberOfRows)")
+                        let value = settings.list.rows.count == 1 && settings.list.headings.count == 1 ? settings.list.rows[0].control.stringValue : nil
+                        check("Settings finds \(query) under a heading and shows seconds", value?.hasSuffix(" s") == true, "\(settings.list.rows.count), \(value ?? "")")
                     }
                     settings.filter.stringValue = ""
                     settings.applyFilter()
